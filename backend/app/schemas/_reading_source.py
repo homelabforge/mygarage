@@ -1,8 +1,7 @@
 """A reading's ``source`` as the responses read it.
 
-``odometer_records.source`` and ``hours_records.source`` are nullable on
-installs migrated from before the column had a default, and a NULL there was
-always a hand entry. A bare ``str`` would 500 the read instead.
+Both ``source`` columns default to ``'manual'`` but were never made NOT NULL,
+so a row can still hold an explicit NULL. A bare ``str`` would 500 that read.
 """
 
 from typing import Any
