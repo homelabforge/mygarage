@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Odometer record database model."""
+
+from __future__ import annotations
 
 import datetime as dt
 from datetime import datetime

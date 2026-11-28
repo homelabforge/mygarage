@@ -6,9 +6,10 @@ The tables are hand-built as they stand before 166.
 """
 
 import logging
+from types import ModuleType
 
 import pytest
-from sqlalchemy import Engine, inspect, text
+from sqlalchemy import Connection, Engine, inspect, text
 
 from tests.migrations._loader import load_migration
 
@@ -50,7 +51,7 @@ _CHILDREN = {
 }
 
 
-def _load():
+def _load() -> ModuleType:
     return load_migration(_NAME)
 
 
@@ -94,7 +95,7 @@ def _pg_fk_count(engine: Engine, table: str, column: str) -> int:
         ).scalar_one()
 
 
-def _connect_with_fks(engine: Engine):
+def _connect_with_fks(engine: Engine) -> Connection:
     """A connection that enforces foreign keys, as the app's does on SQLite."""
     conn = engine.connect()
     if engine.dialect.name == "sqlite":
@@ -266,7 +267,11 @@ def test_a_missing_parent_table_adds_the_column_without_its_key(
     columns = {c["name"] for c in inspect(engine).get_columns("odometer_records")}
     assert "def_record_id" in columns
     assert "def_record_id" not in _foreign_keys(engine, "odometer_records")
-    assert "def_records" in caplog.text
+    assert "def_record_id without its key, def_records is missing" in caplog.text
+    # A rerun adds nothing, so it says nothing about adding.
+    caplog.clear()
+    _load().upgrade(engine)
+    assert "without its key" not in caplog.text
     with _connect_with_fks(engine) as conn:
         conn.execute(
             text(

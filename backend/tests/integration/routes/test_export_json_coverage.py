@@ -341,7 +341,7 @@ SECTIONS = [
         "odometer_records",
         OdometerRecord,
         keys=frozenset({"date", "odometer_km", "notes", "source"}),
-        # The record that owned the reading here; an imported reading is never owned (R4).
+        # The record that owned the reading here; an imported reading is never owned.
         exclude=_ALWAYS
         | {
             "fuel_record_id",

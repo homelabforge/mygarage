@@ -1,6 +1,7 @@
 """Who owns an odometer or hours row: its `source` plus that kind's FK column."""
 
 import pytest
+from sqlalchemy import ColumnElement
 from sqlalchemy.dialects import sqlite
 
 from app.models import HoursRecord, OdometerRecord
@@ -17,7 +18,7 @@ from app.utils.reading_owner import (
 )
 
 
-def _sql(clause) -> str:
+def _sql(clause: ColumnElement[bool]) -> str:
     return str(clause.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
 
 

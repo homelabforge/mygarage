@@ -79,8 +79,6 @@ def _add(
     """Add one owner column with its key, or without it when `parent` is missing."""
     inspector = inspect(conn)
     has_parent = inspector.has_table(parent)
-    if not has_parent:
-        logger.warning("166: %s is missing, adding %s.%s without its key", parent, table, column)
     present = column in {c["name"] for c in inspector.get_columns(table)}
 
     if not present:
@@ -88,7 +86,10 @@ def _add(
             f" REFERENCES {parent}(id) ON DELETE {rule}" if has_parent and not is_postgres else ""
         )
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER{references}"))
-        logger.info("166: added %s.%s", table, column)
+        if has_parent:
+            logger.info("166: added %s.%s", table, column)
+        else:
+            logger.warning("166: added %s.%s without its key, %s is missing", table, column, parent)
 
     # SQLite can't add a key to an existing column, so there it rides on the ADD.
     if is_postgres and has_parent and not _pg_column_has_fk(conn, table, column):

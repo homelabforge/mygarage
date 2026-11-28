@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Engine-hours record database model.
 
 Parallel to :class:`~app.models.odometer.OdometerRecord` for hour-metered
@@ -7,6 +5,8 @@ vehicles (ATVs, side-by-sides, equipment). Distance rows live in
 ``odometer_records``; engine-hour rows live here. Both tables find a synced
 row's owner by foreign key, so deleting the owner removes the row by cascade.
 """
+
+from __future__ import annotations
 
 import datetime as dt
 from datetime import datetime
