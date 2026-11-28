@@ -549,6 +549,7 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration,
     assert "167: odometer_records #1 keeps its typed note, cleared fuel_record_id 99" in caplog.text
     assert "167: odometer_records #2 keeps its typed note, cleared fuel_record_id 3" in caplog.text
     assert "167: odometer_records #4 keeps its typed note, cleared def_record_id 99" in caplog.text
+    # Pin: held before its fix too; kills logging every typed row, pruned or not (MO).
     assert "#3 keeps its typed note" not in caplog.text
     assert _row(engine, "odometer_records", 1) == _expect("manual", typed)
     assert _row(engine, "odometer_records", 2) == _expect("manual", typed)
@@ -847,6 +848,14 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _odo(engine, 11, notes="a\r[AUTO-SYNC from fuel #3]\rb", source="fuel")
     _odo(engine, 12, notes="a\n\n[AUTO-SYNC from fuel #3]\nb", source="fuel")
     _odo(engine, 13, notes="oil[AUTO-SYNC from fuel #3]filter", source="fuel")
+    m = "[AUTO-SYNC from fuel #3]"
+    _odo(engine, 14, notes=f"a\n\n{m}\n{m}\n\nb", source="fuel")
+    _odo(engine, 15, notes=f"a\n{m} {m}\nb", source="fuel")
+    _odo(engine, 16, notes=f"foo{m}{m}bar", source="fuel")
+    _odo(engine, 17, notes=f"x {m}\n\n{m} y", source="fuel")
+    _odo(engine, 18, notes=f"日本{m}語", source="fuel")
+    _odo(engine, 19, notes=f"ไทย{m}word", source="fuel")
+    _odo(engine, 20, notes=f"x{m}\n\n{m} y", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
@@ -863,9 +872,21 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     # A marker on its own line leaves the break run around it as it was.
     assert _row(engine, "odometer_records", 10) == _expect("manual", "a\n\nb")
     assert _row(engine, "odometer_records", 11) == _expect("manual", "a\rb")
+    # Pin: held before its fix too; kills a cut that keeps an own-line marker's
+    # whole leading break run (ML).
     assert _row(engine, "odometer_records", 12) == _expect("manual", "a\n\nb")
     # Cutting it never glues two words together.
     assert _row(engine, "odometer_records", 13) == _expect("manual", "oil filter")
+    # Markers side by side are one cut.
+    assert _row(engine, "odometer_records", 14) == _expect("manual", "a\n\nb")
+    assert _row(engine, "odometer_records", 15) == _expect("manual", "a\nb")
+    assert _row(engine, "odometer_records", 16) == _expect("manual", "foo bar")
+    # Two markers on text lines don't merge those lines.
+    assert _row(engine, "odometer_records", 17) == _expect("manual", "x\n\ny")
+    assert _row(engine, "odometer_records", 20) == _expect("manual", "x\n\ny")
+    # Scripts written without spaces get none.
+    assert _row(engine, "odometer_records", 18) == _expect("manual", "日本語")
+    assert _row(engine, "odometer_records", 19) == _expect("manual", "ไทยword")
 
 
 # --- the run as a whole ---------------------------------------------------------

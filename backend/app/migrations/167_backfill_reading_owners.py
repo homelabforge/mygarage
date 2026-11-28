@@ -65,18 +65,32 @@ FATAL = True
 #: A note that is exactly one marker.
 _WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from ([a-z_]+) #(\d+)\]")
 #: A marker anywhere in a note, closed or not: the opening is enough. An unclosed
-#: one ends at its line, so the lines after it are kept.
+#: one ends at its line, so the lines after it are kept. Stricter than the app's
+#: odometer_sync copy on purpose: this cut is one-way, so it keeps lines apart.
 _ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]\r\n]*\]?")
-#: The same, with the gap around it, so cutting it leaves one gap instead of two:
-#: a marker on a line of its own takes the line, one ending a line takes the
-#: spaces before it, one mid-line takes the spaces after it. Line breaks are kept.
 _H = r"[^\S\r\n]"
 _BREAK = r"(?:\r\n|\r|\n)"
+_M = _ANY_MARKER.pattern
+#: Markers side by side on one line, cut as one.
+_RUN = rf"{_M}(?:{_H}*{_M})*"
+#: Markers filling whole lines, the lines between them included.
+_LINES = rf"{_M}(?:\s*{_M})*"
+#: The cut, gap included, so it never leaves more space than the note had: a
+#: marker on lines of its own takes them and keeps the longer break run around
+#: it (see `_cut`), one ending a line takes the spaces before it, one mid-line
+#: takes the spaces after it, and one wedged between words leaves one space.
+#: Stricter than the app's strip on purpose: it keeps lines and words apart.
 _MARKER_CUT = re.compile(
-    rf"(?P<pre>{_BREAK}+|^){_H}*(?:{_ANY_MARKER.pattern}){_H}*(?=(?P<post>{_BREAK}+|$))"
-    rf"|{_H}+(?:{_ANY_MARKER.pattern}){_H}*(?={_BREAK}|$)"
-    rf"|(?:^|(?<=\s))(?:{_ANY_MARKER.pattern}){_H}*"
-    rf"|(?P<bare>{_ANY_MARKER.pattern})"
+    rf"(?P<pre>{_BREAK}+|^){_H}*(?:{_LINES}){_H}*(?=(?P<post>{_BREAK}+|$))"
+    rf"|{_H}+(?:{_RUN}){_H}*(?={_BREAK}|$)"
+    rf"|(?:^|(?<=\s))(?:{_RUN}){_H}*"
+    rf"|(?P<bare>{_RUN})"
+)
+#: Scripts written without spaces between words: a cut between two of their
+#: characters adds none.
+_NO_SPACE_SCRIPT = re.compile(
+    "[\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]"
 )
 
 #: Each kind's owner column. Rotations have no table.
@@ -187,17 +201,19 @@ def _figure(value: Any) -> Decimal | None:
 
 
 def _cut(match: re.Match[str]) -> str:
-    """What one marker leaves behind."""
+    """What one cut (a marker, or markers side by side) leaves behind."""
     if match["pre"] is not None:
         # On a line of its own: the longer break run around it stays, not both.
         before = re.findall(_BREAK, match["pre"])
         after = len(re.findall(_BREAK, match["post"]))
         return "".join(before[: max(len(before) - after, 0)])
     if match["bare"] is not None:
-        # Wedged between two words: keep them apart.
+        # Wedged between two words: keep them apart, unless the script uses no spaces.
         text, start, end = match.string, match.start(), match.end()
-        if 0 < start and end < len(text) and not text[start - 1].isspace():
-            if not text[end].isspace():
+        if 0 < start and end < len(text):
+            left, right = text[start - 1], text[end]
+            spaced = not (_NO_SPACE_SCRIPT.match(left) or _NO_SPACE_SCRIPT.match(right))
+            if spaced and not left.isspace() and not right.isspace():
                 return " "
     return ""
 
