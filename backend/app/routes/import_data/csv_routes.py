@@ -752,7 +752,7 @@ async def import_odometer_csv(
                 continue
             _within_api_bounds(OdometerRecordCreate, odometer_km=odometer_km)
 
-            # A copied sync marker would make the reading look owned (R4, N-2).
+            # An old export carries sync markers as notes; they're cut like 167 cut them.
             notes = _without_sync_marker(row.get("Notes", "").strip() or None)
 
             # Check for duplicates if requested
@@ -846,7 +846,7 @@ async def import_hours_csv(
                 continue
             _within_api_bounds(HoursRecordCreate, engine_hours=engine_hours)
 
-            # A copied sync marker would make the reading look owned (R4, N-2).
+            # An old export carries sync markers as notes; they're cut like 167 cut them.
             notes = _without_sync_marker(row.get("Notes", "").strip() or None)
 
             # Check for duplicates if requested. NUMERIC(10,1); no source (T-19).

@@ -1117,8 +1117,8 @@ async def _import_odometer_records(run: _ImportRun) -> None:
                 results["odometer_records"]["skipped"] += 1
                 continue
 
-            # No copied sync marker and a portable source (R4, N-2): a v8 file
-            # has no source, so its rows read as manual.
+            # Old sync markers cut out and a portable source: a v8 file has no
+            # source, so its rows read as manual.
             record = OdometerRecord(
                 vin=vin,
                 date=date,

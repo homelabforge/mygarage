@@ -1,4 +1,4 @@
-"""The odometer and hours readings an import collects, and the sync markers they carry."""
+"""The odometer and hours readings an import collects, and the old sync markers they carry."""
 
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
@@ -10,10 +10,11 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.routes.import_data._marker_strip import without_sync_marker
 from app.utils.hours_sync import same_day_hours, sync_hours_from_record
 from app.utils.hours_tolerance import hours_below
 from app.utils.logging_utils import sanitize_for_log
-from app.utils.odometer_sync import sync_odometer_from_record, without_sync_marker
+from app.utils.odometer_sync import sync_odometer_from_record
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +27,10 @@ _PORTABLE_ODOMETER_SOURCES = frozenset({"manual", "livelink", "webhook"})
 
 
 def _without_sync_marker(notes: Any) -> Any:
-    """Notes with every sync marker taken out, None when nothing else is left.
+    """Notes with every old sync marker cut out, None when nothing else is left.
 
-    A copied marker made the reading look owned: the next same-day fill-up took
-    it over, and a delete of a record with the marker's id removed it (N-2).
+    A file from before 167 carries its synced readings' markers as notes. They mean
+    nothing now, so they're cut the way 167 cut them.
     """
     if not isinstance(notes, str):
         return notes

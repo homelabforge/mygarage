@@ -328,7 +328,7 @@ async def test_a_backup_round_trip_keeps_one_reading_per_day(
     ]
 
 
-# -- N-2 / R4: imported readings lose sync markers and keep a portable source ----
+# -- imported readings lose old sync markers and keep a portable source ----------
 
 
 async def test_an_imported_synced_odometer_row_is_never_taken_over(
@@ -447,6 +447,46 @@ async def test_an_imported_hours_row_loses_its_marker(
     assert await _hours_rows(test_sessionmaker, vin) == [
         (date(2026, 5, 6), Decimal("50.0"), None, "manual"),
         (date(2026, 5, 7), Decimal("51.0"), "Checked", "manual"),
+    ]
+
+
+async def test_an_imported_note_keeps_the_lines_after_its_marker(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+):
+    """The cut matches 167's: an unclosed marker stops at its line, and breaks stay."""
+    vin = await _vehicle(db_session, test_user["id"], "B3RTMARKERLINE001")
+    data = await _post_json(
+        client,
+        auth_headers,
+        vin,
+        {
+            "export_version": "8",
+            "units": "metric",
+            "odometer_records": [
+                {
+                    "date": "2026-05-09",
+                    "reading": 1600.0,
+                    "notes": "Oil change [AUTO-SYNC from fuel #12\nReceipt in glovebox",
+                }
+            ],
+            "hours_records": [
+                {
+                    "date": "2026-05-09",
+                    "engine_hours": 53.0,
+                    "notes": "Checked [AUTO-SYNC from fuel #12]\n\nBelt looks worn",
+                }
+            ],
+        },
+    )
+    assert data["odometer_records"]["success_count"] == 1, data
+    assert data["hours_records"]["success_count"] == 1, data
+    # main: notes "Oil change", the unclosed marker ate the next line
+    assert await _odometer_rows(test_sessionmaker, vin) == [
+        (date(2026, 5, 9), Decimal("1600.00"), "Oil change\nReceipt in glovebox", "manual")
+    ]
+    # main: "Checked \n\nBelt looks worn", the space before the break kept
+    assert await _hours_rows(test_sessionmaker, vin) == [
+        (date(2026, 5, 9), Decimal("53.0"), "Checked\n\nBelt looks worn", "manual")
     ]
 
 
