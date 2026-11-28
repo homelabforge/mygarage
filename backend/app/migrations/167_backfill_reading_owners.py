@@ -79,10 +79,10 @@ _M = rf"(?>{_ANY_MARKER.pattern})"
 _RUN = rf"{_M}(?:{_H}*+{_M})*+"
 #: Markers filling whole lines, the lines between them included.
 _LINES = rf"{_M}(?:\s*+{_M})*"
-#: The cut, gap included, so it never leaves more space than the note had: a
-#: marker on lines of its own takes them and keeps the longer break run around
-#: it (see `_cut`), one ending a line takes the spaces before it, one mid-line
-#: takes the spaces after it, and one wedged between words leaves one space.
+#: The cut takes the gap with the marker. A marker on lines of its own takes them
+#: and keeps the longer break run around it (see `_cut`), one ending a line takes
+#: the spaces before it, one mid-line takes the spaces after it, and one wedged
+#: between words leaves one space.
 #: Stricter than the app's strip on purpose: it keeps lines and words apart.
 #: Break and space runs are only tried from their first character and never
 #: given back, so long runs stay linear.
@@ -95,8 +95,7 @@ _MARKER_CUT = re.compile(
 #: Scripts written without spaces between words: a cut between two of their
 #: characters adds none.
 _NO_SPACE_SCRIPT = re.compile(
-    "[\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff"
-    "\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]"
+    "[\u0e00-\u0e7f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"
 )
 
 #: Each kind's owner column. Rotations have no table.
@@ -224,11 +223,74 @@ def _cut(match: re.Match[str]) -> str:
     return ""
 
 
+#: The text a marker opens with.
+_OPENING = "[AUTO-SYNC from"
+#: What a marker takes to its right once it's open: the rest of its body, its
+#: bracket, the spaces after it, and the break run the gap rules look at.
+_REST = re.compile(r"[^\[\]\r\n]*\]?[^\S\r\n]*+(?:\r\n|\r|\n)*+")
+
+
+def _rejoin(left: list[str], text: str, i: int) -> int:
+    """Cut every opening that a cut made by joining `left`'s end to `text[i:]`.
+
+    `left` holds the kept text so far, one character per item. Each opening found
+    is cut by `_MARKER_CUT` with the whole space run before it and one character of
+    context on each side, so it's cut as it would be in the full note. Returns how
+    far into `text` the cuts reached.
+    """
+    while True:
+        tail = "".join(left[-(len(_OPENING) - 1) :])
+        found = (tail + text[i : i + len(_OPENING)]).find(_OPENING)
+        if found < 0 or found >= len(tail):
+            return i
+        opening = len(left) - len(tail) + found
+        start = opening
+        while start > 0 and left[start - 1].isspace():
+            start -= 1
+        before = left[start - 1] if start > 0 else ""
+        inside = len(_OPENING) - (len(left) - opening)
+        reach = _REST.match(text, i + inside)
+        assert reach is not None  # every part of _REST is optional
+        context = before + "".join(left[start:]) + text[i : reach.end() + 1]
+        match = _MARKER_CUT.search(context, len(before))
+        assert match is not None  # the bare rule matches at the opening at least
+        kept = context[len(before) : match.start()]
+        i += match.end() - len(before) - (len(left) - start)
+        del left[start:]
+        left.extend(kept)
+        left.extend(_cut(match))
+
+
 def _strip(notes: str | None) -> str | None:
-    """`notes` with any marker text cut out, None when nothing else is left."""
+    """`notes` with any marker text cut out, None when nothing else is left.
+
+    A cut can join leftovers into a new opening ("[AUTO-SYNC" + cut + " from"), so
+    each join is checked and cut again until none is left, at that join only:
+    re-cutting the whole note per pass would be quadratic on a note nested deep.
+    """
     if notes is None or _ANY_MARKER.search(notes) is None:
         return notes
-    return _MARKER_CUT.sub(_cut, notes).strip() or None
+    pieces: list[str] = []
+    joins: list[int] = []
+    done = size = 0
+    for match in _MARKER_CUT.finditer(notes):
+        kept = notes[done : match.start()] + _cut(match)
+        pieces.append(kept)
+        size += len(kept)
+        joins.append(size)
+        done = match.end()
+    pieces.append(notes[done:])
+    text = "".join(pieces)
+
+    left: list[str] = []
+    i = 0
+    for join in joins:
+        if join < i:
+            continue
+        left.extend(text[i:join])
+        i = _rejoin(left, text, join)
+    left.extend(text[i:])
+    return "".join(left).strip() or None
 
 
 @dataclass

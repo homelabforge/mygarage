@@ -11,14 +11,15 @@ dangling owner id can be seeded on both dialects.
 """
 
 import logging
-import time
+import subprocess
+import sys
 from types import ModuleType
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, text
 
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import MIGRATIONS_DIR, load_migration
 
 pytestmark = pytest.mark.migrations
 
@@ -550,7 +551,7 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration,
     assert "167: odometer_records #1 keeps its typed note, cleared fuel_record_id 99" in caplog.text
     assert "167: odometer_records #2 keeps its typed note, cleared fuel_record_id 3" in caplog.text
     assert "167: odometer_records #4 keeps its typed note, cleared def_record_id 99" in caplog.text
-    # Pin: held before its fix too; kills logging every typed row, pruned or not (MO).
+    # Pin: held before its fix too; logging every typed row, pruned or not, fails it.
     assert "#3 keeps its typed note" not in caplog.text
     assert _row(engine, "odometer_records", 1) == _expect("manual", typed)
     assert _row(engine, "odometer_records", 2) == _expect("manual", typed)
@@ -858,6 +859,9 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _odo(engine, 19, notes=f"ไทย{m}word", source="fuel")
     _odo(engine, 20, notes=f"x{m}\n\n{m} y", source="fuel")
     _odo(engine, 21, notes="oil [AUTO-SYNC from fuel #3 [kept]", source="fuel")
+    _odo(engine, 22, notes=f"[AUTO-SYNC{m} from", source="fuel")
+    _odo(engine, 23, notes=f"keep [AUTO-SYNC{m} from fuel #4]", source="fuel")
+    _odo(engine, 24, notes=f"한국{m}어", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
@@ -874,8 +878,8 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     # A marker on its own line leaves the break run around it as it was.
     assert _row(engine, "odometer_records", 10) == _expect("manual", "a\n\nb")
     assert _row(engine, "odometer_records", 11) == _expect("manual", "a\rb")
-    # Pin: held before its fix too; kills a cut that keeps an own-line marker's
-    # whole leading break run (ML).
+    # Pin: held before its fix too; a cut that keeps an own-line marker's whole
+    # leading break run fails it.
     assert _row(engine, "odometer_records", 12) == _expect("manual", "a\n\nb")
     # Cutting it never glues two words together.
     assert _row(engine, "odometer_records", 13) == _expect("manual", "oil filter")
@@ -883,7 +887,8 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     assert _row(engine, "odometer_records", 14) == _expect("manual", "a\n\nb")
     assert _row(engine, "odometer_records", 15) == _expect("manual", "a\nb")
     assert _row(engine, "odometer_records", 16) == _expect("manual", "foo bar")
-    # Two markers on text lines don't merge those lines.
+    # Pins, held before their fix too: two markers on text lines don't merge those
+    # lines. A one-line run that crosses line breaks fails both.
     assert _row(engine, "odometer_records", 17) == _expect("manual", "x\n\ny")
     assert _row(engine, "odometer_records", 20) == _expect("manual", "x\n\ny")
     # An unclosed marker stops at the next bracket, so text in brackets after it stays.
@@ -891,6 +896,11 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     # Scripts written without spaces get none.
     assert _row(engine, "odometer_records", 18) == _expect("manual", "日本語")
     assert _row(engine, "odometer_records", 19) == _expect("manual", "ไทยword")
+    # Korean spaces its words, so it gets one.
+    assert _row(engine, "odometer_records", 24) == _expect("manual", "한국 어")
+    # Leftovers that join into a new opening get cut too, so a second cut changes nothing.
+    assert _row(engine, "odometer_records", 22) == _expect("manual", None)
+    assert _row(engine, "odometer_records", 23) == _expect("manual", "keep")
 
 
 _OPEN = "[AUTO-SYNC from "
@@ -899,31 +909,64 @@ _CLOSED = "[AUTO-SYNC from fuel #3]"
 #: split many ways, long space and break runs, with a tail that fails the
 #: own-line and line-end rules so every way gets tried.
 _HOSTILE = {
-    "unclosed": _OPEN * 5000,
-    "unclosed then text": _OPEN * 5000 + "x",
+    # Hung or ran for seconds on 7f359f50: it split runs of openings many ways and
+    # retried CRLF, break and space runs from every character.
     "unclosed then a bracket": _OPEN * 5000 + "] x",
     "unclosed mid-line then a bracket": "y " + _OPEN * 5000 + "]z",
     "unclosed spaced then a bracket": (_OPEN + " ") * 5000 + "]x",
+    "crlf run": _CLOSED + "\r\n" * 20000 + "x",
+    "lone space run": "x" + " " * 200000 + "y" + _CLOSED,
+    "break run": "x" + "\n" * 20000 + _CLOSED + "y",
+    # New with the re-cut at joins: re-cutting the whole note per pass takes seconds.
+    "nested openings": "[AUTO-SYNC" * 8000 + _CLOSED + " from]" * 8000,
+    # Pins, held on 7f359f50 too: a marker that isn't atomic and whose body
+    # crosses lines, with an own-line cut that needs a break after it, hangs here.
+    "unclosed": _OPEN * 5000,
+    "unclosed then text": _OPEN * 5000 + "x",
     "unclosed with spaces": (_OPEN + "  ") * 5000 + "x",
     "unclosed with tabs": (_OPEN + "\t ") * 5000 + "x",
+    # Pin, held on 7f359f50 too: a mid-line cut that leaves its spaces behind,
+    # with space runs tried from every character, takes seconds here.
+    "space run": _CLOSED + " " * 200000 + "x",
+    # Held on 7f359f50 too, and no mutant tried slows them: the cut matches these
+    # on its first try. Cheap coverage of the line and closed-marker shapes.
     "unclosed per line": (_OPEN + "\n") * 5000 + "x",
     "unclosed per crlf": (_OPEN + "\r\n") * 5000 + "x",
     "closed with spaces": (_CLOSED + "  ") * 5000 + "x",
     "closed per line": (_CLOSED + "\n") * 5000 + "x",
-    "crlf run": _CLOSED + "\r\n" * 20000 + "x",
-    "space run": _CLOSED + " " * 20000 + "x",
-    "lone space run": "x" + " " * 200000 + "y" + _CLOSED,
-    "break run": "x" + "\n" * 20000 + _CLOSED + "y",
 }
+
+
+#: Cuts one note read from stdin in a child and prints how long the cut took.
+#: Bytes in, so CRLFs reach it as they are.
+_TIMED_CUT = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("m167", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+note = sys.stdin.buffer.read().decode()
+started = time.perf_counter()
+module._strip(note)
+print(time.perf_counter() - started)
+"""
 
 
 @pytest.mark.parametrize("note", list(_HOSTILE.values()), ids=list(_HOSTILE))
 def test_a_hostile_note_is_cut_fast(note: str) -> None:
     # A typed note runs through a FATAL migration, so it must never stall startup.
-    strip = _load()._strip
-    started = time.perf_counter()
-    strip(note)
-    assert time.perf_counter() - started < 1.0
+    # In a child we can kill: a regex holds the GIL, so a hang here would hang CI.
+    path = MIGRATIONS_DIR / f"{_NAME}.py"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", _TIMED_CUT, str(path)],
+            input=note.encode(),
+            capture_output=True,
+            timeout=20,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail("the cut was still running after 20s")
+    assert float(done.stdout) < 1.0
 
 
 # --- the run as a whole ---------------------------------------------------------
