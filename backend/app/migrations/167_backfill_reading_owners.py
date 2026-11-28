@@ -9,7 +9,10 @@ this moves each marker into its column, per table (odometer, then hours):
   ``service`` ones included, also take ``manual``, the pre-035 default, or no
   source at all; hours rows need the kind itself) whose owner is on the row's
   vin: the column gets the owner, ``source`` the kind, the note goes. An owner
-  column already set to another live owner on the vin keeps it.
+  column already set to another live owner on the vin keeps it. On a
+  ``manual`` or sourceless row only the marker says who owns it, so it has to
+  sit on its owner's date too: those rows always did. On another date it was
+  typed.
 - A rotation marker, or a set marker whose set is gone: the note goes, no owner.
 - The same marker on a row its kind didn't write: hand-typed, left alone.
 - A marker of one kind on a row whose column of another kind is set: when
@@ -19,13 +22,17 @@ this moves each marker into its column, per table (odometer, then hours):
 - Anything else that was synced but has no live owner on the vin (a gone or
   other-vin owner, or a kind's ``source`` with that column empty) is an orphan.
   ``tire_set`` rows aren't: a set delete keeps its reading by design.
+- A ``manual`` or sourceless row with no marker and one live owner column that
+  names a single kind: the old app found it by that column alone, so it links
+  as that kind and keeps its note.
 
 Orphans are placed in a second pass, so an owner whose own marker row links in
 the first is never handed a second one. An odometer orphan goes to a fill-up,
 visit or standalone DEF record on the same vin, day and figure that owns no
 row (fuel, then visit, then DEF, lowest id first; each owner once). Every other
 orphan, and every hours one, becomes a manual reading. Both keep a user's note
-with any marker text cut out.
+with any marker text cut out, and so does every row that ends up linked. A row
+nothing owns keeps its note exactly as typed.
 
 Unknown kinds (``def`` on hours included), LiveLink, webhook and manual rows
 are left alone. ``upgrade(conn)``: the work and the stamp commit together, and
@@ -143,6 +150,12 @@ _TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
 _ODOMETER_PROVENANCE: dict[str, frozenset[str]] = {
     "fuel": frozenset({"fuel", "manual"}),
     "service_visit": frozenset({"service_visit", "manual"}),
+}
+
+#: The columns only one kind writes, so a row with just that column set can only
+#: be that kind's.
+_SINGLE_KIND: dict[str, str] = {
+    col: next(iter(kinds)) for col, kinds in _COLUMN_KINDS.items() if len(kinds) == 1
 }
 
 #: Orphan placement order: fill-ups first, then visits, then DEF purchases.
@@ -317,9 +330,11 @@ def _strip(notes: str | None) -> str | None:
 
 @dataclass
 class _Owners:
-    """Every owner's vin by column, and the odometer orphan candidates by day."""
+    """Every owner's vin by column, the dated owners' days, and the orphan candidates."""
 
     vins: dict[str, dict[int, str]] = field(default_factory=dict[str, dict[int, str]])
+    #: Fill-ups, visits and DEF records only: the tire tables have no date.
+    dates: dict[str, dict[int, dt.date]] = field(default_factory=dict[str, dict[int, dt.date]])
     #: (vin, date, figure) -> [(rank, id, column)]
     candidates: dict[tuple[str, dt.date, Decimal], list[tuple[int, int, str]]] = field(
         default_factory=lambda: defaultdict(list)
@@ -327,6 +342,9 @@ class _Owners:
 
     def on_vin(self, col: str, owner_id: int, vin: str) -> bool:
         return self.vins.get(col, {}).get(owner_id) == vin
+
+    def on_date(self, col: str, owner_id: int, day: dt.date) -> bool:
+        return self.dates.get(col, {}).get(owner_id) == day
 
 
 def _load_owners(conn: Connection, tables: set[str]) -> _Owners:
@@ -339,12 +357,14 @@ def _load_owners(conn: Connection, tables: set[str]) -> _Owners:
     )
     for col, parent, origin in dated:
         owners.vins[col] = {}
+        owners.dates[col] = {}
         if parent.name not in tables:
             continue
         extra = [origin] if origin is not None else []
         query = select(parent.c.id, parent.c.vin, parent.c.date, parent.c.odometer_km, *extra)
         for row in conn.execute(query).mappings():
             owners.vins[col][row["id"]] = row["vin"]
+            owners.dates[col][row["id"]] = row["date"]
             figure = _figure(row["odometer_km"])
             # A DEF record a fill-up made rides on that fill-up's reading.
             standalone = row.get("origin_fuel_record_id") is None
@@ -443,6 +463,11 @@ def _marker_row(
         )
         return _Link(kind, own_col, current, None)
     if owners.on_vin(own_col, marker_id, row.vin):
+        # On a manual row the marker is the only proof, and synced rows always sat
+        # on their record's date. Unless the column already says so too.
+        alone = current != marker_id and _canon(row.source) != kind
+        if alone and not owners.on_date(own_col, marker_id, row.date):
+            return _TYPED
         return _Link(kind, own_col, marker_id, None)
     if kind == "tire_set":
         return _Link(kind, None, None, None)
@@ -462,11 +487,23 @@ def _plain_row(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
     set_cols = {c for c, v in row.owners.items() if v is not None}
     bad = {c for c in set_cols if not owners.on_vin(c, row.owners[c] or 0, row.vin)}
     if not bad:
+        if row.source in (None, "manual") and len(set_cols) == 1:
+            # The old app owned it by the column alone, whatever the source said.
+            (col,) = set_cols
+            kind = _SINGLE_KIND.get(col)
+            if kind is not None:
+                return _Link(kind, col, row.owners[col], _strip(row.notes))
         return _LEAVE
     if bad == set_cols == {"tire_set_id"} and row.source == "tire_set":
         # What a set delete does to it anyway.
         return _Link("tire_set", None, None, row.notes)
     return _ORPHAN
+
+
+def _owned(table_name: str, row: _Row) -> bool:
+    """Whether the row's own kind's column is set, which is how the app finds its owner."""
+    col = _KIND_COLUMN.get(_canon(row.source) or "")
+    return col is not None and col in _TABLE_COLUMNS[table_name] and row.owners[col] is not None
 
 
 def _classify(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
@@ -525,9 +562,15 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
     unowned: Counter[str] = Counter()
     typed = 0
     pruned: dict[int, dict[str, int | None]] = {}
+    recut: dict[int, str | None] = {}
     for row in rows:
         decided = _classify(table_name, row, owners)
-        if decided == _ORPHAN:
+        if decided == _LEAVE and _owned(table_name, row):
+            # Already linked, so any marker text in its note is sync leftover.
+            notes = _strip(row.notes)
+            if notes != row.notes:
+                recut[row.id] = notes
+        elif decided == _ORPHAN:
             orphans.append(row)
             orphan_ids.add(row.id)
         elif decided == _TYPED:
@@ -596,6 +639,8 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
 
     for row_id, live in pruned.items():
         conn.execute(update(readings).where(readings.c.id == row_id).values(**live))
+    for row_id, notes in recut.items():
+        conn.execute(update(readings).where(readings.c.id == row_id).values(notes=notes))
 
     by_id = {row.id: row for row in rows}
     for row_id, link in final.items():
@@ -619,6 +664,13 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
         typed - len(pruned),
         len(pruned),
     )
+    if recut:
+        logger.info(
+            "167: %s: marker text cut from %d linked notes %s",
+            table_name,
+            len(recut),
+            sorted(recut),
+        )
 
 
 def upgrade(conn: Connection) -> None:

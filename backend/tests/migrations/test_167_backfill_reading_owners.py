@@ -402,6 +402,96 @@ def test_a_dangling_owner_column_yields_to_the_markers_owner(engine_for_migratio
     assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=5)
 
 
+@_BOTH
+def test_a_manual_rows_marker_links_only_on_its_records_date(engine_for_migration, caplog) -> None:
+    # Old synced rows sat on their record's day, so a marker on another day was typed.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5, day=NEXT_DAY)
+    _visit(engine, 6, day=NEXT_DAY)
+    _fuel(engine, 7)
+    _fuel(engine, 8, day=NEXT_DAY)
+    _fuel(engine, 9, day=NEXT_DAY)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #5]", source="manual")
+    _odo(engine, 2, notes="[AUTO-SYNC from service #6]", source=None)
+    _odo(engine, 3, notes="[AUTO-SYNC from fuel #7]", source="manual")
+    # Its kind wrote it, so the date doesn't matter.
+    _odo(engine, 4, notes="[AUTO-SYNC from fuel #8]", source="fuel")
+    # Its own column backs the marker, so the date doesn't matter either.
+    _odo(engine, 5, notes="[AUTO-SYNC from fuel #9]", source="manual", fuel_record_id=9)
+    caplog.set_level(logging.INFO)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("manual", "[AUTO-SYNC from fuel #5]")
+    assert _row(engine, "odometer_records", 2) == _expect(None, "[AUTO-SYNC from service #6]")
+    assert _row(engine, "odometer_records", 3) == _expect("fuel", None, fuel_record_id=7)
+    assert _row(engine, "odometer_records", 4) == _expect("fuel", None, fuel_record_id=8)
+    assert _row(engine, "odometer_records", 5) == _expect("fuel", None, fuel_record_id=9)
+    assert "hand-typed markers left alone 2;" in caplog.text
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
+@_BOTH
+def test_a_manual_row_with_one_live_owner_column_links_to_it(engine_for_migration) -> None:
+    # The old app found these by the column alone, whatever the source said.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 3)
+    _visit(engine, 4)
+    _fuel(engine, 6, day=NEXT_DAY)
+    _fuel(engine, 7)
+    _odo(engine, 1, notes="topped off", source="manual", fuel_record_id=3)
+    _odo(engine, 2, notes=None, source=None, service_visit_id=4)
+    # The column is the proof here, not a note, so the day isn't checked.
+    _odo(engine, 3, notes=None, source="manual", fuel_record_id=6)
+    _odo(engine, 4, notes="receipt [AUTO-SYNC from fuel #7]", source="manual", fuel_record_id=7)
+    _hours(engine, 1, notes="checked", source="manual", fuel_record_id=3)
+    # Two live owners: no way to tell which, so it stays as it is.
+    _hours(engine, 2, notes=None, source="manual", fuel_record_id=3, service_visit_id=4)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", "topped off", fuel_record_id=3)
+    assert _row(engine, "odometer_records", 2) == _expect("service_visit", None, service_visit_id=4)
+    assert _row(engine, "odometer_records", 3) == _expect("fuel", None, fuel_record_id=6)
+    assert _row(engine, "odometer_records", 4) == _expect("fuel", "receipt", fuel_record_id=7)
+    assert _row(engine, "hours_records", 1) == _expect(
+        "fuel", "checked", "hours_records", fuel_record_id=3
+    )
+    assert _row(engine, "hours_records", 2) == _expect(
+        "manual", None, "hours_records", fuel_record_id=3, service_visit_id=4
+    )
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
+@_BOTH
+def test_a_linked_rows_note_loses_its_marker_text(engine_for_migration, caplog) -> None:
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5)
+    _tire(engine, 4)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #5] top off", source="fuel", fuel_record_id=5)
+    _odo(engine, 2, notes="[AUTO-SYNC from tire #4", source="tire", day=NEXT_DAY, tire_id=4)
+    _hours(engine, 1, notes="Checked [AUTO-SYNC from fuel #5]", source="fuel", fuel_record_id=5)
+    # Nothing owns these, so what's typed stays as typed.
+    _odo(engine, 3, notes="x [AUTO-SYNC from def #9] y", source="manual", day=THIRD_DAY)
+    _odo(engine, 4, notes="[AUTO-SYNC from fuel #5] z", source="livelink", day=THIRD_DAY)
+    caplog.set_level(logging.INFO)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", "top off", fuel_record_id=5)
+    assert _row(engine, "odometer_records", 2) == _expect("tire", None, tire_id=4)
+    assert _row(engine, "hours_records", 1) == _expect(
+        "fuel", "Checked", "hours_records", fuel_record_id=5
+    )
+    assert _row(engine, "odometer_records", 3) == _expect("manual", "x [AUTO-SYNC from def #9] y")
+    assert _row(engine, "odometer_records", 4) == _expect("livelink", "[AUTO-SYNC from fuel #5] z")
+    assert "167: odometer_records: marker text cut from 2 linked notes [1, 2]" in caplog.text
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
 # --- markers that link nothing -------------------------------------------------
 
 
@@ -635,7 +725,7 @@ def test_unknown_kinds_livelink_webhook_and_manual_rows_are_left_alone(
     _odo(engine, 2, notes=None, source="livelink")
     _odo(engine, 3, notes="from the dash", source="webhook")
     _odo(engine, 4, notes="before the trip", source="manual")
-    _odo(engine, 5, notes="[AUTO-SYNC from fuel #5", source="fuel", fuel_record_id=5)
+    _odo(engine, 5, notes="[AUTO-SYNC from fuel #5", source="livelink")
     _hours(engine, 1, notes="[AUTO-SYNC from bogus #5]", source="manual")
     _hours(engine, 2, notes=None, source="manual")
     before = _snapshot(engine)
