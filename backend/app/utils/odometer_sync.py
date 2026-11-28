@@ -15,12 +15,15 @@ from typing import Literal
 
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.models import DEFRecord, FuelRecord, OdometerRecord, ServiceVisit
 from app.utils.odometer_tolerance import odometer_below
 from app.utils.reading_owner import (
     ReadingOwner,
+    SingleRowKind,
     is_claimable,
+    is_single_row_kind,
     is_tire_row,
     owned_by,
     stamp_owner,
@@ -34,10 +37,6 @@ from app.utils.reading_owner import (
 #: own: its readings', retire and lone-dismount markers, plus the mount and
 #: dismount markers of each of its periods), so no other source may take one over.
 TIRE_MARKER_PREFIX = "[AUTO-SYNC from tire"
-
-#: The record kinds that own exactly one odometer row, found by their FK on
-#: any date: `reading_owner.SINGLE_ROW_KINDS` as a type.
-SingleRowKind = Literal["fuel", "service_visit", "def"]
 
 
 #: A note that is exactly one `auto_sync_marker` (the legacy service one included).
@@ -122,11 +121,7 @@ async def same_day_records(db: AsyncSession, vin: str, date: date_type) -> Seque
 
 def _single_row_owner(source_type: str, source_id: int) -> ReadingOwner | None:
     """The owner a fuel, visit or DEF sync writes for, None for any other source."""
-    match source_type:
-        case "fuel" | "service_visit" | "def":
-            return ReadingOwner(source_type, source_id)
-        case _:
-            return None
+    return ReadingOwner(source_type, source_id) if is_single_row_kind(source_type) else None
 
 
 async def _own_records(db: AsyncSession, vin: str, owner: ReadingOwner) -> list[OdometerRecord]:
@@ -164,9 +159,16 @@ async def remove_synced_odometer(
         await restore_day_reading(db, vin, day, exclude=owner)
 
 
-#: Who can back a day, with the column their own row carries. Same-figure ties
-#: go to the kind listed first, then the lowest id.
-_BACKERS = (
+#: Who can back a day, with the column their own row carries: one entry per
+#: single-row kind. Same-figure ties go to the kind listed first, then the lowest id.
+_BACKERS: tuple[
+    tuple[
+        SingleRowKind,
+        type[FuelRecord] | type[ServiceVisit] | type[DEFRecord],
+        InstrumentedAttribute[int | None],
+    ],
+    ...,
+] = (
     ("fuel", FuelRecord, OdometerRecord.fuel_record_id),
     ("service_visit", ServiceVisit, OdometerRecord.service_visit_id),
     ("def", DEFRecord, OdometerRecord.def_record_id),
@@ -183,7 +185,7 @@ async def restore_day_reading(
     carries that figure). It goes through the non-claiming sync, so a day that
     already reads at or above it gets nothing. Flushes, never commits.
     """
-    candidates: list[tuple[Decimal, int, int, str]] = []
+    candidates: list[tuple[Decimal, int, int, SingleRowKind]] = []
     for rank, (kind, model, owner_column) in enumerate(_BACKERS):
         owns_a_row = exists().where(OdometerRecord.source == kind, owner_column == model.id)
         query = select(model.id, model.odometer_km).where(
@@ -304,8 +306,7 @@ async def sync_odometer_from_record(
     # Tire publishes: their markers are keyed by tire/period/event, not by
     # reading, so ONE marker legitimately marks a row per reading date. A
     # vin-wide identity lookup here collapsed that history into the newest
-    # row (codex code review R1-H1), so identity stays DATE-scoped, the
-    # pre-#171 shape. The period editor moves rows by its own marker.
+    # row, so identity stays DATE-scoped, the pre-#171 shape. The period editor moves rows by its own marker.
     same_day = await same_day_records(db, vin, date)
     existing = next((row for row in same_day if row.notes == marker), None)
 

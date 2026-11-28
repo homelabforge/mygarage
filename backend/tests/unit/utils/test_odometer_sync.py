@@ -15,12 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import OdometerRecord
 from app.services import tire_service
+from app.utils import odometer_sync
 from app.utils.odometer_sync import (
     auto_sync_marker,
     is_sync_marked,
     legacy_service_marker,
     sync_odometer_from_record,
 )
+from app.utils.reading_owner import SINGLE_ROW_KINDS
 
 
 @pytest_asyncio.fixture
@@ -376,6 +378,13 @@ class TestOdometerSync:
 _MARKER_SOURCES = ("fuel", "service_visit", "def") + tuple(
     value for name, value in vars(tire_service).items() if name.startswith("ODOMETER_SOURCE_")
 )
+
+
+def test_every_single_row_kind_can_back_a_day_in_tie_order():
+    """A kind missing here would never get a freed day's reading back."""
+    kinds = [kind for kind, _model, _column in odometer_sync._BACKERS]
+    assert kinds == ["fuel", "service_visit", "def"]
+    assert set(kinds) == SINGLE_ROW_KINDS
 
 
 def test_the_scan_finds_the_tire_sources():

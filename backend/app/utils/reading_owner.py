@@ -17,10 +17,11 @@ from sqlalchemy import ColumnElement, and_, inspect
 if TYPE_CHECKING:
     from app.models import HoursRecord, OdometerRecord
 
-OwnerKind = Literal[
-    "fuel",
-    "service_visit",
-    "def",
+#: Kinds whose record owns exactly one row, which follows it across dates.
+SingleRowKind = Literal["fuel", "service_visit", "def"]
+
+#: Every kind a tire event writes.
+TireKind = Literal[
     "tire",
     "tire_retire",
     "tire_lone_dismount",
@@ -30,21 +31,10 @@ OwnerKind = Literal[
     "tire_rotation",
 ]
 
-#: Kinds whose record owns exactly one row, which follows it across dates.
-SINGLE_ROW_KINDS: Final[frozenset[str]] = frozenset({"fuel", "service_visit", "def"})
+OwnerKind = Literal[SingleRowKind, TireKind]
 
-#: Every kind a tire event writes.
-TIRE_KINDS: Final[frozenset[str]] = frozenset(
-    {
-        "tire",
-        "tire_retire",
-        "tire_lone_dismount",
-        "tire_mount",
-        "tire_dismount",
-        "tire_set",
-        "tire_rotation",
-    }
-)
+SINGLE_ROW_KINDS: Final[frozenset[str]] = frozenset(get_args(SingleRowKind))
+TIRE_KINDS: Final[frozenset[str]] = frozenset(get_args(TireKind))
 
 #: The FK column each kind's owner id lives in. Rotations have no table.
 OWNER_COLUMN: Final[dict[OwnerKind, str | None]] = {
@@ -65,6 +55,11 @@ _KINDS: Final[frozenset[str]] = frozenset(get_args(OwnerKind))
 
 def _is_kind(value: str | None) -> TypeIs[OwnerKind]:
     return value in _KINDS
+
+
+def is_single_row_kind(value: str | None) -> TypeIs[SingleRowKind]:
+    """Whether `value` names a fill-up, visit or DEF record, the one-row owners."""
+    return value in SINGLE_ROW_KINDS
 
 
 @dataclass(frozen=True)

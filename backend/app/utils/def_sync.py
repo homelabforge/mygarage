@@ -27,6 +27,19 @@ def ensure_def_capable(vehicle: Vehicle) -> None:
         raise HTTPException(status_code=400, detail="DEF tracking applies only to diesel vehicles")
 
 
+async def _fill_ups_def_record(db: AsyncSession, fuel_record_id: int) -> DEFRecord | None:
+    """The DEF record a fill-up wrote, if any.
+
+    A fill-up has at most one: `sync_def_from_fuel_record` is the only writer of
+    the link and updates the one it finds. No constraint backs that, so a second
+    one raises here instead of being moved or updated silently.
+    """
+    result = await db.execute(
+        select(DEFRecord).where(DEFRecord.origin_fuel_record_id == fuel_record_id)
+    )
+    return result.scalar_one_or_none()
+
+
 async def sync_def_from_fuel_record(
     db: AsyncSession,
     vin: str,
@@ -48,10 +61,7 @@ async def sync_def_from_fuel_record(
             caller is responsible for committing; the helper still flushes
             so the row id is available within the same transaction.
     """
-    result = await db.execute(
-        select(DEFRecord).where(DEFRecord.origin_fuel_record_id == fuel_record_id)
-    )
-    existing = result.scalar_one_or_none()
+    existing = await _fill_ups_def_record(db, fuel_record_id)
 
     if existing:
         existing.fill_level = fill_level
@@ -96,20 +106,19 @@ async def follow_fuel_edit(
     date: date_type,
     odometer_km: Decimal | None,
 ) -> None:
-    """Move a fill-up's DEF record to the fill-up's new date and odometer.
+    """Move a fill-up's DEF record, if it has one, to the fill-up's new date and odometer.
 
     For an edit that didn't send a DEF level (the normal fuel form doesn't),
     so the fill level stays. The record's own row goes too, the way an update
     through `sync_def_from_fuel_record` drops it. Flushes, never commits.
     """
-    result = await db.execute(
-        select(DEFRecord).where(DEFRecord.origin_fuel_record_id == fuel_record_id)
-    )
-    for record in result.scalars().all():
-        record.date = date
-        record.odometer_km = odometer_km
-        await db.flush()
-        await remove_synced_odometer(db, vin, "def", record.id)
+    record = await _fill_ups_def_record(db, fuel_record_id)
+    if record is None:
+        return
+    record.date = date
+    record.odometer_km = odometer_km
+    await db.flush()
+    await remove_synced_odometer(db, vin, "def", record.id)
 
 
 async def delete_def_for_fuel_record(
