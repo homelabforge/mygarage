@@ -64,7 +64,7 @@ async function cellUnder(table: Locator, row: Locator, header: string): Promise<
 }
 
 test.describe('Engine hours', () => {
-  test('a manual reading lists, a fill-up takes hours not miles, and it shows a per-hour rate and a Fuel row', async ({
+  test('a manual reading lists, a fill-up takes hours not miles, and it shows a per-hour rate and a Fill-up row', async ({
     page,
   }) => {
     const vin = await hoursVehicle()
@@ -110,6 +110,6 @@ test.describe('Engine hours', () => {
     await openEngineHours(page, vin)
     const fuelRow = hoursTable.getByRole('row').filter({ hasText: '110.0 hr' })
     await expect(fuelRow).toHaveCount(1)
-    await expect(await cellUnder(hoursTable, fuelRow, 'Source')).toHaveText('Fuel')
+    await expect(await cellUnder(hoursTable, fuelRow, 'Source')).toHaveText('Fill-up')
   })
 })
