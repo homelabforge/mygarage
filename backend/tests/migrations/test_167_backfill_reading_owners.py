@@ -917,7 +917,29 @@ _HOSTILE = {
     "crlf run": _CLOSED + "\r\n" * 20000 + "x",
     "lone space run": "x" + " " * 200000 + "y" + _CLOSED,
     "break run": "x" + "\n" * 20000 + _CLOSED + "y",
-    # New with the re-cut at joins: re-cutting the whole note per pass takes seconds.
+    # Ran for seconds on 27c25710: each opening a cut re-forms right after one long
+    # space or break run read and rebuilt that whole run. Reading the gap before
+    # every opening fails the space ones, and reading every break before a line
+    # ending one fails the line ones.
+    "spaces then units": "x" + " " * 65536 + ("[AUTO-SYNC" + _CLOSED + " from]") * 2000 + " y",
+    "breaks then units": "x" + "\n" * 65536 + ("[AUTO-SYNC" + _CLOSED + " from]") * 2000 + " y",
+    "breaks then unit lines": "x"
+    + "\n" * 65536
+    + ("[AUTO-SYNC" + _CLOSED + " from]\n") * 2000
+    + "y",
+    # The same gap before units nested deeper and deeper, so each unit's last
+    # opening re-forms after the gap in a later pass than the one before it. Also
+    # red on 27c25710, and failed by the same two mutants.
+    "spaces then nested units": "x"
+    + " " * 131072
+    + "".join("[AUTO-SYNC" * k + _CLOSED + " from]" * k for k in range(1, 151))
+    + " y",
+    "breaks then nested unit lines": "x"
+    + "\n" * 131072
+    + "".join("[AUTO-SYNC" * k + _CLOSED + " from]" * k + "\n" for k in range(1, 151))
+    + "y",
+    # Pin, held on 7f359f50 too (it had no re-cut): re-cutting the whole note once
+    # per pass instead of only at the joins takes seconds here.
     "nested openings": "[AUTO-SYNC" * 8000 + _CLOSED + " from]" * 8000,
     # Pins, held on 7f359f50 too: a marker that isn't atomic and whose body
     # crosses lines, with an own-line cut that needs a break after it, hangs here.

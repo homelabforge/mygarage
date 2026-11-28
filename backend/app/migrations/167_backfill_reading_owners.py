@@ -228,15 +228,34 @@ _OPENING = "[AUTO-SYNC from"
 #: What a marker takes to its right once it's open: the rest of its body, its
 #: bracket, the spaces after it, and the break run the gap rules look at.
 _REST = re.compile(r"[^\[\]\r\n]*\]?[^\S\r\n]*+(?:\r\n|\r|\n)*+")
+#: Markers that end their line, and the break run after them. Only then can a cut
+#: reach back into the gap before them (the own-line and line-end rules).
+_ENDS_LINE = re.compile(rf"(?:{_LINES}){_H}*+(?=(?P<post>{_BREAK}++|$))")
+
+
+def _gap_start(left: list[str], at: int, post: int) -> tuple[int, bool]:
+    """Where the gap a line-ending cut reads before `left[at]` starts, and if it's cut short.
+
+    That's the spaces right before it and the line breaks before those. The cut
+    keeps all but `post` of those breaks, so only the last `post + 1` are read: a
+    long run of them is never walked again and again.
+    """
+    while at > 0 and left[at - 1].isspace() and left[at - 1] not in "\r\n":
+        at -= 1
+    taken = 0
+    while at > 0 and left[at - 1] in "\r\n" and taken <= post:
+        at -= 2 if left[at - 1] == "\n" and at > 1 and left[at - 2] == "\r" else 1
+        taken += 1
+    return at, at > 0 and left[at - 1] in "\r\n"
 
 
 def _rejoin(left: list[str], text: str, i: int) -> int:
     """Cut every opening that a cut made by joining `left`'s end to `text[i:]`.
 
     `left` holds the kept text so far, one character per item. Each opening found
-    is cut by `_MARKER_CUT` with the whole space run before it and one character of
-    context on each side, so it's cut as it would be in the full note. Returns how
-    far into `text` the cuts reached.
+    is cut by `_MARKER_CUT` with the context its rules read: one character before
+    it, or the gap before it when it ends its line, then what it takes to its
+    right and one character more. Returns how far into `text` the cuts reached.
     """
     while True:
         tail = "".join(left[-(len(_OPENING) - 1) :])
@@ -244,20 +263,23 @@ def _rejoin(left: list[str], text: str, i: int) -> int:
         if found < 0 or found >= len(tail):
             return i
         opening = len(left) - len(tail) + found
-        start = opening
-        while start > 0 and left[start - 1].isspace():
-            start -= 1
-        before = left[start - 1] if start > 0 else ""
         inside = len(_OPENING) - (len(left) - opening)
         reach = _REST.match(text, i + inside)
         assert reach is not None  # every part of _REST is optional
-        context = before + "".join(left[start:]) + text[i : reach.end() + 1]
+        right = text[i : reach.end() + 1]
+        start, short = opening, False
+        ends = _ENDS_LINE.match("".join(left[opening:]) + right)
+        if ends is not None:
+            start, short = _gap_start(left, opening, len(re.findall(_BREAK, ends["post"])))
+        # A break run cut short goes in with a stand-in before it that isn't a
+        # break, so it still reads as a run of its own. The cut keeps the same.
+        before = "\x00" if short else left[start - 1] if start > 0 else ""
+        context = before + "".join(left[start:]) + right
         match = _MARKER_CUT.search(context, len(before))
         assert match is not None  # the bare rule matches at the opening at least
-        kept = context[len(before) : match.start()]
         i += match.end() - len(before) - (len(left) - start)
-        del left[start:]
-        left.extend(kept)
+        # What's kept of the gap is already in `left`: cut back to the match only.
+        del left[start + match.start() - len(before) :]
         left.extend(_cut(match))
 
 
@@ -274,9 +296,9 @@ def _strip(notes: str | None) -> str | None:
     joins: list[int] = []
     done = size = 0
     for match in _MARKER_CUT.finditer(notes):
-        kept = notes[done : match.start()] + _cut(match)
-        pieces.append(kept)
-        size += len(kept)
+        piece = notes[done : match.start()] + _cut(match)
+        pieces.append(piece)
+        size += len(piece)
         joins.append(size)
         done = match.end()
     pieces.append(notes[done:])
