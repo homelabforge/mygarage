@@ -163,6 +163,10 @@ def build_payload(
 _VOLUME_LABELS: dict[str, str] = {"l": "L", "gal": "gal", "kwh": "kWh"}
 
 
+class FillUpBusyError(Exception):
+    """A 503 kept the fill-up from saving, like a busy vehicle lock. Worth another try."""
+
+
 def _echo_number(value: Decimal) -> str:
     """A typed number grouped for reading back: 10000 -> 10,000; 40.50 -> 40.5."""
     text = f"{value:,f}"
@@ -190,9 +194,10 @@ async def handle_message(
     `fuel_ingest.create_fuel_record`); it doesn't run when nothing is logged.
 
     Rejections (a bad command, an unknown or ambiguous vehicle, an
-    out-of-range value) become replies. Anything else propagates: the caller
-    cannot tell a bug or an outage from a bad message, so it must not
-    acknowledge the update.
+    out-of-range value) become replies. A 503, like a busy vehicle lock, raises
+    `FillUpBusyError`, since the same message may log fine on a later try.
+    Anything else propagates: the caller cannot tell a bug or an outage from a
+    bad message, so it must not acknowledge the update.
     """
     text = (message.get("text") or "").strip()
     chat = message.get("chat") or {}
@@ -226,6 +231,9 @@ async def handle_message(
         payload.date = message_date(message)
         result = await create_fuel_record(db, payload, before_commit=before_commit)
     except HTTPException as exc:
+        if exc.status_code == 503:
+            # Busy, not wrong, so it's not answered: the poller tries it again.
+            raise FillUpBusyError(str(exc.detail)) from exc
         return CommandResult(reply=f"Could not log that: {exc.detail}")
     except ValidationError as exc:
         logger.info("Telegram command rejected by validation (%d errors)", exc.error_count())

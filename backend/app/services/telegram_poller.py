@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.services.settings_service import SettingsService
-from app.services.telegram_fuel_commands import handle_message
+from app.services.telegram_fuel_commands import FillUpBusyError, handle_message
 from app.utils.datetime_utils import utc_now
 from app.utils.household_time import load_household_zone
 from app.utils.http_errors import describe_http_error
@@ -50,6 +50,9 @@ BACKOFF_START_SECONDS = 5.0
 BACKOFF_MAX_SECONDS = 60.0
 SKIP_AFTER_FAILURES = 3
 SKIPPED_REPLY = "Could not log that: something went wrong."
+BUSY_SKIPPED_REPLY = (
+    "Could not log that: MyGarage stayed busy, so the fill-up was not saved. Send it again."
+)
 COMMITTED_REPLY = "Logged fill-up."
 
 _TOKEN_BOT_ID = re.compile(r"^(\d+):")
@@ -256,7 +259,7 @@ class TelegramPoller:
             return self._fail("unreachable", None, self._next_backoff(), describe_http_error(exc))
         except Exception as exc:
             self._polling_bot = None
-            if is_outage(exc):
+            if is_outage(exc) or isinstance(exc, FillUpBusyError):
                 # Class name only: a DBAPIError's text holds the SQL and its parameters.
                 return self._fail("database_error", None, self._next_backoff(), type(exc).__name__)
             return self._fail("unexpected", None, ERROR_WAIT_SECONDS, type(exc).__name__)
@@ -382,7 +385,8 @@ class TelegramPoller:
             SKIP_AFTER_FAILURES,
             error_type,
         )
-        await self._reply(api, message, SKIPPED_REPLY)
+        busy = error_type == FillUpBusyError.__name__
+        await self._reply(api, message, BUSY_SKIPPED_REPLY if busy else SKIPPED_REPLY)
 
     async def _reply(self, api: _TelegramApi, message: dict[str, Any], text: str) -> None:
         """Send a reply. A lost reply never undoes a committed update."""
