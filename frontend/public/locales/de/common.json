@@ -709,5 +709,21 @@
   "numberInput": {
     "readAs": "Gelesen als {{value}}",
     "invalidField": "{{field}}: Gib eine gültige Zahl ein"
+  },
+  "readingSource": {
+    "manual": "Manuell",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Betankung",
+    "service_visit": "Service",
+    "def": "DEF-Kauf",
+    "tire": "Reifen",
+    "syncedHint": "Synchronisiert aus dem Eintrag „{{source}}“. Wenn du den Eintrag „{{source}}“ bearbeitest, wird dieser Wert aktualisiert.",
+    "hint": {
+      "fuel": "Betankung",
+      "service_visit": "Servicebesuch",
+      "def": "DEF-Kauf",
+      "tire": "Reifenereignis"
+    }
   }
 }

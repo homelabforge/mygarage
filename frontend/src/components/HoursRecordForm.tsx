@@ -10,6 +10,7 @@ import { useCreateHoursRecord, useUpdateHoursRecord } from '../hooks/queries/use
 import { formatDateForInput } from '../utils/dateUtils'
 import { useFormSubmit } from '../hooks/useFormSubmit'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
+import { syncedHint } from '../utils/readingSource'
 
 interface HoursRecordFormProps {
   vin: string
@@ -27,6 +28,8 @@ interface HoursRecordFormProps {
 export default function HoursRecordForm({ vin, record, onClose, onSuccess }: HoursRecordFormProps) {
   const { t } = useTranslation('forms')
   const isEdit = !!record
+  // Says which record moves this reading, so an edit here isn't a surprise later.
+  const hint = record ? syncedHint(record, t) : null
   const createMutation = useCreateHoursRecord(vin)
   const updateMutation = useUpdateHoursRecord(vin)
 
@@ -88,6 +91,8 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
       }
     >
         <form id="hours-record-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {hint && <p className="text-sm text-text-mute">{hint}</p>}
+
           {error && (
             <div className="bg-danger/10 border border-danger rounded-lg p-3">
               <p className="text-sm text-danger">{error}</p>

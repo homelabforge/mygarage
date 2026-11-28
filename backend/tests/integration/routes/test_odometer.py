@@ -544,3 +544,80 @@ class TestAPastedMarkerIsJustANote:
         assert gone.status_code == 204, gone.text
         rows = await _odometer_rows(client, auth_headers, vin)
         assert [(r["id"], r["notes"]) for r in rows] == [(made.json()["id"], typed)]
+
+
+async def _rotate(client: AsyncClient, headers: dict, vin: str, **figure: str) -> None:
+    """Two tires mounted, then swapped on 2026-08-02 at `figure`."""
+    ids = []
+    for position in ("FL", "FR"):
+        made = await client.post(
+            f"/api/vehicles/{vin}/tires/create-and-mount",
+            json={"vin": vin, "position": position, "mounted_on": "2026-07-01"},
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+        ids.append(made.json()["id"])
+    rotated = await client.post(
+        f"/api/vehicles/{vin}/tires/rotate",
+        json={
+            "rotated_on": "2026-08-02",
+            "moves": [
+                {"tire_id": ids[0], "position": "FR"},
+                {"tire_id": ids[1], "position": "FL"},
+            ],
+            **figure,
+        },
+        headers=headers,
+    )
+    assert rotated.status_code == 200, rotated.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestTheListSaysWhereEachReadingCameFrom:
+    """The list carries each row's source and whether a record still owns it."""
+
+    async def test_source_and_synced_per_row(self, client: AsyncClient, auth_headers, own_vehicle):
+        vin = own_vehicle.vin
+        manual = await client.post(
+            f"/api/vehicles/{vin}/odometer",
+            json={"vin": vin, "date": "2026-07-30", "odometer_km": 3900},
+            headers=auth_headers,
+        )
+        assert manual.status_code == 201, manual.text
+        fuel = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            json={"vin": vin, "date": "2026-08-01", "odometer_km": 4000, "liters": 40.0},
+            headers=auth_headers,
+        )
+        assert fuel.status_code == 201, fuel.text
+        await _rotate(client, auth_headers, vin, odometer_km="4100")
+
+        rows = await _odometer_rows(client, auth_headers, vin)
+        # main: neither key is in the response
+        assert sorted((r["date"], r.get("source"), r.get("synced")) for r in rows) == [
+            ("2026-07-30", "manual", False),
+            ("2026-08-01", "fuel", True),
+            # A rotation has no record to own its row, so nothing to edit it from.
+            ("2026-08-02", "tire_rotation", False),
+        ]
+
+
+def test_a_null_source_reads_as_manual() -> None:
+    """The column is nullable on old installs, and a bare str would 500 the list."""
+    from app.schemas.odometer import OdometerRecordResponse
+
+    record = OdometerRecordResponse.model_validate(
+        {
+            "id": 1,
+            "vin": "ML32A5HJ9KH009478",
+            "date": "2026-08-01",
+            "odometer_km": "4000",
+            "notes": None,
+            "source": None,
+            "synced": False,
+            "created_at": "2026-08-01T09:00:00",
+        }
+    )
+    # main: no source field at all, so this read None back
+    assert getattr(record, "source", None) == "manual"

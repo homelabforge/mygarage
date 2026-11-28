@@ -10976,6 +10976,7 @@
                 "id": 1,
                 "notes": "Monthly reading",
                 "source": "manual",
+                "synced": false,
                 "vin": "ML32A5HJ9KH009478"
               }
             ],
@@ -11024,6 +11025,7 @@
             "id": 1,
             "notes": "Monthly reading",
             "source": "manual",
+            "synced": false,
             "vin": "ML32A5HJ9KH009478"
           }
         ],
@@ -11086,6 +11088,11 @@
             "title": "Source",
             "type": "string"
           },
+          "synced": {
+            "description": "A source record owns this reading, so editing that record moves it",
+            "title": "Synced",
+            "type": "boolean"
+          },
           "vin": {
             "title": "Vin",
             "type": "string"
@@ -11099,6 +11106,7 @@
           "source",
           "fuel_record_id",
           "service_visit_id",
+          "synced",
           "created_at"
         ],
         "title": "HoursRecordResponse",
@@ -15775,6 +15783,8 @@
                 "id": 1,
                 "notes": "Monthly reading",
                 "odometer_km": 72420.33,
+                "source": "manual",
+                "synced": false,
                 "vin": "ML32A5HJ9KH009478"
               }
             ],
@@ -15822,6 +15832,8 @@
             "id": 1,
             "notes": "Monthly reading",
             "odometer_km": 72420.33,
+            "source": "manual",
+            "synced": false,
             "vin": "ML32A5HJ9KH009478"
           }
         ],
@@ -15858,6 +15870,16 @@
             "title": "Odometer Km",
             "type": "string"
           },
+          "source": {
+            "description": "Where the reading came from: manual, livelink, fuel...",
+            "title": "Source",
+            "type": "string"
+          },
+          "synced": {
+            "description": "A source record owns this reading, so editing that record moves it",
+            "title": "Synced",
+            "type": "boolean"
+          },
           "vin": {
             "title": "Vin",
             "type": "string"
@@ -15868,6 +15890,8 @@
           "odometer_km",
           "id",
           "vin",
+          "source",
+          "synced",
           "created_at"
         ],
         "title": "OdometerRecordResponse",
@@ -49762,7 +49786,7 @@
         ]
       },
       "post": {
-        "description": "Create a new hours record.\n\nA manually-entered reading -- ``source`` defaults to ``'manual'`` with both\n``fuel_record_id`` and ``service_visit_id`` left null (the model column\ndefault), matching how synced rows are distinguished from manual ones.\n\n**Path Parameters:**\n- **vin**: Vehicle VIN\n\n**Request Body:**\n- Hours record data\n\n**Returns:**\n- Created hours record\n\n**Raises:**\n- **404**: Vehicle not found\n- **500**: Database error",
+        "description": "Create a new hours record.\n\nA manually-entered reading: ``source`` defaults to ``'manual'`` and every\nowner column stays null. A synced row is one with an owner column set.\n\n**Path Parameters:**\n- **vin**: Vehicle VIN\n\n**Request Body:**\n- Hours record data\n\n**Returns:**\n- Created hours record\n\n**Raises:**\n- **404**: Vehicle not found\n- **500**: Database error",
         "operationId": "create_hours_record_api_vehicles__vin__hours_post",
         "parameters": [
           {

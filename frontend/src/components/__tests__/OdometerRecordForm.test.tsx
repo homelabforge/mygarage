@@ -75,3 +75,26 @@ describe('OdometerRecordForm — routing + canonical conversion + exact payload'
     expect(document.getElementById('odometer_km')).toBeInTheDocument()
   })
 })
+
+describe('OdometerRecordForm: a synced reading says what owns it', () => {
+  const reading = (source: string, synced: boolean): OdometerRecord =>
+    ({
+      id: 7, vin: 'V1', date: '2026-01-01', odometer_km: '80467', notes: 'mine', source, synced,
+    }) as unknown as OdometerRecord
+
+  it('shows the hint for a fill-up row and keeps its note editable', () => {
+    render(<OdometerRecordForm vin="V1" record={reading('fuel', true)} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    // main: no hint
+    expect(screen.getByText('common:readingSource.syncedHint')).toBeInTheDocument()
+    expect(document.getElementById('notes')).toBeEnabled()
+  })
+
+  it.each([
+    ['manual', false],
+    // A rotation has a tire source but no record to edit it from.
+    ['tire_rotation', false],
+  ])('shows no hint for a %s row (synced=%s)', (source, synced) => {
+    render(<OdometerRecordForm vin="V1" record={reading(source, synced)} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.queryByText('common:readingSource.syncedHint')).toBeNull()
+  })
+})

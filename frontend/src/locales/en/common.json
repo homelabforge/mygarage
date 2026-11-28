@@ -709,5 +709,21 @@
   "numberInput": {
     "readAs": "Read as {{value}}",
     "invalidField": "{{field}}: enter a valid number"
+  },
+  "readingSource": {
+    "manual": "Manual",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Fill-up",
+    "service_visit": "Service",
+    "def": "DEF purchase",
+    "tire": "Tire",
+    "syncedHint": "Synced from a {{source}}. Editing the {{source}} updates this reading.",
+    "hint": {
+      "fuel": "fill-up",
+      "service_visit": "service visit",
+      "def": "DEF purchase",
+      "tire": "tire event"
+    }
   }
 }

@@ -606,10 +606,6 @@
     "notes": "Notas",
     "recordCount": "{{count}} registro(s)",
     "source": "Origem",
-    "sourceFuel": "Combustível",
-    "sourceManual": "Manual",
-    "sourceServiceVisit": "Serviço",
-    "sourceTire": "Pneu",
     "tableCaption": "Histórico de leituras de horas do motor",
     "title": "Leituras de horas do motor",
     "loadAction": "carregar as leituras de horas do motor"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Acompanhe a quilometragem do seu veículo ao longo do tempo",
     "notes": "Notas",
     "recordCount": "{{count}} registro(s)",
+    "source": "Origem",
     "tableCaption": "Histórico de leituras do odômetro",
     "title": "Leituras do odômetro",
     "loadAction": "carregar as leituras do odômetro"
@@ -2011,7 +2008,6 @@
     "confidenceRejected": "Rejeitada"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Registrado automaticamente pelo LiveLink",
     "importCompleted": "Importação concluída: {{summary}}",
     "importErrored": "{{count}} erro(s)",
     "importErrorsLabel": "Erros",

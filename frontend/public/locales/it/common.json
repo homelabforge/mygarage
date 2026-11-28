@@ -710,5 +710,21 @@
   "numberInput": {
     "readAs": "Letto come {{value}}",
     "invalidField": "{{field}}: inserisci un numero valido"
+  },
+  "readingSource": {
+    "manual": "Manuale",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Rifornimento",
+    "service_visit": "Tagliando",
+    "def": "Acquisto DEF",
+    "tire": "Pneumatico",
+    "syncedHint": "Sincronizzato dal record «{{source}}». Modificando «{{source}}» si aggiorna questa lettura.",
+    "hint": {
+      "fuel": "rifornimento",
+      "service_visit": "visita di assistenza",
+      "def": "acquisto DEF",
+      "tire": "evento pneumatico"
+    }
   }
 }

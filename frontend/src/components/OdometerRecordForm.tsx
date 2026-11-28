@@ -14,6 +14,7 @@ import { formatDateForInput } from '../utils/dateUtils'
 import { useFormSubmit } from '../hooks/useFormSubmit'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
 import { withUnitSession } from '../contexts/UnitSession'
+import { syncedHint } from '../utils/readingSource'
 
 interface OdometerRecordFormProps {
   vin: string
@@ -25,6 +26,8 @@ interface OdometerRecordFormProps {
 function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordFormProps) {
   const { t } = useTranslation('forms')
   const isEdit = !!record
+  // Says which record moves this reading, so an edit here isn't a surprise later.
+  const hint = record ? syncedHint(record, t) : null
   const createMutation = useCreateOdometerRecord(vin)
   const updateMutation = useUpdateOdometerRecord(vin)
   const u = useUnitFormat()
@@ -107,6 +110,8 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
       }
     >
         <form id="odometer-record-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {hint && <p className="text-sm text-text-mute">{hint}</p>}
+
           {error && (
             <div className="bg-danger/10 border border-danger rounded-lg p-3">
               <p className="text-sm text-danger">{error}</p>

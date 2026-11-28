@@ -5248,9 +5248,8 @@ export interface paths {
          * Create Hours Record
          * @description Create a new hours record.
          *
-         *     A manually-entered reading -- ``source`` defaults to ``'manual'`` with both
-         *     ``fuel_record_id`` and ``service_visit_id`` left null (the model column
-         *     default), matching how synced rows are distinguished from manual ones.
+         *     A manually-entered reading: ``source`` defaults to ``'manual'`` and every
+         *     owner column stays null. A synced row is one with an owner column set.
          *
          *     **Path Parameters:**
          *     - **vin**: Vehicle VIN
@@ -12531,6 +12530,7 @@ export interface components {
          *           "id": 1,
          *           "notes": "Monthly reading",
          *           "source": "manual",
+         *           "synced": false,
          *           "vin": "ML32A5HJ9KH009478"
          *         }
          *       ],
@@ -12558,6 +12558,7 @@ export interface components {
          *       "id": 1,
          *       "notes": "Monthly reading",
          *       "source": "manual",
+         *       "synced": false,
          *       "vin": "ML32A5HJ9KH009478"
          *     }
          */
@@ -12591,6 +12592,11 @@ export interface components {
             service_visit_id: number | null;
             /** Source */
             source: string;
+            /**
+             * Synced
+             * @description A source record owns this reading, so editing that record moves it
+             */
+            synced: boolean;
             /** Vin */
             vin: string;
         };
@@ -14639,6 +14645,8 @@ export interface components {
          *           "id": 1,
          *           "notes": "Monthly reading",
          *           "odometer_km": 72420.33,
+         *           "source": "manual",
+         *           "synced": false,
          *           "vin": "ML32A5HJ9KH009478"
          *         }
          *       ],
@@ -14665,6 +14673,8 @@ export interface components {
          *       "id": 1,
          *       "notes": "Monthly reading",
          *       "odometer_km": 72420.33,
+         *       "source": "manual",
+         *       "synced": false,
          *       "vin": "ML32A5HJ9KH009478"
          *     }
          */
@@ -14692,6 +14702,16 @@ export interface components {
              * @description Odometer reading in kilometers
              */
             odometer_km: string;
+            /**
+             * Source
+             * @description Where the reading came from: manual, livelink, fuel...
+             */
+            source: string;
+            /**
+             * Synced
+             * @description A source record owns this reading, so editing that record moves it
+             */
+            synced: boolean;
             /** Vin */
             vin: string;
         };

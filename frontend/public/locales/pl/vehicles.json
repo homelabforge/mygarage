@@ -606,10 +606,6 @@
     "notes": "Notatki",
     "recordCount": "Wpisy: {{count}}",
     "source": "Źródło",
-    "sourceFuel": "Paliwo",
-    "sourceManual": "Ręcznie",
-    "sourceServiceVisit": "Serwis",
-    "sourceTire": "Opona",
     "tableCaption": "Historia odczytów motogodzin",
     "title": "Odczyty motogodzin",
     "loadAction": "wczytać odczytów motogodzin"
@@ -898,6 +894,7 @@
     "noRecordsDesc": "Śledź przebieg swojego pojazdu w czasie",
     "notes": "Notatki",
     "recordCount": "Wpisy: {{count}}",
+    "source": "Źródło",
     "tableCaption": "Historia stanów licznika",
     "title": "Odczyty stanu licznika",
     "loadAction": "załadować stanów licznika"
@@ -2018,7 +2015,6 @@
     "confidenceRejected": "Odrzucono"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Śledzone automatycznie przez LiveLink",
     "importCompleted": "Import zakończony: {{summary}}",
     "importErrored": "błędy ({{count}})",
     "importErrorsLabel": "Błędy",

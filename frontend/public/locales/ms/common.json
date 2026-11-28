@@ -708,5 +708,21 @@
   "numberInput": {
     "readAs": "Dibaca sebagai {{value}}",
     "invalidField": "{{field}}: masukkan nombor yang sah"
+  },
+  "readingSource": {
+    "manual": "Manual",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Pengisian",
+    "service_visit": "Servis",
+    "def": "Pembelian DEF",
+    "tire": "Tayar",
+    "syncedHint": "Disegerakkan daripada {{source}}. Mengedit {{source}} akan mengemas kini bacaan ini.",
+    "hint": {
+      "fuel": "pengisian",
+      "service_visit": "lawatan servis",
+      "def": "pembelian DEF",
+      "tire": "peristiwa tayar"
+    }
   }
 }

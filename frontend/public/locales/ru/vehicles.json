@@ -606,10 +606,6 @@
     "notes": "Заметки",
     "recordCount": "Записей: {{count}}",
     "source": "Источник",
-    "sourceFuel": "Топливо",
-    "sourceManual": "Вручную",
-    "sourceServiceVisit": "Сервис",
-    "sourceTire": "Шина",
     "tableCaption": "История показаний моточасов",
     "title": "Показания моточасов",
     "loadAction": "загрузить показания моточасов"
@@ -898,6 +894,7 @@
     "noRecordsDesc": "Следите за пробегом автомобиля во времени",
     "notes": "Заметки",
     "recordCount": "Записей: {{count}}",
+    "source": "Источник",
     "tableCaption": "История показаний одометра",
     "title": "Показания одометра",
     "loadAction": "загрузить показания одометра"
@@ -2018,7 +2015,6 @@
     "confidenceRejected": "Отклонено"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Отслеживается автоматически через LiveLink",
     "importCompleted": "Импорт завершён: {{summary}}",
     "importErrored": "Ошибок: {{count}}",
     "importErrorsLabel": "Ошибки",

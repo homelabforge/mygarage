@@ -31,10 +31,12 @@ export type NearestOdometer = components['schemas']['NearestOdometerResponse']
 // 'import' -- the CSV importer constructs the row without a source, so those
 // rows are 'manual'.
 //
-// 'tire_mount' and 'tire_dismount' are per-period markers written by mount,
-// dismount and retire since v3.4.0, so the period editor can move the record
-// it owns. 'tire_retire' and 'tire_lone_dismount' are per-tire markers for a
-// retire or dismount with no period to close.
+// 'tire_mount' and 'tire_dismount' rows belong to a mount period (mount,
+// dismount and retire since v3.4.0), so the period editor can move them.
+// 'tire_retire' and 'tire_lone_dismount' belong to the tire, for a retire or
+// dismount with no period to close. Hours rows use a subset of these.
+//
+// utils/readingSource.ts maps each one to its list label.
 export type OdometerSource =
   | 'manual'
   | 'livelink'

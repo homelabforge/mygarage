@@ -16,11 +16,13 @@ import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
 
 const record = {
   id: 1, vin: 'V1', date: '2026-03-01', engine_hours: '812.4', notes: 'oil change',
-  source: 'manual', fuel_record_id: null, service_visit_id: null, created_at: '2026-03-01T00:00:00',
+  source: 'manual', fuel_record_id: null, service_visit_id: null, synced: false,
+  created_at: '2026-03-01T00:00:00',
 } as unknown as HoursRecord
 const fuelSourced = {
   id: 2, vin: 'V1', date: '2026-03-02', engine_hours: '820.0', notes: null,
-  source: 'fuel', fuel_record_id: 9, service_visit_id: null, created_at: '2026-03-02T00:00:00',
+  source: 'fuel', fuel_record_id: 9, service_visit_id: null, synced: true,
+  created_at: '2026-03-02T00:00:00',
 } as unknown as HoursRecord
 const onAddClick = vi.fn()
 const onEditClick = vi.fn()
@@ -58,8 +60,9 @@ describe('HoursRecordList — source column', () => {
     render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     const manualRow = within(table()).getByText('oil change').closest('tr') as HTMLElement
     const fuelRow = within(table()).getByText('820.0 hr').closest('tr') as HTMLElement
-    expect(within(manualRow).getByText('hoursList.sourceManual')).toBeInTheDocument()
-    expect(within(fuelRow).getByText('hoursList.sourceFuel')).toBeInTheDocument()
+    // main: hoursList.sourceManual and hoursList.sourceFuel
+    expect(within(manualRow).getByText('common:readingSource.manual')).toBeInTheDocument()
+    expect(within(fuelRow).getByText('common:readingSource.fuel')).toBeInTheDocument()
   })
 })
 
@@ -88,11 +91,13 @@ describe('HoursRecordList — row actions + empty state', () => {
 
 describe('HoursRecordList: rows a tire published (#217)', () => {
   it('calls a tire row a tire, not manual', () => {
+    // A tire event owns its row by column and writes no note.
     const tireRow = {
       ...record,
       id: 3,
       source: 'tire_mount',
-      notes: '[AUTO-SYNC from tire_mount #7]',
+      notes: null,
+      synced: true,
     } as unknown as HoursRecord
     useHoursRecordsMock.mockReturnValue({
       data: { records: [tireRow], latest_engine_hours: '812.4' },
@@ -101,7 +106,8 @@ describe('HoursRecordList: rows a tire published (#217)', () => {
     })
     render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     const row = within(table()).getByText('812.4 hr').closest('tr') as HTMLElement
-    expect(within(row).getByText('hoursList.sourceTire')).toBeInTheDocument()
-    expect(within(row).queryByText('hoursList.sourceManual')).toBeNull()
+    // main: hoursList.sourceTire
+    expect(within(row).getByText('common:readingSource.tire')).toBeInTheDocument()
+    expect(within(row).queryByText('common:readingSource.manual')).toBeNull()
   })
 })

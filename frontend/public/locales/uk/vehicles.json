@@ -606,10 +606,6 @@
     "notes": "Нотатки",
     "recordCount": "Записів: {{count}}",
     "source": "Джерело",
-    "sourceFuel": "Паливо",
-    "sourceManual": "Вручну",
-    "sourceServiceVisit": "Сервіс",
-    "sourceTire": "Шина",
     "tableCaption": "Історія показань мотогодин",
     "title": "Показання мотогодин",
     "loadAction": "завантажити показання мотогодин"
@@ -898,6 +894,7 @@
     "noRecordsDesc": "Відстежуйте пробіг вашого транспортного засобу з часом",
     "notes": "Нотатки",
     "recordCount": "Записів: {{count}}",
+    "source": "Джерело",
     "tableCaption": "Історія показань одометра",
     "title": "Показання одометра",
     "loadAction": "завантажити показання одометра"
@@ -2018,7 +2015,6 @@
     "confidenceRejected": "Відхилено"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Автоматично відстежується через LiveLink",
     "importCompleted": "Імпорт завершено: {{summary}}",
     "importErrored": "Помилок: {{count}}",
     "importErrorsLabel": "Помилки",

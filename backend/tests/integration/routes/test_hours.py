@@ -592,3 +592,51 @@ class TestAPastedHoursMarkerIsJustANote:
         assert edited.status_code == 200, edited.text
         # main: the lock kept "[AUTO-SYNC from tire #1]" for both
         assert edited.json()["notes"] == notes
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.own_vehicle(vehicle_type="ATV", usage_unit="hours")
+class TestTheHoursListSaysWhereEachReadingCameFrom:
+    """The list carries whether a record still owns each row, next to its source."""
+
+    async def test_source_and_synced_per_row(self, client: AsyncClient, auth_headers, own_vehicle):
+        vin = own_vehicle.vin
+        fuel = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            json={"vin": vin, "date": "2026-08-01", "engine_hours": 120.0, "liters": 20.0},
+            headers=auth_headers,
+        )
+        assert fuel.status_code == 201, fuel.text
+        ids = []
+        for position in ("FL", "FR"):
+            made = await client.post(
+                f"/api/vehicles/{vin}/tires/create-and-mount",
+                json={"vin": vin, "position": position, "mounted_on": "2026-07-01"},
+                headers=auth_headers,
+            )
+            assert made.status_code == 201, made.text
+            ids.append(made.json()["id"])
+        rotated = await client.post(
+            f"/api/vehicles/{vin}/tires/rotate",
+            json={
+                "rotated_on": "2026-08-02",
+                "engine_hours": "130.0",
+                "moves": [
+                    {"tire_id": ids[0], "position": "FR"},
+                    {"tire_id": ids[1], "position": "FL"},
+                ],
+            },
+            headers=auth_headers,
+        )
+        assert rotated.status_code == 200, rotated.text
+
+        listed = await client.get(f"/api/vehicles/{vin}/hours", headers=auth_headers)
+        assert listed.status_code == 200, listed.text
+        rows = listed.json()["records"]
+        # main: no synced key
+        assert sorted((r["date"], r["source"], r.get("synced")) for r in rows) == [
+            ("2026-08-01", "fuel", True),
+            # A rotation has no record to own its row, so nothing to edit it from.
+            ("2026-08-02", "tire_rotation", False),
+        ]

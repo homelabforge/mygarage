@@ -30,8 +30,15 @@ import { toast } from 'sonner'
 import OdometerRecordList from '../OdometerRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
 
-const record = { id: 1, vin: 'V1', date: '2026-03-01', odometer_km: '80467', notes: 'road trip' } as unknown as OdometerRecord
-const livelink = { id: 2, vin: 'V1', date: '2026-03-02', odometer_km: '80500', notes: null, source: 'livelink' } as unknown as OdometerRecord
+const record = {
+  id: 1, vin: 'V1', date: '2026-03-01', odometer_km: '80467', notes: 'road trip', source: 'manual', synced: false,
+} as unknown as OdometerRecord
+const livelink = {
+  id: 2, vin: 'V1', date: '2026-03-02', odometer_km: '80500', notes: null, source: 'livelink', synced: false,
+} as unknown as OdometerRecord
+const fuel = {
+  id: 3, vin: 'V1', date: '2026-03-03', odometer_km: '80600', notes: null, source: 'fuel', synced: true,
+} as unknown as OdometerRecord
 const onAddClick = vi.fn()
 const onEditClick = vi.fn()
 const PROPS = { vin: 'V1', onAddClick, onEditClick }
@@ -77,17 +84,22 @@ describe('OdometerRecordList — DataTable rows scoped to the named table', () =
   })
 })
 
-describe('OdometerRecordList — LiveLink source badge', () => {
-  it('renders the info badge on the livelink row and NOT on the ordinary row (fails if the badge is always-/never-shown, sits on the wrong row, or loses its accessible text)', () => {
-    useOdometerRecordsMock.mockReturnValue({ data: { records: [record, livelink], latest_odometer_km: '80500' }, isLoading: false, error: null })
+describe('OdometerRecordList: the source column', () => {
+  it('says where each row came from, in its own column', () => {
+    useOdometerRecordsMock.mockReturnValue({
+      data: { records: [record, livelink, fuel], latest_odometer_km: '80600' },
+      isLoading: false,
+      error: null,
+    })
     render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
-    // Identify each row by content unique to it: the ordinary row by its notes,
-    // the livelink row by its distinct mileage (80500, scoped inside the table so the
-    // hero's 80500 does not interfere).
+    // main: no source column, and the LiveLink badge never showed (the API sent no source)
+    expect(within(table()).getByRole('columnheader', { name: 'odometerList.source' })).toBeInTheDocument()
     const ordinaryRow = within(table()).getByText('road trip').closest('tr') as HTMLElement
     const livelinkRow = within(table()).getByText(km(80500)).closest('tr') as HTMLElement
-    expect(within(livelinkRow).getByText('odometerRecordList.autoTrackedByLiveLink')).toBeInTheDocument()
-    expect(within(ordinaryRow).queryByText('odometerRecordList.autoTrackedByLiveLink')).not.toBeInTheDocument()
+    const fuelRow = within(table()).getByText(km(80600)).closest('tr') as HTMLElement
+    expect(within(ordinaryRow).getByText('common:readingSource.manual')).toBeInTheDocument()
+    expect(within(livelinkRow).getByText('common:readingSource.livelink')).toBeInTheDocument()
+    expect(within(fuelRow).getByText('common:readingSource.fuel')).toBeInTheDocument()
   })
 })
 

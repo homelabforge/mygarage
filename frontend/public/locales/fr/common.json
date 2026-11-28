@@ -710,5 +710,21 @@
   "numberInput": {
     "readAs": "Lu comme {{value}}",
     "invalidField": "{{field}} : saisissez un nombre valide"
+  },
+  "readingSource": {
+    "manual": "Manuel",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Plein",
+    "service_visit": "Entretien",
+    "def": "Achat de DEF",
+    "tire": "Pneu",
+    "syncedHint": "Synchronisé depuis l’enregistrement « {{source}} ». Modifier « {{source}} » met à jour ce relevé.",
+    "hint": {
+      "fuel": "plein",
+      "service_visit": "visite d’entretien",
+      "def": "achat de DEF",
+      "tire": "événement de pneu"
+    }
   }
 }

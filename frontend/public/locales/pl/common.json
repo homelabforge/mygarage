@@ -711,5 +711,21 @@
   "numberInput": {
     "readAs": "Odczytano jako {{value}}",
     "invalidField": "{{field}}: wprowadź prawidłową liczbę"
+  },
+  "readingSource": {
+    "manual": "Ręcznie",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Tankowanie",
+    "service_visit": "Serwis",
+    "def": "Zakup DEF",
+    "tire": "Opona",
+    "syncedHint": "Zsynchronizowano z wpisu „{{source}}”. Edycja wpisu „{{source}}” zaktualizuje ten odczyt.",
+    "hint": {
+      "fuel": "tankowanie",
+      "service_visit": "wizyta serwisowa",
+      "def": "zakup DEF",
+      "tire": "zdarzenie opony"
+    }
   }
 }

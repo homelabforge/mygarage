@@ -353,6 +353,7 @@ READ_TOLERANT: dict[tuple[str, str], str] = {
     ("FuelRecordBase", "_parse_obc_trip_duration_create"): (
         "an Integer column hands it an int, which passes straight through"
     ),
+    ("OdometerRecordResponse", "_null_source_is_manual"): "reads a NULL source as manual",
     ("TollTagBase", "validate_toll_system"): "only rewrites a known spelling, never raises",
     ("TopicMapBase", "canonicalize"): "uppercases, never raises",
     ("UserResponse", "discard_out_of_vocabulary_unit"): "built to drop a bad stored unit",

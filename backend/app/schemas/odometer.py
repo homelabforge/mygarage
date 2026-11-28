@@ -7,7 +7,7 @@ from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas._nullability import reject_null
 
@@ -66,7 +66,17 @@ class OdometerRecordResponse(OdometerRecordBase):
     odometer_km: Decimal = Field(..., description="Odometer reading in kilometers")
     id: int
     vin: str
+    source: str = Field(..., description="Where the reading came from: manual, livelink, fuel...")
+    synced: bool = Field(
+        ..., description="A source record owns this reading, so editing that record moves it"
+    )
     created_at: datetime
+
+    # The column is nullable on old installs, and a NULL there was always a hand entry.
+    @field_validator("source", mode="before")
+    @classmethod
+    def _null_source_is_manual(cls, value: object) -> object:
+        return "manual" if value is None else value
 
     model_config = {
         "from_attributes": True,
@@ -78,6 +88,8 @@ class OdometerRecordResponse(OdometerRecordBase):
                     "date": "2025-01-15",
                     "odometer_km": 72420.33,
                     "notes": "Monthly reading",
+                    "source": "manual",
+                    "synced": False,
                     "created_at": "2025-01-15T09:00:00",
                 }
             ]
@@ -105,6 +117,8 @@ class OdometerRecordListResponse(BaseModel):
                             "date": "2025-01-15",
                             "odometer_km": 72420.33,
                             "notes": "Monthly reading",
+                            "source": "manual",
+                            "synced": False,
                             "created_at": "2025-01-15T09:00:00",
                         }
                     ],
