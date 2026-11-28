@@ -533,6 +533,28 @@ def test_a_hand_typed_marker_on_a_manual_row_with_a_live_column_is_left_alone(
 
 
 @_BOTH
+def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration) -> None:
+    # Source and note stay as typed; only a column naming nothing on this vin goes.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 3, vin=OTHER_VIN)
+    _fuel(engine, 5, day=NEXT_DAY)
+    typed = "[AUTO-SYNC from def #9]"
+    _odo(engine, 1, notes=typed, source="manual", fuel_record_id=99)
+    _odo(engine, 2, notes=typed, source="manual", fuel_record_id=3)
+    _odo(engine, 3, notes=typed, source="manual", fuel_record_id=5)
+    _odo(engine, 4, notes=typed, source="manual", def_record_id=99)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("manual", typed)
+    assert _row(engine, "odometer_records", 2) == _expect("manual", typed)
+    assert _row(engine, "odometer_records", 3) == _expect("manual", typed, fuel_record_id=5)
+    assert _row(engine, "odometer_records", 4) == _expect("manual", typed)
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
+@_BOTH
 def test_a_null_source_reads_as_manual(engine_for_migration) -> None:
     # Installs that skipped 035's default: fuel and service markers still link.
     _dialect, engine, _url = engine_for_migration
@@ -781,6 +803,8 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _odo(engine, 3, notes="oil [AUTO-SYNC from fuel #3] filter", source="fuel")
     _odo(engine, 4, notes="receipt[AUTO-SYNC from fuel #3]\n  kept  as typed", source="fuel")
     _odo(engine, 5, notes="a\n[AUTO-SYNC from fuel #3]\nb", source="fuel")
+    _odo(engine, 6, notes="oil [AUTO-SYNC from fuel #3]\n\nSecond para", source="fuel")
+    _odo(engine, 7, notes="oil [AUTO-SYNC from fuel #3] \nnext  line", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
@@ -788,6 +812,9 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     assert _row(engine, "odometer_records", 3) == _expect("manual", "oil filter")
     assert _row(engine, "odometer_records", 4) == _expect("manual", "receipt\n  kept  as typed")
     assert _row(engine, "odometer_records", 5) == _expect("manual", "a\nb")
+    # A line break after the marker stays put.
+    assert _row(engine, "odometer_records", 6) == _expect("manual", "oil\n\nSecond para")
+    assert _row(engine, "odometer_records", 7) == _expect("manual", "oil\nnext  line")
 
 
 # --- the run as a whole ---------------------------------------------------------

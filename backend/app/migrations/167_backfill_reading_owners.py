@@ -39,7 +39,7 @@ import datetime as dt
 import logging
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -66,9 +66,16 @@ FATAL = True
 _WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from ([a-z_]+) #(\d+)\]")
 #: A marker anywhere in a note, closed or not: the opening is enough.
 _ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]]*\]?")
-#: The same, taking the whitespace after it when there's already some before it,
-#: so cutting it leaves one gap instead of two.
-_MARKER_CUT = re.compile(rf"(?:(?<=\s)|^)(?:{_ANY_MARKER.pattern})\s*|{_ANY_MARKER.pattern}")
+#: The same, with the gap around it, so cutting it leaves one gap instead of two:
+#: a marker on a line of its own takes the line, one ending a line takes the
+#: spaces before it, one mid-line takes the spaces after it. Line breaks are kept.
+_H = r"[^\S\r\n]"
+_MARKER_CUT = re.compile(
+    rf"(?:^|(?<=\n)){_H}*(?:{_ANY_MARKER.pattern}){_H}*(?:\r?\n|$)"
+    rf"|{_H}+(?:{_ANY_MARKER.pattern}){_H}*(?=\r?\n|$)"
+    rf"|(?:^|(?<=\s))(?:{_ANY_MARKER.pattern}){_H}*"
+    rf"|{_ANY_MARKER.pattern}"
+)
 
 #: Each kind's owner column. Rotations have no table.
 _KIND_COLUMN: dict[str, str | None] = {
@@ -282,7 +289,8 @@ def _marker_row(
     set_cols = {c: v for c, v in row.owners.items() if v is not None}
 
     # Claimed: another kind's column is set. When the source says that kind wrote
-    # the row, the column decides; otherwise a marker its kind didn't write is typed.
+    # the row, the column keeps it or it's an orphan; otherwise the marker's own
+    # source rules decide between orphan and hand-typed.
     if set(set_cols) - {own_col}:
         source = _canon(row.source)
         claimers = [c for c in set_cols if source in _COLUMN_KINDS[c]]
@@ -392,6 +400,7 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
     linked: Counter[str] = Counter()
     unowned: Counter[str] = Counter()
     typed = 0
+    pruned: dict[int, dict[str, int | None]] = {}
     for row in rows:
         decided = _classify(table_name, row, owners)
         if decided == _ORPHAN:
@@ -399,9 +408,18 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
             orphan_ids.add(row.id)
         elif decided == _TYPED:
             typed += 1
+            # A typed note stays, but a column naming nothing on this vin doesn't.
+            live = {
+                c: v if v is None or owners.on_vin(c, v, row.vin) else None
+                for c, v in row.owners.items()
+            }
+            if live != row.owners:
+                pruned[row.id] = live
         elif isinstance(decided, _Link):
             final[row.id] = decided
             (linked if decided.col is not None else unowned)[decided.source] += 1
+
+    rows = [replace(r, owners=pruned[r.id]) if r.id in pruned else r for r in rows]
 
     # Every owner some row keeps after pass 1, the untouched rows' included.
     owned = {
@@ -445,6 +463,12 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
         else:
             final[row.id] = _Link("manual", None, None, notes)
             cleared.append(row.id)
+
+    for row_id, live in pruned.items():
+        logger.info(
+            "167: %s #%d keeps its typed note, dead owner columns cleared", table_name, row_id
+        )
+        conn.execute(update(readings).where(readings.c.id == row_id).values(**live))
 
     by_id = {row.id: row for row in rows}
     for row_id, link in final.items():
