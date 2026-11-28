@@ -79,6 +79,10 @@ _PIECES = (
     "ไทย",
     "한국",
     "カナ",
+    "ㇰ",
+    "㐀",
+    "豈",
+    "ｦ",
     " ",
     "  ",
     "\t",
@@ -103,7 +107,7 @@ _PIECES = (
     f"[AUTO-SYNC{_M} from fuel #4]",
     "[AUTO-SYNC" * 3 + _M + " from]" * 3,
 )
-_CJK = ("日", "語", "ไ", "カ")
+_CJK = ("日", "語", "ไ", "カ", "ㇰ", "㐀", "豈", "ｦ")
 
 
 def _corpus(size: int) -> list[str]:
@@ -145,15 +149,44 @@ def test_the_copy_cuts_every_note_the_way_167_does(m167: ModuleType) -> None:
 
 # --- a hostile note can't hang an import ---------------------------------------
 
-#: A few of 167's hostile shapes. Each one hangs or takes seconds on a looser cut:
-#: markers that split many ways, a break or space run tried from every character,
-#: a whole-note re-cut per pass, and a gap read whole before every re-formed opening.
+_CLOSED = _M
+#: 167's hostile notes, all of them. Each hangs or takes seconds on a looser cut,
+#: and the comment above it says which loosening does it.
 _HOSTILE = {
+    # The marker not atomic, so a run of openings splits many ways.
     "unclosed then a bracket": _OPEN * 5000 + "] x",
-    "crlf run": _M + "\r\n" * 20000 + "x",
-    "space run": _M + " " * 200000 + "x",
-    "nested openings": "[AUTO-SYNC" * 8000 + _M + " from]" * 8000,
-    "breaks then unit lines": "x" + "\n" * 65536 + ("[AUTO-SYNC" + _M + " from]\n") * 2000 + "y",
+    "unclosed mid-line then a bracket": "y " + _OPEN * 5000 + "]z",
+    "unclosed spaced then a bracket": (_OPEN + " ") * 5000 + "]x",
+    # A break run tried from every break, not just its first.
+    "crlf run": _CLOSED + "\r\n" * 20000 + "x",
+    "break run": "x" + "\n" * 20000 + _CLOSED + "y",
+    "breaks then units": "x" + "\n" * 65536 + ("[AUTO-SYNC" + _CLOSED + " from]") * 2000 + " y",
+    # A space run tried from every space, or left behind by the cut.
+    "lone space run": "x" + " " * 200000 + "y" + _CLOSED,
+    "space run": _CLOSED + " " * 200000 + "x",
+    # The gap read again before every opening a cut re-forms, line end or not.
+    "spaces then units": "x" + " " * 65536 + ("[AUTO-SYNC" + _CLOSED + " from]") * 2000 + " y",
+    "spaces then nested units": "x"
+    + " " * 131072
+    + "".join("[AUTO-SYNC" * k + _CLOSED + " from]" * k for k in range(1, 151))
+    + " y",
+    # Every break before a line-ending opening read, not just the ones the cut keeps.
+    "breaks then unit lines": "x"
+    + "\n" * 65536
+    + ("[AUTO-SYNC" + _CLOSED + " from]\n") * 2000
+    + "y",
+    "breaks then nested unit lines": "x"
+    + "\n" * 131072
+    + "".join("[AUTO-SYNC" * k + _CLOSED + " from]" * k + "\n" for k in range(1, 151))
+    + "y",
+    # The whole note re-cut per pass instead of only at the joins.
+    "nested openings": "[AUTO-SYNC" * 8000 + _CLOSED + " from]" * 8000,
+    # A marker that isn't atomic and crosses lines, with an own-line cut that
+    # needs a break after it.
+    "unclosed": _OPEN * 5000,
+    "unclosed then text": _OPEN * 5000 + "x",
+    "unclosed with spaces": (_OPEN + "  ") * 5000 + "x",
+    "unclosed with tabs": (_OPEN + "\t ") * 5000 + "x",
 }
 
 #: Cuts one note read from stdin in a child and prints how long the cut took.

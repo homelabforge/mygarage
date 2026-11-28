@@ -156,9 +156,8 @@ async def create_hours_record(
     """
     Create a new hours record.
 
-    A manually-entered reading -- ``source`` defaults to ``'manual'`` with both
-    ``fuel_record_id`` and ``service_visit_id`` left null (the model column
-    default), matching how synced rows are distinguished from manual ones.
+    A manually-entered reading: ``source`` defaults to ``'manual'`` and every
+    owner column stays null. A synced row is one with an owner column set.
 
     **Path Parameters:**
     - **vin**: Vehicle VIN

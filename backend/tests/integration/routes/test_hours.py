@@ -590,5 +590,5 @@ class TestAPastedHoursMarkerIsJustANote:
             f"/api/vehicles/{vin}/hours/{row.id}", json={"notes": notes}, headers=auth_headers
         )
         assert edited.status_code == 200, edited.text
-        # main: the lock kept the old marker, and a pasted one was stripped to None
+        # main: the lock kept "[AUTO-SYNC from tire #1]" for both
         assert edited.json()["notes"] == notes
