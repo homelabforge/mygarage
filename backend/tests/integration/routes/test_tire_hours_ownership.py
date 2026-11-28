@@ -353,6 +353,47 @@ class TestAFreedDayGetsTheTireFigureBack:
             (DAY, Decimal("95.0"), owner_tag("tire", tire["id"]))
         ]
 
+    async def test_a_fill_up_moved_off_the_day_publishes_a_tire_hours_reading(
+        self, client, auth_headers, db_session, vin
+    ):
+        fuel_id = await _fuel(client, auth_headers, vin, "100.0")
+        tire = await _tire(client, auth_headers, vin)
+        await _reading(client, auth_headers, vin, tire["id"], DAY, "95.0")
+        next_day = DAY + timedelta(days=1)
+
+        moved = await client.put(
+            f"/api/vehicles/{vin}/fuel/{fuel_id}",
+            headers=auth_headers,
+            json={"date": next_day.isoformat()},
+        )
+        assert moved.status_code == 200, moved.text
+
+        # main: no hours row on DAY
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("95.0"), owner_tag("tire", tire["id"])),
+            (next_day, Decimal("100.0"), f"owned by fuel #{fuel_id}"),
+        ]
+
+    async def test_a_fill_up_lowered_on_the_day_publishes_a_tire_hours_reading(
+        self, client, auth_headers, db_session, vin
+    ):
+        fuel_id = await _fuel(client, auth_headers, vin, "100.0")
+        tire = await _tire(client, auth_headers, vin)
+        await _reading(client, auth_headers, vin, tire["id"], DAY, "95.0")
+
+        lowered = await client.put(
+            f"/api/vehicles/{vin}/fuel/{fuel_id}",
+            headers=auth_headers,
+            json={"engine_hours": "90.0"},
+        )
+        assert lowered.status_code == 200, lowered.text
+
+        # main: the fill-up's row alone, at 90
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("90.0"), f"owned by fuel #{fuel_id}"),
+            (DAY, Decimal("95.0"), owner_tag("tire", tire["id"])),
+        ]
+
     async def test_a_visits_cleared_hours_publish_a_tire_hours_reading(
         self, client, auth_headers, db_session, vin
     ):

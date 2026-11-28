@@ -127,7 +127,7 @@ async def publish_tire_odometer(
     source_id: int,
     *,
     note: str | None = None,
-) -> OdometerRecord | HoursRecord | None:
+) -> OdometerRecord | None:
     """Record a tire event's odometer as a reading of the VEHICLE, owning only its own.
 
     The door the tire paths publish through: mount, create and mount,
@@ -171,7 +171,10 @@ async def publish_tire_odometer(
     A null odometer is a no-op. Returns the record it wrote, or None.
     """
     owner = ReadingOwner(source_type, source_id)
-    return await publish_tire_event(db, vin, when, odometer_km, owner, DISTANCE, note=note)
+    record = await publish_tire_event(db, vin, when, odometer_km, owner, DISTANCE, note=note)
+    # The axis picks the table, so the row is always this one's.
+    assert record is None or isinstance(record, OdometerRecord)
+    return record
 
 
 async def publish_tire_hours(
@@ -183,13 +186,16 @@ async def publish_tire_hours(
     source_id: int,
     *,
     note: str | None = None,
-) -> OdometerRecord | HoursRecord | None:
+) -> HoursRecord | None:
     """`publish_tire_odometer` for the hour meter: same owner, same rules, on `hours_records`.
 
     A tire's own row keeps the day's highest here too (#224).
     """
     owner = ReadingOwner(source_type, source_id)
-    return await publish_tire_event(db, vin, when, engine_hours, owner, HOURS, note=note)
+    record = await publish_tire_event(db, vin, when, engine_hours, owner, HOURS, note=note)
+    # The axis picks the table, so the row is always this one's.
+    assert record is None or isinstance(record, HoursRecord)
+    return record
 
 
 async def _owned_usage_record(

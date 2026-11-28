@@ -1,8 +1,7 @@
 """Utility for auto-syncing engine-hours records from service and fuel records.
 
-Parallel to :mod:`app.utils.odometer_sync`, with one deliberate divergence
-(resolves R1-H2 from the hours-usage-model plan): a synced row is located by
-SOURCE IDENTITY — ``fuel_record_id`` or ``service_visit_id`` — never by
+Parallel to :mod:`app.utils.odometer_sync`. A synced row is located by
+SOURCE IDENTITY, ``fuel_record_id`` or ``service_visit_id``, never by
 ``(vin, date)`` and never by parsing the ``[AUTO-SYNC ...]`` note marker. That
 gives service-sourced rows a stable identity so they can be removed by FK
 cascade (``ON DELETE CASCADE``) when their parent service visit is deleted.
@@ -21,7 +20,7 @@ and update flows), so both helpers accept a ``commit`` flag: ``True``
 (default) commits and refreshes within its own unit of work; ``False`` only
 flushes, so the row gets an id and any FK side effects are visible to
 subsequent queries inside the same transaction, and the caller commits once
-at the end — mirroring ``odometer_sync``'s ``commit`` flag.
+at the end, like ``odometer_sync``'s ``commit`` flag.
 """
 
 from collections.abc import Sequence
@@ -71,7 +70,7 @@ async def _commit_or_flush(
 
     When ``commit`` is True, commits the unit of work and refreshes
     ``refresh`` (if given) so callers see server-assigned values. When False,
-    only flushes — the row gets an id and FK side effects become visible to
+    only flushes: the row gets an id and FK side effects become visible to
     subsequent queries in the same transaction, but the caller commits once
     at the end.
     """
@@ -98,7 +97,7 @@ async def sync_hours_from_record(
     Behavior:
         - Locates any existing synced row by SOURCE IDENTITY (``fuel_record_id``
           when ``source_type == "fuel"``, ``service_visit_id`` when
-          ``source_type == "service_visit"``) — never by ``(vin, date)`` and
+          ``source_type == "service_visit"``), never by ``(vin, date)`` and
           never by note-parsing. Raises ``ValueError`` for any other
           ``source_type``.
         - If ``engine_hours`` is ``None``: deletes the existing synced row (the
@@ -115,16 +114,16 @@ async def sync_hours_from_record(
           (``fuel_record_id`` or ``service_visit_id``), ``source=source_type``,
           and no note.
         - Manual rows (``source='manual'``, both FKs null) are never located by
-          the source-identity lookup, so they are never touched — even when
+          the source-identity lookup, so they are never touched, even when
           they share the same ``(vin, date)`` as a synced row.
         - Never writes ``vehicles.current_hours``. Latest hours is derived at
-          read time from ``hours_records`` (see ``app.services.hours_service``)
-          — there is no cache to keep consistent.
+          read time from ``hours_records`` (see ``app.services.hours_service``),
+          so there is no cache to keep consistent.
 
     Args:
         commit: When True (default) the helper commits and refreshes within
             its own unit of work. When False the caller is responsible for
-            committing — the helper still flushes so the row gets an id and
+            committing; the helper still flushes so the row gets an id and
             any FK side effects are visible to subsequent queries inside the
             same transaction.
 
