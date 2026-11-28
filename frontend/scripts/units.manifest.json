@@ -4712,8 +4712,8 @@
     {
       "path": "src/utils/readingSource.ts",
       "disposition": "no unit behaviour",
-      "digest": "694af416f401a3258d9fe57d2333124a32c601fa99f26f4982f5e14bd0a02441",
-      "reason": "maps an odometer or hours row source to its list label and the synced-reading hint. Read in full: string keys and one t() call each, no quantity read, formatted or converted. 2026-11-28 (reading-ownership-fk): new."
+      "digest": "fe0b4d531b3d8991de7eedf75d1a3040c7410f7ad7ba20047adb6f7cf1c345e1",
+      "reason": "maps an odometer or hours row source to its list label and the synced-reading hint. Read in full: string keys and one t() call each, no quantity read, formatted or converted. 2026-11-28 (reading-ownership-fk): new. 2026-11-28 (reading-ownership-fk): the KIND_OF comment says what the type check covers. Comment only."
     },
     {
       "path": "src/utils/reminderPacks.ts",

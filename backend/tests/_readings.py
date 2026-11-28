@@ -1,12 +1,14 @@
 """Odometer rows as the table holds them, owner columns included.
 
-The API doesn't show who owns a row, so the sync tests read the table.
+The API doesn't show who owns a row, so the sync tests read the table. Also a
+rotation for the tests that need a row nothing owns.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,3 +74,29 @@ def tag(row: OdometerRecord | HoursRecord) -> str | None:
         return row.notes
     assert row.notes is None, row.notes
     return owner_tag(row.source) if owner is None else owner_tag(owner.kind, owner.id)
+
+
+async def rotate_two_tires(client: AsyncClient, headers: dict, vin: str, **figure: str) -> None:
+    """Two tires mounted, then swapped on 2026-08-02 at `figure`."""
+    ids = []
+    for position in ("FL", "FR"):
+        made = await client.post(
+            f"/api/vehicles/{vin}/tires/create-and-mount",
+            json={"vin": vin, "position": position, "mounted_on": "2026-07-01"},
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+        ids.append(made.json()["id"])
+    rotated = await client.post(
+        f"/api/vehicles/{vin}/tires/rotate",
+        json={
+            "rotated_on": "2026-08-02",
+            "moves": [
+                {"tire_id": ids[0], "position": "FR"},
+                {"tire_id": ids[1], "position": "FL"},
+            ],
+            **figure,
+        },
+        headers=headers,
+    )
+    assert rotated.status_code == 200, rotated.text

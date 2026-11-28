@@ -7,9 +7,10 @@ from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from app.schemas._nullability import reject_null
+from app.schemas._reading_source import null_source_is_manual
 
 
 class OdometerRecordBase(BaseModel):
@@ -72,11 +73,7 @@ class OdometerRecordResponse(OdometerRecordBase):
     )
     created_at: datetime
 
-    # The column is nullable on old installs, and a NULL there was always a hand entry.
-    @field_validator("source", mode="before")
-    @classmethod
-    def _null_source_is_manual(cls, value: object) -> object:
-        return "manual" if value is None else value
+    _null_source_is_manual = null_source_is_manual()
 
     model_config = {
         "from_attributes": True,
@@ -138,3 +135,5 @@ class NearestOdometerResponse(BaseModel):
     source: str
     #: Signed days from the requested date to the reading. Negative is before.
     days_away: int
+
+    _null_source_is_manual = null_source_is_manual()

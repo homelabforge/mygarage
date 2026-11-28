@@ -28,7 +28,8 @@ const HINT_KEYS: Partial<Record<ReadingKind, string>> = {
   tire: 'common:readingSource.hint.tire',
 }
 
-// Every source the backend writes, so a new one won't compile until it's placed here.
+// Keyed by OdometerSource, so a value added to that union won't compile until it's
+// placed here. A backend string the union doesn't list just reads as Manual.
 const KIND_OF: Record<OdometerSource, ReadingKind> = {
   manual: 'manual',
   livelink: 'livelink',

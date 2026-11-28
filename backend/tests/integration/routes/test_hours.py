@@ -16,6 +16,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.models.hours import HoursRecord
+from tests._readings import rotate_two_tires
 
 
 @pytest.mark.integration
@@ -608,28 +609,7 @@ class TestTheHoursListSaysWhereEachReadingCameFrom:
             headers=auth_headers,
         )
         assert fuel.status_code == 201, fuel.text
-        ids = []
-        for position in ("FL", "FR"):
-            made = await client.post(
-                f"/api/vehicles/{vin}/tires/create-and-mount",
-                json={"vin": vin, "position": position, "mounted_on": "2026-07-01"},
-                headers=auth_headers,
-            )
-            assert made.status_code == 201, made.text
-            ids.append(made.json()["id"])
-        rotated = await client.post(
-            f"/api/vehicles/{vin}/tires/rotate",
-            json={
-                "rotated_on": "2026-08-02",
-                "engine_hours": "130.0",
-                "moves": [
-                    {"tire_id": ids[0], "position": "FR"},
-                    {"tire_id": ids[1], "position": "FL"},
-                ],
-            },
-            headers=auth_headers,
-        )
-        assert rotated.status_code == 200, rotated.text
+        await rotate_two_tires(client, auth_headers, vin, engine_hours="130.0")
 
         listed = await client.get(f"/api/vehicles/{vin}/hours", headers=auth_headers)
         assert listed.status_code == 200, listed.text
