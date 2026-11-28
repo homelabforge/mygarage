@@ -1,0 +1,141 @@
+"""Who owns an odometer or hours row.
+
+A synced reading belongs to the record that wrote it: `source` says which kind
+of record, and that kind's FK column says which one. A row whose column is
+NULL (a manual or LiveLink reading, or one whose owner is gone) has no owner.
+Rotations have no table, so a rotation row never has one either.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import cache
+from typing import TYPE_CHECKING, Final, Literal, TypeIs, get_args
+
+from sqlalchemy import ColumnElement, and_, inspect
+
+if TYPE_CHECKING:
+    from app.models import HoursRecord, OdometerRecord
+
+OwnerKind = Literal[
+    "fuel",
+    "service_visit",
+    "def",
+    "tire",
+    "tire_retire",
+    "tire_lone_dismount",
+    "tire_mount",
+    "tire_dismount",
+    "tire_set",
+    "tire_rotation",
+]
+
+#: Kinds whose record owns exactly one row, which follows it across dates.
+SINGLE_ROW_KINDS: Final[frozenset[str]] = frozenset({"fuel", "service_visit", "def"})
+
+#: Every kind a tire event writes.
+TIRE_KINDS: Final[frozenset[str]] = frozenset(
+    {
+        "tire",
+        "tire_retire",
+        "tire_lone_dismount",
+        "tire_mount",
+        "tire_dismount",
+        "tire_set",
+        "tire_rotation",
+    }
+)
+
+#: The FK column each kind's owner id lives in. Rotations have no table.
+OWNER_COLUMN: Final[dict[OwnerKind, str | None]] = {
+    "fuel": "fuel_record_id",
+    "service_visit": "service_visit_id",
+    "def": "def_record_id",
+    "tire": "tire_id",
+    "tire_retire": "tire_id",
+    "tire_lone_dismount": "tire_id",
+    "tire_mount": "tire_mount_period_id",
+    "tire_dismount": "tire_mount_period_id",
+    "tire_set": "tire_set_id",
+    "tire_rotation": None,
+}
+
+_KINDS: Final[frozenset[str]] = frozenset(get_args(OwnerKind))
+
+
+def _is_kind(value: str | None) -> TypeIs[OwnerKind]:
+    return value in _KINDS
+
+
+@dataclass(frozen=True)
+class ReadingOwner:
+    """The record a reading belongs to. Only a rotation has no id."""
+
+    kind: OwnerKind
+    id: int | None
+
+    def __post_init__(self) -> None:
+        if not _is_kind(self.kind):
+            raise ValueError(f"Unknown reading owner kind {self.kind!r}")
+        if (self.id is None) != (OWNER_COLUMN[self.kind] is None):
+            raise ValueError(f"A {self.kind} owner can't have id {self.id!r}")
+
+
+@cache
+def owner_columns(model: type[OdometerRecord] | type[HoursRecord]) -> tuple[str, ...]:
+    """The owner columns this model has. Hours rows have no DEF column."""
+    mapped = set(inspect(model).columns.keys())
+    return tuple(sorted({c for c in OWNER_COLUMN.values() if c is not None and c in mapped}))
+
+
+def _column(model: type[OdometerRecord] | type[HoursRecord], owner: ReadingOwner) -> str:
+    """The model's column for `owner`, or ValueError when there isn't one."""
+    column = OWNER_COLUMN[owner.kind]
+    if column is None:
+        raise ValueError(f"{owner.kind} rows have no owner record to match on")
+    if column not in owner_columns(model):
+        raise ValueError(f"{model.__tablename__} has no {owner.kind} owner column")
+    return column
+
+
+def owner_of(row: OdometerRecord | HoursRecord) -> ReadingOwner | None:
+    """The record that owns `row`, or None when nothing does."""
+    kind = row.source
+    if not _is_kind(kind):
+        return None
+    column = OWNER_COLUMN[kind]
+    if column is None or column not in owner_columns(type(row)):
+        return None
+    owner_id = getattr(row, column)
+    return None if owner_id is None else ReadingOwner(kind, owner_id)
+
+
+def owned_by(
+    model: type[OdometerRecord] | type[HoursRecord], owner: ReadingOwner
+) -> ColumnElement[bool]:
+    """WHERE clause for the rows `owner` owns. A rotation has none to match."""
+    column = _column(model, owner)
+    return and_(model.source == owner.kind, getattr(model, column) == owner.id)
+
+
+def stamp_owner(row: OdometerRecord | HoursRecord, owner: ReadingOwner) -> None:
+    """Hand `row` to `owner`, dropping whatever owned it before."""
+    column = OWNER_COLUMN[owner.kind]
+    if column is not None:
+        _column(type(row), owner)
+    row.source = owner.kind
+    for name in owner_columns(type(row)):
+        setattr(row, name, owner.id if name == column else None)
+
+
+def is_tire_row(row: OdometerRecord | HoursRecord) -> bool:
+    """Whether a tire event wrote `row`."""
+    return row.source in TIRE_KINDS
+
+
+def is_claimable(row: OdometerRecord | HoursRecord) -> bool:
+    """Whether a new fill-up or visit may take `row` over on its day."""
+    owner = owner_of(row)
+    if owner is not None and owner.kind in SINGLE_ROW_KINDS:
+        return True
+    return row.source == "livelink"

@@ -237,9 +237,14 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "id",
             "vin",
             "created_at",
-            # A CSV reading always imports as manual.
+            # A CSV reading always imports as manual, so it has no owner.
             "source",
             "fuel_record_id",
+            "service_visit_id",
+            "def_record_id",
+            "tire_id",
+            "tire_mount_period_id",
+            "tire_set_id",
         },
     ),
     ExportCoverageSpec(
@@ -252,7 +257,16 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Notes": "notes",
             "Source": "source",
         },
-        exclude={"id", "vin", "created_at", "fuel_record_id", "service_visit_id"},
+        exclude={
+            "id",
+            "vin",
+            "created_at",
+            "fuel_record_id",
+            "service_visit_id",
+            "tire_id",
+            "tire_mount_period_id",
+            "tire_set_id",
+        },
     ),
     ExportCoverageSpec(
         name="warranty",

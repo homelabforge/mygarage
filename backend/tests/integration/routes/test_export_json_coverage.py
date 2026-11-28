@@ -341,14 +341,23 @@ SECTIONS = [
         "odometer_records",
         OdometerRecord,
         keys=frozenset({"date", "odometer_km", "notes", "source"}),
-        # The fill-up that owned the reading here; an imported reading is never owned (R4).
-        exclude=_ALWAYS | {"fuel_record_id"},
+        # The record that owned the reading here; an imported reading is never owned (R4).
+        exclude=_ALWAYS
+        | {
+            "fuel_record_id",
+            "service_visit_id",
+            "def_record_id",
+            "tire_id",
+            "tire_mount_period_id",
+            "tire_set_id",
+        },
     ),
     JsonSection(
         "hours_records",
         HoursRecord,
         keys=frozenset({"date", "engine_hours", "notes", "source"}),
-        exclude=_ALWAYS | {"fuel_record_id", "service_visit_id"},
+        exclude=_ALWAYS
+        | {"fuel_record_id", "service_visit_id", "tire_id", "tire_mount_period_id", "tire_set_id"},
     ),
     JsonSection(
         "notes",

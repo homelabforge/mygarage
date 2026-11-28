@@ -175,3 +175,4 @@ migrations must swallow their own operational errors.
 | `163_price_visit_usages_as_of` | Price stranded visit usages as of their visit's date (#307). |
 | `164_daily_summary_household_date` | Store telemetry_daily_summary.date as a DATE, keyed by household day. |
 | `165_categorize_percentage_parameters` | Give percentage parameters a real category instead of other (B-9). |
+| `166_reading_owner_columns` | **FATAL**: Give odometer and hours rows a FK column per owner table. |

@@ -262,10 +262,24 @@ _LINE_ITEM_JSON_EXCLUDE = frozenset(
 _FUEL_JSON_EXCLUDE = _ALWAYS_EXCLUDED
 #: The fill-up that wrote a synced DEF row is a fuel row on this instance.
 _DEF_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"origin_fuel_record_id"}
-#: The fill-up that owned the reading here; an imported reading is never owned (R4).
-_ODOMETER_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"fuel_record_id"}
-#: The same for the fill-up or visit an hours reading was synced from.
-_HOURS_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"fuel_record_id", "service_visit_id"}
+#: The record that owned the reading here, an id on this instance only; an
+#: imported reading is never owned.
+_ODOMETER_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {
+    "fuel_record_id",
+    "service_visit_id",
+    "def_record_id",
+    "tire_id",
+    "tire_mount_period_id",
+    "tire_set_id",
+}
+#: The same for the record an hours reading was synced from.
+_HOURS_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {
+    "fuel_record_id",
+    "service_visit_id",
+    "tire_id",
+    "tire_mount_period_id",
+    "tire_set_id",
+}
 #: The owner here (the import targets a vehicle that exists), the photo and
 #: sticker files (full backup only, J4), the legacy hours cache (the hours
 #: history carries the readings) and two notification markers.
