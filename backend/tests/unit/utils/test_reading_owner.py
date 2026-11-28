@@ -185,6 +185,10 @@ def test_is_claimable() -> None:
     assert not is_claimable(OdometerRecord(source="tire", tire_id=1))
     # A fuel source with no fill-up behind it is just a reading now.
     assert not is_claimable(OdometerRecord(source="fuel"))
+    # A typed note is the user's and would move with the claim; blank isn't a note.
+    assert not is_claimable(OdometerRecord(source="fuel", fuel_record_id=1, notes="trip"))
+    assert is_claimable(OdometerRecord(source="fuel", fuel_record_id=1, notes=" \n "))
+    assert is_claimable(OdometerRecord(source="livelink", notes="Auto-recorded from LiveLink"))
 
 
 def test_synced_means_an_owner_column_is_set() -> None:

@@ -163,8 +163,12 @@ def is_tire_row(row: OdometerRecord | HoursRecord) -> bool:
 
 
 def is_claimable(row: OdometerRecord | HoursRecord) -> bool:
-    """Whether a new fill-up or visit may take `row` over on its day."""
-    owner = owner_of(row)
-    if owner is not None and owner.kind in SINGLE_ROW_KINDS:
+    """Whether a new fill-up or visit may take `row` over on its day.
+
+    Not with a note typed on it: the note would go to another record's reading.
+    LiveLink's note only describes the device, so its rows still are.
+    """
+    if row.source == "livelink":
         return True
-    return row.source == "livelink"
+    owner = owner_of(row)
+    return owner is not None and owner.kind in SINGLE_ROW_KINDS and not (row.notes or "").strip()

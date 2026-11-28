@@ -937,6 +937,91 @@ class TestNonTireSourcesKeepOneReadingPerDay:
         ]
 
 
+async def _owners(
+    db_session, vin: str
+) -> list[tuple[Decimal, str | None, str, int | None, int | None]]:
+    """Each row's figure, note, source and fill-up and visit columns, oldest id first."""
+    db_session.expire_all()
+    found = await db_session.scalars(
+        select(OdometerRecord).where(OdometerRecord.vin == vin).order_by(OdometerRecord.id)
+    )
+    return [
+        (r.odometer_km, r.notes, r.source, r.fuel_record_id, r.service_visit_id)
+        for r in found.all()
+    ]
+
+
+@pytest.mark.asyncio
+class TestATypedNoteIsNeverClaimed:
+    """A note is the user's, so a claim would carry it to another record's reading."""
+
+    async def test_a_visit_writes_beside_a_noted_fill_up_row(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        fuel_id = await _fuel(client, auth_headers, vehicle, DAY, "50000")
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="trip start")
+
+        visit_id = await _service_visit(client, auth_headers, vehicle, DAY, "50010")
+
+        # main: one row, 50010 owned by the visit, "trip start" moved onto it
+        assert await _owners(db_session, vehicle) == [
+            (Decimal("50000.00"), "trip start", "fuel", fuel_id, None),
+            (Decimal("50010.00"), None, "service_visit", None, visit_id),
+        ]
+        gone = await client.delete(
+            f"/api/vehicles/{vehicle}/service-visits/{visit_id}", headers=auth_headers
+        )
+        assert gone.status_code == 204, gone.text
+        assert await _owners(db_session, vehicle) == [
+            (Decimal("50000.00"), "trip start", "fuel", fuel_id, None)
+        ]
+
+    async def test_a_fill_up_writes_beside_a_noted_visit_row(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        visit_id = await _service_visit(client, auth_headers, vehicle, DAY, "49990")
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="oil change day")
+
+        fuel_id = await _fuel(client, auth_headers, vehicle, DAY, "50000")
+
+        # main: one row, 50000 owned by the fill-up, "oil change day" moved onto it
+        assert await _owners(db_session, vehicle) == [
+            (Decimal("49990.00"), "oil change day", "service_visit", None, visit_id),
+            (Decimal("50000.00"), None, "fuel", fuel_id, None),
+        ]
+
+    async def test_a_noted_row_reading_at_or_above_gets_nothing_beside_it(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """Writing beside follows the non-claiming rule: the day already reads that high."""
+        visit_id = await _service_visit(client, auth_headers, vehicle, DAY, "50000")
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="oil change day")
+
+        await _fuel(client, auth_headers, vehicle, DAY, "50000")
+
+        # main: one row, owned by the fill-up, "oil change day" moved onto it
+        assert await _owners(db_session, vehicle) == [
+            (Decimal("50000.00"), "oil change day", "service_visit", None, visit_id)
+        ]
+
+    async def test_an_un_noted_row_is_still_claimed(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        await _fuel(client, auth_headers, vehicle, DAY, "50000")
+        (row,) = await _records(db_session, vehicle)
+        # Blank counts as no note.
+        await _put_row(client, auth_headers, vehicle, row.id, notes="   ")
+
+        visit_id = await _service_visit(client, auth_headers, vehicle, DAY, "50010")
+
+        claimed = await _owners(db_session, vehicle)
+        assert [figures[2:] for figures in claimed] == [("service_visit", None, visit_id)]
+        assert claimed[0][0] == Decimal("50010.00")
+
+
 @pytest.mark.asyncio
 class TestNonTireSourcesNeverTakeOverATiresRow:
     """Fuel, DEF and service visits take over the day's automatic row, but not

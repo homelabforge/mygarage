@@ -27,6 +27,7 @@ from app.utils.reading_owner import (
     is_tire_kind,
     is_tire_row,
     owned_by,
+    owner_of,
     stamp_owner,
 )
 
@@ -182,7 +183,9 @@ async def sync_odometer_from_record(
           owns, or LiveLink's, is taken over (user-entered fuel/service data
           is more authoritative than LiveLink); a manual one is left alone and
           nothing is written. A LiveLink row's note describes the device, so
-          a claim clears it; any other claimed row keeps its note
+          a claim clears it. Another record's row with a note typed on it is
+          never taken: the note stays with its record, and this one gets a row
+          of its own beside it under the non-claiming rule below
         - On `operation="update"` with no owned row (a same-day sibling's
           create claimed it, or it was hand-deleted), a fresh row is created:
           an update NEVER claims another source's row
@@ -306,9 +309,15 @@ async def _sync_owned_row(
                 # Several readings on one date are fine (a manual entry plus a
                 # device one), so take the newest one no tire event wrote.
                 record = next((row for row in same_day if not is_tire_row(row)), None)
-                if record is not None:
-                    if not is_claimable(record):
+                if record is not None and not is_claimable(record):
+                    if owner_of(record) is None:
                         return None
+                    # Another record's row with the user's note: it stays theirs,
+                    # and this one writes beside it if the day reads lower.
+                    if reads_at_or_above(same_day, odometer_km):
+                        return None
+                    record = None
+                if record is not None:
                     if odometer_below(odometer_km, record.odometer_km):
                         freed.add(date)
                     if record.source == "livelink":
