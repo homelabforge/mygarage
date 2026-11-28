@@ -555,6 +555,20 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration)
 
 
 @_BOTH
+def test_a_dead_column_on_a_typed_row_doesnt_hold_its_fill_up(engine_for_migration) -> None:
+    # Row 1 names the other vin's fill-up 3; once that column goes, the fill-up is
+    # rowless, so the other vin's orphan on its day and figure lands on it.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 3, vin=OTHER_VIN)
+    _odo(engine, 1, notes="[AUTO-SYNC from def #9]", source="manual", fuel_record_id=3)
+    _odo(engine, 2, notes="[AUTO-SYNC from def #8]", source="def", vin=OTHER_VIN)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("manual", "[AUTO-SYNC from def #9]")
+    assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=3)
+
+
+@_BOTH
 def test_a_null_source_reads_as_manual(engine_for_migration) -> None:
     # Installs that skipped 035's default: fuel and service markers still link.
     _dialect, engine, _url = engine_for_migration
