@@ -290,3 +290,30 @@ def test_a_missing_reading_table_is_skipped(engine_for_migration) -> None:
     columns = {c["name"] for c in inspect(engine).get_columns("odometer_records")}
     assert {"service_visit_id", "def_record_id", "tire_id"} <= columns
     assert not inspect(engine).has_table("hours_records")
+
+
+@pytest.mark.parametrize("engine_for_migration", ["pg"], indirect=True)
+def test_a_key_in_another_schema_doesnt_count(engine_for_migration) -> None:
+    # The same table in another schema already has the key; this one still needs it.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA IF EXISTS elsewhere CASCADE"))
+        conn.execute(text("CREATE SCHEMA elsewhere"))
+        conn.execute(text("CREATE TABLE elsewhere.tires (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE elsewhere.odometer_records (id INTEGER PRIMARY KEY, "
+                "tire_id INTEGER REFERENCES elsewhere.tires(id))"
+            )
+        )
+    try:
+        _load().upgrade(engine)
+        assert _foreign_keys(engine, "odometer_records").get("tire_id") == (
+            "tires",
+            "id",
+            "CASCADE",
+        )
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS elsewhere CASCADE"))

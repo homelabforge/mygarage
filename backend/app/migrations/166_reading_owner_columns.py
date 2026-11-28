@@ -56,17 +56,19 @@ def _pg_column_has_fk(conn: Connection, table: str, column: str) -> bool:
     """True if any FOREIGN KEY already covers ``table.column`` on PostgreSQL.
 
     By column, not by name, so a key create_all declared as
-    ``<table>_<column>_fkey`` counts and isn't doubled.
+    ``<table>_<column>_fkey`` counts and isn't doubled. The table is found the
+    way the ALTER below finds it, so a same-named table in another schema
+    doesn't count.
     """
     return bool(
         conn.execute(
             text(
-                "SELECT 1 FROM information_schema.table_constraints tc "
-                "JOIN information_schema.key_column_usage kcu "
-                "  ON tc.constraint_name = kcu.constraint_name "
-                "  AND tc.table_schema = kcu.table_schema "
-                "WHERE tc.constraint_type = 'FOREIGN KEY' "
-                "  AND tc.table_name = :table AND kcu.column_name = :column"
+                "SELECT 1 FROM pg_constraint c "
+                "JOIN pg_attribute a "
+                "  ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) "
+                "WHERE c.contype = 'f' "
+                "  AND c.conrelid = to_regclass(CAST(:table AS text)) "
+                "  AND a.attname = :column"
             ),
             {"table": table, "column": column},
         ).scalar()
