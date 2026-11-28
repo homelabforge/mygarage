@@ -1248,10 +1248,9 @@ class FuelRecordService:
             if not record:
                 raise HTTPException(status_code=404, detail=f"Fuel record {record_id} not found")
 
-            # This order matters. The DEF records go first, while the fill-up
-            # still owns its row, so their freed day can't hand the fill-up a
-            # row. Then the fill-up's own rows, by hand rather than by cascade:
-            # the day each frees may owe a same-day record its reading back.
+            # This order matters. The DEF records go first, and the fill-up's own
+            # rows after, so a row the DEF step hands the fill-up goes too. Those
+            # go by hand, not by cascade: a freed day may owe another record its reading.
             await delete_def_for_fuel_record(self.db, vin, record_id)
             await remove_synced_odometer(self.db, vin, "fuel", record_id)
             await remove_synced_hours(self.db, "fuel", record_id, commit=False)

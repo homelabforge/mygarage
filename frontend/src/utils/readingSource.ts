@@ -28,6 +28,10 @@ const HINT_KEYS: Partial<Record<ReadingKind, string>> = {
   tire: 'common:readingSource.hint.tire',
 }
 
+// The tire rows an edit of the tire event moves. A set fit, a retire or a lone
+// dismount has no such edit, so it gets no hint.
+const HINTED_TIRE_SOURCES: ReadonlySet<string> = new Set(['tire', 'tire_mount', 'tire_dismount'])
+
 // Keyed by OdometerSource, so a value added to that union won't compile until it's
 // placed here. A backend string the union doesn't list just reads as Manual.
 const KIND_OF: Record<OdometerSource, ReadingKind> = {
@@ -65,7 +69,9 @@ export function readingSourceLabel(source: string, t: TFunction): string {
  */
 export function syncedHint(record: { source: string; synced: boolean }, t: TFunction): string | null {
   if (!record.synced) return null
-  const hintKey = HINT_KEYS[readingKind(record.source)]
+  const kind = readingKind(record.source)
+  if (kind === 'tire' && !HINTED_TIRE_SOURCES.has(record.source)) return null
+  const hintKey = HINT_KEYS[kind]
   if (!hintKey) return null
   return t('common:readingSource.syncedHint', { source: t(hintKey) })
 }

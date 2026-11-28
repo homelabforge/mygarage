@@ -55,10 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A write no longer hangs when fetching the CSRF token stalls.
 - A tab still showing you signed in notices when sign-in was turned off elsewhere.
 - Signing out while a page was loading your account no longer marks this browser's offline data as yours.
-- Editing the note on an odometer or hour meter reading a fill-up, service visit or tire event created no longer detaches it, and a note can't fake that link.
+- A synced odometer or hour meter reading's note can be edited without cutting it loose from its record, a note can't fake that link, and a same-day fill-up or visit adds its own reading instead of taking over one with a note.
 - Deleting a DEF record removes the odometer reading it synced, never a fill-up's, and editing a fill-up's DEF record no longer adds a second reading.
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
-- Editing a synced reading's note no longer cuts it loose from its record.
 - Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
 - Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
 

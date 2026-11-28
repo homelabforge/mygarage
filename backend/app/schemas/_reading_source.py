@@ -1,7 +1,8 @@
 """A reading's ``source`` as the responses read it.
 
-Both ``source`` columns default to ``'manual'`` but were never made NOT NULL,
-so a row can still hold an explicit NULL. A bare ``str`` would 500 that read.
+Both ``source`` columns default to ``'manual'``. On migrated installs they were
+never made NOT NULL, so a row can still hold an explicit NULL. A bare ``str``
+would 500 that read.
 """
 
 from typing import Any

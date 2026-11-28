@@ -4712,8 +4712,8 @@
     {
       "path": "src/utils/readingSource.ts",
       "disposition": "no unit behaviour",
-      "digest": "fe0b4d531b3d8991de7eedf75d1a3040c7410f7ad7ba20047adb6f7cf1c345e1",
-      "reason": "maps an odometer or hours row source to its list label and the synced-reading hint. Read in full: string keys and one t() call each, no quantity read, formatted or converted. 2026-11-28 (reading-ownership-fk): new. 2026-11-28 (reading-ownership-fk): the KIND_OF comment says what the type check covers. Comment only."
+      "digest": "5f4c20a4cd7b9e104df3dcea230201dee27f290885c4578a33c4d6ac67d8487d",
+      "reason": "maps an odometer or hours row source to its list label and the synced-reading hint. Read in full: string keys and one t() call each, no quantity read, formatted or converted. 2026-11-28 (reading-ownership-fk): new. 2026-11-28 (reading-ownership-fk): the KIND_OF comment says what the type check covers. Comment only. 2026-11-28 (reading-ownership-fk): the tire hint shows only for tire, mount and dismount rows. No quantity."
     },
     {
       "path": "src/utils/reminderPacks.ts",

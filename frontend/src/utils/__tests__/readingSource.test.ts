@@ -44,7 +44,9 @@ describe('syncedHint', () => {
     ['service_visit', 'Synced from a service visit. Editing the service visit updates this reading.'],
     ['service', 'Synced from a service visit. Editing the service visit updates this reading.'],
     ['def', 'Synced from a DEF purchase. Editing the DEF purchase updates this reading.'],
+    ['tire', 'Synced from a tire event. Editing the tire event updates this reading.'],
     ['tire_mount', 'Synced from a tire event. Editing the tire event updates this reading.'],
+    ['tire_dismount', 'Synced from a tire event. Editing the tire event updates this reading.'],
   ])('names the %s that owns the row', async (source, hint) => {
     expect(syncedHint({ source, synced: true }, await english())).toBe(hint)
   })
@@ -58,6 +60,10 @@ describe('syncedHint', () => {
     ['fuel', false],
     // No owner kind to name, so no hint even if the flag says synced.
     ['livelink', true],
+    // Owned, but no edit of a set fit, retire or lone dismount moves the row.
+    ['tire_set', true],
+    ['tire_retire', true],
+    ['tire_lone_dismount', true],
   ])('says nothing for a %s row with synced=%s', async (source, synced) => {
     expect(syncedHint({ source, synced }, await english())).toBeNull()
   })
