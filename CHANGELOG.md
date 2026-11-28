@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Log Reading on a tire takes notes, like editing a reading already did.
+- The odometer list shows where each reading came from, and a synced reading's edit form says which record it follows.
 
 ### Changed
 - Every language now has every string: missing ones were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md).
@@ -57,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Editing the note on an odometer or hour meter reading a fill-up, service visit or tire event created no longer detaches it, and a note can't fake that link.
 - Deleting a DEF record removes the odometer reading it synced, never a fill-up's, and editing a fill-up's DEF record no longer adds a second reading.
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
+- Editing a synced reading's note no longer cuts it loose from its record.
+- Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
+- Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
 
 ## [3.11.3] - 2026-11-23
 
