@@ -11,11 +11,17 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.def_record import DEFRecord
 from app.models.fuel import FuelRecord
-from app.utils.def_sync import delete_def_for_fuel_record, sync_def_from_fuel_record
+from app.utils.def_sync import (
+    delete_def_for_fuel_record,
+    follow_fuel_edit,
+    sync_def_from_fuel_record,
+)
+from tests._logged import CaplogOnly, problems
 
 
 @pytest_asyncio.fixture
@@ -235,3 +241,46 @@ class TestDeleteDEFForFuelRecord:
         )
         record = result.scalar_one_or_none()
         assert record is not None, "Record should still exist after rollback"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["sync", "follow"])
+async def test_a_fill_up_with_two_def_records_fails_loudly_and_says_why(
+    db_session: AsyncSession,
+    test_vehicle,
+    clean_def_records,
+    fuel_record_ids: list[int],
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+    path: str,
+) -> None:
+    """Old data can hold two; the user sees a 500, so the log has to explain it."""
+    vin = test_vehicle["vin"]
+    fuel_id = fuel_record_ids[0]
+    for level in ("0.50", "0.60"):
+        db_session.add(
+            DEFRecord(
+                vin=vin,
+                date=date(2024, 6, 15),
+                fill_level=Decimal(level),
+                entry_type="auto_fuel_sync",
+                origin_fuel_record_id=fuel_id,
+            )
+        )
+    await db_session.commit()
+
+    with caplog_only("app.utils.def_sync"), pytest.raises(MultipleResultsFound):
+        if path == "sync":
+            await sync_def_from_fuel_record(
+                db_session, vin, date(2024, 6, 16), Decimal("80500"), Decimal("0.7"), fuel_id
+            )
+        else:
+            await follow_fuel_edit(db_session, vin, fuel_id, date(2024, 6, 16), Decimal("80500"))
+    await db_session.rollback()
+
+    # 4fcf4a63: raised with nothing logged
+    [logged] = problems(caplog, "app.utils.def_sync")
+    message = logged.getMessage()
+    assert str(fuel_id) in message and vin in message, message
+    assert "delete the extra one from the DEF page" in message, message

@@ -1,4 +1,4 @@
-"""Fill-up, visit and DEF readings belong to their record by FK, and a freed day gets its reading back.
+"""Fill-up, visit and DEF readings belong to their record by FK; a freed day gets its reading back.
 
 A fill-up or visit created on a day takes over that day's automatic row. The
 record whose row it took is then rowless, so when the taker leaves the day

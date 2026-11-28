@@ -306,7 +306,8 @@ async def sync_odometer_from_record(
     # Tire publishes: their markers are keyed by tire/period/event, not by
     # reading, so ONE marker legitimately marks a row per reading date. A
     # vin-wide identity lookup here collapsed that history into the newest
-    # row, so identity stays DATE-scoped, the pre-#171 shape. The period editor moves rows by its own marker.
+    # row, so identity stays DATE-scoped, the pre-#171 shape. The period
+    # editor moves rows by its own marker.
     same_day = await same_day_records(db, vin, date)
     existing = next((row for row in same_day if row.notes == marker), None)
 

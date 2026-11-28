@@ -11,11 +11,13 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.fuel import is_diesel_vehicle
 from app.models.def_record import DEFRecord
 from app.models.vehicle import Vehicle
+from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import remove_synced_odometer
 
 logger = logging.getLogger(__name__)
@@ -27,7 +29,7 @@ def ensure_def_capable(vehicle: Vehicle) -> None:
         raise HTTPException(status_code=400, detail="DEF tracking applies only to diesel vehicles")
 
 
-async def _fill_ups_def_record(db: AsyncSession, fuel_record_id: int) -> DEFRecord | None:
+async def _fill_ups_def_record(db: AsyncSession, vin: str, fuel_record_id: int) -> DEFRecord | None:
     """The DEF record a fill-up wrote, if any.
 
     A fill-up has at most one: `sync_def_from_fuel_record` is the only writer of
@@ -37,7 +39,17 @@ async def _fill_ups_def_record(db: AsyncSession, fuel_record_id: int) -> DEFReco
     result = await db.execute(
         select(DEFRecord).where(DEFRecord.origin_fuel_record_id == fuel_record_id)
     )
-    return result.scalar_one_or_none()
+    try:
+        return result.scalar_one_or_none()
+    except MultipleResultsFound:
+        # Only old data gets here. Say what to do, since the user just sees a 500.
+        logger.error(
+            "Fill-up %s on %s has more than one DEF record; delete the extra one "
+            "from the DEF page, then save the fill-up again",
+            fuel_record_id,
+            sanitize_for_log(vin),
+        )
+        raise
 
 
 async def sync_def_from_fuel_record(
@@ -61,7 +73,7 @@ async def sync_def_from_fuel_record(
             caller is responsible for committing; the helper still flushes
             so the row id is available within the same transaction.
     """
-    existing = await _fill_ups_def_record(db, fuel_record_id)
+    existing = await _fill_ups_def_record(db, vin, fuel_record_id)
 
     if existing:
         existing.fill_level = fill_level
@@ -112,7 +124,7 @@ async def follow_fuel_edit(
     so the fill level stays. The record's own row goes too, the way an update
     through `sync_def_from_fuel_record` drops it. Flushes, never commits.
     """
-    record = await _fill_ups_def_record(db, fuel_record_id)
+    record = await _fill_ups_def_record(db, vin, fuel_record_id)
     if record is None:
         return
     record.date = date

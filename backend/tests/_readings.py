@@ -48,7 +48,7 @@ async def odometer_rows(db: AsyncSession, vin: str) -> list[dict[str, Any]]:
 
 def owned(rows: list[dict[str, Any]], kind: str, owner_id: int) -> list[dict[str, Any]]:
     """The rows record `kind` #`owner_id` owns. A source writes no note, so none has one."""
-    column = OWNER_COLUMN[kind]  # pyright: ignore[reportArgumentType]  # callers pass a kind literal
+    column = OWNER_COLUMN[kind]  # pyright: ignore[reportArgumentType]  # callers pass a kind
     assert column is not None, f"{kind} rows have no owner column"
     found = [r for r in rows if r["source"] == kind and r[column] == owner_id]
     assert all(r["notes"] is None for r in found), found
