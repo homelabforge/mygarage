@@ -10,22 +10,14 @@ to project from. The hours track has always deleted its row on a clear.
 import pytest
 from httpx import AsyncClient
 
+from tests._readings import odometer_rows as _odometer_rows
+from tests._readings import owned as _marked
+
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.asyncio,
     pytest.mark.own_vehicle(vehicle_type="Truck", make="Ram", model="2500", fuel_type="diesel"),
 ]
-
-
-async def _odometer_rows(client: AsyncClient, headers: dict, vin: str) -> list[dict]:
-    r = await client.get(f"/api/vehicles/{vin}/odometer", headers=headers)
-    assert r.status_code == 200, r.text
-    return r.json()["records"]
-
-
-def _marked(rows: list[dict], source_type: str, source_id: int) -> list[dict]:
-    marker = f"[AUTO-SYNC from {source_type} #{source_id}]"
-    return [r for r in rows if r.get("notes") == marker]
 
 
 async def _visit(
@@ -42,11 +34,11 @@ async def _visit(
 
 class TestServiceVisitClear:
     async def test_clearing_the_odometer_removes_the_synced_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         visit = await _visit(client, auth_headers, vin, on="2031-08-10", odometer_km=724200)
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert len(_marked(rows, "service_visit", visit["id"])) == 1
 
         r = await client.put(
@@ -57,11 +49,11 @@ class TestServiceVisitClear:
         assert r.status_code == 200, r.text
 
         assert r.json()["odometer_km"] is None
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert _marked(rows, "service_visit", visit["id"]) == []
 
     async def test_a_manual_reading_on_the_same_day_survives(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """The visit syncs first, so there IS a row to delete; the manual one
         added after it on the same day must be the one that stays."""
@@ -74,7 +66,7 @@ class TestServiceVisitClear:
         )
         assert r.status_code == 201, r.text
         manual_id = r.json()["id"]
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert len(_marked(rows, "service_visit", visit["id"])) == 1
 
         r = await client.put(
@@ -84,12 +76,12 @@ class TestServiceVisitClear:
         )
         assert r.status_code == 200, r.text
 
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert _marked(rows, "service_visit", visit["id"]) == []
         assert any(row["id"] == manual_id for row in rows)
 
     async def test_an_edit_to_zero_removes_the_synced_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """A create with 0 never syncs, so an edit to 0 must not keep the old reading."""
         vin = own_vehicle.vin
@@ -102,11 +94,11 @@ class TestServiceVisitClear:
         )
         assert r.status_code == 200, r.text
 
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert _marked(rows, "service_visit", visit["id"]) == []
 
     async def test_an_edit_that_leaves_the_odometer_alone_keeps_the_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         visit = await _visit(client, auth_headers, vin, on="2031-08-12", odometer_km=724300)
@@ -118,15 +110,13 @@ class TestServiceVisitClear:
         )
         assert r.status_code == 200, r.text
 
-        rows = _marked(
-            await _odometer_rows(client, auth_headers, vin), "service_visit", visit["id"]
-        )
+        rows = _marked(await _odometer_rows(db_session, vin), "service_visit", visit["id"])
         assert len(rows) == 1 and float(rows[0]["odometer_km"]) == 724300
 
 
 class TestFuelClear:
     async def test_clearing_the_odometer_removes_the_synced_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         r = await client.post(
@@ -146,9 +136,7 @@ class TestFuelClear:
         )
         assert r.status_code == 201, r.text
         record = r.json()
-        assert (
-            len(_marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"])) == 1
-        )
+        assert len(_marked(await _odometer_rows(db_session, vin), "fuel", record["id"])) == 1
 
         r = await client.put(
             f"/api/vehicles/{vin}/fuel/{record['id']}",
@@ -157,12 +145,12 @@ class TestFuelClear:
         )
         assert r.status_code == 200, r.text
 
-        assert _marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"]) == []
+        assert _marked(await _odometer_rows(db_session, vin), "fuel", record["id"]) == []
 
 
 class TestDefClear:
     async def test_clearing_the_odometer_removes_the_synced_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         r = await client.post(
@@ -172,9 +160,7 @@ class TestDefClear:
         )
         assert r.status_code == 201, r.text
         record = r.json()
-        assert (
-            len(_marked(await _odometer_rows(client, auth_headers, vin), "def", record["id"])) == 1
-        )
+        assert len(_marked(await _odometer_rows(db_session, vin), "def", record["id"])) == 1
 
         r = await client.put(
             f"/api/vehicles/{vin}/def/{record['id']}",
@@ -183,13 +169,15 @@ class TestDefClear:
         )
         assert r.status_code == 200, r.text
 
-        assert _marked(await _odometer_rows(client, auth_headers, vin), "def", record["id"]) == []
+        assert _marked(await _odometer_rows(db_session, vin), "def", record["id"]) == []
 
 
 class TestEditToZero:
     """A create with 0 never syncs, so an edit to 0 must not keep the old reading."""
 
-    async def test_a_fill_up_edited_to_zero(self, client: AsyncClient, auth_headers, own_vehicle):
+    async def test_a_fill_up_edited_to_zero(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
+    ):
         vin = own_vehicle.vin
         r = await client.post(
             f"/api/vehicles/{vin}/fuel",
@@ -206,10 +194,10 @@ class TestEditToZero:
         )
         assert r.status_code == 200, r.text
 
-        assert _marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"]) == []
+        assert _marked(await _odometer_rows(db_session, vin), "fuel", record["id"]) == []
 
     async def test_a_def_record_edited_to_zero(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         r = await client.post(
@@ -225,4 +213,4 @@ class TestEditToZero:
         )
         assert r.status_code == 200, r.text
 
-        assert _marked(await _odometer_rows(client, auth_headers, vin), "def", record["id"]) == []
+        assert _marked(await _odometer_rows(db_session, vin), "def", record["id"]) == []

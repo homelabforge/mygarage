@@ -133,6 +133,7 @@ from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
+from app.utils.reading_owner import owner_of
 
 pytestmark = pytest.mark.integration
 
@@ -1568,12 +1569,13 @@ _V8_BACKUP = {
 }
 
 
-def _synced_from(notes: str | None) -> str | None:
-    """The source a sync marker names (its id is the new row's); other notes as they are."""
-    prefix = "[AUTO-SYNC from "
-    if notes and notes.startswith(prefix) and notes.endswith("]"):
-        return notes[len(prefix) :].split(" #")[0]
-    return notes
+def _synced_from(row: OdometerRecord) -> str | None:
+    """The kind that owns a row (its id is the new record's); an unowned row's note."""
+    owner = owner_of(row)
+    if owner is None:
+        return row.notes
+    assert row.notes is None, row.notes
+    return owner.kind
 
 
 class TestJsonV8Backup:
@@ -1597,19 +1599,20 @@ class TestJsonV8Backup:
             ] == [1, 1, 1, 2], data
             assert data["hours_records"]["success_count"] == 1, data
             async with test_sessionmaker() as fresh:
-                readings = (
-                    await fresh.execute(
-                        select(
-                            OdometerRecord.date, OdometerRecord.odometer_km, OdometerRecord.notes
+                readings = [
+                    (r.date.isoformat(), str(r.odometer_km), _synced_from(r))
+                    for r in (
+                        await fresh.execute(
+                            select(OdometerRecord)
+                            .where(OdometerRecord.vin == vin)
+                            .order_by(OdometerRecord.date)
                         )
-                        .where(OdometerRecord.vin == vin)
-                        .order_by(OdometerRecord.date)
-                    )
-                ).all()
+                    ).scalars()
+                ]
             # The 3rd's copied marker is gone, and the fill-up's own sync found the day
             # already read; the 2nd and 4th are synced from the visit and the DEF fill.
             # main: no rows for the 2nd and 4th, and the 3rd still marked fuel #41
-            assert [(d.isoformat(), str(km), _synced_from(n)) for d, km, n in readings] == [
+            assert readings == [
                 ("2026-08-02", "5100.00", "service_visit"),
                 ("2026-08-03", "5200.00", None),
                 ("2026-08-04", "5300.00", "def"),

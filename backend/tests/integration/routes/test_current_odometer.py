@@ -27,7 +27,6 @@ from app.models.vehicle import Vehicle
 from app.services.reminder_service import get_current_mileage
 from app.services.tire_service import TireService
 from app.services.widget_aggregation import WidgetAggregationService
-from app.utils.odometer_sync import auto_sync_marker
 
 DAY = date(2026, 6, 21)
 EARLIER = DAY - timedelta(days=10)
@@ -84,7 +83,6 @@ async def mounted_then_serviced(client: AsyncClient, auth_headers, vehicle, db_s
             date=DAY,
             odometer_km=Decimal("50000"),
             source="service_visit",
-            notes=auto_sync_marker("service_visit", 987654),
         )
     )
     await db_session.commit()

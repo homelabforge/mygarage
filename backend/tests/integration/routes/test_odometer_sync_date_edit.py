@@ -5,31 +5,24 @@ odometer row, not orphan it and insert a second one.
 `(vin, NEW date)` only, so after a date edit the old-date row was never
 found: the edit left it in place, inserted a duplicate on the new date,
 and, when the new date already held another source's auto-synced row,
-claimed that row instead (rewriting its marker and `fuel_record_id`, so
-deleting the edited record cascade-deleted the hijacked row too).
+claimed that row instead (rewriting its owner, so deleting the edited
+record cascade-deleted the hijacked row too).
 
-Every test here was observed red on the pre-fix code.
+The row is found by its owner column now; every case checks that column and
+that the source wrote no note.
 """
+
+from datetime import date
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 
+from app.models.odometer import OdometerRecord
+from tests._readings import odometer_rows as _odometer_rows
+from tests._readings import owned as _marked
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-
-async def _odometer_rows(client: AsyncClient, headers: dict, vin: str) -> list[dict]:
-    r = await client.get(f"/api/vehicles/{vin}/odometer", headers=headers)
-    assert r.status_code == 200, r.text
-    return r.json()["records"]
-
-
-def _auto_rows(rows: list[dict]) -> list[dict]:
-    return [r for r in rows if r.get("notes") and "[AUTO-SYNC from" in r["notes"]]
-
-
-def _marked(rows: list[dict], source_type: str, source_id: int) -> list[dict]:
-    marker = f"[AUTO-SYNC from {source_type} #{source_id}]"
-    return [r for r in rows if r.get("notes") == marker]
 
 
 async def _fuel(
@@ -53,13 +46,13 @@ async def _fuel(
 
 class TestFuelDateEdit:
     async def test_editing_the_date_moves_the_synced_row(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """The report's exact reproduction: 08-06 -> 08-03, one row, moved."""
         vin = own_vehicle.vin
         record = await _fuel(client, auth_headers, vin, on="2026-08-06", odometer_km=166111)
 
-        rows = _marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"])
+        rows = _marked(await _odometer_rows(db_session, vin), "fuel", record["id"])
         assert len(rows) == 1 and rows[0]["date"] == "2026-08-06"
 
         r = await client.put(
@@ -69,13 +62,13 @@ class TestFuelDateEdit:
         )
         assert r.status_code == 200, r.text
 
-        rows = _marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"])
+        rows = _marked(await _odometer_rows(db_session, vin), "fuel", record["id"])
         assert len(rows) == 1, rows
         assert rows[0]["date"] == "2026-08-03"
         assert float(rows[0]["odometer_km"]) == 166111
 
     async def test_moving_onto_an_occupied_date_does_not_hijack_the_residents_row(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """The report's side effect: the 08-03 fill-up must keep its reading."""
         vin = own_vehicle.vin
@@ -89,7 +82,7 @@ class TestFuelDateEdit:
         )
         assert r.status_code == 200, r.text
 
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         resident_rows = _marked(rows, "fuel", resident["id"])
         assert len(resident_rows) == 1, rows
         assert resident_rows[0]["date"] == "2026-08-03"
@@ -102,12 +95,12 @@ class TestFuelDateEdit:
         # Deleting the edited record takes ONLY its own row with it.
         r = await client.delete(f"/api/vehicles/{vin}/fuel/{mover['id']}", headers=auth_headers)
         assert r.status_code in (200, 204), r.text
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert len(_marked(rows, "fuel", resident["id"])) == 1, rows
         assert _marked(rows, "fuel", mover["id"]) == [], rows
 
     async def test_an_update_after_losing_its_row_never_claims_a_third_records(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """R1-H1: ownership loss is a designed same-day outcome.
 
@@ -128,7 +121,7 @@ class TestFuelDateEdit:
         )
         assert r.status_code == 200, r.text
 
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         c_rows = _marked(rows, "fuel", rec_c["id"])
         assert len(c_rows) == 1, rows
         assert float(c_rows[0]["odometer_km"]) == 2000
@@ -139,11 +132,11 @@ class TestFuelDateEdit:
 
         r = await client.delete(f"/api/vehicles/{vin}/fuel/{rec_a['id']}", headers=auth_headers)
         assert r.status_code in (200, 204), r.text
-        rows = await _odometer_rows(client, auth_headers, vin)
+        rows = await _odometer_rows(db_session, vin)
         assert len(_marked(rows, "fuel", rec_c["id"])) == 1, rows
 
     async def test_a_mileage_only_edit_still_updates_in_place(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """Regression guard: the pre-fix same-day path already handled this."""
         vin = own_vehicle.vin
@@ -154,14 +147,14 @@ class TestFuelDateEdit:
             headers=auth_headers,
         )
         assert r.status_code == 200, r.text
-        rows = _marked(await _odometer_rows(client, auth_headers, vin), "fuel", record["id"])
+        rows = _marked(await _odometer_rows(db_session, vin), "fuel", record["id"])
         assert len(rows) == 1, rows
         assert float(rows[0]["odometer_km"]) == 166200
 
 
 class TestServiceVisitDateEdit:
     async def test_editing_the_date_moves_the_synced_row(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         r = await client.post(
@@ -183,27 +176,18 @@ class TestServiceVisitDateEdit:
         )
         assert r.status_code == 200, r.text
 
-        rows = _marked(
-            await _odometer_rows(client, auth_headers, vin), "service_visit", visit["id"]
-        )
+        rows = _marked(await _odometer_rows(db_session, vin), "service_visit", visit["id"])
         assert len(rows) == 1, rows
         assert rows[0]["date"] == "2026-08-03"
 
 
-class TestLegacyServiceMarkerDateEdit:
-    async def test_a_legacy_marked_row_moves_instead_of_duplicating(
+class TestAMarkerNoteOwnsNothing:
+    async def test_a_manual_row_with_the_visits_old_marker_stays_put(
         self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
-        """Codex PR review P1: databases predating the service_visit marker
-        rename hold rows marked ``[AUTO-SYNC from service #N]`` (the delete
-        path still recognizes the alias). The ownership lookup must too, or
-        a date edit misses the legacy row and re-creates the #171 duplicate
-        for exactly the oldest data. The move also normalizes the note to
-        the current marker."""
-        from sqlalchemy import update
-
-        from app.models.odometer import OdometerRecord
-
+        """The owner column is the identity now. A manual row whose note happens
+        to read like the visit's old marker (legacy or current) is not the
+        visit's, so the visit's date edit moves only its own row."""
         vin = own_vehicle.vin
         r = await client.post(
             f"/api/vehicles/{vin}/service-visits",
@@ -216,14 +200,15 @@ class TestLegacyServiceMarkerDateEdit:
         )
         assert r.status_code == 201, r.text
         visit = r.json()
-
         legacy = f"[AUTO-SYNC from service #{visit['id']}]"
-        current = f"[AUTO-SYNC from service_visit #{visit['id']}]"
-        await db_session.execute(
-            update(OdometerRecord)
-            .where(OdometerRecord.vin == vin)
-            .where(OdometerRecord.notes == current)
-            .values(notes=legacy)
+        db_session.add(
+            OdometerRecord(
+                vin=vin,
+                date=date(2026, 7, 1),
+                odometer_km=Decimal("6000"),
+                notes=legacy,
+                source="manual",
+            )
         )
         await db_session.commit()
 
@@ -234,18 +219,18 @@ class TestLegacyServiceMarkerDateEdit:
         )
         assert r.status_code == 200, r.text
 
-        rows = [
-            row
-            for row in await _odometer_rows(client, auth_headers, vin)
-            if row.get("notes") in (legacy, current)
-        ]
-        assert len(rows) == 1, rows
-        assert rows[0]["date"] == "2026-08-03"
-        assert rows[0]["notes"] == current
+        rows = await _odometer_rows(db_session, vin)
+        owned = _marked(rows, "service_visit", visit["id"])
+        assert [r["date"] for r in owned] == ["2026-08-03"], rows
+        # main: the marker made the manual row the visit's, and it moved instead
+        manual = [r for r in rows if r["source"] == "manual"]
+        assert [(r["date"], r["notes"]) for r in manual] == [("2026-07-01", legacy)], rows
 
 
 class TestDefDateEdit:
-    async def test_editing_the_date_moves_the_synced_row(self, client: AsyncClient, auth_headers):
+    async def test_editing_the_date_moves_the_synced_row(
+        self, client: AsyncClient, auth_headers, db_session
+    ):
         r = await client.post(
             "/api/vehicles",
             json={
@@ -274,7 +259,7 @@ class TestDefDateEdit:
             )
             assert r.status_code == 200, r.text
 
-            rows = _marked(await _odometer_rows(client, auth_headers, vin), "def", record["id"])
+            rows = _marked(await _odometer_rows(db_session, vin), "def", record["id"])
             assert len(rows) == 1, rows
             assert rows[0]["date"] == "2026-08-03"
         finally:
@@ -283,7 +268,7 @@ class TestDefDateEdit:
 
 class TestTirePublishesKeepPerDateRows:
     async def test_backdated_tire_reading_leaves_earlier_published_rows_alone(
-        self, client: AsyncClient, auth_headers
+        self, client: AsyncClient, auth_headers, db_session
     ):
         """Codex R1-H1 (code review pass 1): tire markers are keyed by TIRE,
         not by reading — `[AUTO-SYNC from tire #N]` legitimately marks one
@@ -339,7 +324,8 @@ class TestTirePublishesKeepPerDateRows:
                 )
                 assert r.status_code == 201, r.text
 
-            rows = _marked(await _odometer_rows(client, auth_headers, vin), "tire", tire_id)
+            marker = f"[AUTO-SYNC from tire #{tire_id}]"
+            rows = [r for r in await _odometer_rows(db_session, vin) if r["notes"] == marker]
             by_date = {row["date"]: row["odometer_km"] for row in rows}
             assert by_date == {
                 "2026-03-01": "12000.00",

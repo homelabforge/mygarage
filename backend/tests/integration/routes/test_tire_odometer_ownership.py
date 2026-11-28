@@ -40,6 +40,7 @@ from app.services.tire_service import (
     ODOMETER_SOURCE_TIRE_MOUNT,
 )
 from app.utils.odometer_sync import auto_sync_marker
+from app.utils.reading_owner import SINGLE_ROW_KINDS, owner_of
 
 DAY = date(2026, 6, 21)
 EARLIER = DAY - timedelta(days=30)
@@ -90,8 +91,20 @@ async def _records(db_session, vin: str) -> list[OdometerRecord]:
     )
 
 
+def _note(record: OdometerRecord) -> str | None:
+    """A fill-up, visit or DEF row as `owned by <kind> #<id>`; any other row's note.
+
+    Those sources write no note, so their rows have none.
+    """
+    owner = owner_of(record)
+    if owner is None or owner.kind not in SINGLE_ROW_KINDS:
+        return record.notes
+    assert record.notes is None, record.notes
+    return f"owned by {owner.kind} #{owner.id}"
+
+
 async def _rows(db_session, vin: str) -> list[Row]:
-    return [(r.date, r.odometer_km, r.notes, r.source) for r in await _records(db_session, vin)]
+    return [(r.date, r.odometer_km, _note(r), r.source) for r in await _records(db_session, vin)]
 
 
 async def _service_visit(client: AsyncClient, headers, vin: str, day: date, km: str) -> int:
@@ -137,8 +150,7 @@ async def _create_and_mount(client: AsyncClient, headers, vin: str, position: st
 
 
 def _service_row(visit_id: int, km: str) -> Row:
-    marker = auto_sync_marker("service_visit", visit_id)
-    return (DAY, Decimal(km), marker, "service_visit")
+    return (DAY, Decimal(km), f"owned by service_visit #{visit_id}", "service_visit")
 
 
 async def _mount_on_day(client: AsyncClient, headers, vin: str, km: str) -> str:
@@ -337,13 +349,7 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
             fuel_record.source,
             fuel_record.fuel_record_id,
         )
-        assert fuel_row == (
-            fuel_day,
-            Decimal("31000"),
-            auto_sync_marker("fuel", fuel_id),
-            "fuel",
-            fuel_id,
-        )
+        assert fuel_row == (fuel_day, Decimal("31000"), None, "fuel", fuel_id)
 
         added = await client.post(
             f"/api/vehicles/{vehicle}/tires/{tire_id}/mount-periods",
@@ -666,11 +672,11 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
         assert moved.status_code == 200, moved.text
 
         records = await _records(db_session, vehicle)
-        assert [(r.date, r.odometer_km, r.notes, r.source) for r in records] == [
+        assert [(r.date, r.odometer_km, _note(r), r.source) for r in records] == [
             (
                 next_day,
                 Decimal("50000"),
-                auto_sync_marker("service_visit", visit_id),
+                f"owned by service_visit #{visit_id}",
                 "service_visit",
             ),
             (next_day, Decimal("50012"), marker, ODOMETER_SOURCE_TIRE_MOUNT),
@@ -900,21 +906,21 @@ class TestNonTireSourcesKeepOneReadingPerDay:
     ):
         first = await _fuel(client, auth_headers, vehicle, DAY, "70000")
         assert [(r.notes, r.fuel_record_id) for r in await _records(db_session, vehicle)] == [
-            (auto_sync_marker("fuel", first), first)
+            (None, first)
         ]
 
         second = await _fuel(client, auth_headers, vehicle, DAY, "70300")
 
         records = await _records(db_session, vehicle)
         assert [(r.date, r.odometer_km, r.notes, r.source, r.fuel_record_id) for r in records] == [
-            (DAY, Decimal("70300"), auto_sync_marker("fuel", second), "fuel", second)
+            (DAY, Decimal("70300"), None, "fuel", second)
         ]
         assert not {r.source for r in records} & TIRE_SOURCES
 
     async def test_a_fill_up_edit_updates_its_own_row_beside_a_newer_manual_one(
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
-        """A source's own row is found by its marker first: a manual entry added
+        """A source's own row is found by its owner column first: a manual entry added
         later that day does not stop the fill-up's corrected figure landing."""
         fuel_id = await _fuel(client, auth_headers, vehicle, DAY, "70000")
         manual = await client.post(
@@ -932,7 +938,7 @@ class TestNonTireSourcesKeepOneReadingPerDay:
         assert edited.status_code == 200, edited.text
 
         assert await _rows(db_session, vehicle) == [
-            (DAY, Decimal("70050"), auto_sync_marker("fuel", fuel_id), "fuel"),
+            (DAY, Decimal("70050"), f"owned by fuel #{fuel_id}", "fuel"),
             (DAY, Decimal("70100"), "hand", "manual"),
         ]
 

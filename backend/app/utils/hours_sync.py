@@ -5,8 +5,8 @@ Parallel to :mod:`app.utils.odometer_sync`, with one deliberate divergence
 SOURCE IDENTITY — ``fuel_record_id`` or ``service_visit_id`` — never by
 ``(vin, date)`` and never by parsing the ``[AUTO-SYNC ...]`` note marker. That
 gives service-sourced rows a stable identity so they can be removed by FK
-cascade (``ON DELETE CASCADE``) when their parent service visit is deleted,
-rather than orphaning the way the odometer track does today.
+cascade (``ON DELETE CASCADE``) when their parent service visit is deleted.
+The odometer track finds its rows by owner columns the same way now.
 
 The exception is ``publish_marked_hours``, for tire events, which have no FK:
 their rows carry the event's marker, ``source`` set to the tire source, both
@@ -100,13 +100,13 @@ async def sync_hours_from_record(
         - If ``engine_hours`` is ``None``: deletes the existing synced row (the
           reading was cleared on the source record) and returns ``None``. A
           no-op (no commit/flush) when no synced row exists.
-        - If a synced row exists: updates its ``engine_hours``, ``date``,
-          ``source``, and marker note in place — the SAME row, never a
-          duplicate. The FK column that identified it is already correct and
-          is left as-is.
+        - If a synced row exists: updates its ``engine_hours``, ``date`` and
+          ``source`` in place, the SAME row, never a duplicate. The FK column
+          that identified it is already correct and is left as-is, and so is
+          its note: that's the user's.
         - If none exists: creates one with the matching FK column set
           (``fuel_record_id`` or ``service_visit_id``), ``source=source_type``,
-          and note ``[AUTO-SYNC from {source_type} #{source_id}]``.
+          and no note.
         - Manual rows (``source='manual'``, both FKs null) are never located by
           the source-identity lookup, so they are never touched — even when
           they share the same ``(vin, date)`` as a synced row.
@@ -139,13 +139,10 @@ async def sync_hours_from_record(
         await _commit_or_flush(db, commit=commit)
         return None
 
-    auto_sync_marker = f"[AUTO-SYNC from {source_type} #{source_id}]"
-
     if existing is not None:
         existing.engine_hours = engine_hours
         existing.date = date
         existing.source = source_type
-        existing.notes = auto_sync_marker
         await _commit_or_flush(db, commit=commit, refresh=existing)
         return existing
 
@@ -153,7 +150,7 @@ async def sync_hours_from_record(
         vin=vin,
         date=date,
         engine_hours=engine_hours,
-        notes=auto_sync_marker,
+        notes=None,
         source=source_type,
         fuel_record_id=source_id if source_type == "fuel" else None,
         service_visit_id=source_id if source_type == "service_visit" else None,

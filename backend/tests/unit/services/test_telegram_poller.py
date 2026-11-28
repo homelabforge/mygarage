@@ -36,6 +36,7 @@ from app.services.telegram_poller import (
     is_outage,
     parse_stored_offset,
 )
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL
 
 TOKEN = "123456:TEST-token"
 BOT = "123456"
@@ -458,6 +459,60 @@ async def test_a_backlog_over_one_hundred_is_handled_over_rounds(db_session, swi
     assert len(fake.replies) == 100
     await _round(poller, fake)
     assert len(fake.replies) == 105
+
+
+@pytest.mark.asyncio
+async def test_the_offset_is_committed_with_the_fill_up_and_never_apart(
+    db_session, switches, sessions, test_vehicle
+):
+    """The fill-up takes the vehicle lock before its first write, so the offset
+    can't be staged ahead of it; it rides in the fill-up's own commit instead."""
+    fake = FakeTelegram()
+    poller = TelegramPoller()
+    await _round(poller, fake)
+    vin = test_vehicle["vin"]
+    update = fake.message(f"fuel {vin} 10000 40")
+    acknowledged = f"{BOT}:{update + 1}"
+    seen: list[tuple[str | None, int]] = []
+    real_commit = AsyncSession.commit
+
+    async def commit(self: AsyncSession) -> None:
+        offset = await self.scalar(select(Setting.value).where(Setting.key == OFFSET_KEY))
+        fill_ups = await self.scalar(
+            select(func.count())
+            .select_from(FuelRecord)
+            .where(FuelRecord.vin == vin, FuelRecord.notes == "via telegram")
+        )
+        seen.append((offset, fill_ups or 0))
+        await real_commit(self)
+
+    with patch.object(AsyncSession, "commit", commit):
+        await _round(poller, fake)
+
+    assert (acknowledged, 1) in seen, seen
+    # A commit carrying one without the other is the offset staged apart.
+    assert all((offset == acknowledged) == (count == 1) for offset, count in seen), seen
+
+
+@pytest.mark.asyncio
+async def test_a_busy_vehicle_is_a_reply_and_the_update_is_acknowledged(
+    db_session, switches, sessions, test_vehicle
+):
+    fake = FakeTelegram()
+    poller = TelegramPoller()
+    await _round(poller, fake)
+    vin = test_vehicle["vin"]
+    update = fake.message(f"fuel {vin} 10000 40")
+
+    with patch(
+        "app.services.fuel_ingest.lock_vehicle_for_write",
+        AsyncMock(side_effect=HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)),
+    ):
+        await _round(poller, fake)
+
+    assert await _fill_ups(db_session, vin) == 0
+    assert fake.replies == [f"Could not log that: {LOCK_BUSY_DETAIL}"]
+    assert await _stored(db_session) == f"{BOT}:{update + 1}"
 
 
 @pytest.mark.asyncio

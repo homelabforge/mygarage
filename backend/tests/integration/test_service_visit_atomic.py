@@ -36,7 +36,7 @@ from app.services import maintenance_service
 from app.services import service_visit_service as svs_module
 from app.services.service_visit_service import ServiceVisitService
 from app.services.vehicle_lock import lock_vehicle_for_write
-from app.utils.odometer_sync import auto_sync_marker
+from app.utils.reading_owner import ReadingOwner, owned_by
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -411,11 +411,11 @@ class TestNormalCreateGuard:
                 await read.execute(
                     select(OdometerRecord).where(
                         OdometerRecord.vin == vin,
-                        OdometerRecord.notes == auto_sync_marker("service_visit", visit_id),
+                        owned_by(OdometerRecord, ReadingOwner("service_visit", visit_id)),
                     )
                 )
             ).scalar_one()
-            assert odo.odometer_km == Decimal("10000")
+            assert (odo.odometer_km, odo.notes) == (Decimal("10000"), None)
             hours = (
                 await read.execute(
                     select(HoursRecord).where(HoursRecord.service_visit_id == visit_id)

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { invalidateReadingViews } from '@/hooks/useReminders'
 import type { FuelRecordListResponse, FuelRecordCreate, FuelRecordUpdate } from '@/types/fuel'
@@ -37,6 +37,14 @@ export function useFuelRecords(
   })
 }
 
+/** A fill-up write can move or drop its DEF record, so the DEF views refresh too. */
+function invalidateFuelWrite(queryClient: QueryClient, vin: string): void {
+  queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
+  queryClient.invalidateQueries({ queryKey: ['defRecords', vin] })
+  queryClient.invalidateQueries({ queryKey: ['defAnalytics', vin] })
+  invalidateReadingViews(queryClient, vin)
+}
+
 export function useDeleteFuelRecord(vin: string) {
   const queryClient = useQueryClient()
   return useMutation({
@@ -44,8 +52,7 @@ export function useDeleteFuelRecord(vin: string) {
       await api.delete(`/vehicles/${vin}/fuel/${recordId}`)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
-      invalidateReadingViews(queryClient, vin)
+      invalidateFuelWrite(queryClient, vin)
     },
   })
 }
@@ -66,8 +73,7 @@ export function useCreateFuelRecord(vin: string) {
       return data
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
-      invalidateReadingViews(queryClient, vin)
+      invalidateFuelWrite(queryClient, vin)
     },
   })
 }
@@ -80,8 +86,7 @@ export function useUpdateFuelRecord(vin: string) {
       return data
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
-      invalidateReadingViews(queryClient, vin)
+      invalidateFuelWrite(queryClient, vin)
     },
   })
 }

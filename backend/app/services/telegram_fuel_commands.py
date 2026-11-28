@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -177,9 +178,16 @@ def message_date(message: dict[str, Any]) -> date | None:
 
 
 async def handle_message(
-    db: AsyncSession, message: dict[str, Any], configured_chat: str
+    db: AsyncSession,
+    message: dict[str, Any],
+    configured_chat: str,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> CommandResult:
     """Answer one message. Commits only when it logs a fill-up (``logged=True``).
+
+    `before_commit` rides along in the fill-up's commit (see
+    `fuel_ingest.create_fuel_record`); it doesn't run when nothing is logged.
 
     Rejections (a bad command, an unknown or ambiguous vehicle, an
     out-of-range value) become replies. Anything else propagates: the caller
@@ -216,7 +224,7 @@ async def handle_message(
         odometer_unit = parsed.odometer_unit or ctx.units.distance
         payload = build_payload(parsed, vin=vehicle.vin, distance_unit=ctx.units.distance)
         payload.date = message_date(message)
-        result = await create_fuel_record(db, payload)
+        result = await create_fuel_record(db, payload, before_commit=before_commit)
     except HTTPException as exc:
         return CommandResult(reply=f"Could not log that: {exc.detail}")
     except ValidationError as exc:

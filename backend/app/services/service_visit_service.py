@@ -5,7 +5,7 @@ import logging
 from collections.abc import Mapping, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Exists, delete, func, or_, select
+from sqlalchemy import ColumnElement, Exists, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, joinedload, selectinload
@@ -763,20 +763,11 @@ class ServiceVisitService:
         Delete a service visit.
 
         Also cleans up records this visit auto-synced:
-        - the auto-synced ``odometer_records`` row(s) for this visit —
-          marker-guarded (``[AUTO-SYNC from service_visit #{id}]``, or the
-          legacy ``[AUTO-SYNC from service #{id}]`` marker) so a manual
-          odometer reading is NEVER deleted, even one sharing the exact
-          same ``(vin, date)``. Matches on ``vin`` + marker only, NOT
-          ``date`` — the marker already uniquely identifies the row(s) this
-          visit synced, and if the visit's date was edited after the sync,
-          the synced row lives at the OLD date while ``visit.date`` now
-          reflects the NEW one; a ``date == visit.date`` predicate would
-          miss it and orphan it forever. Service-sourced odometer rows
-          carry no FK (unlike fuel-sourced ones via ``fuel_record_id``), so
-          nothing cascades them away on their own — this fixes the
-          pre-existing distance-track orphan bug, bringing it to parity
-          with the hours track's real FK cascade.
+        - the ``odometer_records`` row this visit owns (its
+          ``service_visit_id``), on whatever date it sits, so a manual
+          reading on the same day is never touched. Removed here rather than
+          left to the FK cascade, because the day it frees may owe a same-day
+          fill-up or DEF purchase its reading back (``remove_synced_odometer``).
         - the synced ``hours_records`` row via ``remove_synced_hours``.
           Belt-and-suspenders: ``hours_records.service_visit_id`` is an
           ON DELETE CASCADE FK, so the row is already removed once the
@@ -792,7 +783,6 @@ class ServiceVisitService:
         Raises:
             HTTPException: 404 if not found, 403 if not authorized
         """
-        from app.models.odometer import OdometerRecord
         from app.services.auth import get_vehicle_or_403
 
         vin = vin.upper().strip()
@@ -804,25 +794,9 @@ class ServiceVisitService:
             await lock_vehicle_for_write(self.db, vin)
             visit = await self.get_service_visit(vin, visit_id, current_user)
 
-            # Phase 4b: delete the auto-synced odometer row(s) for this visit
-            # -- ONLY rows that still carry THIS visit's AUTO-SYNC marker.
-            # No date predicate: the marker alone uniquely identifies the
-            # row(s) this visit synced (regardless of which date they sit
-            # at), so it can't over-delete, and it also catches a synced row
-            # left behind at an OLD date after the visit's date was edited
-            # (a date == visit.date filter would miss that row and orphan
-            # it). Never touches a manual row.
-            from app.utils.odometer_sync import auto_sync_marker, legacy_service_marker
-
-            auto_sync_markers = (
-                auto_sync_marker("service_visit", visit_id),
-                legacy_service_marker(visit_id),
-            )
-            await self.db.execute(
-                delete(OdometerRecord)
-                .where(OdometerRecord.vin == vin)
-                .where(OdometerRecord.notes.in_(auto_sync_markers))
-            )
+            # By hand, not by cascade: the day this frees may owe a same-day
+            # record its reading back.
+            await remove_synced_odometer(self.db, vin, "service_visit", visit_id)
 
             # Belt-and-suspenders hours cleanup (see docstring) -- composed
             # into the same transaction as the visit delete below.

@@ -2,7 +2,6 @@
 
 import json
 import logging
-import re
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -30,6 +29,7 @@ from app.models import (
     Vehicle,
     WarrantyRecord,
 )
+from app.utils.reading_owner import owner_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -74,13 +74,16 @@ async def _post_csv(client: AsyncClient, headers: dict, vin: str, pair: str, bod
     return r.json()
 
 
-_MARKER = re.compile(r"^\[AUTO-SYNC from (\w+) #\d+\]$")
+def _note(row: OdometerRecord | HoursRecord) -> str | None:
+    """An owned row as `<owned:kind>`, since its owner's id is the new record's; else its note.
 
-
-def _note(notes: str | None) -> str | None:
-    """A sync marker as `<marker:source>`, since its id is the new row's; other notes as they are."""
-    match = _MARKER.match(notes or "")
-    return f"<marker:{match.group(1)}>" if match else notes
+    A source writes no note, so an owned row has none.
+    """
+    owner = owner_of(row)
+    if owner is None:
+        return row.notes
+    assert row.notes is None, row.notes
+    return f"<owned:{owner.kind}>"
 
 
 async def _odometer_rows(
@@ -94,7 +97,7 @@ async def _odometer_rows(
                 .order_by(OdometerRecord.date, OdometerRecord.id)
             )
         ).scalars()
-        return [(r.date, r.odometer_km, _note(r.notes), r.source) for r in rows]
+        return [(r.date, r.odometer_km, _note(r), r.source) for r in rows]
 
 
 async def _hours_rows(sessionmaker: Any, vin: str) -> list[tuple[date, Decimal, str | None, str]]:
@@ -106,7 +109,7 @@ async def _hours_rows(sessionmaker: Any, vin: str) -> list[tuple[date, Decimal, 
                 .order_by(HoursRecord.date, HoursRecord.id)
             )
         ).scalars()
-        return [(r.date, r.engine_hours, _note(r.notes), r.source) for r in rows]
+        return [(r.date, r.engine_hours, _note(r), r.source) for r in rows]
 
 
 # -- G4-77: a duplicate pair already stored is a skip, not a row error ------------
@@ -197,7 +200,7 @@ async def test_a_legacy_fuel_only_backup_gives_a_mileage_reminder(
     # main: success_count 0, "Reminder 0: no odometer reading to count from"
     assert data["reminders"]["success_count"] == 1, data
     assert await _odometer_rows(test_sessionmaker, vin) == [
-        (date(2026, 1, 10), Decimal("50000.00"), "<marker:fuel>", "fuel")
+        (date(2026, 1, 10), Decimal("50000.00"), "<owned:fuel>", "fuel")
     ]
     async with test_sessionmaker() as fresh:
         (reminder,) = (await fresh.execute(select(Reminder).where(Reminder.vin == vin))).scalars()
@@ -220,8 +223,8 @@ async def test_a_fuel_csv_import_syncs_the_odometer_once_per_day(
     assert data["success_count"] == 3, data
     # main: [] (the fuel CSV import never synced the odometer)
     assert await _odometer_rows(test_sessionmaker, vin) == [
-        (date(2026, 2, 1), Decimal("1010.00"), "<marker:fuel>", "fuel"),
-        (date(2026, 2, 5), Decimal("1400.00"), "<marker:fuel>", "fuel"),
+        (date(2026, 2, 1), Decimal("1010.00"), "<owned:fuel>", "fuel"),
+        (date(2026, 2, 5), Decimal("1400.00"), "<owned:fuel>", "fuel"),
     ]
 
 
@@ -238,10 +241,10 @@ async def test_a_service_csv_import_syncs_the_odometer_and_hours(
     assert data["success_count"] == 1, data
     # main: [] and [] (no sync on the service CSV import)
     assert await _odometer_rows(test_sessionmaker, vin) == [
-        (date(2026, 2, 10), Decimal("2000.00"), "<marker:service_visit>", "service_visit")
+        (date(2026, 2, 10), Decimal("2000.00"), "<owned:service_visit>", "service_visit")
     ]
     assert await _hours_rows(test_sessionmaker, vin) == [
-        (date(2026, 2, 10), Decimal("40.5"), "<marker:service_visit>", "service_visit")
+        (date(2026, 2, 10), Decimal("40.5"), "<owned:service_visit>", "service_visit")
     ]
 
 
@@ -284,7 +287,7 @@ async def test_a_def_json_import_syncs_the_odometer(
     assert data["def_records"]["success_count"] == 1, data
     # main: []
     assert await _odometer_rows(test_sessionmaker, vin) == [
-        (date(2026, 2, 12), Decimal("2500.00"), "<marker:def>", "def")
+        (date(2026, 2, 12), Decimal("2500.00"), "<owned:def>", "def")
     ]
 
 

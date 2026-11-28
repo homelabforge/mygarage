@@ -10,9 +10,11 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.odometer import OdometerRecord
 from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import odometer_rows, owned
 
 
 @pytest.mark.integration
@@ -334,7 +336,9 @@ class TestOdometerRecordRoutes:
         assert data["notes"] == "Updated notes only"
 
 
-async def _synced_row(client: AsyncClient, headers: dict, vin: str) -> tuple[dict, dict]:
+async def _synced_row(
+    client: AsyncClient, headers: dict, db: AsyncSession, vin: str
+) -> tuple[dict, dict]:
     """A service visit and the odometer row it synced."""
     made = await client.post(
         f"/api/vehicles/{vin}/service-visits",
@@ -343,11 +347,10 @@ async def _synced_row(client: AsyncClient, headers: dict, vin: str) -> tuple[dic
     )
     assert made.status_code == 201, made.text
     visit = made.json()
-    rows = await _odometer_rows(client, headers, vin)
-    marker = auto_sync_marker("service_visit", visit["id"])
-    owned = [r for r in rows if r["notes"] == marker]
-    assert len(owned) == 1, rows
-    return visit, owned[0]
+    rows = await odometer_rows(db, vin)
+    synced = owned(rows, "service_visit", visit["id"])
+    assert len(synced) == 1, rows
+    return visit, synced[0]
 
 
 async def _odometer_rows(client: AsyncClient, headers: dict, vin: str) -> list[dict]:
@@ -359,27 +362,33 @@ async def _odometer_rows(client: AsyncClient, headers: dict, vin: str) -> list[d
 @pytest.mark.integration
 @pytest.mark.asyncio
 class TestSyncedRowNoteEdit:
-    """A note edit on a synced row keeps the marker its source deletes it by."""
+    """A synced row's note is the user's: an edit sticks, and the row still goes with its source."""
 
     @pytest.mark.parametrize("notes", ["fixed typo", "", None])
-    async def test_a_note_edit_keeps_the_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle, notes
+    async def test_a_note_edit_sticks(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session, notes
     ):
         vin = own_vehicle.vin
-        visit, row = await _synced_row(client, auth_headers, vin)
-        marker = auto_sync_marker("service_visit", visit["id"])
+        _visit, row = await _synced_row(client, auth_headers, db_session, vin)
 
+        edited = await client.put(
+            f"/api/vehicles/{vin}/odometer/{row['id']}",
+            json={"notes": "first"},
+            headers=auth_headers,
+        )
+        assert edited.status_code == 200, edited.text
         edited = await client.put(
             f"/api/vehicles/{vin}/odometer/{row['id']}", json={"notes": notes}, headers=auth_headers
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] == marker
+        # main: the lock kept the marker
+        assert edited.json()["notes"] == notes
 
     async def test_deleting_the_visit_still_removes_the_edited_row(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
-        visit, row = await _synced_row(client, auth_headers, vin)
+        visit, row = await _synced_row(client, auth_headers, db_session, vin)
         edited = await client.put(
             f"/api/vehicles/{vin}/odometer/{row['id']}",
             json={"notes": "fixed typo"},
@@ -395,11 +404,11 @@ class TestSyncedRowNoteEdit:
             r for r in await _odometer_rows(client, auth_headers, vin) if r["id"] == row["id"]
         ] == []
 
-    async def test_a_figure_and_note_edit_changes_the_figure_and_keeps_the_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle
+    async def test_a_figure_and_note_edit_changes_both(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
-        visit, row = await _synced_row(client, auth_headers, vin)
+        _visit, row = await _synced_row(client, auth_headers, db_session, vin)
         edited = await client.put(
             f"/api/vehicles/{vin}/odometer/{row['id']}",
             json={"odometer_km": 5100, "notes": "fixed typo"},
@@ -407,7 +416,8 @@ class TestSyncedRowNoteEdit:
         )
         assert edited.status_code == 200, edited.text
         assert float(edited.json()["odometer_km"]) == 5100
-        assert edited.json()["notes"] == auto_sync_marker("service_visit", visit["id"])
+        # main: the lock kept the marker
+        assert edited.json()["notes"] == "fixed typo"
 
     @pytest.mark.parametrize(
         "original",

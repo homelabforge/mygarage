@@ -335,9 +335,13 @@ class TelegramPoller:
         try:
             async with AsyncSessionLocal() as db:
                 await load_household_zone(db)
-                # Staged in this session, so a fill-up's commit carries it.
-                await _stage_offset(db, bot_id, update_id + 1)
-                result = await handle_message(db, message, chat_id)
+
+                async def stage() -> None:
+                    await _stage_offset(db, bot_id, update_id + 1)
+
+                # Handed in, not staged first: the fill-up takes the vehicle's
+                # write lock before its first write, and its commit carries this.
+                result = await handle_message(db, message, chat_id, before_commit=stage)
                 if not result.logged:
                     # Commit the offset alone, never whatever the session holds.
                     await db.rollback()

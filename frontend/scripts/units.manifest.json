@@ -3488,8 +3488,8 @@
     {
       "path": "src/hooks/queries/useFuelRecords.ts",
       "disposition": "no unit behaviour",
-      "digest": "4b6bb55d1e989c48665d53381be37c9851fcaeacd6488367ac0ae90582b8913a",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 3 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. Re-reviewed for batch 3a (2026-10): the import toast gained the backend's error and warning strings; no quantity is read, formatted or converted."
+      "digest": "b78c61a696ee824dad44255fefea9ede544b1b041ea10f95127c56fc7a853365",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 3 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. Re-reviewed for batch 3a (2026-10): the import toast gained the backend's error and warning strings; no quantity is read, formatted or converted. 2026-11-28 (reading-ownership-fk): fuel create, update and delete also refresh the DEF list and analytics; no quantity is read, formatted or converted."
     },
     {
       "path": "src/hooks/queries/useHoursRecords.ts",

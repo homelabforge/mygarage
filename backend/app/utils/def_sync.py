@@ -39,7 +39,9 @@ async def sync_def_from_fuel_record(
 ) -> DEFRecord | None:
     """Create or update a DEF observation record linked to a fuel record.
 
-    Metric-canonical since v2.26.2: odometer_km (Decimal km).
+    Metric-canonical since v2.26.2: odometer_km (Decimal km). An update also
+    drops the row the record synced after a DEF-page edit: the fill-up's own
+    row carries its reading now.
 
     Args:
         commit: When True (default) commits the change. When False the
@@ -55,6 +57,8 @@ async def sync_def_from_fuel_record(
         existing.fill_level = fill_level
         existing.date = date
         existing.odometer_km = odometer_km
+        await db.flush()
+        await remove_synced_odometer(db, vin, "def", existing.id)
         if commit:
             await db.commit()
             await db.refresh(existing)
@@ -85,6 +89,29 @@ async def sync_def_from_fuel_record(
     return def_record
 
 
+async def follow_fuel_edit(
+    db: AsyncSession,
+    vin: str,
+    fuel_record_id: int,
+    date: date_type,
+    odometer_km: Decimal | None,
+) -> None:
+    """Move a fill-up's DEF record to the fill-up's new date and odometer.
+
+    For an edit that didn't send a DEF level (the normal fuel form doesn't),
+    so the fill level stays. The record's own row goes too, the way an update
+    through `sync_def_from_fuel_record` drops it. Flushes, never commits.
+    """
+    result = await db.execute(
+        select(DEFRecord).where(DEFRecord.origin_fuel_record_id == fuel_record_id)
+    )
+    for record in result.scalars().all():
+        record.date = date
+        record.odometer_km = odometer_km
+        await db.flush()
+        await remove_synced_odometer(db, vin, "def", record.id)
+
+
 async def delete_def_for_fuel_record(
     db: AsyncSession,
     vin: str,
@@ -92,9 +119,9 @@ async def delete_def_for_fuel_record(
 ) -> int:
     """Delete the DEF records a fuel record wrote, and the odometer readings they synced.
 
-    One edited through the DEF page syncs its own reading, which has no FK to
-    cascade from, so it goes by marker here. Does NOT commit: the caller owns
-    the transaction, for atomicity with the fuel record write.
+    One edited through the DEF page syncs its own reading, which goes here
+    first so its freed day can get a reading back. Does NOT commit: the caller
+    owns the transaction, for atomicity with the fuel record write.
 
     Returns:
         Number of DEF records deleted
