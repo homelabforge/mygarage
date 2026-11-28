@@ -752,8 +752,9 @@ async def import_odometer_csv(
                 continue
             _within_api_bounds(OdometerRecordCreate, odometer_km=odometer_km)
 
-            # An old export carries sync markers as notes; they're cut like 167 cut them.
-            notes = _without_sync_marker(row.get("Notes", "").strip() or None)
+            # An old export carries sync markers as notes. This file has no source
+            # column, so a note goes only when it's one whole marker.
+            notes = _without_sync_marker(row.get("Notes", "").strip() or None, source=None)
 
             # Check for duplicates if requested
             if (
@@ -846,8 +847,11 @@ async def import_hours_csv(
                 continue
             _within_api_bounds(HoursRecordCreate, engine_hours=engine_hours)
 
-            # An old export carries sync markers as notes; they're cut like 167 cut them.
-            notes = _without_sync_marker(row.get("Notes", "").strip() or None)
+            # An old export carries sync markers as notes; its source says if they're cut.
+            notes = _without_sync_marker(
+                row.get("Notes", "").strip() or None,
+                source=row.get("Source", "").strip() or None,
+            )
 
             # Check for duplicates if requested. NUMERIC(10,1); no source (T-19).
             if (

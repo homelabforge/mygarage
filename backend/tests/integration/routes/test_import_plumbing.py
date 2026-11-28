@@ -466,6 +466,7 @@ async def test_an_imported_note_keeps_the_lines_after_its_marker(
                 {
                     "date": "2026-05-09",
                     "reading": 1600.0,
+                    "source": "fuel",
                     "notes": "Oil change [AUTO-SYNC from fuel #12\nReceipt in glovebox",
                 }
             ],
@@ -473,6 +474,7 @@ async def test_an_imported_note_keeps_the_lines_after_its_marker(
                 {
                     "date": "2026-05-09",
                     "engine_hours": 53.0,
+                    "source": "fuel",
                     "notes": "Checked [AUTO-SYNC from fuel #12]\n\nBelt looks worn",
                 }
             ],
@@ -519,6 +521,107 @@ async def test_a_reading_csv_row_loses_its_marker(
     rows = await (_odometer_rows if pair == "odometer" else _hours_rows)(test_sessionmaker, vin)
     # main: notes "[AUTO-SYNC from fuel #12]"
     assert [(notes, source) for _d, _v, notes, source in rows] == [(None, "manual")]
+
+
+_TYPED = "text [AUTO-SYNC from fuel #3] text"
+_WHOLE = "[AUTO-SYNC from fuel #3]"
+
+
+async def test_an_imported_users_note_keeps_marker_shaped_text(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+):
+    """Only a sync's own row, or a manual one whose whole note is a marker, gets cut."""
+    vin = await _vehicle(db_session, test_user["id"], "B3RTNOTEKEEPJSON1")
+    data = await _post_json(
+        client,
+        auth_headers,
+        vin,
+        {
+            "export_version": "9",
+            "units": "metric",
+            "odometer_records": [
+                {"date": "2026-07-01", "odometer_km": 1000.0, "source": "manual", "notes": _TYPED},
+                {"date": "2026-07-02", "odometer_km": 1100.0, "source": "manual", "notes": _WHOLE},
+                {
+                    "date": "2026-07-03",
+                    "odometer_km": 1200.0,
+                    "source": "fuel",
+                    "notes": f"Topped off {_WHOLE}",
+                },
+                {
+                    "date": "2026-07-04",
+                    "odometer_km": 1300.0,
+                    "source": "livelink",
+                    "notes": _WHOLE,
+                },
+                {"date": "2026-07-05", "odometer_km": 1400.0, "notes": f"  {_WHOLE}  "},
+                {"date": "2026-07-06", "odometer_km": 1500.0, "notes": _TYPED},
+            ],
+            "hours_records": [
+                {"date": "2026-07-01", "engine_hours": 50.0, "source": "manual", "notes": _TYPED},
+                {"date": "2026-07-02", "engine_hours": 51.0, "source": "manual", "notes": _WHOLE},
+                {
+                    "date": "2026-07-03",
+                    "engine_hours": 52.0,
+                    "source": "fuel",
+                    "notes": f"Checked {_WHOLE}",
+                },
+            ],
+        },
+    )
+    assert data["odometer_records"]["success_count"] == 6, data
+    assert data["hours_records"]["success_count"] == 3, data
+    assert await _odometer_rows(test_sessionmaker, vin) == [
+        (date(2026, 7, 1), Decimal("1000.00"), _TYPED, "manual"),
+        (date(2026, 7, 2), Decimal("1100.00"), None, "manual"),
+        (date(2026, 7, 3), Decimal("1200.00"), "Topped off", "manual"),
+        (date(2026, 7, 4), Decimal("1300.00"), _WHOLE, "livelink"),
+        (date(2026, 7, 5), Decimal("1400.00"), None, "manual"),
+        (date(2026, 7, 6), Decimal("1500.00"), _TYPED, "manual"),
+    ]
+    assert await _hours_rows(test_sessionmaker, vin) == [
+        (date(2026, 7, 1), Decimal("50.0"), _TYPED, "manual"),
+        (date(2026, 7, 2), Decimal("51.0"), None, "manual"),
+        (date(2026, 7, 3), Decimal("52.0"), "Checked", "manual"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pair", "body", "kept"),
+    [
+        (
+            # No source column, so a note goes only when it's a whole marker.
+            "odometer",
+            "units_version,unit_system,Date,Reading (km),Notes\n"
+            f"7,metric,2026-07-01,1000.00,{_TYPED}\n"
+            f"7,metric,2026-07-02,1100.00,{_WHOLE}\n",
+            [_TYPED, None],
+        ),
+        (
+            "hours",
+            "Date,Engine Hours,Notes,Source\n"
+            f"2026-07-01,50.0,{_TYPED},manual\n"
+            f"2026-07-02,51.0,{_WHOLE},manual\n"
+            f"2026-07-03,52.0,Checked {_WHOLE},fuel\n",
+            [_TYPED, None, "Checked"],
+        ),
+    ],
+)
+async def test_an_imported_csv_note_keeps_marker_shaped_text(
+    pair: str,
+    body: str,
+    kept: list[str | None],
+    client: AsyncClient,
+    auth_headers,
+    test_user,
+    db_session: AsyncSession,
+    test_sessionmaker,
+):
+    vin = await _vehicle(db_session, test_user["id"], f"B3RTNOTEKEEPCSV{pair[0].upper()}1")
+    data = await _post_csv(client, auth_headers, vin, pair, body)
+    assert data["success_count"] == len(kept), data
+    rows = await (_odometer_rows if pair == "odometer" else _hours_rows)(test_sessionmaker, vin)
+    assert [(notes, source) for _d, _v, notes, source in rows] == [(k, "manual") for k in kept]
 
 
 # -- R7: a converted figure is stored at the column's scale --------------------

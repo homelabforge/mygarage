@@ -57,9 +57,37 @@ def test_a_note_with_no_marker_comes_back_untouched(notes: str | None) -> None:
 
 
 def test_the_import_helper_cuts_with_the_copy() -> None:
-    assert _without_sync_marker(f"  oil {_M}\n\nSecond para ") == "oil\n\nSecond para"
-    assert _without_sync_marker("   ") is None
-    assert _without_sync_marker(42) == 42
+    assert _without_sync_marker(f"  oil {_M}\n\nSecond para ", source="fuel") == (
+        "oil\n\nSecond para"
+    )
+    assert _without_sync_marker("   ", source="fuel") is None
+    assert _without_sync_marker(42, source="fuel") == 42
+
+
+@pytest.mark.parametrize(
+    ("notes", "source", "kept"),
+    [
+        # A sync's own row: any marker text goes.
+        (f"a {_M} b", "fuel", "a b"),
+        (f"a {_M} b", "service", "a b"),
+        (f"a {_M} b", "tire_rotation", "a b"),
+        # A manual or sourceless row: only a whole marker goes.
+        (f" {_M} ", "manual", None),
+        (f" {_M} ", None, None),
+        (f"a {_M} b", "manual", f"a {_M} b"),
+        (f"a {_M} b", None, f"a {_M} b"),
+        (f"{_M}{_M}", "manual", f"{_M}{_M}"),
+        ("[AUTO-SYNC from fuel #3", None, "[AUTO-SYNC from fuel #3"),
+        # Any other source keeps its note.
+        (_M, "livelink", _M),
+        (_M, "webhook", _M),
+        (_M, "something_new", _M),
+    ],
+)
+def test_the_import_helper_cuts_only_a_syncs_markers(
+    notes: str, source: str | None, kept: str | None
+) -> None:
+    assert _without_sync_marker(notes, source=source) == kept
 
 
 # --- the copy can't drift from 167 --------------------------------------------

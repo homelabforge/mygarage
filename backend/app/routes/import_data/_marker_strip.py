@@ -152,3 +152,13 @@ def without_sync_marker(notes: str | None) -> str | None:
         i = _rejoin(left, text, join)
     left.extend(text[i:])
     return "".join(left).strip() or None
+
+
+#: A note that's exactly one marker, all an old synced row ever held. Not part of
+#: 167's cut: an import uses it to spot those rows among a user's own.
+_WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from [a-z_]+ #\d+\]")
+
+
+def is_whole_sync_marker(notes: str) -> bool:
+    """Whether `notes`, trimmed, is exactly one marker and nothing else."""
+    return _WHOLE_MARKER.fullmatch(notes.strip()) is not None
