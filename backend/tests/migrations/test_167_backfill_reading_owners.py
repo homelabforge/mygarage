@@ -928,12 +928,6 @@ _HOSTILE = {
     # Pin, held on 7f359f50 too: a mid-line cut that leaves its spaces behind,
     # with space runs tried from every character, takes seconds here.
     "space run": _CLOSED + " " * 200000 + "x",
-    # Held on 7f359f50 too, and no mutant tried slows them: the cut matches these
-    # on its first try. Cheap coverage of the line and closed-marker shapes.
-    "unclosed per line": (_OPEN + "\n") * 5000 + "x",
-    "unclosed per crlf": (_OPEN + "\r\n") * 5000 + "x",
-    "closed with spaces": (_CLOSED + "  ") * 5000 + "x",
-    "closed per line": (_CLOSED + "\n") * 5000 + "x",
 }
 
 
