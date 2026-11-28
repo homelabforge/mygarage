@@ -484,7 +484,12 @@ async def test_pg_init_db_goes_on_once_the_repair_is_stamped(
 async def test_sqlite_init_db_still_logs_a_bootstrap_failure_and_goes_on(
     tmp_path: Path, repair_stem: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Guard: SQLite keeps today's policy. Kills dropping the dialect test from the check."""
+    """Guard: the timestamp repair check is PG-only, so it doesn't stop a SQLite start.
+
+    Kills dropping the dialect test from that check. The reading owner check does
+    stop this start (no history to read), so it's stubbed out here and tested in
+    test_require_reading_owners.py.
+    """
     from sqlalchemy.ext.asyncio import create_async_engine
 
     from app import database

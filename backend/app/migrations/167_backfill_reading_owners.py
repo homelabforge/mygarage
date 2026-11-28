@@ -4,15 +4,18 @@ A synced odometer or hours row was tied to its record by a note that was
 exactly ``[AUTO-SYNC from <kind> #<id>]``. 166 added a column per owner table;
 this moves each marker into its column, per table (odometer, then hours):
 
-- A marker its own kind wrote (``source`` is the kind; fuel and the legacy
-  ``service`` kind also take ``manual``, the pre-035 default, and ``service``
-  counts as ``service_visit``; hours rows need the kind itself) whose owner is
-  on the row's vin: the column gets the owner, ``source`` the kind, the note
-  goes. An owner column already set to another live owner on the vin keeps it.
+- A marker its own kind wrote (``source`` is the kind, and ``service`` counts
+  as ``service_visit``; on odometer rows fuel and visit markers, legacy
+  ``service`` ones included, also take ``manual``, the pre-035 default, or no
+  source at all; hours rows need the kind itself) whose owner is on the row's
+  vin: the column gets the owner, ``source`` the kind, the note goes. An owner
+  column already set to another live owner on the vin keeps it.
 - A rotation marker, or a set marker whose set is gone: the note goes, no owner.
 - The same marker on a row its kind didn't write: hand-typed, left alone.
-- A marker of one kind on a row whose column of another kind is set: that
-  column wins when its owner is on the vin and ``source`` is its kind.
+- A marker of one kind on a row whose column of another kind is set: when
+  ``source`` is that column's kind, the column wins if its owner is on the vin
+  and the row is an orphan if not; otherwise the marker rules above decide
+  between hand-typed and orphan.
 - Anything else that was synced but has no live owner on the vin (a gone or
   other-vin owner, or a kind's ``source`` with that column empty) is an orphan.
   ``tire_set`` rows aren't: a set delete keeps its reading by design.
@@ -63,6 +66,9 @@ FATAL = True
 _WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from ([a-z_]+) #(\d+)\]")
 #: A marker anywhere in a note, closed or not: the opening is enough.
 _ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]]*\]?")
+#: The same, taking the whitespace after it when there's already some before it,
+#: so cutting it leaves one gap instead of two.
+_MARKER_CUT = re.compile(rf"(?:(?<=\s)|^)(?:{_ANY_MARKER.pattern})\s*|{_ANY_MARKER.pattern}")
 
 #: Each kind's owner column. Rotations have no table.
 _KIND_COLUMN: dict[str, str | None] = {
@@ -104,7 +110,8 @@ _TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 #: The sources an odometer marker of each kind may sit on and still be synced.
-#: Old fuel and service rows predate `source` and got 035's `manual`.
+#: Old fuel and service rows predate `source` and got 035's `manual` (a NULL
+#: source reads as manual too).
 _ODOMETER_PROVENANCE: dict[str, frozenset[str]] = {
     "fuel": frozenset({"fuel", "manual"}),
     "service_visit": frozenset({"service_visit", "manual"}),
@@ -174,7 +181,7 @@ def _strip(notes: str | None) -> str | None:
     """`notes` with any marker text cut out, None when nothing else is left."""
     if notes is None or _ANY_MARKER.search(notes) is None:
         return notes
-    return _ANY_MARKER.sub("", notes).strip() or None
+    return _MARKER_CUT.sub("", notes).strip() or None
 
 
 @dataclass
@@ -260,7 +267,7 @@ _TYPED = "typed"
 
 def _provenance(table_name: str, kind: str, source: str | None) -> bool:
     """Whether a `kind` marker on a row with `source` is one its kind wrote."""
-    source = _canon(source)
+    source = _canon(source) if source is not None else "manual"
     if source == kind:
         return True
     return table_name == "odometer_records" and source in _ODOMETER_PROVENANCE.get(
@@ -274,14 +281,18 @@ def _marker_row(
     own_col = _KIND_COLUMN[kind]
     set_cols = {c: v for c, v in row.owners.items() if v is not None}
 
-    # Claimed: another kind's column is set, so it decides, not the marker.
+    # Claimed: another kind's column is set. When the source says that kind wrote
+    # the row, the column decides; otherwise a marker its kind didn't write is typed.
     if set(set_cols) - {own_col}:
-        if len(set_cols) == 1:
-            ((col, owner_id),) = set_cols.items()
-            source = _canon(row.source)
-            if source in _COLUMN_KINDS[col] and owners.on_vin(col, owner_id, row.vin):
-                return _Link(source, col, owner_id, None)
-        return _ORPHAN
+        source = _canon(row.source)
+        claimers = [c for c in set_cols if source in _COLUMN_KINDS[c]]
+        if claimers:
+            if len(set_cols) == 1 and source is not None:
+                ((col, owner_id),) = set_cols.items()
+                if owners.on_vin(col, owner_id, row.vin):
+                    return _Link(source, col, owner_id, None)
+            return _ORPHAN
+        return _ORPHAN if _provenance(table_name, kind, row.source) else _TYPED
 
     if not _provenance(table_name, kind, row.source):
         return _TYPED
@@ -405,10 +416,17 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
         if link.col is not None and link.owner_id is not None
     }
 
+    # Rows each fuel, visit and DEF owner keeps after pass 1, linked or untouched.
     duplicated = Counter(
         (link.col, link.owner_id)
         for link in final.values()
         if link.col in _CANDIDATE_RANK and link.owner_id is not None
+    ) + Counter(
+        (c, v)
+        for row in rows
+        if row.id not in final and row.id not in orphan_ids
+        for c, v in row.owners.items()
+        if c in _CANDIDATE_RANK and v is not None
     )
     for (col, owner_id), n in sorted(duplicated.items()):
         if n > 1:

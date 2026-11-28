@@ -28,6 +28,7 @@ VIN = "VINAAAAAAAAAAAAA1"
 OTHER_VIN = "VINBBBBBBBBBBBBB2"
 DAY = "2026-03-14"
 NEXT_DAY = "2026-03-15"
+THIRD_DAY = "2026-03-16"
 KM = "80467.20"
 
 _ODO_COLUMNS = (
@@ -155,7 +156,7 @@ def _odo(
     rid: int,
     *,
     notes: str | None,
-    source: str,
+    source: str | None,
     vin: str = VIN,
     day: str = DAY,
     km: str = KM,
@@ -220,7 +221,7 @@ def _row(engine: Engine, table: str, rid: int) -> dict[str, Any]:
 
 
 def _expect(
-    source: str, notes: str | None, table: str = "odometer_records", **owners: int
+    source: str | None, notes: str | None, table: str = "odometer_records", **owners: int
 ) -> dict[str, Any]:
     """A row as `_row` reads it: these owners, every other column NULL."""
     return {"source": source, "notes": notes} | {c: owners.get(c) for c in _OWNER_COLUMNS[table]}
@@ -256,6 +257,7 @@ _ODO_LINKS = [
     ("fuel", "manual", "fuel", "fuel_record_id"),
     ("service_visit", "service_visit", "service_visit", "service_visit_id"),
     ("service_visit", "service", "service_visit", "service_visit_id"),
+    ("service_visit", "manual", "service_visit", "service_visit_id"),
     ("service", "manual", "service_visit", "service_visit_id"),
     ("service", "service", "service_visit", "service_visit_id"),
     ("def", "def", "def", "def_record_id"),
@@ -500,6 +502,68 @@ def test_a_claimed_row_whose_column_fails_is_an_orphan(engine_for_migration) -> 
 
 
 @_BOTH
+def test_a_fill_up_row_with_a_dead_column_and_a_def_marker_is_an_orphan(
+    engine_for_migration,
+) -> None:
+    # Its source says a fill-up wrote it, so a typed-looking marker doesn't save it.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _def(engine, 9, day=NEXT_DAY)
+    _odo(engine, 1, notes="[AUTO-SYNC from def #9]", source="fuel", fuel_record_id=99)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("manual", None)
+
+
+@_BOTH
+def test_a_hand_typed_marker_on_a_manual_row_with_a_live_column_is_left_alone(
+    engine_for_migration,
+) -> None:
+    # Fill-up 3 is rowless on the same day and figure, so an orphan would land on it.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 3)
+    _fuel(engine, 5, day=NEXT_DAY)
+    _def(engine, 9)
+    _tire(engine, 4)
+    _odo(engine, 1, notes="[AUTO-SYNC from def #9]", source="manual", fuel_record_id=5)
+    _odo(engine, 2, notes="[AUTO-SYNC from tire #4]", source="manual", fuel_record_id=5)
+    before = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == before
+
+
+@_BOTH
+def test_a_null_source_reads_as_manual(engine_for_migration) -> None:
+    # Installs that skipped 035's default: fuel and service markers still link.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5)
+    _visit(engine, 6)
+    _def(engine, 7)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #5]", source=None)
+    _odo(engine, 2, notes="[AUTO-SYNC from service #6]", source=None)
+    _odo(engine, 3, notes="[AUTO-SYNC from def #7]", source=None)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=5)
+    assert _row(engine, "odometer_records", 2) == _expect("service_visit", None, service_visit_id=6)
+    assert _row(engine, "odometer_records", 3) == _expect(None, "[AUTO-SYNC from def #7]")
+
+
+@_BOTH
+def test_an_owner_with_a_linked_and_an_untouched_row_is_logged(
+    engine_for_migration, caplog
+) -> None:
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #5]", source="fuel", fuel_record_id=5)
+    _odo(engine, 2, notes="topped off", source="fuel", fuel_record_id=5)
+    caplog.set_level(logging.WARNING)
+    _upgrade(engine)
+    assert "167: odometer_records fuel_record_id 5 owns 2 rows" in caplog.text
+
+
+@_BOTH
 def test_unknown_kinds_livelink_webhook_and_manual_rows_are_left_alone(
     engine_for_migration,
 ) -> None:
@@ -714,9 +778,16 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _tables(engine)
     _odo(engine, 1, notes="oil change [AUTO-SYNC from service_visit #4", source="service_visit")
     _odo(engine, 2, notes="[AUTO-SYNC from fuel #3] top off", source="fuel")
+    _odo(engine, 3, notes="oil [AUTO-SYNC from fuel #3] filter", source="fuel")
+    _odo(engine, 4, notes="receipt[AUTO-SYNC from fuel #3]\n  kept  as typed", source="fuel")
+    _odo(engine, 5, notes="a\n[AUTO-SYNC from fuel #3]\nb", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
+    # Only the gap the cut leaves closes; the user's own spacing stays.
+    assert _row(engine, "odometer_records", 3) == _expect("manual", "oil filter")
+    assert _row(engine, "odometer_records", 4) == _expect("manual", "receipt\n  kept  as typed")
+    assert _row(engine, "odometer_records", 5) == _expect("manual", "a\nb")
 
 
 # --- the run as a whole ---------------------------------------------------------
@@ -738,6 +809,21 @@ def _mixed(engine: Engine) -> None:
     _odo(engine, 7, notes="[AUTO-SYNC from def #8] jug", source="def")
     _odo(engine, 8, notes="[AUTO-SYNC from def #8]", source="manual")
     _odo(engine, 9, notes=None, source="livelink")
+    # A column that beats its marker, and a claimed row, on a day with no orphans.
+    _fuel(engine, 10, day=THIRD_DAY)
+    _fuel(engine, 11, day=THIRD_DAY)
+    _fuel(engine, 12, day=THIRD_DAY)
+    _odo(
+        engine,
+        10,
+        notes="[AUTO-SYNC from fuel #10]",
+        source="fuel",
+        day=THIRD_DAY,
+        fuel_record_id=11,
+    )
+    _odo(
+        engine, 11, notes="[AUTO-SYNC from def #9]", source="fuel", day=THIRD_DAY, fuel_record_id=12
+    )
     _hours(engine, 1, notes="[AUTO-SYNC from tire #4]", source="tire")
     _hours(engine, 2, notes="[AUTO-SYNC from tire_set #6]", source="tire_set")
     _hours(engine, 3, notes="[AUTO-SYNC from tire #77]", source="tire")
@@ -755,6 +841,8 @@ def test_a_second_run_changes_nothing(engine_for_migration) -> None:
     # The reassigned orphan and the gone set's row are in there.
     assert _row(engine, "odometer_records", 6) == _expect("fuel", None, fuel_record_id=2)
     assert _row(engine, "odometer_records", 4) == _expect("tire_set", None)
+    assert _row(engine, "odometer_records", 10) == _expect("fuel", None, fuel_record_id=11)
+    assert _row(engine, "odometer_records", 11) == _expect("fuel", None, fuel_record_id=12)
     _upgrade(engine)
     assert _snapshot(engine) == first
 
@@ -767,7 +855,7 @@ def test_the_log_counts_each_table(engine_for_migration, caplog) -> None:
     caplog.set_level(logging.INFO)
     _upgrade(engine)
     assert (
-        "167: odometer_records: linked fuel 1, service_visit 1, tire_mount 1; unowned "
+        "167: odometer_records: linked fuel 3, service_visit 1, tire_mount 1; unowned "
         "tire_rotation 1, tire_set 1; reassigned 1 [6]; cleared 1 [7]; hand-typed markers "
         "left alone 1"
     ) in caplog.text
