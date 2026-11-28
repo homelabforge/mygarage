@@ -65,25 +65,31 @@ FATAL = True
 #: A note that is exactly one marker.
 _WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from ([a-z_]+) #(\d+)\]")
 #: A marker anywhere in a note, closed or not: the opening is enough. An unclosed
-#: one ends at its line, so the lines after it are kept. Stricter than the app's
-#: odometer_sync copy on purpose: this cut is one-way, so it keeps lines apart.
-_ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]\r\n]*\]?")
+#: one ends at its line or at the next bracket, so the lines after it are kept.
+#: Stricter than the app's odometer_sync copy on purpose: this cut is one-way.
+_ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\[\]\r\n]*\]?")
 _H = r"[^\S\r\n]"
+#: One line break. A CRLF run could split more than one way, so runs of these
+#: are always matched possessively below.
 _BREAK = r"(?:\r\n|\r|\n)"
-_M = _ANY_MARKER.pattern
+#: One marker, matched atomically: a typed note full of openings can't be split
+#: into markers more than one way, so nothing here backtracks exponentially.
+_M = rf"(?>{_ANY_MARKER.pattern})"
 #: Markers side by side on one line, cut as one.
-_RUN = rf"{_M}(?:{_H}*{_M})*"
+_RUN = rf"{_M}(?:{_H}*+{_M})*+"
 #: Markers filling whole lines, the lines between them included.
-_LINES = rf"{_M}(?:\s*{_M})*"
+_LINES = rf"{_M}(?:\s*+{_M})*"
 #: The cut, gap included, so it never leaves more space than the note had: a
 #: marker on lines of its own takes them and keeps the longer break run around
 #: it (see `_cut`), one ending a line takes the spaces before it, one mid-line
 #: takes the spaces after it, and one wedged between words leaves one space.
 #: Stricter than the app's strip on purpose: it keeps lines and words apart.
+#: Break and space runs are only tried from their first character and never
+#: given back, so long runs stay linear.
 _MARKER_CUT = re.compile(
-    rf"(?P<pre>{_BREAK}+|^){_H}*(?:{_LINES}){_H}*(?=(?P<post>{_BREAK}+|$))"
-    rf"|{_H}+(?:{_RUN}){_H}*(?={_BREAK}|$)"
-    rf"|(?:^|(?<=\s))(?:{_RUN}){_H}*"
+    rf"(?P<pre>(?<![\r\n]){_BREAK}++|^){_H}*+(?:{_LINES}){_H}*+(?=(?P<post>{_BREAK}++|$))"
+    rf"|(?<!{_H}){_H}++(?:{_RUN}){_H}*+(?={_BREAK}|$)"
+    rf"|(?:^|(?<=\s))(?:{_RUN}){_H}*+"
     rf"|(?P<bare>{_RUN})"
 )
 #: Scripts written without spaces between words: a cut between two of their

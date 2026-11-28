@@ -11,6 +11,7 @@ dangling owner id can be seeded on both dialects.
 """
 
 import logging
+import time
 from types import ModuleType
 from typing import Any
 
@@ -856,6 +857,7 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _odo(engine, 18, notes=f"日本{m}語", source="fuel")
     _odo(engine, 19, notes=f"ไทย{m}word", source="fuel")
     _odo(engine, 20, notes=f"x{m}\n\n{m} y", source="fuel")
+    _odo(engine, 21, notes="oil [AUTO-SYNC from fuel #3 [kept]", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
@@ -884,9 +886,44 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     # Two markers on text lines don't merge those lines.
     assert _row(engine, "odometer_records", 17) == _expect("manual", "x\n\ny")
     assert _row(engine, "odometer_records", 20) == _expect("manual", "x\n\ny")
+    # An unclosed marker stops at the next bracket, so text in brackets after it stays.
+    assert _row(engine, "odometer_records", 21) == _expect("manual", "oil [kept]")
     # Scripts written without spaces get none.
     assert _row(engine, "odometer_records", 18) == _expect("manual", "日本語")
     assert _row(engine, "odometer_records", 19) == _expect("manual", "ไทยword")
+
+
+_OPEN = "[AUTO-SYNC from "
+_CLOSED = "[AUTO-SYNC from fuel #3]"
+#: Notes built to make a backtracking cut blow up: unclosed markers that could
+#: split many ways, long space and break runs, with a tail that fails the
+#: own-line and line-end rules so every way gets tried.
+_HOSTILE = {
+    "unclosed": _OPEN * 5000,
+    "unclosed then text": _OPEN * 5000 + "x",
+    "unclosed then a bracket": _OPEN * 5000 + "] x",
+    "unclosed mid-line then a bracket": "y " + _OPEN * 5000 + "]z",
+    "unclosed spaced then a bracket": (_OPEN + " ") * 5000 + "]x",
+    "unclosed with spaces": (_OPEN + "  ") * 5000 + "x",
+    "unclosed with tabs": (_OPEN + "\t ") * 5000 + "x",
+    "unclosed per line": (_OPEN + "\n") * 5000 + "x",
+    "unclosed per crlf": (_OPEN + "\r\n") * 5000 + "x",
+    "closed with spaces": (_CLOSED + "  ") * 5000 + "x",
+    "closed per line": (_CLOSED + "\n") * 5000 + "x",
+    "crlf run": _CLOSED + "\r\n" * 20000 + "x",
+    "space run": _CLOSED + " " * 20000 + "x",
+    "lone space run": "x" + " " * 200000 + "y" + _CLOSED,
+    "break run": "x" + "\n" * 20000 + _CLOSED + "y",
+}
+
+
+@pytest.mark.parametrize("note", list(_HOSTILE.values()), ids=list(_HOSTILE))
+def test_a_hostile_note_is_cut_fast(note: str) -> None:
+    # A typed note runs through a FATAL migration, so it must never stall startup.
+    strip = _load()._strip
+    started = time.perf_counter()
+    strip(note)
+    assert time.perf_counter() - started < 1.0
 
 
 # --- the run as a whole ---------------------------------------------------------
