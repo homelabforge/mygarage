@@ -768,12 +768,8 @@ class ServiceVisitService:
           reading on the same day is never touched. Removed here rather than
           left to the FK cascade, because the day it frees may owe a same-day
           fill-up or DEF purchase its reading back (``remove_synced_odometer``).
-        - the synced ``hours_records`` row via ``remove_synced_hours``.
-          Belt-and-suspenders: ``hours_records.service_visit_id`` is an
-          ON DELETE CASCADE FK, so the row is already removed once the
-          visit delete below commits (PG enforced; SQLite via
-          ``PRAGMA foreign_keys=ON``, active in prod) — called explicitly
-          too for SQLite-without-the-pragma parity.
+        - the synced ``hours_records`` row via ``remove_synced_hours``, by
+          hand for the same reason: its day may owe a tire figure its row back.
 
         Args:
             vin: Vehicle VIN
@@ -798,8 +794,7 @@ class ServiceVisitService:
             # record its reading back.
             await remove_synced_odometer(self.db, vin, "service_visit", visit_id)
 
-            # Belt-and-suspenders hours cleanup (see docstring) -- composed
-            # into the same transaction as the visit delete below.
+            # Same for the hours row: a tire figure may have stood behind it.
             await remove_synced_hours(self.db, "service_visit", visit_id, commit=False)
 
             # Attachments have no FK to the visit, so nothing cascades to them.

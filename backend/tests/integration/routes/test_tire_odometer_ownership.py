@@ -8,8 +8,8 @@ period editor moved it and a tire delete removed it. A service visit's reading
 could end up two days later than the visit, and the vehicle's odometer history
 then ran backwards.
 
-The rule these tests pin: a tire event never touches a record without its own
-marker. It updates a record carrying that marker; otherwise it publishes
+The rule these tests pin: a tire event never touches a record it doesn't own.
+It updates a record it owns; otherwise it publishes
 nothing onto a day that already has a reading at or above its figure (within
 the same-reading tolerance), and creates its own record when the day has no
 record or only lower ones, so the vehicle's latest reading never falls behind
@@ -26,7 +26,7 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.models.odometer import OdometerRecord
 from app.models.tire import Tire, TireMountPeriod
@@ -39,8 +39,7 @@ from app.services.tire_service import (
     ODOMETER_SOURCE_TIRE_DISMOUNT,
     ODOMETER_SOURCE_TIRE_MOUNT,
 )
-from app.utils.odometer_sync import auto_sync_marker
-from app.utils.reading_owner import SINGLE_ROW_KINDS, owner_of
+from tests._readings import owner_tag, tag
 
 DAY = date(2026, 6, 21)
 EARLIER = DAY - timedelta(days=30)
@@ -91,20 +90,8 @@ async def _records(db_session, vin: str) -> list[OdometerRecord]:
     )
 
 
-def _note(record: OdometerRecord) -> str | None:
-    """A fill-up, visit or DEF row as `owned by <kind> #<id>`; any other row's note.
-
-    Those sources write no note, so their rows have none.
-    """
-    owner = owner_of(record)
-    if owner is None or owner.kind not in SINGLE_ROW_KINDS:
-        return record.notes
-    assert record.notes is None, record.notes
-    return f"owned by {owner.kind} #{owner.id}"
-
-
 async def _rows(db_session, vin: str) -> list[Row]:
-    return [(r.date, r.odometer_km, _note(r), r.source) for r in await _records(db_session, vin)]
+    return [(r.date, r.odometer_km, tag(r), r.source) for r in await _records(db_session, vin)]
 
 
 async def _service_visit(client: AsyncClient, headers, vin: str, day: date, km: str) -> int:
@@ -217,7 +204,7 @@ def _own_row(rows: list[Row], km: str, source: str) -> None:
     """Assert `rows` ends with one record the tire event created for itself."""
     (day, odometer, notes, row_source) = rows[-1]
     assert (day, odometer, row_source) == (DAY, Decimal(km), source)
-    assert notes is not None and notes.startswith(f"[AUTO-SYNC from {source} #")
+    assert notes is not None and notes.startswith(owner_tag(source))
 
 
 async def _read_odometer(client: AsyncClient, headers, vin: str, tire_id: int, km: str) -> dict:
@@ -326,7 +313,7 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
             (
                 later,
                 Decimal("143302.07"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
                 ODOMETER_SOURCE_TIRE_MOUNT,
             ),
         ]
@@ -345,11 +332,17 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
         fuel_row = (
             fuel_record.date,
             fuel_record.odometer_km,
-            fuel_record.notes,
+            tag(fuel_record),
             fuel_record.source,
             fuel_record.fuel_record_id,
         )
-        assert fuel_row == (fuel_day, Decimal("31000"), None, "fuel", fuel_id)
+        assert fuel_row == (
+            fuel_day,
+            Decimal("31000"),
+            f"owned by fuel #{fuel_id}",
+            "fuel",
+            fuel_id,
+        )
 
         added = await client.post(
             f"/api/vehicles/{vehicle}/tires/{tire_id}/mount-periods",
@@ -368,19 +361,19 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
         )
 
         records = await _records(db_session, vehicle)
-        assert [(r.date, r.odometer_km, r.notes, r.source, r.fuel_record_id) for r in records] == [
+        assert [(r.date, r.odometer_km, tag(r), r.source, r.fuel_record_id) for r in records] == [
             fuel_row,
             (
                 fuel_day,
                 Decimal("31020"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, new_period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, new_period_id),
                 ODOMETER_SOURCE_TIRE_MOUNT,
                 None,
             ),
             (
                 date(2026, 3, 1),
                 Decimal("36000"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period_id),
                 ODOMETER_SOURCE_TIRE_DISMOUNT,
                 None,
             ),
@@ -416,7 +409,7 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
             (
                 DAY,
                 Decimal("61050"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE, stored.json()["id"]),
+                owner_tag(ODOMETER_SOURCE_TIRE, stored.json()["id"]),
                 ODOMETER_SOURCE_TIRE,
             ),
         ]
@@ -458,7 +451,7 @@ class TestAnotherSourcesReadingIsNeverTakenOver:
             (
                 DAY,
                 Decimal("50012"),
-                auto_sync_marker(ODOMETER_SOURCE_SET, set_id),
+                owner_tag(ODOMETER_SOURCE_SET, set_id),
                 ODOMETER_SOURCE_SET,
             ),
         ]
@@ -523,7 +516,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
             (
                 DAY,
                 Decimal("50012"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
                 ODOMETER_SOURCE_TIRE_MOUNT,
             ),
         ]
@@ -584,8 +577,8 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
             mounted_odometer_km="50012",
         )
         (owned,) = await _records(db_session, vehicle)
-        owned_id, marker = owned.id, owned.notes
-        assert marker is not None and marker.startswith("[AUTO-SYNC from tire_mount #")
+        owned_id, marker = owned.id, tag(owned)
+        assert marker is not None and marker.startswith(owner_tag("tire_mount"))
         next_day, day_after = DAY + timedelta(days=1), DAY + timedelta(days=2)
         livelink = (
             next_day,
@@ -629,7 +622,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
         )
         assert again.status_code == 200, again.text
         records = await _records(db_session, vehicle)
-        assert [(r.date, r.odometer_km, r.notes, r.source) for r in records] == [
+        assert [(r.date, r.odometer_km, tag(r), r.source) for r in records] == [
             livelink,
             (day_after, Decimal("50012"), marker, ODOMETER_SOURCE_TIRE_MOUNT),
         ]
@@ -639,7 +632,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
         """The target day holds a lower record entered after the period's own.
-        The period's record is created there again under its marker; being the
+        The period's record is created there again for the period; being the
         day's highest reading, it is the vehicle's current one, so the open
         period's distance is not a rollback. The lower record is untouched."""
         tire_id = await _create_and_mount(
@@ -651,7 +644,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
             mounted_odometer_km="50012",
         )
         (owned,) = await _records(db_session, vehicle)
-        owned_id, marker = owned.id, owned.notes
+        owned_id, marker = owned.id, tag(owned)
         next_day = DAY + timedelta(days=1)
         visit_id = await _service_visit(client, auth_headers, vehicle, next_day, "50000")
         (period,) = (
@@ -672,7 +665,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
         assert moved.status_code == 200, moved.text
 
         records = await _records(db_session, vehicle)
-        assert [(r.date, r.odometer_km, _note(r), r.source) for r in records] == [
+        assert [(r.date, r.odometer_km, tag(r), r.source) for r in records] == [
             (
                 next_day,
                 Decimal("50000"),
@@ -694,7 +687,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
     ):
         """Same day, no move: a lower manual entry was added after the mount, and
         the mount odometer is then corrected upwards. The period's record is
-        created again under its marker, and the vehicle's current reading, the
+        created again for the period, and the vehicle's current reading, the
         day's highest, follows the correction."""
         tire_id = await _create_and_mount(
             client,
@@ -705,7 +698,7 @@ class TestTheVehiclesLatestReadingKeepsUpWithTheTire:
             mounted_odometer_km="50012",
         )
         (owned,) = await _records(db_session, vehicle)
-        marker = owned.notes
+        marker = tag(owned)
         manual = await client.post(
             f"/api/vehicles/{vehicle}/odometer",
             headers=auth_headers,
@@ -759,10 +752,10 @@ class TestATireEventStillKeepsItsOwnRecord:
             .scalars()
             .all()
         ]
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
         (created,) = await _records(db_session, vehicle)
         created_id = created.id
-        assert (created.date, created.odometer_km, created.notes) == (DAY, Decimal("50000"), marker)
+        assert (created.date, created.odometer_km, tag(created)) == (DAY, Decimal("50000"), marker)
         # A later row on another day, so a delete and recreate of the mount's
         # record could not reuse its id (SQLite hands out the highest plus one).
         later = await client.post(
@@ -780,7 +773,7 @@ class TestATireEventStillKeepsItsOwnRecord:
         assert edited.status_code == 200, edited.text
 
         updated, _hand = await _records(db_session, vehicle)
-        assert (updated.id, updated.date, updated.odometer_km, updated.notes) == (
+        assert (updated.id, updated.date, updated.odometer_km, tag(updated)) == (
             created_id,
             DAY,
             Decimal("50040"),
@@ -790,7 +783,7 @@ class TestATireEventStillKeepsItsOwnRecord:
     async def test_a_second_reading_updates_its_own_record_beside_a_newer_one(
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
-        """The tire's own record is found by its marker, not by being the day's
+        """The tire's own record is found by its owner, not by being the day's
         newest: a manual entry added after the first reading does not stop the
         tire's own figure from being corrected."""
         stored = await client.post(
@@ -823,7 +816,7 @@ class TestATireEventStillKeepsItsOwnRecord:
             (
                 DAY,
                 Decimal("50060"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id),
+                owner_tag(ODOMETER_SOURCE_TIRE, tire_id),
                 ODOMETER_SOURCE_TIRE,
             ),
             (DAY, Decimal("50100"), "hand", "manual"),
@@ -832,7 +825,7 @@ class TestATireEventStillKeepsItsOwnRecord:
 
 @pytest.mark.asyncio
 class TestATiresRowKeepsTheDaysHighest:
-    """Every reading of a tire publishes under the tire's marker, so one row stands for all of
+    """Every reading of a tire publishes as the tire's, so one row stands for all of
     them that day. A lower one logged later leaves it alone (#224). A period's row holds one
     event, and the editor still corrects it down."""
 
@@ -855,7 +848,7 @@ class TestATiresRowKeepsTheDaysHighest:
             (
                 DAY,
                 Decimal("50100"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id),
+                owner_tag(ODOMETER_SOURCE_TIRE, tire_id),
                 ODOMETER_SOURCE_TIRE,
             )
         ]
@@ -893,7 +886,7 @@ class TestATiresRowKeepsTheDaysHighest:
             (
                 DAY,
                 Decimal("50000"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
                 ODOMETER_SOURCE_TIRE_MOUNT,
             )
         ]
@@ -946,8 +939,8 @@ class TestNonTireSourcesKeepOneReadingPerDay:
 @pytest.mark.asyncio
 class TestNonTireSourcesNeverTakeOverATiresRow:
     """Fuel, DEF and service visits take over the day's automatic row, but not
-    one a tire event wrote: that row is moved and deleted by the tire's own
-    marker, and a service visit that re-marked it removed the tire's reading."""
+    one a tire event wrote: that row is moved and deleted with the tire, and a
+    service visit that took it over removed the tire's reading."""
 
     async def test_resaving_a_same_day_service_visit_keeps_the_tires_row(
         self, client: AsyncClient, auth_headers, vehicle, db_session
@@ -1070,3 +1063,309 @@ class TestAZeroDistanceKeepsItsScale:
         tire = await _tire_json(client, auth_headers, vehicle, tire_id)
         assert tire["distance_status"] == "complete"
         assert tire["distance_km"] == "0.00"
+
+
+async def _rotate(client: AsyncClient, headers, vin: str, km: str, *moves: tuple[int, str]) -> int:
+    rotated = await client.post(
+        f"/api/vehicles/{vin}/tires/rotate",
+        headers=headers,
+        json={
+            "rotated_on": DAY.isoformat(),
+            "odometer_km": km,
+            "moves": [{"tire_id": tire_id, "position": to} for tire_id, to in moves],
+        },
+    )
+    return rotated.status_code
+
+
+async def _put_row(client: AsyncClient, headers, vin: str, row_id: int, **body: str) -> None:
+    edited = await client.put(f"/api/vehicles/{vin}/odometer/{row_id}", headers=headers, json=body)
+    assert edited.status_code == 200, edited.text
+
+
+async def _stored_tire(client: AsyncClient, headers, vin: str) -> int:
+    made = await client.post(f"/api/vehicles/{vin}/tires", headers=headers, json={"vin": vin})
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+async def _def_purchase(client: AsyncClient, headers, vin: str, day: date, km: str) -> int:
+    made = await client.post(
+        f"/api/vehicles/{vin}/def",
+        headers=headers,
+        json={"vin": vin, "date": day.isoformat(), "odometer_km": km, "liters": 9.5},
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+@pytest.mark.asyncio
+class TestOneRotationRowADay:
+    async def test_two_rotations_on_one_day_share_one_row(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """A rotation has no record to own its row, so the day's rotation row is
+        every rotation's, and it keeps the highest, like a tire's own row."""
+        fl, fr, rl, rr = [
+            await _create_and_mount(
+                client, auth_headers, vehicle, position, mounted_on=EARLIER.isoformat()
+            )
+            for position in ("FL", "FR", "RL", "RR")
+        ]
+        assert await _rotate(client, auth_headers, vehicle, "50000", (fl, "FR"), (fr, "FL")) == 200
+        assert await _rotate(client, auth_headers, vehicle, "50100", (rl, "RR"), (rr, "RL")) == 200
+
+        # main: two rows, one per `min(moving_ids)` marker
+        one_row = [(DAY, Decimal("50100"), owner_tag(ODOMETER_SOURCE_ROTATION), "tire_rotation")]
+        assert await _rows(db_session, vehicle) == one_row
+
+        # The front pair again, lower: the row keeps the day's highest.
+        assert await _rotate(client, auth_headers, vehicle, "50050", (fl, "FL"), (fr, "FR")) == 200
+        assert await _rows(db_session, vehicle) == one_row
+
+
+@pytest.mark.asyncio
+class TestTheOneDayBacker:
+    async def test_a_fill_ups_freed_day_publishes_a_tire_reading(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        fuel_id = await _fuel(client, auth_headers, vehicle, DAY, "50100")
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        await _read_odometer(client, auth_headers, vehicle, tire_id, "50050")
+        assert await _rows(db_session, vehicle) == [
+            (DAY, Decimal("50100"), f"owned by fuel #{fuel_id}", "fuel")
+        ]
+
+        gone = await client.delete(f"/api/vehicles/{vehicle}/fuel/{fuel_id}", headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+
+        # main: D empty
+        assert await _rows(db_session, vehicle) == [
+            (DAY, Decimal("50050"), owner_tag(ODOMETER_SOURCE_TIRE, tire_id), "tire")
+        ]
+
+    async def test_a_tire_readings_freed_day_publishes_a_def_purchase(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        await db_session.execute(
+            update(Vehicle).where(Vehicle.vin == vehicle).values(fuel_type="Diesel")
+        )
+        await db_session.commit()
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50050")
+        def_id = await _def_purchase(client, auth_headers, vehicle, DAY, "50005")
+        assert await _rows(db_session, vehicle) == [
+            (DAY, Decimal("50050"), owner_tag(ODOMETER_SOURCE_TIRE, tire_id), "tire")
+        ]
+
+        reading_id = read["readings"][0]["id"]
+        gone = await client.delete(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}", headers=auth_headers
+        )
+        assert gone.status_code == 204, gone.text
+
+        # main: D empty
+        assert await _rows(db_session, vehicle) == [
+            (DAY, Decimal("50005"), f"owned by def #{def_id}", "def")
+        ]
+
+
+@pytest.mark.asyncio
+class TestDeletesByOwner:
+    async def test_deleting_a_set_keeps_its_fit_reading(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        tire_id = await _create_and_mount(
+            client, auth_headers, vehicle, "FL", mounted_on="2025-11-01"
+        )
+        off = await client.post(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/dismount",
+            headers=auth_headers,
+            json={"dismounted_on": "2026-04-01"},
+        )
+        assert off.status_code == 200, off.text
+        winter = await client.post(
+            f"/api/vehicles/{vehicle}/tire-sets", headers=auth_headers, json={"name": "Winter"}
+        )
+        assert winter.status_code == 201, winter.text
+        set_id = winter.json()["id"]
+        assigned = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}",
+            headers=auth_headers,
+            json={"set_id": set_id},
+        )
+        assert assigned.status_code == 200, assigned.text
+        fitted = await client.post(
+            f"/api/vehicles/{vehicle}/tire-sets/{set_id}/mount",
+            headers=auth_headers,
+            json={"mounted_on": DAY.isoformat(), "odometer_km": "50000"},
+        )
+        assert fitted.status_code == 200, fitted.text
+        (fit,) = await _records(db_session, vehicle)
+        assert (fit.source, fit.tire_set_id, fit.notes) == (ODOMETER_SOURCE_SET, set_id, None)
+
+        gone = await client.delete(
+            f"/api/vehicles/{vehicle}/tire-sets/{set_id}", headers=auth_headers
+        )
+        assert gone.status_code == 204, gone.text
+
+        # The reading stays, owned by nothing now.
+        (kept,) = await _records(db_session, vehicle)
+        assert (kept.id, kept.date, kept.odometer_km, kept.source, kept.tire_set_id) == (
+            fit.id,
+            DAY,
+            Decimal("50000"),
+            ODOMETER_SOURCE_SET,
+            None,
+        )
+
+    async def test_deleting_a_tire_removes_a_mount_row_moved_by_hand(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """Found by its period wherever it sits, and the day it frees is handed
+        to the figure that stood behind it there."""
+        moved_to = DAY + timedelta(days=1)
+        tire_id = await _create_and_mount(
+            client,
+            auth_headers,
+            vehicle,
+            "FL",
+            mounted_on=DAY.isoformat(),
+            mounted_odometer_km="50000",
+        )
+        (mount_row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, mount_row.id, date=moved_to.isoformat())
+        other = await _stored_tire(client, auth_headers, vehicle)
+        logged = await client.post(
+            f"/api/vehicles/{vehicle}/tires/{other}/readings",
+            headers=auth_headers,
+            json={
+                "recorded_at": moved_to.isoformat(),
+                "odometer_km": "49990",
+                "tread_depth_mm": "7.0",
+            },
+        )
+        assert logged.status_code == 201, logged.text
+        assert [(r.date, r.source) for r in await _records(db_session, vehicle)] == [
+            (moved_to, ODOMETER_SOURCE_TIRE_MOUNT)
+        ]
+
+        gone = await client.delete(f"/api/vehicles/{vehicle}/tires/{tire_id}", headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+
+        assert await _rows(db_session, vehicle) == [
+            (moved_to, Decimal("49990"), owner_tag(ODOMETER_SOURCE_TIRE, other), "tire")
+        ]
+
+
+@pytest.mark.asyncio
+class TestADeleteAndRepublishKeepsTheNote:
+    async def test_a_period_edit_that_republishes_its_row_keeps_the_note(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """A newer, lower row on the target day makes the editor delete the
+        mount row and publish it afresh. The user's note comes along."""
+        next_day = DAY + timedelta(days=1)
+        tire_id = await _create_and_mount(
+            client,
+            auth_headers,
+            vehicle,
+            "FL",
+            mounted_on=DAY.isoformat(),
+            mounted_odometer_km="50012",
+        )
+        (mount_row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, mount_row.id, notes="new tires")
+        manual = await client.post(
+            f"/api/vehicles/{vehicle}/odometer",
+            headers=auth_headers,
+            json={
+                "vin": vehicle,
+                "date": next_day.isoformat(),
+                "odometer_km": "50000",
+                "notes": "hand",
+            },
+        )
+        assert manual.status_code == 201, manual.text
+        (period_id,) = (
+            (
+                await db_session.execute(
+                    select(TireMountPeriod.id).where(TireMountPeriod.tire_id == tire_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        moved = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/mount-periods/{period_id}",
+            headers=auth_headers,
+            json={"mounted_on": next_day.isoformat(), "mounted_odometer_km": "50012"},
+        )
+        assert moved.status_code == 200, moved.text
+
+        hand, republished = await _records(db_session, vehicle)
+        assert hand.id == manual.json()["id"]
+        assert republished.id != mount_row.id
+        # main: the marker as the note
+        assert (
+            republished.date,
+            republished.source,
+            republished.tire_mount_period_id,
+            republished.notes,
+        ) == (next_day, ODOMETER_SOURCE_TIRE_MOUNT, period_id, "new tires")
+
+    async def test_a_reading_edit_keeps_its_rows_note(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """The edit withdraws the row and publishes it again at the new figure,
+        note and all. A delete with nothing published takes row and note away."""
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        reading_id = read["readings"][0]["id"]
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="new tires")
+        reading_url = f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}"
+
+        edited = await client.put(reading_url, headers=auth_headers, json={"odometer_km": "50100"})
+        assert edited.status_code == 200, edited.text
+
+        (republished,) = await _records(db_session, vehicle)
+        # main: the marker as the note
+        assert (
+            republished.odometer_km,
+            republished.source,
+            republished.tire_id,
+            republished.notes,
+        ) == (Decimal("50100"), ODOMETER_SOURCE_TIRE, tire_id, "new tires")
+
+        gone = await client.delete(reading_url, headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+        assert await _records(db_session, vehicle) == []
+
+    async def test_a_reading_edit_keeps_the_note_when_a_same_day_reading_backs_the_day(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """Two readings of one tire on one day. The withdraw lets the backer
+        publish the lower one as a bare row, and the edit's publish then raises
+        that row: the note still lands on it."""
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        high = await _read_odometer(client, auth_headers, vehicle, tire_id, "50100")
+        high_id = high["readings"][0]["id"]
+        await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="new tires")
+
+        edited = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{high_id}",
+            headers=auth_headers,
+            json={"odometer_km": "50200"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        (republished,) = await _records(db_session, vehicle)
+        assert (republished.odometer_km, republished.tire_id, republished.notes) == (
+            Decimal("50200"),
+            tire_id,
+            "new tires",
+        )

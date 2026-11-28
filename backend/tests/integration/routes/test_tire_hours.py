@@ -22,7 +22,7 @@ from app.models.tire import Tire
 from app.models.vehicle import Vehicle
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.tire_service import UNTRACKED_DISTANCE, UNTRACKED_HOURS
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import owner_tag, tag
 
 DAY = date(2026, 6, 21)
 
@@ -70,7 +70,7 @@ async def _hours_rows(db_session, vin):
         .all()
     )
     return [
-        (r.date, r.engine_hours, r.notes, r.source, r.fuel_record_id, r.service_visit_id)
+        (r.date, r.engine_hours, tag(r), r.source, r.fuel_record_id, r.service_visit_id)
         for r in rows
     ]
 
@@ -131,7 +131,7 @@ class TestTheHoursVehicle:
             (
                 DAY,
                 Decimal("100.0"),
-                auto_sync_marker("tire_mount", period["id"]),
+                owner_tag("tire_mount", period["id"]),
                 "tire_mount",
                 None,
                 None,
@@ -293,7 +293,8 @@ class TestPublishing:
             },
         )
         assert rotated.status_code == 200, rotated.text
-        marker = auto_sync_marker("tire_rotation", min(left["id"], right["id"]))
+        # main: marked `min(moving_ids)`; a rotation's row has no owner id now
+        marker = owner_tag("tire_rotation")
         assert [(r[1], r[2], r[3]) for r in await _hours_rows(db_session, vin)] == [
             (Decimal("200.0"), marker, "tire_rotation")
         ]
@@ -330,7 +331,7 @@ class TestPublishing:
         assert (
             DAY,
             Decimal("20.0"),
-            auto_sync_marker("tire_set", tire_set["id"]),
+            owner_tag("tire_set", tire_set["id"]),
             "tire_set",
             None,
             None,
@@ -373,7 +374,7 @@ class TestPublishing:
             (Decimal("15.0"), "tire_set"),
             (Decimal("20.0"), "tire_mount"),
         ]
-        assert rows[1][2] == auto_sync_marker("tire_set", tire_set["id"])
+        assert rows[1][2] == owner_tag("tire_set", tire_set["id"])
         assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("20.0"), DAY)
 
     async def test_a_reading_publishes_under_the_tire(
@@ -388,7 +389,7 @@ class TestPublishing:
         )
         assert logged.status_code == 201, logged.text
         assert [(r[1], r[2]) for r in await _hours_rows(db_session, vin)] == [
-            (Decimal("30.0"), auto_sync_marker("tire", tire["id"]))
+            (Decimal("30.0"), owner_tag("tire", tire["id"]))
         ]
 
     async def test_a_lower_reading_of_the_tire_that_day_leaves_its_row(
@@ -404,7 +405,7 @@ class TestPublishing:
             Decimal("105.0"),
         ]
         assert [(r[1], r[2]) for r in await _hours_rows(db_session, vin)] == [
-            (Decimal("105.0"), auto_sync_marker("tire", tire["id"]))
+            (Decimal("105.0"), owner_tag("tire", tire["id"]))
         ]
         assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("105.0"), DAY)
 
@@ -416,7 +417,7 @@ class TestPublishing:
         await _log_hours(client, auth_headers, vin, tire["id"], "105.0")
         await _log_hours(client, auth_headers, vin, tire["id"], "110.0")
         assert [(r[1], r[2]) for r in await _hours_rows(db_session, vin)] == [
-            (Decimal("110.0"), auto_sync_marker("tire", tire["id"]))
+            (Decimal("110.0"), owner_tag("tire", tire["id"]))
         ]
         assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("110.0"), DAY)
 

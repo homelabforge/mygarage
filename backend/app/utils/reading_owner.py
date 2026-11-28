@@ -62,6 +62,11 @@ def is_single_row_kind(value: str | None) -> TypeIs[SingleRowKind]:
     return value in SINGLE_ROW_KINDS
 
 
+def is_tire_kind(value: str | None) -> TypeIs[TireKind]:
+    """Whether `value` names a tire event."""
+    return value in TIRE_KINDS
+
+
 @dataclass(frozen=True)
 class ReadingOwner:
     """The record a reading belongs to. Only a rotation has no id."""
@@ -111,6 +116,17 @@ def owned_by(
     """WHERE clause for the rows `owner` owns. A rotation has none to match."""
     column = _column(model, owner)
     return and_(model.source == owner.kind, getattr(model, column) == owner.id)
+
+
+def is_own_row(row: OdometerRecord | HoursRecord, owner: ReadingOwner) -> bool:
+    """Whether `row` is `owner`'s. Ask about one day's rows.
+
+    A rotation has no id, so its row is the day's `tire_rotation` row:
+    every rotation that day shares it.
+    """
+    if owner.kind == "tire_rotation":
+        return row.source == owner.kind
+    return owner_of(row) == owner
 
 
 def stamp_owner(row: OdometerRecord | HoursRecord, owner: ReadingOwner) -> None:

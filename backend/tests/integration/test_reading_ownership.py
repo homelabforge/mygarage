@@ -22,6 +22,7 @@ from app.models import DEFRecord, HoursRecord, OdometerRecord, Setting
 from app.services import def_service as def_service_module
 from app.services import fuel_ingest as fuel_ingest_module
 from app.services import fuel_service as fuel_service_module
+from app.services import tire_service as tire_service_module
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils import odometer_sync
 
@@ -485,6 +486,8 @@ class TestAFillUpCarriesItsDEFRecord:
             return await real_sync(*args, **kwargs)
 
         monkeypatch.setattr(odometer_sync, "sync_odometer_from_record", sync)
+        # The day backer lives in tire_service and publishes through its own import.
+        monkeypatch.setattr(tire_service_module, "sync_odometer_from_record", sync)
 
         await _delete(client, auth_headers, f"/api/vehicles/{vin}/fuel/{fuel_id}")
 

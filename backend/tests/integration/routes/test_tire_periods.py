@@ -3,10 +3,10 @@ writers refuse, and the period editor.
 
 Every tire operation that takes an odometer publishes it as a vehicle
 odometer record so the distance calculation can see it. Before v3.4.0
-mount, dismount, retire AND every tread reading published with one marker,
-`[AUTO-SYNC from tire #<tire_id>]`, so nothing could later say which event a
-record came from. Now each period event has its own marker, which is what
-lets the editor move the right record and only that one.
+mount, dismount, retire AND every tread reading published as the tire's, so
+nothing could later say which event a record came from. Now each period event
+owns its record by the period, which is what lets the editor move the right
+record and only that one.
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ from app.services.tire_service import (
     TireService,
 )
 from app.utils.default_unit_prefs import DEFAULT_UNIT_PREFS_KEY
-from app.utils.odometer_sync import auto_sync_marker
+from app.utils.reading_owner import ReadingOwner, stamp_owner
+from tests._readings import owner_tag, tag
 
 
 @pytest.fixture
@@ -139,7 +140,7 @@ class TestOdometerMarkers:
         period_id = period.id
         (rec,) = await _records(db_session, vehicle)
         assert rec.date == date(2026, 1, 10) and rec.odometer_km == Decimal("10000")
-        assert rec.notes == auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
+        assert tag(rec) == owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
         assert rec.source == ODOMETER_SOURCE_TIRE_MOUNT
 
         off = await client.post(
@@ -149,9 +150,9 @@ class TestOdometerMarkers:
         )
         assert off.status_code == 200, off.text
         recs = await _records(db_session, vehicle)
-        assert [r.notes for r in recs] == [
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
+        assert [tag(r) for r in recs] == [
+            owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
+            owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
         ]
 
     async def test_a_reading_keeps_the_tire_level_marker(
@@ -172,7 +173,7 @@ class TestOdometerMarkers:
         )
         assert read.status_code == 201, read.text
         (rec,) = [r for r in await _records(db_session, vehicle) if r.date == date(2026, 2, 1)]
-        assert rec.notes == auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+        assert tag(rec) == owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
 
     async def test_delete_removes_the_periods_records_too(
         self, client: AsyncClient, auth_headers, vehicle, db_session
@@ -608,7 +609,7 @@ class TestMountPeriodEditor:
         owned = [
             r
             for r in await _records(db_session, vehicle)
-            if r.notes == auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
+            if tag(r) == owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
         ]
         assert len(owned) == 1
         assert owned[0].date == date_type(2026, 4, 1) and owned[0].odometer_km == Decimal("10000")
@@ -697,7 +698,7 @@ class TestMountPeriodEditor:
         assert not [
             r
             for r in await _records(db_session, vehicle)
-            if r.notes == auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
+            if tag(r) == owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
         ]
 
     async def test_published_odometer_follows_the_period_by_ownership(
@@ -716,7 +717,7 @@ class TestMountPeriodEditor:
         )
         tire_id = made.json()["id"]
         (period,) = await _periods(db_session, tire_id)
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period.id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period.id)
         # A manual record already on the target day must survive untouched.
         manual = await client.post(
             f"/api/vehicles/{vehicle}/odometer",
@@ -732,13 +733,13 @@ class TestMountPeriodEditor:
         )
         assert moved.status_code == 200, moved.text
         recs = await _records(db_session, vehicle)
-        owned = [r for r in recs if r.notes == marker]
+        owned = [r for r in recs if tag(r) == marker]
         assert (
             len(owned) == 1
             and owned[0].date == date_type(2026, 2, 10)
             and owned[0].odometer_km == Decimal("10500")
         )
-        hand = [r for r in recs if r.notes == "hand"]
+        hand = [r for r in recs if tag(r) == "hand"]
         assert (
             len(hand) == 1
             and hand[0].odometer_km == Decimal("10400")
@@ -770,14 +771,14 @@ class TestMountPeriodEditor:
         (period,) = await _periods(db_session, tire_id)
         # Captured immediately: `_records` below calls `expire_all()`.
         period_id = period.id
-        mount_marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
+        mount_marker = owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
         read = await client.post(
             f"{base}/{tire_id}/readings",
             headers=auth_headers,
             json={"recorded_at": "2026-01-10", "tread_depth_mm": "8.0", "odometer_km": "10000"},
         )
         assert read.status_code == 201, read.text
-        assert [(r.date, r.odometer_km, r.notes) for r in await _records(db_session, vehicle)] == [
+        assert [(r.date, r.odometer_km, tag(r)) for r in await _records(db_session, vehicle)] == [
             (date_type(2026, 1, 10), Decimal("10000"), mount_marker)
         ]
         moved = await client.put(
@@ -786,11 +787,11 @@ class TestMountPeriodEditor:
             json={"mounted_on": "2026-01-12", "mounted_odometer_km": "10050"},
         )
         assert moved.status_code == 200, moved.text
-        assert [(r.date, r.odometer_km, r.notes) for r in await _records(db_session, vehicle)] == [
+        assert [(r.date, r.odometer_km, tag(r)) for r in await _records(db_session, vehicle)] == [
             (
                 date_type(2026, 1, 10),
                 Decimal("10000"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id),
+                owner_tag(ODOMETER_SOURCE_TIRE, tire_id),
             ),
             (date_type(2026, 1, 12), Decimal("10050"), mount_marker),
         ]
@@ -798,9 +799,9 @@ class TestMountPeriodEditor:
     async def test_a_legacy_tire_marked_record_is_never_moved(
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
-        """A period recorded before this release published with the tire-level
-        marker. Ownership cannot be established after the fact, so the editor
-        leaves it and publishes fresh."""
+        """A period recorded before v3.4.0 published as the tire's own row.
+        Ownership cannot be established after the fact, so the editor leaves
+        it and publishes fresh."""
         base = f"/api/vehicles/{vehicle}/tires"
         made = await client.post(
             f"{base}/create-and-mount",
@@ -817,8 +818,7 @@ class TestMountPeriodEditor:
         # Captured immediately: `_records` below calls `expire_all()`.
         period_id = period.id
         (rec,) = await _records(db_session, vehicle)
-        rec.notes = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
-        rec.source = ODOMETER_SOURCE_TIRE
+        stamp_owner(rec, ReadingOwner(ODOMETER_SOURCE_TIRE, tire_id))
         await db_session.commit()
         moved = await client.put(
             f"{base}/{tire_id}/mount-periods/{period_id}",
@@ -827,10 +827,8 @@ class TestMountPeriodEditor:
         )
         assert moved.status_code == 200, moved.text
         recs = {r.date: r for r in await _records(db_session, vehicle)}
-        assert recs[date_type(2026, 1, 10)].notes == auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
-        assert recs[date_type(2026, 2, 10)].notes == auto_sync_marker(
-            ODOMETER_SOURCE_TIRE_MOUNT, period_id
-        )
+        assert tag(recs[date_type(2026, 1, 10)]) == owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
+        assert tag(recs[date_type(2026, 2, 10)]) == owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)
 
     async def test_editing_a_rotation_created_period_leaves_the_rotation_record(
         self, client: AsyncClient, auth_headers, vehicle, db_session
@@ -883,7 +881,7 @@ class TestMountPeriodEditor:
         assert recs[date_type(2026, 3, 1)].source == "tire_rotation" and recs[
             date_type(2026, 3, 1)
         ].odometer_km == Decimal("5000")
-        assert recs[date_type(2026, 3, 5)].notes == auto_sync_marker(
+        assert tag(recs[date_type(2026, 3, 5)]) == owner_tag(
             ODOMETER_SOURCE_TIRE_MOUNT, new_period_id
         )
 
@@ -891,8 +889,8 @@ class TestMountPeriodEditor:
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
         """The user corrected the mount's published record on the odometer
-        page, which keeps its marker; a save that changes no bound must not
-        republish the period's older figure on top of it."""
+        page, and the period still owns it; a save that changes no bound must
+        not republish the period's older figure on top of it."""
         base = f"/api/vehicles/{vehicle}/tires"
         made = await client.post(
             f"{base}/create-and-mount",
@@ -924,11 +922,11 @@ class TestMountPeriodEditor:
             },
         )
         assert saved.status_code == 200, saved.text
-        assert [(r.date, r.odometer_km, r.notes) for r in await _records(db_session, vehicle)] == [
+        assert [(r.date, r.odometer_km, tag(r)) for r in await _records(db_session, vehicle)] == [
             (
                 date_type(2026, 1, 10),
                 Decimal("10500"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id),
             )
         ]
 
@@ -1215,7 +1213,7 @@ class TestEditorUnderProductionUnitOfWork:
                 .scalars()
                 .all()
             )
-            return [(r.date, r.odometer_km, r.notes) for r in rows]
+            return [(r.date, r.odometer_km, tag(r)) for r in rows]
 
     async def test_moving_the_mount_date_and_adding_the_dismount_odometer(
         self, test_engine, vehicle
@@ -1223,7 +1221,7 @@ class TestEditorUnderProductionUnitOfWork:
         maker = self._maker(test_engine)
         tire_id, period_id = await self._seed(maker, vehicle)
         assert await self._records(maker, vehicle) == [
-            (_SAME_DAY, Decimal("10000"), auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id))
+            (_SAME_DAY, Decimal("10000"), owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id))
         ]
 
         async with maker() as db:
@@ -1241,11 +1239,11 @@ class TestEditorUnderProductionUnitOfWork:
             )
 
         assert await self._records(maker, vehicle) == [
-            (_EARLIER, Decimal("10000"), auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period_id)),
+            (_EARLIER, Decimal("10000"), owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, period_id)),
             (
                 _SAME_DAY,
                 Decimal("10000"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
             ),
         ]
 
@@ -1273,7 +1271,7 @@ class TestEditorUnderProductionUnitOfWork:
             (
                 _SAME_DAY,
                 Decimal("10000"),
-                auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
+                owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, period_id),
             )
         ]
 
@@ -1553,9 +1551,9 @@ class TestAddingAPastPeriod:
         assert still_open["position"] == "FL" and still_open["dismounted_on"] is None
 
         new_period_id = new_period["id"]
-        recs = {r.notes: r for r in await _records(db_session, vehicle)}
-        mount_marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, new_period_id)
-        dismount_marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period_id)
+        recs = {tag(r): r for r in await _records(db_session, vehicle)}
+        mount_marker = owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, new_period_id)
+        dismount_marker = owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period_id)
         assert recs[mount_marker].date == date_type(2026, 1, 1)
         assert recs[mount_marker].odometer_km == Decimal("5000")
         assert recs[dismount_marker].date == date_type(2026, 3, 1)
@@ -1590,10 +1588,10 @@ class TestAddingAPastPeriod:
         assert new_period["dismounted_odometer_km"] is None
         assert len(await _records(db_session, vehicle)) == records_before
         markers = {
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, new_period["id"]),
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period["id"]),
+            owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, new_period["id"]),
+            owner_tag(ODOMETER_SOURCE_TIRE_DISMOUNT, new_period["id"]),
         }
-        assert not [r for r in await _records(db_session, vehicle) if r.notes in markers]
+        assert not [r for r in await _records(db_session, vehicle) if tag(r) in markers]
 
     async def test_a_past_period_overlapping_an_existing_one_is_refused(
         self, client: AsyncClient, auth_headers, vehicle, db_session
@@ -1828,9 +1826,9 @@ class TestAddingAPastPeriod:
         )
         assert added.status_code == 201, added.text
         new_period = next(p for p in added.json()["mount_periods"] if p["position"] == "FR")
-        mount_marker = auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, new_period["id"])
+        mount_marker = owner_tag(ODOMETER_SOURCE_TIRE_MOUNT, new_period["id"])
         on_the_day = [
-            (r.odometer_km, r.notes, r.source)
+            (r.odometer_km, tag(r), r.source)
             for r in await _records(db_session, vehicle)
             if r.date == date_type(2026, 1, 1)
         ]

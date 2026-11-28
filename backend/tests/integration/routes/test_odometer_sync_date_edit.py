@@ -270,13 +270,12 @@ class TestTirePublishesKeepPerDateRows:
     async def test_backdated_tire_reading_leaves_earlier_published_rows_alone(
         self, client: AsyncClient, auth_headers, db_session
     ):
-        """Codex R1-H1 (code review pass 1): tire markers are keyed by TIRE,
-        not by reading — `[AUTO-SYNC from tire #N]` legitimately marks one
-        odometer row per reading date. The vin-wide own-row lookup the #171
-        fix introduced must therefore stay scoped to the one-row-per-source
-        types (fuel, service_visit, def); applied to a tire publish it
-        collapses the tire's whole history into the newest row and a
-        backdated reading rewinds the vehicle's current mileage."""
+        """A tire's readings are owned by the TIRE, not by the reading, so one
+        tire legitimately owns one odometer row per reading date. The vin-wide
+        own-row lookup the #171 fix introduced must therefore stay scoped to
+        the one-row-per-source types (fuel, service_visit, def); applied to a
+        tire publish it collapses the tire's whole history into the newest row
+        and a backdated reading rewinds the vehicle's current mileage."""
         r = await client.post(
             "/api/vehicles",
             json={
@@ -324,8 +323,7 @@ class TestTirePublishesKeepPerDateRows:
                 )
                 assert r.status_code == 201, r.text
 
-            marker = f"[AUTO-SYNC from tire #{tire_id}]"
-            rows = [r for r in await _odometer_rows(db_session, vin) if r["notes"] == marker]
+            rows = _marked(await _odometer_rows(db_session, vin), "tire", tire_id)
             by_date = {row["date"]: row["odometer_km"] for row in rows}
             assert by_date == {
                 "2026-03-01": "12000.00",

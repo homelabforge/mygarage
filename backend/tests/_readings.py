@@ -10,8 +10,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
-from app.utils.reading_owner import OWNER_COLUMN, owner_columns
+from app.utils.reading_owner import OWNER_COLUMN, owner_columns, owner_of
 
 
 async def odometer_rows(db: AsyncSession, vin: str) -> list[dict[str, Any]]:
@@ -53,3 +54,21 @@ def owned(rows: list[dict[str, Any]], kind: str, owner_id: int) -> list[dict[str
     found = [r for r in rows if r["source"] == kind and r[column] == owner_id]
     assert all(r["notes"] is None for r in found), found
     return found
+
+
+def owner_tag(kind: str, owner_id: int | None = None) -> str:
+    """How `tag` names a row record `kind` #`owner_id` owns. A rotation has no id."""
+    return f"owned by {kind}" if owner_id is None else f"owned by {kind} #{owner_id}"
+
+
+def tag(row: OdometerRecord | HoursRecord) -> str | None:
+    """An owned row as `owner_tag` names it, any other row's note.
+
+    A source writes no note, so an owned row has none. A rotation's row has
+    no owner id, so it's named by its source alone.
+    """
+    owner = owner_of(row)
+    if owner is None and row.source != "tire_rotation":
+        return row.notes
+    assert row.notes is None, row.notes
+    return owner_tag(row.source) if owner is None else owner_tag(owner.kind, owner.id)

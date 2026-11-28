@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import timedelta
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Final, Literal, cast
 
 from fastapi import HTTPException
-from sqlalchemy import case, delete, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import InstrumentedAttribute, selectinload
 
 from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
@@ -63,13 +63,22 @@ from app.services.usage_axis import DISTANCE, HOURS, UsageAxis, VehicleAxes
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.services.wheel_layout_service import refuse_off_layout, vehicle_wheel_layout
 from app.utils.datetime_utils import utc_now
-from app.utils.hours_sync import publish_marked_hours, same_day_hours
+from app.utils.hours_sync import publish_owned_hours, same_day_hours
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import (
-    auto_sync_marker,
+    rowless_record_figures,
     same_day_records,
     sync_odometer_from_record,
+)
+from app.utils.reading_owner import (
+    ReadingOwner,
+    TireKind,
+    is_own_row,
+    is_single_row_kind,
+    owned_by,
+    owner_of,
+    stamp_owner,
 )
 from app.utils.render_context import render_context_for_request
 from app.utils.unit_adapters import adapter_for
@@ -84,23 +93,29 @@ logger = logging.getLogger(__name__)
 # cascading it would break the distance figure for every other tire in the same
 # rotation. Both fit `odometer_records.source` VARCHAR(20) -- a length
 # PostgreSQL enforces and SQLite does not.
-ODOMETER_SOURCE_TIRE = "tire"
-ODOMETER_SOURCE_ROTATION = "tire_rotation"
-ODOMETER_SOURCE_SET = "tire_set"
+ODOMETER_SOURCE_TIRE: Final = "tire"
+ODOMETER_SOURCE_ROTATION: Final = "tire_rotation"
+ODOMETER_SOURCE_SET: Final = "tire_set"
 
-#: Per-period markers, so an odometer record can say WHICH event published it.
-#: `ODOMETER_SOURCE_TIRE` is what a tread reading publishes with, keyed by the
-#: tire; these two are keyed by the period, which is what lets the period
-#: editor move the right record and only that one. Rotation and set fit keep
-#: their vehicle-level markers: one reading covers several tires.
-ODOMETER_SOURCE_TIRE_MOUNT = "tire_mount"
-ODOMETER_SOURCE_TIRE_DISMOUNT = "tire_dismount"
+#: Per-period owners, so an odometer record can say WHICH event published it.
+#: `ODOMETER_SOURCE_TIRE` is what a tread reading publishes with, owned by the
+#: tire; these two are owned by the period, which is what lets the period
+#: editor move the right record and only that one. A set fit is owned by its
+#: set and a rotation by nobody: one reading covers several tires.
+ODOMETER_SOURCE_TIRE_MOUNT: Final = "tire_mount"
+ODOMETER_SOURCE_TIRE_DISMOUNT: Final = "tire_dismount"
 
-#: Per-event markers for a retire or dismount with no period to close, keyed by
+#: Per-event kinds for a retire or dismount with no period to close, owned by
 #: the tire. Their figure lives nowhere but the row, so a reading's withdraw
-#: must never find it under the tire marker (S2-01). One row per marker per axis.
-ODOMETER_SOURCE_TIRE_RETIRE = "tire_retire"
-ODOMETER_SOURCE_TIRE_LONE_DISMOUNT = "tire_lone_dismount"
+#: must never find it as the tire reading's row. One row per kind per axis.
+ODOMETER_SOURCE_TIRE_RETIRE: Final = "tire_retire"
+ODOMETER_SOURCE_TIRE_LONE_DISMOUNT: Final = "tire_lone_dismount"
+
+#: Kinds whose row stands for every event of theirs that day, so it keeps the
+#: day's highest: a tire's readings, and the day's rotations.
+_KEEPS_THE_DAYS_HIGHEST: Final[frozenset[str]] = frozenset(
+    {ODOMETER_SOURCE_TIRE, ODOMETER_SOURCE_ROTATION}
+)
 
 
 async def publish_tire_odometer(
@@ -108,52 +123,55 @@ async def publish_tire_odometer(
     vin: str,
     when: dt.date,
     odometer_km: Decimal | None,
-    source_type: str,
+    source_type: TireKind,
     source_id: int,
-) -> None:
+    *,
+    note: str | None = None,
+) -> OdometerRecord | HoursRecord | None:
     """Record a tire event's odometer as a reading of the VEHICLE, owning only its own.
 
-    The one door every tire path publishes through: mount, create and mount,
-    dismount, retire, rotation, set fit, the period editor, add past period
-    and tread readings. A tire event only ever creates, updates or deletes a
-    record carrying its own marker, `auto_sync_marker(source_type,
-    source_id)`, and never touches any other. On `when`:
+    The door the tire paths publish through: mount, create and mount,
+    dismount, retire, set fit, the period editor, add past period and tread
+    readings (a rotation, which has no owner id, goes through
+    `publish_tire_event`). A tire event only ever creates, updates or deletes
+    a record it owns, `ReadingOwner(source_type, source_id)`, and never
+    touches any other. On `when`:
 
-    1. A record with that marker has its value updated. Under the tire's own
-       marker a figure below it, beyond the same-reading tolerance, leaves
-       it: every reading of the tire that day shares that marker, so the
-       record keeps the highest (#224) and only a reading delete or edit
-       lowers it (`_withdraw_reading_usage`). A set fit or rotation
-       published again lower the same day lowers its own record, the row and
-       not the day: a reading or period bound that stood behind the old
-       figure is published again (`republish_day_backer`). A fit's figure on
-       the periods is corrected through the period editor, which moves a
-       period's record itself.
+    1. A record it owns has its value updated. A tire's own record stands
+       for every reading of that tire that day, so a figure below it, beyond
+       the same-reading tolerance, leaves it: the record keeps the highest
+       (#224) and only a reading delete or edit lowers it
+       (`_withdraw_reading_usage`). A set fit published again lower the same
+       day lowers its own record, the row and not the day: whatever stood
+       behind the old figure is published again (`republish_day_backer`). A
+       fit's figure on the periods is corrected through the period editor,
+       which moves a period's record itself.
     2. Otherwise, when another record on the day (manual, a service visit's,
        a fuel-up's, LiveLink's, another tire event's) reads at or above the
        figure, within the same-reading tolerance, nothing is published: the
        vehicle already has a reading at least as high for that day, and the
        tire's odometer stays on its period or reading row.
-    3. Otherwise a record with the event's marker is created, beside any
-       lower ones. A service visit at 50,000 km and the mount it did at
-       50,012 km on one day leave both, and the mount's figure, being the
-       day's highest, is the vehicle's current reading (the highest reading
-       on the latest date, `odometer_service.latest_odometer_km_and_date`),
-       so the new tire's distance starts at zero instead of reading as the
-       odometer running backwards.
+    3. Otherwise a record it owns is created with `note`, beside any lower
+       ones. A service visit at 50,000 km and the mount it did at 50,012 km
+       on one day leave both, and the mount's figure, being the day's
+       highest, is the vehicle's current reading (the highest reading on the
+       latest date, `odometer_service.latest_odometer_km_and_date`), so the
+       new tire's distance starts at zero instead of reading as the odometer
+       running backwards.
 
     Why not the synchroniser's same-day policy that fuel and service visits
     use: a tire event's record is later moved by the period editor and
-    deleted with the tire, both by marker. A service visit's reading that a
-    mount had re-marked moved with the period to another date, leaving the
-    vehicle's odometer history running backwards, and would have gone with
-    the tire on delete.
+    deleted with the tire. A service visit's reading that a mount had taken
+    over moved with the period to another date, leaving the vehicle's
+    odometer history running backwards, and would have gone with the tire on
+    delete.
 
     Composed into the caller's transaction (`commit=False`): a commit in the
     middle of a mount, a rotation or a retire splits the operation in half.
-    A null odometer is a no-op.
+    A null odometer is a no-op. Returns the record it wrote, or None.
     """
-    await _publish_tire_usage(db, vin, when, odometer_km, source_type, source_id, DISTANCE)
+    owner = ReadingOwner(source_type, source_id)
+    return await publish_tire_event(db, vin, when, odometer_km, owner, DISTANCE, note=note)
 
 
 async def publish_tire_hours(
@@ -161,26 +179,29 @@ async def publish_tire_hours(
     vin: str,
     when: dt.date,
     engine_hours: Decimal | None,
-    source_type: str,
+    source_type: TireKind,
     source_id: int,
-) -> None:
-    """`publish_tire_odometer` for the hour meter: same marker, same rules, on `hours_records`.
+    *,
+    note: str | None = None,
+) -> OdometerRecord | HoursRecord | None:
+    """`publish_tire_odometer` for the hour meter: same owner, same rules, on `hours_records`.
 
-    Under the tire's own marker a lower figure leaves its same-day row here too (#224).
+    A tire's own row keeps the day's highest here too (#224).
     """
-    await _publish_tire_usage(db, vin, when, engine_hours, source_type, source_id, HOURS)
+    owner = ReadingOwner(source_type, source_id)
+    return await publish_tire_event(db, vin, when, engine_hours, owner, HOURS, note=note)
 
 
 async def _owned_usage_record(
-    db: AsyncSession, vin: str, axis: UsageAxis, marker: str
+    db: AsyncSession, vin: str, axis: UsageAxis, owner: ReadingOwner
 ) -> OdometerRecord | HoursRecord | None:
-    """The newest row on `axis` carrying `marker`, on any date."""
+    """The newest row on `axis` that `owner` owns, on any date."""
     if axis.is_hours:
         return (
             (
                 await db.execute(
                     select(HoursRecord)
-                    .where(HoursRecord.vin == vin, HoursRecord.notes == marker)
+                    .where(HoursRecord.vin == vin, owned_by(HoursRecord, owner))
                     .order_by(HoursRecord.id.desc())
                 )
             )
@@ -191,7 +212,7 @@ async def _owned_usage_record(
         (
             await db.execute(
                 select(OdometerRecord)
-                .where(OdometerRecord.vin == vin, OdometerRecord.notes == marker)
+                .where(OdometerRecord.vin == vin, owned_by(OdometerRecord, owner))
                 .order_by(OdometerRecord.id.desc())
             )
         )
@@ -221,72 +242,69 @@ def _move_usage_record(record: OdometerRecord | HoursRecord, when: dt.date, valu
         record.odometer_km = value
 
 
-async def _publish_tire_usage(
+async def publish_tire_event(
     db: AsyncSession,
     vin: str,
     when: dt.date,
     value: Decimal | None,
-    source_type: str,
-    source_id: int,
+    owner: ReadingOwner,
     axis: UsageAxis,
-) -> None:
-    """The one door behind both tire publishers: `publish_tire_odometer`'s rules, on `axis`.
+    *,
+    note: str | None = None,
+) -> OdometerRecord | HoursRecord | None:
+    """The one door behind every tire publish: `publish_tire_odometer`'s rules, on `axis`.
 
-    Only the tire's own marker holds back a lower figure, since it stands for
-    every event of that tire on the day. Any other marker published lower the
-    same day lowers its own row and only that: whatever stood behind the old
-    figure is published again afterwards (`republish_day_backer`), so the day
-    never reads below a tire figure still on file (Fable F4-1). A fit's figure
-    is corrected through the period editor.
+    A tire's row and the day's rotation row hold back a lower figure, since
+    each stands for every such event on the day. Any other owner published
+    lower the same day lowers its own row and only that: whatever stood
+    behind the old figure is published again afterwards
+    (`republish_day_backer`), so the day never reads below a tire figure
+    still on file. A fit's figure is corrected through the period editor.
+    `note` goes on a row this creates, never on one it updates. Returns the
+    row it wrote, or None.
     """
     if value is None:
-        return
-    marker = auto_sync_marker(source_type, source_id)
+        return None
     same_day = await _same_day_usage(db, vin, axis, when)
-    own = next((record for record in same_day if record.notes == marker), None)
-    if source_type == ODOMETER_SOURCE_TIRE:
+    own = next((record for record in same_day if is_own_row(record, owner)), None)
+    if owner.kind in _KEEPS_THE_DAYS_HIGHEST:
         if own is not None and axis.below(value, _usage_value(own)):
-            return
+            return None
         lowers = False
     else:
         # Read before the publish, since the publish rewrites it in place.
         lowers = own is not None and value < _usage_value(own)
+    record: OdometerRecord | HoursRecord | None
     if axis.is_hours:
-        await publish_marked_hours(db, vin, when, value, source_type, source_id)
+        record = await publish_owned_hours(db, vin, when, value, owner, note=note)
     else:
-        await sync_odometer_from_record(
-            db, vin, when, value, source_type, source_id, commit=False, claim_other_records=False
+        record = await sync_odometer_from_record(
+            db,
+            vin,
+            when,
+            value,
+            owner.kind,
+            owner.id,
+            commit=False,
+            claim_other_records=False,
+            note=note,
         )
     if lowers:
         await republish_day_backer(db, vin, when, axis)
+    return record
 
 
 def _event_record(
-    vin: str, axis: UsageAxis, when: dt.date, value: Decimal, source_type: str, source_id: int
+    vin: str, axis: UsageAxis, when: dt.date, value: Decimal, owner: ReadingOwner
 ) -> OdometerRecord | HoursRecord:
-    """A per-event row, built to go straight in: never suppressed, FKs null (S2-01).
-
-    `source` is set by hand because `HoursRecord` defaults it to manual.
-    """
-    marker = auto_sync_marker(source_type, source_id)
+    """A per-event row, built to go straight in: never suppressed."""
+    record: OdometerRecord | HoursRecord
     if axis.is_hours:
-        return HoursRecord(
-            vin=vin,
-            date=when,
-            engine_hours=value,
-            notes=marker,
-            source=source_type,
-            fuel_record_id=None,
-            service_visit_id=None,
-        )
-    return OdometerRecord(
-        vin=vin,
-        date=when,
-        odometer_km=value,
-        notes=marker,
-        source=source_type,
-        fuel_record_id=None,
-    )
+        record = HoursRecord(vin=vin, date=when, engine_hours=value, notes=None)
+    else:
+        record = OdometerRecord(vin=vin, date=when, odometer_km=value, notes=None)
+    stamp_owner(record, owner)
+    return record
 
 
 async def republish_day_backer(
@@ -297,32 +315,38 @@ async def republish_day_backer(
     *,
     exclude_tire_id: int | None = None,
     exclude_reading_id: int | None = None,
+    exclude_owner: ReadingOwner | None = None,
 ) -> None:
-    """Publish the highest tire figure left on `day` that has no row of its own (S2-02).
+    """Publish the highest figure left on `day` that has no row of its own.
 
-    Runs after a tire row leaves the day or drops in place: a withdrawn
-    reading, a deleted tire, a follower moving or deleting its row, a set fit
-    lowering its own. Another tire's reading or a period bound may have stood
-    behind that row and published nothing, and without this the day would read
-    below a figure still on file.
+    Runs after a row leaves the day or drops in place: a withdrawn reading, a
+    deleted tire, a follower moving or deleting its row, a set fit lowering
+    its own, a fill-up, visit or DEF purchase deleted, cleared, moved or
+    lowered. Something else may have stood behind that row and published
+    nothing, and without this the day would read below a figure still on file.
 
-    Candidates are this vehicle's readings and mount-period bounds on `day` and
-    `axis`. Only one with NO row of its own marker qualifies: one that has a
-    row is already published, and that row may hold a user's correction a
-    republish would overwrite (Fable F3-1). For a reading that's a row on the
-    day, since the tire marker owns one per date. For a bound it's a row on
-    any date, since its marker owns one row and the user may have moved it
-    (an outright deleted one still comes back, it looks just like a
-    suppressed bound). Highest figure wins;
-    on a tie a reading beats a bound, then the newest id. It goes through
-    `_publish_tire_usage` under its owner's marker (a reading's tire, a bound's
-    period), so a day that already reads at or above it gets nothing.
+    Candidates are this vehicle's tire readings and mount-period bounds on
+    `day` and `axis`, plus, on the distance axis, its fill-ups, visits and
+    standalone DEF purchases on `day` (never `exclude_owner`). Hours keep tire
+    candidates only, since fuel and visit hours rows are never held back.
+    Only one with NO row of its own qualifies: one that has a row is already
+    published, and that row may hold a user's correction a republish would
+    overwrite. For a reading that's its tire's row on the day, since a tire
+    owns one per date. For anything else it's a row on any date, since it
+    owns one row and the user may have moved it (an outright deleted one
+    still comes back, it looks just like a suppressed one).
+
+    Highest figure wins. On a tie a reading beats a bound, then a fill-up,
+    a visit, a DEF purchase; between two readings or two bounds the newest
+    id wins, between two records of one kind the lowest. A tire figure goes
+    through `publish_tire_event` and a record's through the non-claiming
+    sync, so a day that already reads at or above it gets nothing.
 
     Flush the change that freed the day before calling: the lookups are SQL.
     """
-    holders = {record.notes for record in await _same_day_usage(db, vin, axis, day)}
-    # (figure, is a reading, id, source type, source id)
-    candidates: list[tuple[Decimal, bool, int, str, int]] = []
+    holders = {owner_of(record) for record in await _same_day_usage(db, vin, axis, day)}
+    # (figure, place in the tie order, tie-break id, owner): the max wins.
+    candidates: list[tuple[Decimal, int, int, ReadingOwner]] = []
 
     figure = TireReading.engine_hours if axis.is_hours else TireReading.odometer_km
     readings = select(TireReading).where(
@@ -334,12 +358,20 @@ async def republish_day_backer(
         readings = readings.where(TireReading.tire_id != exclude_tire_id)
     for reading in (await db.execute(readings)).scalars():
         value = axis.reading(reading)
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, reading.tire_id)
-        if value is not None and marker not in holders:
-            candidates.append((value, True, reading.id, ODOMETER_SOURCE_TIRE, reading.tire_id))
+        owner = ReadingOwner(ODOMETER_SOURCE_TIRE, reading.tire_id)
+        if value is not None and owner not in holders:
+            candidates.append((value, 0, reading.id, owner))
 
     # A period has no vin of its own, so it comes through its tire.
-    bounds = (
+    bounds: tuple[
+        tuple[
+            TireKind,
+            InstrumentedAttribute[dt.date | None],
+            InstrumentedAttribute[Decimal | None],
+            Callable[[TireMountPeriod], Decimal | None],
+        ],
+        ...,
+    ] = (
         (
             ODOMETER_SOURCE_TIRE_MOUNT,
             TireMountPeriod.mounted_on,
@@ -355,7 +387,7 @@ async def republish_day_backer(
             axis.dismounted,
         ),
     )
-    found: dict[str, tuple[Decimal, bool, int, str, int]] = {}
+    found: dict[tuple[TireKind, int], Decimal] = {}
     for source_type, on, column, read in bounds:
         periods = (
             select(TireMountPeriod)
@@ -367,27 +399,40 @@ async def republish_day_backer(
         for period in (await db.execute(periods)).scalars():
             value = read(period)
             if value is not None:
-                marker = auto_sync_marker(source_type, period.id)
-                found[marker] = (value, False, period.id, source_type, period.id)
-    # A bound's marker owns one row at most, so a row on ANY date counts: the
-    # user may have moved it to another day, and republishing would undo that.
+                found[(source_type, period.id)] = value
+    # A bound owns one row at most, so a row on ANY date counts: the user may
+    # have moved it to another day, and republishing would undo that.
     if found:
         model = HoursRecord if axis.is_hours else OdometerRecord
-        owned = set(
-            (
-                await db.execute(
-                    select(model.notes).where(model.vin == vin, model.notes.in_(list(found)))
-                )
+        rows = await db.execute(
+            select(model.source, model.tire_mount_period_id).where(
+                model.vin == vin,
+                model.source.in_(sorted({kind for kind, _ in found})),
+                model.tire_mount_period_id.in_(sorted({pid for _, pid in found})),
             )
-            .scalars()
-            .all()
         )
-        candidates.extend(entry for marker, entry in found.items() if marker not in owned)
+        owned = {(source, period_id) for source, period_id in rows}
+        candidates.extend(
+            (value, 1, period_id, ReadingOwner(kind, period_id))
+            for (kind, period_id), value in found.items()
+            if (kind, period_id) not in owned
+        )
+
+    if not axis.is_hours:
+        for km, rank, record_id, kind in await rowless_record_figures(
+            db, vin, day, exclude=exclude_owner
+        ):
+            candidates.append((km, 2 + rank, -record_id, ReadingOwner(kind, record_id)))
 
     if not candidates:
         return
-    value, _, _, source_type, source_id = max(candidates, key=lambda c: (c[0], c[1], c[2]))
-    await _publish_tire_usage(db, vin, day, value, source_type, source_id, axis)
+    value, _, _, owner = max(candidates, key=lambda c: (c[0], -c[1], c[2]))
+    if is_single_row_kind(owner.kind):
+        await sync_odometer_from_record(
+            db, vin, day, value, owner.kind, owner.id, commit=False, claim_other_records=False
+        )
+    else:
+        await publish_tire_event(db, vin, day, value, owner, axis)
 
 
 def normalise_storage_location(value: str | None) -> str | None:
@@ -1301,21 +1346,26 @@ class TireService:
         vin: str,
         when: dt.date,
         value: Decimal | None,
-        source_type: str,
+        source_type: TireKind,
         source_id: int,
         axis: UsageAxis,
-    ) -> None:
-        """Publish one figure through its axis's one-door publisher."""
+        *,
+        note: str | None = None,
+    ) -> OdometerRecord | HoursRecord | None:
+        """Publish one figure through its axis's publisher; `note` goes on a row it creates."""
         if axis.is_hours:
-            await publish_tire_hours(self.db, vin, when, value, source_type, source_id)
-        else:
-            await publish_tire_odometer(self.db, vin, when, value, source_type, source_id)
+            return await publish_tire_hours(
+                self.db, vin, when, value, source_type, source_id, note=note
+            )
+        return await publish_tire_odometer(
+            self.db, vin, when, value, source_type, source_id, note=note
+        )
 
     async def _publish_event(
         self,
         vin: str,
         when: dt.date,
-        source_type: str,
+        source_type: TireKind,
         source_id: int,
         *,
         odometer_km: Decimal | None,
@@ -1328,7 +1378,7 @@ class TireService:
     async def _follow_lone_event(
         self,
         vin: str,
-        source_type: str,
+        source_type: TireKind,
         tire_id: int,
         when: dt.date,
         *,
@@ -1342,28 +1392,27 @@ class TireService:
     async def _follow_event(
         self,
         vin: str,
-        source_type: str,
+        source_type: TireKind,
         tire_id: int,
         when: dt.date,
         value: Decimal | None,
         axis: UsageAxis,
     ) -> None:
-        """Write or move the one row a per-event marker owns on `axis` (S2-01).
+        """Write or move the one row a per-event kind owns on `axis`.
 
-        The event's figure lives nowhere but this row, so it's never suppressed
-        (codex R1-H2): it goes straight in even when another row on the day
+        The event's figure lives nowhere but this row, so it's never
+        suppressed: it goes straight in even when another row on the day
         already reads at or above it, never through `publish_tire_odometer`'s
-        rule 2. A later event under the same marker moves the row, date and
+        rule 2. A later event of the same kind moves the row, date and
         figure, then republishes whatever stood behind it on the old day. No
         figure on this axis leaves an earlier row alone.
         """
         if value is None:
             return
-        owned = await _owned_usage_record(
-            self.db, vin, axis, auto_sync_marker(source_type, tire_id)
-        )
+        owner = ReadingOwner(source_type, tire_id)
+        owned = await _owned_usage_record(self.db, vin, axis, owner)
         if owned is None:
-            self.db.add(_event_record(vin, axis, when, value, source_type, tire_id))
+            self.db.add(_event_record(vin, axis, when, value, owner))
             await self.db.flush()
             return
         old_day = owned.date
@@ -1668,7 +1717,7 @@ class TireService:
         tire.position = data.position
         # Appended to the relationship rather than `db.add`ed, so the
         # collection the history validator reads is the resulting set; then
-        # flushed so the period has the id its odometer marker needs.
+        # flushed so the period has the id its odometer row is owned by.
         period = TireMountPeriod(
             tire_id=tire.id,
             position=data.position,
@@ -1745,8 +1794,8 @@ class TireService:
         self.refuse_contradictions(tire, before, {open_period.id} if open_period else set(), axes)
         # Published even when there is no open period to close: the user still
         # read that number off the dashboard. Owned by the period when there is
-        # one, so the editor can move it later; by its own event marker
-        # otherwise, so a reading's withdraw can't take it (S2-01).
+        # one, so the editor can move it later; by the tire as a lone dismount
+        # otherwise, so a reading's withdraw can't take it.
         if open_period is not None:
             await self._publish_event(
                 vin,
@@ -1940,17 +1989,11 @@ class TireService:
             )
 
         # ONE reading however many tires moved: the odometer is a fact about
-        # the vehicle, not about each corner. `min(moving_ids)` is only the
-        # marker's id and nothing reads it back -- it is order-independent, so
-        # a client that lists its moves differently produces the same note.
-        await self._publish_event(
-            vin,
-            when,
-            ODOMETER_SOURCE_ROTATION,
-            min(moving_ids),
-            odometer_km=data.odometer_km,
-            engine_hours=data.engine_hours,
-        )
+        # the vehicle, not about each corner. Every rotation that day shares
+        # the day's rotation row, and it keeps the highest.
+        rotation = ReadingOwner(ODOMETER_SOURCE_ROTATION, None)
+        await publish_tire_event(self.db, vin, when, data.odometer_km, rotation, DISTANCE)
+        await publish_tire_event(self.db, vin, when, data.engine_hours, rotation, HOURS)
         await self.db.commit()
         return await self.list_tires(vin, current_user)
 
@@ -2407,7 +2450,7 @@ class TireService:
     async def _follow_period_event(
         self,
         vin: str,
-        source_type: str,
+        source_type: TireKind,
         period_id: int,
         when: dt.date | None,
         value: Decimal | None,
@@ -2415,10 +2458,10 @@ class TireService:
     ) -> None:
         """Keep the vehicle odometer record a period event published in step.
 
-        By OWNERSHIP: only a record carrying this period's own marker is ever
-        moved or deleted. A service visit's, a fuel-up's or LiveLink's record,
-        a manual one, a reading's, a legacy tire-marked record, a rotation's or
-        a set fit's record: none of those is this event's to move. A record is
+        By OWNERSHIP: only a record this period's event owns is ever moved or
+        deleted. A service visit's, a fuel-up's or LiveLink's record, a manual
+        one, a reading's, a rotation's or a set fit's record: none of those is
+        this event's to move. A record is
         published only when both the date and the odometer are known, because
         `odometer_records.date` is not nullable and "I know the odometer but
         not the day" is the common migrated-tire case.
@@ -2432,8 +2475,8 @@ class TireService:
         the day already has a reading at least as high, and a period moving
         off its old day must not leave its record behind. When the target day
         holds only lower records but one of them has a newer id, the owned
-        record is deleted and created again under the same marker rather than
-        moved. Either leaves the right current reading, which is the day's
+        record is deleted and created again for the same owner, with the same
+        note, rather than moved. Either leaves the right current reading, which is the day's
         highest whatever the ids (`odometer_service.latest_odometer_km_and_date`);
         created again, the record is also the newest row on its day, so a
         listing ordered by date, then id, shows the day's rows in the order
@@ -2448,16 +2491,15 @@ class TireService:
 
         Why: a stale synced record becomes the vehicle's latest reading and
         poisons every mileage reminder, which is the reason `delete_tire`
-        cleans these up marker-exact.
+        cleans these up by owner.
 
         Per axis (#217): an hours row follows its period the way the odometer row does.
 
         Every move or delete, same day or not, then republishes the old day's
         backer (`republish_day_backer`), since another tire's reading or bound
-        may have stood behind the row (Fable F1-6, F2-2).
+        may have stood behind the row.
         """
-        marker = auto_sync_marker(source_type, period_id)
-        owned = await _owned_usage_record(self.db, vin, axis, marker)
+        owned = await _owned_usage_record(self.db, vin, axis, ReadingOwner(source_type, period_id))
         if when is not None and value is not None:
             if owned is not None:
                 old_day = owned.date
@@ -2469,13 +2511,16 @@ class TireService:
                 if any(not axis.below(_usage_value(r), value) for r in others) or any(
                     record.id > owned.id for record in others
                 ):
-                    # Deleted, then published afresh under the same marker:
+                    # Deleted, then published afresh for the same owner:
                     # nothing when the day already reads at least as high,
                     # otherwise a new record, the day's highest reading and
-                    # its newest row.
+                    # its newest row. The user's note comes along.
+                    note = owned.notes
                     await self.db.delete(owned)
                     await self.db.flush()
-                    await self._publish_usage(vin, when, value, source_type, period_id, axis)
+                    await self._publish_usage(
+                        vin, when, value, source_type, period_id, axis, note=note
+                    )
                 else:
                     _move_usage_record(owned, when, value)
                     await self.db.flush()
@@ -2491,25 +2536,23 @@ class TireService:
     async def _follow_untracked_date(
         self,
         vin: str,
-        source_type: str,
+        source_type: TireKind,
         period_id: int,
         when: dt.date | None,
         axis: UsageAxis,
     ) -> None:
-        """Move a period event's row on an axis the vehicle no longer tracks (D5).
+        """Move a period event's row on an axis the vehicle no longer tracks.
 
-        Only a row this period's marker already owns, and only its date: the
-        figure stays as stored, since the user may have corrected it on the row
-        (codex R1-F2), and a figure on this axis can't be sent anyway
+        Only a row this period's event already owns, and only its date: the
+        figure stays as stored, since the user may have corrected it on the
+        row, and a figure on this axis can't be sent anyway
         (`refuse_untracked`). A cleared date deletes it, as `_follow_period_event`
         does, because the row's date can't be null. No row, nothing happens.
 
         Then the old day's backer, on this axis like the captured follower, so a
-        reading that stood behind the row isn't stranded (S2-02, ruling 3).
+        reading that stood behind the row isn't stranded.
         """
-        owned = await _owned_usage_record(
-            self.db, vin, axis, auto_sync_marker(source_type, period_id)
-        )
+        owned = await _owned_usage_record(self.db, vin, axis, ReadingOwner(source_type, period_id))
         if owned is None or owned.date == when:
             return
         old_day = owned.date
@@ -2580,33 +2623,30 @@ class TireService:
                 status=case((Reminder.status == "pending", "dismissed"), else_=Reminder.status),
             )
         )
-        # The odometer readings this tire published. Nothing cascades them:
-        # `odometer_records` carries a FK for fuel-sourced rows only. A tire
-        # entered with a typo'd odometer and then deleted would otherwise leave
-        # the typo behind as the vehicle's latest reading, where it poisons
-        # every mileage reminder the vehicle has. Marker-exact, so a manual row
-        # is never touched: the tire-level marker its readings carry, the
-        # per-event markers a retire or dismount with no period carries, and
-        # the per-period markers its mounts and dismounts carry. A tire event
-        # never takes over another record (`publish_tire_odometer`), so a row
-        # carrying one of these markers is one this tire created; the
-        # exception is a tire-marked row written before v3.4.0, when a tire
-        # publish could re-mark a same-day automatic record as its own.
-        # Collected before the cascade removes the periods.
-        markers = [
-            auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id),
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_RETIRE, tire_id),
-            auto_sync_marker(ODOMETER_SOURCE_TIRE_LONE_DISMOUNT, tire_id),
+        # The readings this tire published, removed here and not left to the
+        # cascade, since each day one frees may owe another figure its row
+        # back. Wherever a row sits now: the user may have moved it by hand.
+        # By owner, so a manual row is never touched: its readings', retire
+        # and lone-dismount rows, and its periods' mount and dismount rows.
+        # A set fit's or a rotation's row is a reading of the vehicle and
+        # stays. Collected before the cascade removes the periods.
+        owners = [
+            ReadingOwner(kind, tire_id)
+            for kind in (
+                ODOMETER_SOURCE_TIRE,
+                ODOMETER_SOURCE_TIRE_RETIRE,
+                ODOMETER_SOURCE_TIRE_LONE_DISMOUNT,
+            )
         ]
         for period in tire.mount_periods or []:
-            markers.append(auto_sync_marker(ODOMETER_SOURCE_TIRE_MOUNT, period.id))
-            markers.append(auto_sync_marker(ODOMETER_SOURCE_TIRE_DISMOUNT, period.id))
-        # The days each row stood on, per axis, so another tire's figure that
-        # stood behind one gets published again once it's gone (S2-02). The
-        # hour meter rows carry the same markers (#217).
+            owners.append(ReadingOwner(ODOMETER_SOURCE_TIRE_MOUNT, period.id))
+            owners.append(ReadingOwner(ODOMETER_SOURCE_TIRE_DISMOUNT, period.id))
+        # The days each row stood on, per axis, so a figure that stood behind
+        # one gets published again once it's gone. The hour meter
+        # rows have the same owners (#217).
         freed: list[tuple[UsageAxis, set[dt.date]]] = []
         for axis, model in ((DISTANCE, OdometerRecord), (HOURS, HoursRecord)):
-            owned = (model.vin == vin, model.notes.in_(markers))
+            owned = (model.vin == vin, or_(*(owned_by(model, owner) for owner in owners)))
             found = (await self.db.execute(select(model.date).where(*owned))).scalars().all()
             await self.db.execute(delete(model).where(*owned))
             freed.append((axis, set(found)))
@@ -2902,10 +2942,17 @@ class TireService:
             was, now = published[axis.kind], axis.reading(reading)
             if (old_day, was) == (reading.recorded_at, now):
                 continue
-            await self._withdraw_reading_usage(vin, tire.id, reading.id, old_day, was, others, axis)
-            await self._publish_usage(
-                vin, reading.recorded_at, now, ODOMETER_SOURCE_TIRE, tire.id, axis
+            note = await self._withdraw_reading_usage(
+                vin, tire.id, reading.id, old_day, was, others, axis
             )
+            published_row = await self._publish_usage(
+                vin, reading.recorded_at, now, ODOMETER_SOURCE_TIRE, tire.id, axis, note=note
+            )
+            # The withdraw may have let the backer republish another reading of
+            # this tire as a bare row, which the publish then updated. The
+            # note goes on that one too, unless it has its own.
+            if note is not None and published_row is not None and published_row.notes is None:
+                published_row.notes = note
 
         # A withdraw above may have flushed the tire's setattrs already, or not;
         # `_reload_and_sync` flushes first either way.
@@ -2920,62 +2967,62 @@ class TireService:
         value: Decimal | None,
         remaining: Sequence[TireReading],
         axis: UsageAxis,
-    ) -> None:
+    ) -> str | None:
         """Withdraw the row a reading published on `day` at `value`, if it is still that.
 
-        `add_reading` publishes with `ODOMETER_SOURCE_TIRE` keyed by the TIRE,
-        so the marker alone does not say which reading a record came from: a
+        `add_reading` publishes with `ODOMETER_SOURCE_TIRE`, owned by the TIRE,
+        so the owner alone does not say which reading a record came from: a
         reading creates the tire's record only when no record on its day reads
         at or above it, and a later, higher reading of the same tire on that
         day raises it in place (a lower one leaves it). A record is this
-        reading's only when it carries this tire's marker, sits on the
+        reading's only when this tire's readings own it, it sits on the
         reading's date, still holds the reading's odometer, and no remaining
-        reading of this tire has that same date and
-        odometer to keep it true. Anything else (a manual row, another tire's,
-        a rotation's or a service visit's record, a legacy row another tire
-        had taken over, a row on another day) is left alone, and nothing is
+        reading of this tire has that same date and odometer to keep it true.
+        Anything else (a manual row, another tire's, a rotation's or a service
+        visit's record, a row on another day) is left alone, and nothing is
         done when no such record exists. At most one record goes.
 
         That one row is also the day's record for every OTHER reading logged
         on that day: a Log Reading session for four tires leaves one record,
-        carrying the first tire's marker, that all four stand behind, because
-        the other three found that record at their own kilometres and
-        published nothing.
+        owned by the first tire, that all four stand behind, because the other
+        three found that record at their own kilometres and published nothing.
         Removing it alone would drop the vehicle's latest odometer back to an
         older day and make every mounted tire's distance confidently too low.
         So when a record is deleted, the day's backer is published again
-        (`republish_day_backer`): the highest remaining tire figure of this
-        VEHICLE on that date on this axis, a reading's or a period bound's,
-        under its owner's marker, so the day never reads below a figure still
-        on file (#224, S2-02); a lower same-day reading of the same tire is
-        covered the same way. A no-period retire or dismount has its own
-        marker, so it's never this record (S2-01). The delete is flushed
+        (`republish_day_backer`): the highest remaining figure of this VEHICLE
+        on that date on this axis, so the day never reads below a figure still
+        on file (#224); a lower same-day reading of the same tire is
+        covered the same way. A no-period retire or dismount is owned under its
+        own kind, so it's never this record. The delete is flushed
         first: request sessions do not autoflush, and the backer looks for
         same-day rows by SQL, where an unflushed delete would still show it
         this one.
 
         Takes the day and figure rather than the reading, so an edit can
-        withdraw what it published after the reading changed.
+        withdraw what it published after the reading changed. Returns the
+        withdrawn row's note, so an edit can carry it to the row it publishes.
 
         Per axis (#217).
         """
         if value is None:
-            return
+            return None
         if any(r.recorded_at == day and _same_measure(axis.reading(r), value) for r in remaining):
-            return
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+            return None
+        owner = ReadingOwner(ODOMETER_SOURCE_TIRE, tire_id)
         candidates = [
-            r for r in await _same_day_usage(self.db, vin, axis, day) if r.notes == marker
+            r for r in await _same_day_usage(self.db, vin, axis, day) if owner_of(r) == owner
         ]
         # Compared in Python, as Decimals: NUMERIC equality in SQL depends on the dialect.
         record = next((c for c in candidates if _same_measure(_usage_value(c), value)), None)
         if record is None:
-            return
+            return None
+        note = record.notes
         await self.db.delete(record)
         await self.db.flush()
         # The reading is still in the database here (a deleted one only goes at
         # `_reload_and_sync`'s flush, and an edited one stays), hence the exclude.
         await republish_day_backer(self.db, vin, day, axis, exclude_reading_id=reading_id)
+        return note
 
     async def _sync_low_tread_reminder(self, tire: Tire) -> None:
         """Run `sync_low_tread_reminder` and commit when it changed anything.

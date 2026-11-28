@@ -30,7 +30,7 @@ from app.models.tire import Tire, TireReading
 from app.models.vehicle import Vehicle
 from app.schemas.tire import TireCreate, TireCreateAndMountRequest, TireReadingCreate
 from app.services.tire_service import ODOMETER_SOURCE_TIRE, TireService
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import owner_tag, tag
 
 
 @pytest_asyncio.fixture
@@ -123,7 +123,7 @@ async def _records(db_session, vin: str) -> list[tuple[date, Decimal, str | None
         .scalars()
         .all()
     )
-    return [(r.date, r.odometer_km, r.notes) for r in rows]
+    return [(r.date, r.odometer_km, tag(r)) for r in rows]
 
 
 async def _record_ids(db_session, vin: str) -> list[int]:
@@ -281,7 +281,7 @@ class TestTheOdometerRecordTheReadingPublished:
             odometer_km="11000",
             tread_depth_mm="7.0",
         )
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
         assert await _records(db_session, vehicle) == [(self.DAY, Decimal("11000"), marker)]
         gone = await client.delete(_url(vehicle, tire_id, reading), headers=auth_headers)
         assert gone.status_code == 204, gone.text
@@ -321,7 +321,7 @@ class TestTheOdometerRecordTheReadingPublished:
         pressure = await _reading(
             client, auth_headers, vehicle, tire_id, pressure_kpa="230", **body
         )
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
         assert await _records(db_session, vehicle) == [(self.DAY, Decimal("11000"), marker)]
 
         first = await client.delete(_url(vehicle, tire_id, tread), headers=auth_headers)
@@ -356,7 +356,7 @@ class TestTheOdometerRecordTheReadingPublished:
             odometer_km="11050",
             pressure_kpa="230",
         )
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
         assert await _records(db_session, vehicle) == [(self.DAY, Decimal("11050"), marker)]
         gone = await client.delete(_url(vehicle, tire_id, morning), headers=auth_headers)
         assert gone.status_code == 204, gone.text
@@ -373,7 +373,7 @@ class TestTheOdometerRecordTheReadingPublished:
         body = {"recorded_at": "2026-02-01", "odometer_km": "11000", "tread_depth_mm": "7.0"}
         await _reading(client, auth_headers, vehicle, theirs, **body)
         reading = await _reading(client, auth_headers, vehicle, mine, **body)
-        theirs_marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, theirs)
+        theirs_marker = owner_tag(ODOMETER_SOURCE_TIRE, theirs)
         assert await _records(db_session, vehicle) == [(self.DAY, Decimal("11000"), theirs_marker)]
         # A later row on another day, so a delete and republish of the day's
         # record cannot hand the new row the old id (SQLite reuses the highest).
@@ -402,9 +402,9 @@ _SESSION_DAY = date(2026, 3, 1)
 class TestTheDaysRecordOtherReadingsStillSupport:
     """A reading publishes the vehicle's odometer only when no record on its day
     reads at or above it, so after a Log Reading session at one odometer the
-    day's one record carries the FIRST reading's marker and value while every
-    other reading of that day stands behind the same kilometres. Deleting the reading whose marker it
-    carries must leave the day with a record, or the vehicle's latest odometer
+    day's one record is the FIRST reading's tire's, at its value, while every
+    other reading of that day stands behind the same kilometres. Deleting the
+    reading it stands for must leave the day with a record, or the vehicle's latest odometer
     falls back to an older day and every mounted tire reads a confident
     too-low distance.
 
@@ -435,7 +435,7 @@ class TestTheDaysRecordOtherReadingsStillSupport:
                 .scalars()
                 .all()
             )
-            return [(r.odometer_km, r.notes) for r in rows]
+            return [(r.odometer_km, tag(r)) for r in rows]
 
     @staticmethod
     async def _log(maker: async_sessionmaker[AsyncSession], vin: str, tire_id: int, **body) -> int:
@@ -483,7 +483,7 @@ class TestTheDaysRecordOtherReadingsStillSupport:
             return next(t for t in listed.tires if t.id == ids["FL"]).distance_km
 
         assert await self._day(maker, vehicle, _SESSION_DAY) == [
-            (Decimal("15000"), auto_sync_marker(ODOMETER_SOURCE_TIRE, ids["FL"]))
+            (Decimal("15000"), owner_tag(ODOMETER_SOURCE_TIRE, ids["FL"]))
         ]
         assert await fl_distance() == Decimal("5000")
 
@@ -493,7 +493,7 @@ class TestTheDaysRecordOtherReadingsStillSupport:
         (only,) = await self._day(maker, vehicle, _SESSION_DAY)
         assert only[0] == Decimal("15000")
         assert only[1] in {
-            auto_sync_marker(ODOMETER_SOURCE_TIRE, ids[position]) for position in ("FR", "RL", "RR")
+            owner_tag(ODOMETER_SOURCE_TIRE, ids[position]) for position in ("FR", "RL", "RR")
         }
         assert await fl_distance() == Decimal("5000")
 
@@ -507,7 +507,7 @@ class TestTheDaysRecordOtherReadingsStillSupport:
                     vehicle, TireCreate(vin=vehicle, brand="Twice"), None
                 )
             ).id
-        marker = auto_sync_marker(ODOMETER_SOURCE_TIRE, tire_id)
+        marker = owner_tag(ODOMETER_SOURCE_TIRE, tire_id)
         await self._log(
             maker,
             vehicle,
@@ -555,14 +555,14 @@ class TestTheDaysRecordOtherReadingsStillSupport:
             for tire_id, km in ((a, "11050"), (b, "11020"), (c, "11000"))
         ]
         assert await self._day(maker, vehicle, _SESSION_DAY) == [
-            (Decimal("11050"), auto_sync_marker(ODOMETER_SOURCE_TIRE, a))
+            (Decimal("11050"), owner_tag(ODOMETER_SOURCE_TIRE, a))
         ]
 
         async with maker() as db:
             await TireService(db).delete_reading(vehicle, a, readings[0], None)
 
         assert await self._day(maker, vehicle, _SESSION_DAY) == [
-            (Decimal("11020"), auto_sync_marker(ODOMETER_SOURCE_TIRE, b))
+            (Decimal("11020"), owner_tag(ODOMETER_SOURCE_TIRE, b))
         ]
 
 

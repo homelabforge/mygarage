@@ -23,7 +23,9 @@ from app.utils.reading_owner import (
     ReadingOwner,
     SingleRowKind,
     is_claimable,
+    is_own_row,
     is_single_row_kind,
+    is_tire_kind,
     is_tire_row,
     owned_by,
     stamp_owner,
@@ -119,7 +121,7 @@ async def same_day_records(db: AsyncSession, vin: str, date: date_type) -> Seque
     return result.scalars().all()
 
 
-def _single_row_owner(source_type: str, source_id: int) -> ReadingOwner | None:
+def _single_row_owner(source_type: str, source_id: int | None) -> ReadingOwner | None:
     """The owner a fuel, visit or DEF sync writes for, None for any other source."""
     return ReadingOwner(source_type, source_id) if is_single_row_kind(source_type) else None
 
@@ -175,15 +177,14 @@ _BACKERS: tuple[
 )
 
 
-async def restore_day_reading(
-    db: AsyncSession, vin: str, day: date_type, *, exclude: ReadingOwner
-) -> None:
-    """Publish the highest reading a rowless fill-up, visit or DEF purchase holds for `day`.
+async def rowless_record_figures(
+    db: AsyncSession, vin: str, day: date_type, *, exclude: ReadingOwner | None = None
+) -> list[tuple[Decimal, int, int, SingleRowKind]]:
+    """The odometer figures rowless fill-ups, visits and DEF purchases hold for `day`.
 
-    Runs after a row leaves a day or drops on it. A record that owns a row
-    somewhere is skipped, and so is a fill-up's own DEF record (the fill-up
-    carries that figure). It goes through the non-claiming sync, so a day that
-    already reads at or above it gets nothing. Flushes, never commits.
+    Each comes as (figure, the kind's place in the tie order, record id, kind).
+    A record that owns a row somewhere is skipped, and so is a fill-up's own
+    DEF record (the fill-up carries that figure) and `exclude`.
     """
     candidates: list[tuple[Decimal, int, int, SingleRowKind]] = []
     for rank, (kind, model, owner_column) in enumerate(_BACKERS):
@@ -197,16 +198,27 @@ async def restore_day_reading(
         )
         if model is DEFRecord:
             query = query.where(DEFRecord.origin_fuel_record_id.is_(None))
-        if exclude.kind == kind:
+        if exclude is not None and exclude.kind == kind:
             query = query.where(model.id != exclude.id)
         rows = (await db.execute(query)).all()
         candidates.extend((km, rank, record_id, kind) for record_id, km in rows if km is not None)
-    if not candidates:
-        return
-    odometer_km, _rank, record_id, kind = max(candidates, key=lambda c: (c[0], -c[1], -c[2]))
-    await sync_odometer_from_record(
-        db, vin, day, odometer_km, kind, record_id, commit=False, claim_other_records=False
-    )
+    return candidates
+
+
+async def restore_day_reading(
+    db: AsyncSession, vin: str, day: date_type, *, exclude: ReadingOwner
+) -> None:
+    """Hand `day` back to whatever still holds a reading for it, after a row left or dropped.
+
+    The one day backer (`republish_day_backer`) picks among rowless fill-ups,
+    visits, DEF purchases, tire readings and period bounds, and never writes
+    over a day that already reads at or above the figure. Flushes, never commits.
+    """
+    # Lazy: tire_service imports this module.
+    from app.services.tire_service import republish_day_backer
+    from app.services.usage_axis import DISTANCE
+
+    await republish_day_backer(db, vin, day, DISTANCE, exclude_owner=exclude)
 
 
 def reads_at_or_above(records: Iterable[OdometerRecord], odometer_km: Decimal) -> bool:
@@ -225,7 +237,7 @@ async def sync_odometer_from_record(
     date: date_type,
     odometer_km: Decimal | None,
     source_type: str,
-    source_id: int,
+    source_id: int | None,
     *,
     commit: bool = True,
     claim_other_records: bool = True,
@@ -255,8 +267,10 @@ async def sync_odometer_from_record(
           back to whatever record still holds a reading for it
           (`restore_day_reading`)
 
-    Tire events keep their marker and a date-scoped lookup: one marker marks a
-    row per reading date, so the vin-wide lookup would collapse that history.
+    A tire event's row is found on its day only: one tire owns a row per
+    reading date, so the vin-wide lookup would collapse that history. A
+    rotation has no id (`source_id` None), and its row is the day's rotation
+    row. An existing one only has its figure updated.
 
     With `claim_other_records=False` the source never touches a record it did
     not create. A record it owns has its value (and date) updated. Otherwise,
@@ -281,7 +295,7 @@ async def sync_odometer_from_record(
         operation: "create" for a record's first sync, "update" when the
             caller is editing an existing source record. Only an update may
             move a row across dates, and only a create may claim.
-        note: The note a fuel, visit or DEF row gets when this creates it.
+        note: The note a row gets when this creates it. One it updates keeps its own.
     """
     if odometer_km is None:
         return None
@@ -302,46 +316,31 @@ async def sync_odometer_from_record(
     if claim_other_records:
         raise ValueError(f"A {source_type} reading never takes over another row")
 
-    marker = auto_sync_marker(source_type, source_id)
-    # Tire publishes: their markers are keyed by tire/period/event, not by
-    # reading, so ONE marker legitimately marks a row per reading date. A
-    # vin-wide identity lookup here collapsed that history into the newest
-    # row, so identity stays DATE-scoped, the pre-#171 shape. The period
-    # editor moves rows by its own marker.
+    if not is_tire_kind(source_type):
+        raise ValueError(f"Unknown reading source {source_type!r}")
+    # A tire event owns one row per reading date, so its row is found on the
+    # day only: a vin-wide lookup would collapse that history into one row.
+    # A rotation's row is the day's rotation row, whichever rotation wrote it.
+    tire_owner = ReadingOwner(source_type, source_id)
     same_day = await same_day_records(db, vin, date)
-    existing = next((row for row in same_day if row.notes == marker), None)
+    existing = next((row for row in same_day if is_own_row(row, tire_owner)), None)
 
     if existing is None and reads_at_or_above(same_day, odometer_km):
         return None
 
     if existing is not None:
-        existing.date = date
         existing.odometer_km = odometer_km
-        existing.notes = marker
-        existing.source = source_type
-        existing.fuel_record_id = None
-        if commit:
-            await db.commit()
-            await db.refresh(existing)
-        else:
-            await db.flush()
-        return existing
-
-    odometer_record = OdometerRecord(
-        vin=vin,
-        date=date,
-        odometer_km=odometer_km,
-        notes=marker,
-        source=source_type,
-        fuel_record_id=None,
-    )
-    db.add(odometer_record)
+        record = existing
+    else:
+        record = OdometerRecord(vin=vin, date=date, odometer_km=odometer_km, notes=note)
+        stamp_owner(record, tire_owner)
+        db.add(record)
     if commit:
         await db.commit()
-        await db.refresh(odometer_record)
+        await db.refresh(record)
     else:
         await db.flush()
-    return odometer_record
+    return record
 
 
 async def _sync_owned_row(

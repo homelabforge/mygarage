@@ -30,8 +30,8 @@ from app.models.tire import Tire, TireMountPeriod
 from app.models.vehicle import Vehicle
 from app.services.odometer_service import latest_odometer_km_and_date
 from app.services.tire_service import ODOMETER_SOURCE_SET
-from app.utils.odometer_sync import auto_sync_marker
 from tests._logged import problems
+from tests._readings import owner_tag, tag
 from tests.integration.routes._low_tread import fail_the_second_sync, low_tread_rows
 
 TODAY = date(2026, 4, 1)
@@ -467,18 +467,18 @@ class TestFittingASet:
             assert fitted.status_code == 200, fitted.text
         listed = next(t for t in fitted.json()["tires"] if t["id"] == tire["id"])
         period_id = next(p["id"] for p in listed["mount_periods"] if p["dismounted_on"] is None)
-        mount_marker = auto_sync_marker("tire_mount", period_id)
+        mount_marker = owner_tag("tire_mount", period_id)
 
         async def today() -> set[tuple[Decimal, str | None]]:
             db_session.expire_all()
             rows = await db_session.execute(
-                select(OdometerRecord.odometer_km, OdometerRecord.notes).where(
+                select(OdometerRecord).where(
                     OdometerRecord.vin == vehicle, OdometerRecord.date == TODAY
                 )
             )
-            return {(row[0], row[1]) for row in rows.all()}
+            return {(row.odometer_km, tag(row)) for row in rows.scalars().all()}
 
-        set_marker = auto_sync_marker(ODOMETER_SOURCE_SET, winter["id"])
+        set_marker = owner_tag(ODOMETER_SOURCE_SET, winter["id"])
         assert await today() == {(Decimal("50100"), set_marker), (Decimal("50200"), mount_marker)}
         assert await latest_odometer_km_and_date(db_session, vehicle) == (Decimal("50200"), TODAY)
 

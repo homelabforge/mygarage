@@ -2,7 +2,8 @@
 
 The period editor moves its own row when a mount's date or hours change, a
 deleted tire takes its rows with it, and a deleted reading withdraws its row,
-all by marker, exactly the way the odometer rows behave. On an hours-only
+all by owner, exactly the way the odometer rows behave. A fill-up or visit
+row leaving a day hands it back to the tire figure it held back. On an hours-only
 vehicle nothing here may grow an odometer row.
 """
 
@@ -21,7 +22,7 @@ from app.models.odometer import OdometerRecord
 from app.models.tire import TireMountPeriod, TireReading
 from app.models.vehicle import Vehicle
 from app.services.hours_service import latest_engine_hours_and_date
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import owner_tag, tag
 
 DAY = date(2026, 6, 21)
 
@@ -60,7 +61,7 @@ async def _rows(db_session, vin):
         .scalars()
         .all()
     )
-    return [(r.date, r.engine_hours, r.notes) for r in rows]
+    return [(r.date, r.engine_hours, tag(r)) for r in rows]
 
 
 async def _tire(client, headers, vin, position="FL", **figures):
@@ -100,7 +101,7 @@ def _reading_id(tire, hours):
 class TestThePeriodEditor:
     async def test_new_hours_update_the_owned_row(self, client, auth_headers, db_session, vin):
         tire = await _tire(client, auth_headers, vin, mounted_hours="100.0")
-        marker = auto_sync_marker("tire_mount", tire["mount_periods"][0]["id"])
+        marker = owner_tag("tire_mount", tire["mount_periods"][0]["id"])
         edited = await _edit(client, auth_headers, vin, tire, mounted_hours="105.0")
         assert edited.status_code == 200, edited.text
         assert await _rows(db_session, vin) == [(DAY, Decimal("105.0"), marker)]
@@ -110,14 +111,14 @@ class TestThePeriodEditor:
     ):
         # A period's row holds one event, so unlike a reading's it can be corrected down (#224).
         tire = await _tire(client, auth_headers, vin, mounted_hours="105.0")
-        marker = auto_sync_marker("tire_mount", tire["mount_periods"][0]["id"])
+        marker = owner_tag("tire_mount", tire["mount_periods"][0]["id"])
         edited = await _edit(client, auth_headers, vin, tire, mounted_hours="100.0")
         assert edited.status_code == 200, edited.text
         assert await _rows(db_session, vin) == [(DAY, Decimal("100.0"), marker)]
 
     async def test_a_new_date_moves_the_owned_row(self, client, auth_headers, db_session, vin):
         tire = await _tire(client, auth_headers, vin, mounted_hours="100.0")
-        marker = auto_sync_marker("tire_mount", tire["mount_periods"][0]["id"])
+        marker = owner_tag("tire_mount", tire["mount_periods"][0]["id"])
         earlier = DAY - timedelta(days=5)
         assert (
             await _edit(client, auth_headers, vin, tire, mounted_on=earlier.isoformat())
@@ -217,12 +218,12 @@ class TestDeletes:
         tire = await _tire(client, auth_headers, vin)
         logged = await _reading(client, auth_headers, vin, tire["id"], DAY, "120.0")
         reading_id = logged["readings"][0]["id"]
-        marker = auto_sync_marker("tire", tire["id"])
+        marker = owner_tag("tire", tire["id"])
         reading = await db_session.get(TireReading, reading_id)
         reading.odometer_km = Decimal("170.00")
         db_session.add(
             OdometerRecord(
-                vin=vin, date=DAY, odometer_km=Decimal("170.00"), notes=marker, source="tire"
+                vin=vin, date=DAY, odometer_km=Decimal("170.00"), source="tire", tire_id=tire["id"]
             )
         )
         await db_session.commit()
@@ -236,7 +237,7 @@ class TestDeletes:
             .scalars()
             .all()
         )
-        assert [(r.date, r.odometer_km, r.notes) for r in odometers] == [
+        assert [(r.date, r.odometer_km, tag(r)) for r in odometers] == [
             (DAY, Decimal("170.00"), marker)
         ]
 
@@ -247,23 +248,21 @@ class TestDeletes:
         second = await _tire(client, auth_headers, vin, "FR")
         logged = await _reading(client, auth_headers, vin, first["id"], DAY, "120.0")
         await _reading(client, auth_headers, vin, second["id"], DAY, "120.0")
-        assert [n for _, _, n in await _rows(db_session, vin)] == [
-            auto_sync_marker("tire", first["id"])
-        ]
+        assert [n for _, _, n in await _rows(db_session, vin)] == [owner_tag("tire", first["id"])]
         gone = await client.delete(
             f"/api/vehicles/{vin}/tires/{first['id']}/readings/{logged['readings'][0]['id']}",
             headers=auth_headers,
         )
         assert gone.status_code == 204, gone.text
         assert await _rows(db_session, vin) == [
-            (DAY, Decimal("120.0"), auto_sync_marker("tire", second["id"]))
+            (DAY, Decimal("120.0"), owner_tag("tire", second["id"]))
         ]
 
     async def test_deleting_the_lower_of_two_readings_keeps_the_higher(
         self, client, auth_headers, db_session, vin
     ):
         tire = await _tire(client, auth_headers, vin)
-        marker = auto_sync_marker("tire", tire["id"])
+        marker = owner_tag("tire", tire["id"])
         await _reading(client, auth_headers, vin, tire["id"], DAY, "105.0")
         logged = await _reading(client, auth_headers, vin, tire["id"], DAY, "100.0")
         assert await _rows(db_session, vin) == [(DAY, Decimal("105.0"), marker)]
@@ -278,7 +277,7 @@ class TestDeletes:
         self, client, auth_headers, db_session, vin
     ):
         tire = await _tire(client, auth_headers, vin)
-        marker = auto_sync_marker("tire", tire["id"])
+        marker = owner_tag("tire", tire["id"])
         await _reading(client, auth_headers, vin, tire["id"], DAY, "105.0")
         logged = await _reading(client, auth_headers, vin, tire["id"], DAY, "100.0")
         assert await _rows(db_session, vin) == [(DAY, Decimal("105.0"), marker)]
@@ -298,15 +297,80 @@ class TestDeletes:
         logged = await _reading(client, auth_headers, vin, a["id"], DAY, "105.0")
         await _reading(client, auth_headers, vin, b["id"], DAY, "102.0")
         await _reading(client, auth_headers, vin, c["id"], DAY, "100.0")
-        assert await _rows(db_session, vin) == [
-            (DAY, Decimal("105.0"), auto_sync_marker("tire", a["id"]))
-        ]
+        assert await _rows(db_session, vin) == [(DAY, Decimal("105.0"), owner_tag("tire", a["id"]))]
         gone = await client.delete(
             f"/api/vehicles/{vin}/tires/{a['id']}/readings/{_reading_id(logged, '105.0')}",
             headers=auth_headers,
         )
         assert gone.status_code == 204, gone.text
-        assert await _rows(db_session, vin) == [
-            (DAY, Decimal("102.0"), auto_sync_marker("tire", b["id"]))
-        ]
+        assert await _rows(db_session, vin) == [(DAY, Decimal("102.0"), owner_tag("tire", b["id"]))]
         assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("102.0"), DAY)
+
+
+async def _fuel(client, headers, vin, hours):
+    made = await client.post(
+        f"/api/vehicles/{vin}/fuel",
+        headers=headers,
+        json={"vin": vin, "date": DAY.isoformat(), "engine_hours": hours, "liters": 20.0},
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+async def _visit(client, headers, vin, hours):
+    made = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        headers=headers,
+        json={
+            "date": DAY.isoformat(),
+            "engine_hours": hours,
+            "line_items": [{"description": "Oil"}],
+        },
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+@pytest.mark.asyncio
+class TestAFreedDayGetsTheTireFigureBack:
+    """A tire figure publishes nothing under a fill-up's or visit's row at or above it."""
+
+    async def test_a_fill_ups_freed_day_publishes_a_tire_hours_reading(
+        self, client, auth_headers, db_session, vin
+    ):
+        fuel_id = await _fuel(client, auth_headers, vin, "100.0")
+        tire = await _tire(client, auth_headers, vin)
+        await _reading(client, auth_headers, vin, tire["id"], DAY, "95.0")
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("100.0"), f"owned by fuel #{fuel_id}")
+        ]
+
+        gone = await client.delete(f"/api/vehicles/{vin}/fuel/{fuel_id}", headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+
+        # main: no hours row
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("95.0"), owner_tag("tire", tire["id"]))
+        ]
+
+    async def test_a_visits_cleared_hours_publish_a_tire_hours_reading(
+        self, client, auth_headers, db_session, vin
+    ):
+        visit_id = await _visit(client, auth_headers, vin, "100.0")
+        tire = await _tire(client, auth_headers, vin)
+        await _reading(client, auth_headers, vin, tire["id"], DAY, "95.0")
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("100.0"), f"owned by service_visit #{visit_id}")
+        ]
+
+        cleared = await client.put(
+            f"/api/vehicles/{vin}/service-visits/{visit_id}",
+            headers=auth_headers,
+            json={"engine_hours": None},
+        )
+        assert cleared.status_code == 200, cleared.text
+
+        # main: no hours row
+        assert await _rows(db_session, vin) == [
+            (DAY, Decimal("95.0"), owner_tag("tire", tire["id"]))
+        ]

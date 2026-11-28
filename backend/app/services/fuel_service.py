@@ -34,7 +34,7 @@ from app.utils.def_sync import (
     sync_def_from_fuel_record,
 )
 from app.utils.fuel_station_sync import resolve_fuel_station
-from app.utils.hours_sync import sync_hours_from_record
+from app.utils.hours_sync import remove_synced_hours, sync_hours_from_record
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import remove_synced_odometer, sync_odometer_from_record
 
@@ -1250,10 +1250,11 @@ class FuelRecordService:
 
             # This order matters. The DEF records go first, while the fill-up
             # still owns its row, so their freed day can't hand the fill-up a
-            # row. Then the fill-up's own row, by hand rather than by cascade:
-            # the day it frees may owe a same-day record its reading back.
+            # row. Then the fill-up's own rows, by hand rather than by cascade:
+            # the day each frees may owe a same-day record its reading back.
             await delete_def_for_fuel_record(self.db, vin, record_id)
             await remove_synced_odometer(self.db, vin, "fuel", record_id)
+            await remove_synced_hours(self.db, "fuel", record_id, commit=False)
             await self.db.execute(
                 delete(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
             )

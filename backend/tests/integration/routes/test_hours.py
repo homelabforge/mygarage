@@ -507,12 +507,9 @@ class TestHoursRecordAuthz:
 @pytest.mark.asyncio
 @pytest.mark.own_vehicle(vehicle_type="ATV", usage_unit="hours")
 class TestTireRowNoteEdit:
-    """A note edit on a tire-published hours row keeps the marker the tire deletes it by.
+    """A tire-published hours row belongs to its tire by FK, so its note is the user's."""
 
-    Service-visit and fuel hours rows are owned by FK, so their marker isn't load-bearing.
-    """
-
-    async def test_deleting_the_reading_still_removes_the_edited_row(
+    async def test_the_note_sticks_and_deleting_the_reading_still_removes_the_row(
         self, client: AsyncClient, auth_headers, own_vehicle
     ):
         vin = own_vehicle.vin
@@ -529,10 +526,10 @@ class TestTireRowNoteEdit:
             headers=auth_headers,
         )
         assert logged.status_code == 201, logged.text
-        marker = auto_sync_marker("tire", tire["id"])
         listed = await client.get(f"/api/vehicles/{vin}/hours", headers=auth_headers)
-        rows = [r for r in listed.json()["records"] if r["notes"] == marker]
+        rows = [r for r in listed.json()["records"] if r["source"] == "tire"]
         assert len(rows) == 1, listed.text
+        assert rows[0]["notes"] is None
 
         edited = await client.put(
             f"/api/vehicles/{vin}/hours/{rows[0]['id']}",
@@ -540,7 +537,8 @@ class TestTireRowNoteEdit:
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] == marker
+        # main: the marker, since the note lock kept it
+        assert edited.json()["notes"] == "fixed typo"
 
         reading_id = logged.json()["readings"][0]["id"]
         gone = await client.delete(
