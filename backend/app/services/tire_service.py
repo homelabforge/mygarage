@@ -77,6 +77,7 @@ from app.utils.reading_owner import (
     is_own_row,
     is_single_row_kind,
     owned_by,
+    owned_by_any,
     owner_of,
     stamp_owner,
 )
@@ -2636,23 +2637,25 @@ class TireService:
         # and lone-dismount rows, and its periods' mount and dismount rows.
         # A set fit's or a rotation's row is a reading of the vehicle and
         # stays. Collected before the cascade removes the periods.
-        owners = [
-            ReadingOwner(kind, tire_id)
-            for kind in (
-                ODOMETER_SOURCE_TIRE,
-                ODOMETER_SOURCE_TIRE_RETIRE,
-                ODOMETER_SOURCE_TIRE_LONE_DISMOUNT,
-            )
-        ]
-        for period in tire.mount_periods or []:
-            owners.append(ReadingOwner(ODOMETER_SOURCE_TIRE_MOUNT, period.id))
-            owners.append(ReadingOwner(ODOMETER_SOURCE_TIRE_DISMOUNT, period.id))
+        tire_kinds = (
+            ODOMETER_SOURCE_TIRE,
+            ODOMETER_SOURCE_TIRE_RETIRE,
+            ODOMETER_SOURCE_TIRE_LONE_DISMOUNT,
+        )
+        period_kinds = (ODOMETER_SOURCE_TIRE_MOUNT, ODOMETER_SOURCE_TIRE_DISMOUNT)
+        period_ids = [period.id for period in tire.mount_periods or []]
         # The days each row stood on, per axis, so a figure that stood behind
         # one gets published again once it's gone. The hour meter
         # rows have the same owners (#217).
         freed: list[tuple[UsageAxis, set[dt.date]]] = []
         for axis, model in ((DISTANCE, OdometerRecord), (HOURS, HoursRecord)):
-            owned = (model.vin == vin, or_(*(owned_by(model, owner) for owner in owners)))
+            owned = (
+                model.vin == vin,
+                or_(
+                    owned_by_any(model, tire_kinds, (tire_id,)),
+                    owned_by_any(model, period_kinds, period_ids),
+                ),
+            )
             found = (await self.db.execute(select(model.date).where(*owned))).scalars().all()
             await self.db.execute(delete(model).where(*owned))
             freed.append((axis, set(found)))

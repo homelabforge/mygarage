@@ -8,6 +8,7 @@ Rotations have no table, so a rotation row never has one either.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Final, Literal, TypeIs, get_args
@@ -116,6 +117,23 @@ def owned_by(
     """WHERE clause for the rows `owner` owns. A rotation has none to match."""
     column = _column(model, owner)
     return and_(model.source == owner.kind, getattr(model, column) == owner.id)
+
+
+def owned_by_any(
+    model: type[OdometerRecord] | type[HoursRecord],
+    kinds: Collection[OwnerKind],
+    ids: Collection[int],
+) -> ColumnElement[bool]:
+    """WHERE clause for the rows any of `kinds` owns through any of `ids`.
+
+    The kinds have to share one column. Two IN lists, so hundreds of owners stay
+    one flat predicate: an OR per owner runs past SQLite's expression depth.
+    """
+    columns = {_column(model, ReadingOwner(kind, 0)) for kind in kinds}
+    if len(columns) != 1:
+        raise ValueError(f"{sorted(kinds)} don't share one owner column")
+    (column,) = columns
+    return and_(model.source.in_(kinds), getattr(model, column).in_(ids))
 
 
 def is_own_row(row: OdometerRecord | HoursRecord, owner: ReadingOwner) -> bool:

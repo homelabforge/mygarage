@@ -1,5 +1,7 @@
 """Who owns an odometer or hours row: its `source` plus that kind's FK column."""
 
+from typing import Any
+
 import pytest
 from sqlalchemy import ColumnElement
 from sqlalchemy.dialects import sqlite
@@ -13,6 +15,7 @@ from app.utils.reading_owner import (
     is_claimable,
     is_tire_row,
     owned_by,
+    owned_by_any,
     owner_of,
     stamp_owner,
 )
@@ -108,6 +111,22 @@ def test_owned_by_refuses_a_rotation_and_def_on_hours() -> None:
         owned_by(OdometerRecord, ReadingOwner("tire_rotation", None))
     with pytest.raises(ValueError):
         owned_by(HoursRecord, ReadingOwner("def", 1))
+
+
+def test_owned_by_any_is_two_in_lists() -> None:
+    clause = owned_by_any(OdometerRecord, ("tire_mount", "tire_dismount"), (3, 5, 8))
+    assert _sql(clause) == (
+        "odometer_records.source IN ('tire_mount', 'tire_dismount') "
+        "AND odometer_records.tire_mount_period_id IN (3, 5, 8)"
+    )
+
+
+@pytest.mark.parametrize(
+    "kinds", [("tire", "tire_mount"), ("tire_rotation",), ("def",), ()], ids=str
+)
+def test_owned_by_any_refuses_kinds_without_one_shared_column(kinds: tuple[Any, ...]) -> None:
+    with pytest.raises(ValueError):
+        owned_by_any(HoursRecord, kinds, (1,))
 
 
 def test_stamp_owner_moves_a_row_to_its_new_owner() -> None:

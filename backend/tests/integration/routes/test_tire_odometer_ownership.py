@@ -28,6 +28,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 
+from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
 from app.models.tire import Tire, TireMountPeriod
 from app.models.vehicle import Vehicle
@@ -1256,6 +1257,61 @@ class TestDeletesByOwner:
         assert await _rows(db_session, vehicle) == [
             (moved_to, Decimal("49990"), owner_tag(ODOMETER_SOURCE_TIRE, other), "tire")
         ]
+
+    async def test_deleting_a_tire_with_a_long_history_removes_every_period_row(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """An imported history can run to hundreds of periods. Two OR branches each
+        went past SQLite's expression depth, so the delete failed."""
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        periods = [
+            TireMountPeriod(
+                tire_id=tire_id,
+                position="FL",
+                mounted_on=EARLIER,
+                dismounted_on=EARLIER + timedelta(days=1),
+            )
+            for _ in range(600)
+        ]
+        db_session.add_all(periods)
+        await db_session.flush()
+        for n, period in enumerate(periods):
+            kind = ODOMETER_SOURCE_TIRE_MOUNT if n % 2 else ODOMETER_SOURCE_TIRE_DISMOUNT
+            db_session.add(
+                OdometerRecord(
+                    vin=vehicle,
+                    date=DAY - timedelta(days=n % 3),
+                    odometer_km=Decimal(40000 + n),
+                    source=kind,
+                    tire_mount_period_id=period.id,
+                )
+            )
+        db_session.add(
+            HoursRecord(
+                vin=vehicle,
+                date=DAY,
+                engine_hours=Decimal("120.0"),
+                source=ODOMETER_SOURCE_TIRE_MOUNT,
+                tire_mount_period_id=periods[-1].id,
+            )
+        )
+        db_session.add(
+            OdometerRecord(vin=vehicle, date=EARLIER, odometer_km=Decimal("39000"), source="manual")
+        )
+        await db_session.commit()
+        assert len(await _records(db_session, vehicle)) == 601
+
+        gone = await client.delete(f"/api/vehicles/{vehicle}/tires/{tire_id}", headers=auth_headers)
+        # main on SQLite: 500, "Expression tree is too large (maximum depth 1000)"
+        assert gone.status_code == 204, gone.text
+
+        assert await _rows(db_session, vehicle) == [(EARLIER, Decimal("39000.00"), None, "manual")]
+        hours = await db_session.scalars(select(HoursRecord).where(HoursRecord.vin == vehicle))
+        assert hours.all() == []
+        left = await db_session.scalars(
+            select(TireMountPeriod).where(TireMountPeriod.tire_id == tire_id)
+        )
+        assert left.all() == []
 
 
 @pytest.mark.asyncio
