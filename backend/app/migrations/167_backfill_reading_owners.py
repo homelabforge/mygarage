@@ -64,17 +64,19 @@ FATAL = True
 
 #: A note that is exactly one marker.
 _WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from ([a-z_]+) #(\d+)\]")
-#: A marker anywhere in a note, closed or not: the opening is enough.
-_ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]]*\]?")
+#: A marker anywhere in a note, closed or not: the opening is enough. An unclosed
+#: one ends at its line, so the lines after it are kept.
+_ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]\r\n]*\]?")
 #: The same, with the gap around it, so cutting it leaves one gap instead of two:
 #: a marker on a line of its own takes the line, one ending a line takes the
 #: spaces before it, one mid-line takes the spaces after it. Line breaks are kept.
 _H = r"[^\S\r\n]"
+_BREAK = r"(?:\r\n|\r|\n)"
 _MARKER_CUT = re.compile(
-    rf"(?:^|(?<=\n)){_H}*(?:{_ANY_MARKER.pattern}){_H}*(?:\r?\n|$)"
-    rf"|{_H}+(?:{_ANY_MARKER.pattern}){_H}*(?=\r?\n|$)"
+    rf"(?P<pre>{_BREAK}+|^){_H}*(?:{_ANY_MARKER.pattern}){_H}*(?=(?P<post>{_BREAK}+|$))"
+    rf"|{_H}+(?:{_ANY_MARKER.pattern}){_H}*(?={_BREAK}|$)"
     rf"|(?:^|(?<=\s))(?:{_ANY_MARKER.pattern}){_H}*"
-    rf"|{_ANY_MARKER.pattern}"
+    rf"|(?P<bare>{_ANY_MARKER.pattern})"
 )
 
 #: Each kind's owner column. Rotations have no table.
@@ -184,11 +186,27 @@ def _figure(value: Any) -> Decimal | None:
     return None if value is None else Decimal(value).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def _cut(match: re.Match[str]) -> str:
+    """What one marker leaves behind."""
+    if match["pre"] is not None:
+        # On a line of its own: the longer break run around it stays, not both.
+        before = re.findall(_BREAK, match["pre"])
+        after = len(re.findall(_BREAK, match["post"]))
+        return "".join(before[: max(len(before) - after, 0)])
+    if match["bare"] is not None:
+        # Wedged between two words: keep them apart.
+        text, start, end = match.string, match.start(), match.end()
+        if 0 < start and end < len(text) and not text[start - 1].isspace():
+            if not text[end].isspace():
+                return " "
+    return ""
+
+
 def _strip(notes: str | None) -> str | None:
     """`notes` with any marker text cut out, None when nothing else is left."""
     if notes is None or _ANY_MARKER.search(notes) is None:
         return notes
-    return _MARKER_CUT.sub("", notes).strip() or None
+    return _MARKER_CUT.sub(_cut, notes).strip() or None
 
 
 @dataclass
@@ -415,6 +433,12 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
             }
             if live != row.owners:
                 pruned[row.id] = live
+                dead = ", ".join(
+                    f"{c} {v}" for c, v in row.owners.items() if v is not None and live[c] is None
+                )
+                logger.info(
+                    "167: %s #%d keeps its typed note, cleared %s", table_name, row.id, dead
+                )
         elif isinstance(decided, _Link):
             final[row.id] = decided
             (linked if decided.col is not None else unowned)[decided.source] += 1
@@ -465,9 +489,6 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
             cleared.append(row.id)
 
     for row_id, live in pruned.items():
-        logger.info(
-            "167: %s #%d keeps its typed note, dead owner columns cleared", table_name, row_id
-        )
         conn.execute(update(readings).where(readings.c.id == row_id).values(**live))
 
     by_id = {row.id: row for row in rows}
@@ -481,7 +502,7 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
 
     logger.info(
         "167: %s: linked %s; unowned %s; reassigned %d %s; cleared %d %s; "
-        "hand-typed markers left alone %d",
+        "hand-typed markers left alone %d; hand-typed, dead owner columns cleared %d",
         table_name,
         _tally(linked),
         _tally(unowned),
@@ -489,7 +510,8 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
         sorted(reassigned),
         len(cleared),
         sorted(cleared),
-        typed,
+        typed - len(pruned),
+        len(pruned),
     )
 
 

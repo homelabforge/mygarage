@@ -533,7 +533,7 @@ def test_a_hand_typed_marker_on_a_manual_row_with_a_live_column_is_left_alone(
 
 
 @_BOTH
-def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration) -> None:
+def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration, caplog) -> None:
     # Source and note stay as typed; only a column naming nothing on this vin goes.
     _dialect, engine, _url = engine_for_migration
     _tables(engine)
@@ -544,7 +544,12 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration)
     _odo(engine, 2, notes=typed, source="manual", fuel_record_id=3)
     _odo(engine, 3, notes=typed, source="manual", fuel_record_id=5)
     _odo(engine, 4, notes=typed, source="manual", def_record_id=99)
+    caplog.set_level(logging.INFO)
     _upgrade(engine)
+    assert "167: odometer_records #1 keeps its typed note, cleared fuel_record_id 99" in caplog.text
+    assert "167: odometer_records #2 keeps its typed note, cleared fuel_record_id 3" in caplog.text
+    assert "167: odometer_records #4 keeps its typed note, cleared def_record_id 99" in caplog.text
+    assert "#3 keeps its typed note" not in caplog.text
     assert _row(engine, "odometer_records", 1) == _expect("manual", typed)
     assert _row(engine, "odometer_records", 2) == _expect("manual", typed)
     assert _row(engine, "odometer_records", 3) == _expect("manual", typed, fuel_record_id=5)
@@ -566,6 +571,23 @@ def test_a_dead_column_on_a_typed_row_doesnt_hold_its_fill_up(engine_for_migrati
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "[AUTO-SYNC from def #9]")
     assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=3)
+
+
+@_BOTH
+def test_a_pruned_column_doesnt_count_toward_a_duplicate_owner(
+    engine_for_migration, caplog
+) -> None:
+    # Fill-up 3 has its own row; the typed row on the other vin only named it.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 3, vin=OTHER_VIN)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #3]", source="fuel", vin=OTHER_VIN)
+    _odo(engine, 2, notes="[AUTO-SYNC from def #9]", source="manual", fuel_record_id=3)
+    caplog.set_level(logging.WARNING)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=3)
+    assert _row(engine, "odometer_records", 2) == _expect("manual", "[AUTO-SYNC from def #9]")
+    assert "owns" not in caplog.text
 
 
 @_BOTH
@@ -819,6 +841,12 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     _odo(engine, 5, notes="a\n[AUTO-SYNC from fuel #3]\nb", source="fuel")
     _odo(engine, 6, notes="oil [AUTO-SYNC from fuel #3]\n\nSecond para", source="fuel")
     _odo(engine, 7, notes="oil [AUTO-SYNC from fuel #3] \nnext  line", source="fuel")
+    _odo(engine, 8, notes="oil change [AUTO-SYNC from fuel #3\nSecond line", source="fuel")
+    _odo(engine, 9, notes="[AUTO-SYNC from fuel #3\nkeep me", source="fuel")
+    _odo(engine, 10, notes="a\n\n[AUTO-SYNC from fuel #3]\n\nb", source="fuel")
+    _odo(engine, 11, notes="a\r[AUTO-SYNC from fuel #3]\rb", source="fuel")
+    _odo(engine, 12, notes="a\n\n[AUTO-SYNC from fuel #3]\nb", source="fuel")
+    _odo(engine, 13, notes="oil[AUTO-SYNC from fuel #3]filter", source="fuel")
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("manual", "oil change")
     assert _row(engine, "odometer_records", 2) == _expect("manual", "top off")
@@ -829,6 +857,15 @@ def test_a_partial_marker_on_a_cleared_row_is_stripped(engine_for_migration) -> 
     # A line break after the marker stays put.
     assert _row(engine, "odometer_records", 6) == _expect("manual", "oil\n\nSecond para")
     assert _row(engine, "odometer_records", 7) == _expect("manual", "oil\nnext  line")
+    # An unclosed marker ends at its line.
+    assert _row(engine, "odometer_records", 8) == _expect("manual", "oil change\nSecond line")
+    assert _row(engine, "odometer_records", 9) == _expect("manual", "keep me")
+    # A marker on its own line leaves the break run around it as it was.
+    assert _row(engine, "odometer_records", 10) == _expect("manual", "a\n\nb")
+    assert _row(engine, "odometer_records", 11) == _expect("manual", "a\rb")
+    assert _row(engine, "odometer_records", 12) == _expect("manual", "a\n\nb")
+    # Cutting it never glues two words together.
+    assert _row(engine, "odometer_records", 13) == _expect("manual", "oil filter")
 
 
 # --- the run as a whole ---------------------------------------------------------
@@ -865,6 +902,14 @@ def _mixed(engine: Engine) -> None:
     _odo(
         engine, 11, notes="[AUTO-SYNC from def #9]", source="fuel", day=THIRD_DAY, fuel_record_id=12
     )
+    _odo(
+        engine,
+        12,
+        notes="[AUTO-SYNC from def #8]",
+        source="manual",
+        day=THIRD_DAY,
+        fuel_record_id=99,
+    )
     _hours(engine, 1, notes="[AUTO-SYNC from tire #4]", source="tire")
     _hours(engine, 2, notes="[AUTO-SYNC from tire_set #6]", source="tire_set")
     _hours(engine, 3, notes="[AUTO-SYNC from tire #77]", source="tire")
@@ -898,11 +943,12 @@ def test_the_log_counts_each_table(engine_for_migration, caplog) -> None:
     assert (
         "167: odometer_records: linked fuel 3, service_visit 1, tire_mount 1; unowned "
         "tire_rotation 1, tire_set 1; reassigned 1 [6]; cleared 1 [7]; hand-typed markers "
-        "left alone 1"
+        "left alone 1; hand-typed, dead owner columns cleared 1"
     ) in caplog.text
     assert (
         "167: hours_records: linked tire 1; unowned tire_set 1; reassigned 0 []; "
-        "cleared 1 [3]; hand-typed markers left alone 0"
+        "cleared 1 [3]; hand-typed markers left alone 0; hand-typed, dead owner columns "
+        "cleared 0"
     ) in caplog.text
 
 
