@@ -13,7 +13,6 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.odometer import OdometerRecord
-from app.utils.odometer_sync import auto_sync_marker
 from tests._readings import odometer_rows, owned
 
 
@@ -421,14 +420,14 @@ class TestSyncedRowNoteEdit:
 
     @pytest.mark.parametrize(
         "original",
-        ["Monthly reading", f"{auto_sync_marker('fuel', 1)} copied by hand"],
+        ["Monthly reading", "[AUTO-SYNC from fuel #1]", "[AUTO-SYNC from fuel #1] copied by hand"],
     )
     async def test_a_manual_rows_note_still_changes(
         self, client: AsyncClient, auth_headers, own_vehicle, db_session, original
     ):
-        """Only a note that IS a marker is held; one that just mentions one isn't.
+        """An old marker left in a note is just text now, so an edit replaces it.
 
-        Seeded directly, since the API strips markers now; older rows can still hold one.
+        Seeded directly, as an old row could still hold one.
         """
         vin = own_vehicle.vin
         row = OdometerRecord(
@@ -442,27 +441,25 @@ class TestSyncedRowNoteEdit:
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
+        # main: a whole marker was locked, so the edit kept it
         assert edited.json()["notes"] == "fixed typo"
 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-class TestTheApiCantSetAMarker:
-    """Only a source writes a marker. A pasted one would hand the row to that source."""
+class TestAPastedMarkerIsJustANote:
+    """Nothing finds a reading by its note any more, so marker text is kept as typed."""
 
     @pytest.mark.parametrize(
-        ("notes", "stored"),
+        "notes",
         [
-            (auto_sync_marker("service_visit", 1), None),
-            (f"see {auto_sync_marker('fuel', 2)}", "see"),
-            # Unclosed: the claim only looks for the opening, so the strip does too.
-            ("[AUTO-SYNC from fuel #2", None),
-            ("see [AUTO-SYNC from fuel", "see"),
-            ("Monthly reading", "Monthly reading"),
+            "[AUTO-SYNC from service_visit #1]",
+            "see [AUTO-SYNC from fuel #2]",
+            "[AUTO-SYNC from fuel #2",
         ],
     )
-    async def test_a_create_stores_no_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle, notes, stored
+    async def test_a_create_keeps_the_note(
+        self, client: AsyncClient, auth_headers, own_vehicle, notes
     ):
         vin = own_vehicle.vin
         made = await client.post(
@@ -471,9 +468,10 @@ class TestTheApiCantSetAMarker:
             headers=auth_headers,
         )
         assert made.status_code == 201, made.text
-        assert made.json()["notes"] == stored
+        # main: the marker was stripped out
+        assert made.json()["notes"] == notes
 
-    async def test_a_same_day_fill_up_leaves_a_row_with_an_unclosed_marker_alone(
+    async def test_a_same_day_fill_up_leaves_a_hand_typed_marker_row_alone(
         self, client: AsyncClient, auth_headers, own_vehicle
     ):
         vin = own_vehicle.vin
@@ -483,7 +481,7 @@ class TestTheApiCantSetAMarker:
                 "vin": vin,
                 "date": "2026-08-01",
                 "odometer_km": 4000,
-                "notes": "[AUTO-SYNC from fuel #2",
+                "notes": "[AUTO-SYNC from fuel #2]",
             },
             headers=auth_headers,
         )
@@ -496,12 +494,14 @@ class TestTheApiCantSetAMarker:
         assert fuel.status_code == 201, fuel.text
         rows = await _odometer_rows(client, auth_headers, vin)
         [manual] = [r for r in rows if r["id"] == made.json()["id"]]
-        # Still the hand-entered reading, not the fill-up's.
-        assert (float(manual["odometer_km"]), manual["notes"]) == (4000.0, None)
+        # Still the hand-entered reading and note, not the fill-up's.
+        # main: the note was stripped to None
+        assert (float(manual["odometer_km"]), manual["notes"]) == (
+            4000.0,
+            "[AUTO-SYNC from fuel #2]",
+        )
 
-    async def test_a_put_on_a_manual_row_stores_no_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle
-    ):
+    async def test_a_put_keeps_the_note(self, client: AsyncClient, auth_headers, own_vehicle):
         vin = own_vehicle.vin
         made = await client.post(
             f"/api/vehicles/{vin}/odometer",
@@ -511,8 +511,36 @@ class TestTheApiCantSetAMarker:
         assert made.status_code == 201, made.text
         edited = await client.put(
             f"/api/vehicles/{vin}/odometer/{made.json()['id']}",
-            json={"notes": auto_sync_marker("service_visit", 1)},
+            json={"notes": "[AUTO-SYNC from service_visit #1]"},
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] is None
+        # main: the marker was stripped to None
+        assert edited.json()["notes"] == "[AUTO-SYNC from service_visit #1]"
+
+    @pytest.mark.own_vehicle(fuel_type="diesel")
+    async def test_a_hand_typed_marker_is_just_a_note(
+        self, client: AsyncClient, auth_headers, own_vehicle
+    ):
+        vin = own_vehicle.vin
+        purchase = await client.post(
+            f"/api/vehicles/{vin}/def",
+            json={"vin": vin, "date": "2026-08-01"},
+            headers=auth_headers,
+        )
+        assert purchase.status_code == 201, purchase.text
+        def_id = purchase.json()["id"]
+        typed = f"[AUTO-SYNC from def #{def_id}]"
+        made = await client.post(
+            f"/api/vehicles/{vin}/odometer",
+            json={"vin": vin, "date": "2026-08-01", "odometer_km": 4000, "notes": typed},
+            headers=auth_headers,
+        )
+        assert made.status_code == 201, made.text
+        # main: the note was stripped to None
+        assert made.json()["notes"] == typed
+
+        gone = await client.delete(f"/api/vehicles/{vin}/def/{def_id}", headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+        rows = await _odometer_rows(client, auth_headers, vin)
+        assert [(r["id"], r["notes"]) for r in rows] == [(made.json()["id"], typed)]

@@ -7,7 +7,6 @@ extended fuel-tracking flow) can compose this into a single outer
 transaction with other side effects.
 """
 
-import re
 from collections.abc import Iterable, Sequence
 from datetime import date as date_type
 from decimal import Decimal
@@ -30,80 +29,6 @@ from app.utils.reading_owner import (
     owned_by,
     stamp_owner,
 )
-
-#: The start of every marker a tire event writes: `tire` (readings),
-#: `tire_mount`, `tire_dismount`, `tire_retire`, `tire_lone_dismount`,
-#: `tire_rotation` and `tire_set` all begin with it. Each belongs to the tire
-#: event that wrote it (the period editor moves the mount and dismount ones,
-#: a second retire moves the retire one, and `delete_tire` removes the tire's
-#: own: its readings', retire and lone-dismount markers, plus the mount and
-#: dismount markers of each of its periods), so no other source may take one over.
-TIRE_MARKER_PREFIX = "[AUTO-SYNC from tire"
-
-
-#: A note that is exactly one `auto_sync_marker` (the legacy service one included).
-_WHOLE_MARKER = re.compile(r"\[AUTO-SYNC from [a-z_]+ #\d+\]")
-
-
-def is_sync_marked(notes: str | None) -> bool:
-    """Whether a note is a whole sync marker, the thing its source finds the row by.
-
-    Every owner lookup compares the whole note (`_own_records`, the visit and tire
-    deletes), so this does too. A hand-written note that only mentions a marker
-    was never findable, so it stays editable.
-    """
-    return notes is not None and _WHOLE_MARKER.fullmatch(notes) is not None
-
-
-#: A sync marker anywhere in a note, closed or not: the opening is enough. The
-#: create claim and the strip both use this, so whatever the strip leaves can't
-#: make a row claimable.
-_ANY_MARKER = re.compile(r"\[AUTO-SYNC from[^\]]*\]?")
-
-
-def holds_sync_marker(notes: str | None) -> bool:
-    """Whether a note holds a sync marker anywhere, the create claim's test."""
-    return notes is not None and _ANY_MARKER.search(notes) is not None
-
-
-def without_sync_marker(notes: str | None) -> str | None:
-    """A note with every sync marker taken out, None when nothing else is left.
-
-    Only a source writes a marker. A copied one made a reading look owned: the
-    next same-day fill-up took it over, and a delete of the marker's record
-    removed it. An unclosed one goes to the end of the note. A note with no
-    marker comes back untouched.
-    """
-    if notes is None or not holds_sync_marker(notes):
-        return notes
-    return _ANY_MARKER.sub("", notes).strip() or None
-
-
-def is_tire_marked(record: OdometerRecord) -> bool:
-    """Whether a tire event wrote this odometer record."""
-    return record.notes is not None and record.notes.startswith(TIRE_MARKER_PREFIX)
-
-
-def legacy_service_marker(source_id: int) -> str:
-    """The pre-rename service marker, ``[AUTO-SYNC from service #N]``.
-
-    Databases from before the ``service_visit`` marker rename still hold
-    rows with this note. The delete path has always recognized it; ownership
-    lookup must too, or a date edit misses the legacy row and re-creates the
-    #171 duplicate for exactly the oldest data (codex PR review P1).
-    """
-    return f"[AUTO-SYNC from service #{source_id}]"
-
-
-def auto_sync_marker(source_type: str, source_id: int) -> str:
-    """The note that marks an odometer row as owned by one source record.
-
-    Written here and matched by the cleanup paths that remove a synced row when
-    its source is deleted. Those paths used to hardcode the format string, so
-    the writer and the matcher were one edit apart from silently disagreeing --
-    and a mismatch does not fail loudly, it just orphans the row.
-    """
-    return f"[AUTO-SYNC from {source_type} #{source_id}]"
 
 
 async def same_day_records(db: AsyncSession, vin: str, date: date_type) -> Sequence[OdometerRecord]:

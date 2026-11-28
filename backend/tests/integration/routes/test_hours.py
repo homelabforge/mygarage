@@ -8,12 +8,14 @@ Tests hours record CRUD operations and authorization, mirroring
 recent date -- a physical hour meter is monotonic).
 """
 
+from datetime import date as date_type
 from datetime import datetime
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 
-from app.utils.odometer_sync import auto_sync_marker
+from app.models.hours import HoursRecord
 
 
 @pytest.mark.integration
@@ -551,10 +553,10 @@ class TestTireRowNoteEdit:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-class TestTheApiCantSetAnHoursMarker:
-    """Only a source writes a marker. A pasted tire one would hand the row to that tire."""
+class TestAPastedHoursMarkerIsJustANote:
+    """Nothing finds a reading by its note any more, so marker text is kept as typed."""
 
-    async def test_a_create_stores_no_marker(self, client: AsyncClient, auth_headers, own_vehicle):
+    async def test_a_create_keeps_the_note(self, client: AsyncClient, auth_headers, own_vehicle):
         vin = own_vehicle.vin
         made = await client.post(
             f"/api/vehicles/{vin}/hours",
@@ -562,27 +564,31 @@ class TestTheApiCantSetAnHoursMarker:
                 "vin": vin,
                 "date": "2026-06-21",
                 "engine_hours": 120.0,
-                "notes": auto_sync_marker("tire", 1),
+                "notes": "[AUTO-SYNC from tire #1]",
             },
             headers=auth_headers,
         )
         assert made.status_code == 201, made.text
-        assert made.json()["notes"] is None
+        # main: the marker was stripped to None
+        assert made.json()["notes"] == "[AUTO-SYNC from tire #1]"
 
-    async def test_a_put_on_a_manual_row_stores_no_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle
+    @pytest.mark.parametrize("notes", ["[AUTO-SYNC from tire #2]", "fixed typo"])
+    async def test_a_put_keeps_the_note(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session, notes
     ):
+        """A row whose note is a whole marker, seeded as an old row could hold one, edits too."""
         vin = own_vehicle.vin
-        made = await client.post(
-            f"/api/vehicles/{vin}/hours",
-            json={"vin": vin, "date": "2026-06-21", "engine_hours": 120.0, "notes": "mine"},
-            headers=auth_headers,
+        row = HoursRecord(
+            vin=vin,
+            date=date_type(2026, 6, 21),
+            engine_hours=Decimal("120.0"),
+            notes="[AUTO-SYNC from tire #1]",
         )
-        assert made.status_code == 201, made.text
+        db_session.add(row)
+        await db_session.commit()
         edited = await client.put(
-            f"/api/vehicles/{vin}/hours/{made.json()['id']}",
-            json={"notes": auto_sync_marker("tire", 1)},
-            headers=auth_headers,
+            f"/api/vehicles/{vin}/hours/{row.id}", json={"notes": notes}, headers=auth_headers
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] is None
+        # main: the lock kept the old marker, and a pasted one was stripped to None
+        assert edited.json()["notes"] == notes

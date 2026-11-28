@@ -2,10 +2,10 @@
 
 Parallel to :mod:`app.utils.odometer_sync`. A synced row is located by
 SOURCE IDENTITY, ``fuel_record_id`` or ``service_visit_id``, never by
-``(vin, date)`` and never by parsing the ``[AUTO-SYNC ...]`` note marker. That
-gives service-sourced rows a stable identity so they can be removed by FK
-cascade (``ON DELETE CASCADE``) when their parent service visit is deleted.
-The odometer track finds its rows by owner columns the same way now.
+``(vin, date)`` and never by its note, which is the user's. That gives
+service-sourced rows a stable identity so they can be removed by FK cascade
+(``ON DELETE CASCADE``) when their parent service visit is deleted. The
+odometer track finds its rows by owner columns the same way.
 
 Tire events publish through ``publish_owned_hours``: their rows carry the
 tire source and that kind's owner column (a rotation's carries none), so the
@@ -97,9 +97,8 @@ async def sync_hours_from_record(
     Behavior:
         - Locates any existing synced row by SOURCE IDENTITY (``fuel_record_id``
           when ``source_type == "fuel"``, ``service_visit_id`` when
-          ``source_type == "service_visit"``), never by ``(vin, date)`` and
-          never by note-parsing. Raises ``ValueError`` for any other
-          ``source_type``.
+          ``source_type == "service_visit"``), never by ``(vin, date)`` or
+          its note. Raises ``ValueError`` for any other ``source_type``.
         - If ``engine_hours`` is ``None``: deletes the existing synced row (the
           reading was cleared on the source record) and returns ``None``. A
           no-op (no commit/flush) when no synced row exists.
