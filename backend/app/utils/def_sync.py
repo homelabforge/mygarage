@@ -123,8 +123,15 @@ async def follow_fuel_edit(
     For an edit that didn't send a DEF level (the normal fuel form doesn't),
     so the fill level stays. The record's own row goes too, the way an update
     through `sync_def_from_fuel_record` drops it. Flushes, never commits.
+
+    Old data with two DEF records on one fill-up leaves both where they are:
+    the fuel edit didn't touch DEF before, so it shouldn't fail over it now.
     """
-    record = await _fill_ups_def_record(db, vin, fuel_record_id)
+    try:
+        record = await _fill_ups_def_record(db, vin, fuel_record_id)
+    except MultipleResultsFound:
+        # Already logged with what to do about it.
+        return
     if record is None:
         return
     record.date = date
