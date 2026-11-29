@@ -486,3 +486,41 @@ class TestAHeldBackFollowKeepsTheNote:
         assert [(r.id, r.date, r.engine_hours) for r in rows] == [
             (manual_id, later, Decimal("150.0"))
         ]
+
+    async def test_a_noted_reading_row_goes_back_at_the_tires_highest_figure(
+        self, client, auth_headers, db_session, vin
+    ):
+        """Moved under a higher manual row, beside the tire's own held-back 130.0."""
+        first, later = DAY + timedelta(days=1), DAY + timedelta(days=5)
+        tire = await _tire(client, auth_headers, vin)
+        read = await _reading(client, auth_headers, vin, tire["id"], first, "100.0")
+        reading_id = _reading_id(read, "100.0")
+        (row,) = await _hours_records(db_session, vin)
+        noted = await client.put(
+            f"/api/vehicles/{vin}/hours/{row.id}",
+            headers=auth_headers,
+            json={"notes": "rotated at shop"},
+        )
+        assert noted.status_code == 200, noted.text
+        manual = await client.post(
+            f"/api/vehicles/{vin}/hours",
+            headers=auth_headers,
+            json={"vin": vin, "date": later.isoformat(), "engine_hours": "150.0"},
+        )
+        assert manual.status_code == 201, manual.text
+        await _reading(client, auth_headers, vin, tire["id"], later, "130.0")
+
+        edited = await client.put(
+            f"/api/vehicles/{vin}/tires/{tire['id']}/readings/{reading_id}",
+            headers=auth_headers,
+            json={"recorded_at": later.isoformat(), "engine_hours": "120.0"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        # 3415c3e8: kept at 120.0; 4cebfda1: only the manual row
+        rows = await _hours_records(db_session, vin)
+        assert [(r.date, r.engine_hours, r.source, r.tire_id, r.notes) for r in rows] == [
+            (later, Decimal("150.0"), "manual", None, None),
+            (later, Decimal("130.0"), "tire", tire["id"], "rotated at shop"),
+        ]
+        assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("150.0"), later)

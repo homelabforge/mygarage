@@ -2967,34 +2967,53 @@ class TireService:
             published_row = await self._publish_usage(
                 vin, reading.recorded_at, now, ODOMETER_SOURCE_TIRE, tire.id, axis, note=note
             )
-            # The withdraw may have let the backer republish another reading of
-            # this tire as a bare row, which the publish then updated. The
-            # note goes on that one too, unless it has its own.
-            if note is not None and published_row is not None and published_row.notes is None:
-                published_row.notes = note
-            elif published_row is None and now is not None and note and note.strip():
-                await self._keep_held_back_note(vin, tire.id, reading.recorded_at, now, note, axis)
+            # A typed note the withdraw took never dies, wherever the publish landed.
+            if now is not None and note is not None and note.strip():
+                same_day = [
+                    v
+                    for r in others
+                    if r.recorded_at == reading.recorded_at and (v := axis.reading(r)) is not None
+                ]
+                await self._land_withdrawn_note(
+                    vin,
+                    tire.id,
+                    reading.recorded_at,
+                    max([now, *same_day]),
+                    note,
+                    published_row,
+                    axis,
+                )
 
         # A withdraw above may have flushed the tire's setattrs already, or not;
         # `_reload_and_sync` flushes first either way.
         return await self._reload_and_sync(tire.id, vin, axes)
 
-    async def _keep_held_back_note(
-        self, vin: str, tire_id: int, when: dt.date, value: Decimal, note: str, axis: UsageAxis
+    async def _land_withdrawn_note(
+        self,
+        vin: str,
+        tire_id: int,
+        when: dt.date,
+        top: Decimal,
+        note: str,
+        landed: OdometerRecord | HoursRecord | None,
+        axis: UsageAxis,
     ) -> None:
-        """Put back the noted row a reading edit withdrew when its publish was held back.
+        """Make sure the typed note a reading edit withdrew is still on a row of this tire.
 
-        The day already reads at least as high, so this never changes the current
-        reading. The tire's own row on the day takes the note when it has none,
-        since a tire keeps one row a day; otherwise the row goes back beside it.
+        `landed` is the row the edit's publish wrote, or None when it was held
+        back. The note goes on that row, or on the tire's own row for the day,
+        unless the row has a typed note of its own. Then the note gets a row
+        beside it at `top`, this tire's highest figure that day, so the day still
+        reads it and the backer, which skips a tire that holds a row, loses nothing.
         """
         owner = ReadingOwner(ODOMETER_SOURCE_TIRE, tire_id)
-        same_day = await _same_day_usage(self.db, vin, axis, when)
-        own = next((r for r in same_day if is_own_row(r, owner)), None)
-        if own is not None and not has_typed_note(own):
-            own.notes = note
+        if landed is None:
+            same_day = await _same_day_usage(self.db, vin, axis, when)
+            landed = next((r for r in same_day if is_own_row(r, owner)), None)
+        if landed is not None and (landed.notes == note or not has_typed_note(landed)):
+            landed.notes = note
         else:
-            record = _event_record(vin, axis, when, value, owner)
+            record = _event_record(vin, axis, when, top, owner)
             record.notes = note
             self.db.add(record)
         await self.db.flush()
@@ -3042,7 +3061,7 @@ class TireService:
         Takes the day and figure rather than the reading, so an edit can
         withdraw what it published after the reading changed. Returns the
         withdrawn row's note, so an edit can carry it to the row it publishes, or
-        put the row back when that publish is held back (`_keep_held_back_note`).
+        keep it when that publish lands elsewhere or is held back (`_land_withdrawn_note`).
 
         Per axis (#217).
         """

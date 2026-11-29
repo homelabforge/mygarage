@@ -1704,7 +1704,8 @@ class TestAHeldBackFollowKeepsTheNote:
     async def test_a_reading_moved_under_its_tires_noted_row_keeps_both_notes(
         self, client: AsyncClient, auth_headers, vehicle, db_session
     ):
-        """The row already there has a note of its own, so the moved one goes beside it."""
+        """The row already there has a note of its own, so the moved one goes beside
+        it, at the tire's highest figure that day."""
         later = DAY + timedelta(days=3)
         tire_id = await _stored_tire(client, auth_headers, vehicle)
         read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
@@ -1735,9 +1736,172 @@ class TestAHeldBackFollowKeepsTheNote:
         rows = await _records(db_session, vehicle)
         assert [(r.date, r.odometer_km, r.tire_id, r.notes) for r in rows] == [
             (later, Decimal("50300.00"), tire_id, "spare check"),
-            (later, Decimal("50200.00"), tire_id, "rotated at shop"),
+            (later, Decimal("50300.00"), tire_id, "rotated at shop"),
         ]
         assert await latest_odometer_km_and_date(db_session, vehicle) == (
             Decimal("50300.00"),
             later,
         )
+
+
+async def _log_reading(
+    client: AsyncClient, headers, vin: str, tire_id: int, day: date, km: str
+) -> int:
+    logged = await client.post(
+        f"/api/vehicles/{vin}/tires/{tire_id}/readings",
+        headers=headers,
+        json={"recorded_at": day.isoformat(), "odometer_km": km, "tread_depth_mm": "6.5"},
+    )
+    assert logged.status_code == 201, logged.text
+    return max(r["id"] for r in logged.json()["readings"])
+
+
+async def _edit_reading(
+    client: AsyncClient, headers, vin: str, tire_id: int, reading_id: int, **body: str | None
+) -> None:
+    edited = await client.put(
+        f"/api/vehicles/{vin}/tires/{tire_id}/readings/{reading_id}", headers=headers, json=body
+    )
+    assert edited.status_code == 200, edited.text
+
+
+async def _noted_reading(client: AsyncClient, headers, vin: str, db_session, day: date) -> tuple:
+    """A stored tire with one reading on `day` at 50,000, its row noted "rotated at shop"."""
+    tire_id = await _stored_tire(client, headers, vin)
+    reading_id = await _log_reading(client, headers, vin, tire_id, day, "50000")
+    (row,) = [r for r in await _records(db_session, vin) if r.tire_id == tire_id]
+    await _put_row(client, headers, vin, row.id, notes="rotated at shop")
+    return tire_id, reading_id
+
+
+@pytest.mark.asyncio
+class TestAReadingEditNeverDropsATypedNote:
+    async def test_a_reading_raised_over_its_tires_noted_row_keeps_both_notes(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """Not held back: the publish raises the tire's own row, which has its own note."""
+        later = DAY + timedelta(days=3)
+        tire_id, reading_id = await _noted_reading(client, auth_headers, vehicle, db_session, DAY)
+        await _log_reading(client, auth_headers, vehicle, tire_id, later, "50300")
+        _, other = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, other.id, notes="spare check")
+
+        await _edit_reading(
+            client,
+            auth_headers,
+            vehicle,
+            tire_id,
+            reading_id,
+            recorded_at=later.isoformat(),
+            odometer_km="50400",
+        )
+
+        # 3415c3e8: one row, "spare check" only
+        rows = await _records(db_session, vehicle)
+        assert sorted((r.date, r.odometer_km, r.tire_id, r.notes) for r in rows) == [
+            (later, Decimal("50400.00"), tire_id, "rotated at shop"),
+            (later, Decimal("50400.00"), tire_id, "spare check"),
+        ]
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50400.00"),
+            later,
+        )
+
+    async def test_a_second_edit_on_a_two_row_day_keeps_both_notes(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """Two noted rows of one tire on one day, then the higher reading goes up."""
+        later = DAY + timedelta(days=3)
+        tire_id, reading_id = await _noted_reading(client, auth_headers, vehicle, db_session, DAY)
+        high_id = await _log_reading(client, auth_headers, vehicle, tire_id, later, "50300")
+        _, other = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, other.id, notes="spare check")
+        await _edit_reading(
+            client,
+            auth_headers,
+            vehicle,
+            tire_id,
+            reading_id,
+            recorded_at=later.isoformat(),
+            odometer_km="50200",
+        )
+        assert len(await _records(db_session, vehicle)) == 2
+
+        await _edit_reading(client, auth_headers, vehicle, tire_id, high_id, odometer_km="50400")
+
+        # 3415c3e8: "spare check" is gone
+        rows = await _records(db_session, vehicle)
+        assert sorted(r.notes or "" for r in rows) == ["rotated at shop", "spare check"]
+        assert {r.tire_id for r in rows} == {tire_id}
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50400.00"),
+            later,
+        )
+
+    async def test_a_kept_row_holds_the_tires_highest_reading_of_the_day(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """The kept row makes the tire a holder, so the backer skips its other
+        readings that day. It has to carry the highest of them."""
+        early = DAY - timedelta(days=5)
+        fuel_id = await _fuel(client, auth_headers, vehicle, DAY, "50200")
+        tire_id, reading_id = await _noted_reading(client, auth_headers, vehicle, db_session, early)
+        # Held back under the fill-up, so it has no row.
+        await _log_reading(client, auth_headers, vehicle, tire_id, DAY, "50150")
+
+        await _edit_reading(
+            client,
+            auth_headers,
+            vehicle,
+            tire_id,
+            reading_id,
+            recorded_at=DAY.isoformat(),
+            odometer_km="50100",
+        )
+        kept = [r for r in await _records(db_session, vehicle) if r.tire_id == tire_id]
+        # 3415c3e8: kept at 50,100
+        assert [(r.date, r.odometer_km, r.notes) for r in kept] == [
+            (DAY, Decimal("50150.00"), "rotated at shop")
+        ]
+
+        gone = await client.delete(f"/api/vehicles/{vehicle}/fuel/{fuel_id}", headers=auth_headers)
+        assert gone.status_code == 204, gone.text
+        # 3415c3e8: the day reads 50,100
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50150.00"),
+            DAY,
+        )
+
+    async def test_a_blank_note_on_the_landing_row_takes_the_carried_one(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        later = DAY + timedelta(days=3)
+        tire_id, reading_id = await _noted_reading(client, auth_headers, vehicle, db_session, DAY)
+        await _log_reading(client, auth_headers, vehicle, tire_id, later, "50300")
+        _, other = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, other.id, notes="")
+
+        await _edit_reading(
+            client,
+            auth_headers,
+            vehicle,
+            tire_id,
+            reading_id,
+            recorded_at=later.isoformat(),
+            odometer_km="50400",
+        )
+
+        # 3415c3e8: the one row keeps ""
+        rows = await _records(db_session, vehicle)
+        assert [(r.id, r.odometer_km, r.notes) for r in rows] == [
+            (other.id, Decimal("50400.00"), "rotated at shop")
+        ]
+
+    async def test_clearing_the_readings_figure_still_takes_the_noted_row(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        tire_id, reading_id = await _noted_reading(client, auth_headers, vehicle, db_session, DAY)
+
+        await _edit_reading(client, auth_headers, vehicle, tire_id, reading_id, odometer_km=None)
+
+        assert await _records(db_session, vehicle) == []
