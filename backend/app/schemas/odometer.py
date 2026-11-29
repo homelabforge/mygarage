@@ -10,6 +10,7 @@ from decimal import Decimal
 from pydantic import BaseModel, Field
 
 from app.schemas._nullability import reject_null
+from app.schemas._reading_source import null_source_is_manual
 
 
 class OdometerRecordBase(BaseModel):
@@ -66,7 +67,13 @@ class OdometerRecordResponse(OdometerRecordBase):
     odometer_km: Decimal = Field(..., description="Odometer reading in kilometers")
     id: int
     vin: str
+    source: str = Field(..., description="Where the reading came from: manual, livelink, fuel...")
+    synced: bool = Field(
+        ..., description="A source record owns this reading, so editing that record moves it"
+    )
     created_at: datetime
+
+    _null_source_is_manual = null_source_is_manual()
 
     model_config = {
         "from_attributes": True,
@@ -78,6 +85,8 @@ class OdometerRecordResponse(OdometerRecordBase):
                     "date": "2025-01-15",
                     "odometer_km": 72420.33,
                     "notes": "Monthly reading",
+                    "source": "manual",
+                    "synced": False,
                     "created_at": "2025-01-15T09:00:00",
                 }
             ]
@@ -105,6 +114,8 @@ class OdometerRecordListResponse(BaseModel):
                             "date": "2025-01-15",
                             "odometer_km": 72420.33,
                             "notes": "Monthly reading",
+                            "source": "manual",
+                            "synced": False,
                             "created_at": "2025-01-15T09:00:00",
                         }
                     ],
@@ -124,3 +135,5 @@ class NearestOdometerResponse(BaseModel):
     source: str
     #: Signed days from the requested date to the reading. Negative is before.
     days_away: int
+
+    _null_source_is_manual = null_source_is_manual()

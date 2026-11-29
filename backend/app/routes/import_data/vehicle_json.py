@@ -1117,13 +1117,15 @@ async def _import_odometer_records(run: _ImportRun) -> None:
                 results["odometer_records"]["skipped"] += 1
                 continue
 
-            # No copied sync marker and a portable source (R4, N-2): a v8 file
-            # has no source, so its rows read as manual.
+            # Old sync markers cut out and a portable source: a v8 file has no
+            # source, so its rows read as manual.
             record = OdometerRecord(
                 vin=vin,
                 date=date,
                 odometer_km=imported_odometer_km,
-                notes=_without_sync_marker(record_data.get("notes")),
+                notes=_without_sync_marker(
+                    record_data.get("notes"), source=record_data.get("source")
+                ),
                 source=_portable_odometer_source(record_data.get("source")),
             )
             # A savepoint per row. Leaving it flushes the insert, so a row the
@@ -1182,7 +1184,9 @@ async def _import_hours_records(run: _ImportRun) -> None:
                 vin=vin,
                 date=date,
                 engine_hours=engine_hours,
-                notes=_without_sync_marker(record_data.get("notes")),
+                notes=_without_sync_marker(
+                    record_data.get("notes"), source=record_data.get("source")
+                ),
                 source="manual",
             )
             async with db.begin_nested():

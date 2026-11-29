@@ -11,11 +11,17 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.def_record import DEFRecord
 from app.models.fuel import FuelRecord
-from app.utils.def_sync import delete_def_for_fuel_record, sync_def_from_fuel_record
+from app.utils.def_sync import (
+    delete_def_for_fuel_record,
+    follow_fuel_edit,
+    sync_def_from_fuel_record,
+)
+from tests._logged import CaplogOnly, problems
 
 
 @pytest_asyncio.fixture
@@ -235,3 +241,82 @@ class TestDeleteDEFForFuelRecord:
         )
         record = result.scalar_one_or_none()
         assert record is not None, "Record should still exist after rollback"
+
+
+async def _two_def_records(db: AsyncSession, vin: str, fuel_id: int) -> None:
+    """What old data can hold: two DEF records one fill-up wrote."""
+    for level in ("0.50", "0.60"):
+        db.add(
+            DEFRecord(
+                vin=vin,
+                date=date(2024, 6, 15),
+                fill_level=Decimal(level),
+                entry_type="auto_fuel_sync",
+                origin_fuel_record_id=fuel_id,
+            )
+        )
+    await db.commit()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_fill_up_with_two_def_records_fails_loudly_and_says_why(
+    db_session: AsyncSession,
+    test_vehicle,
+    clean_def_records,
+    fuel_record_ids: list[int],
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+) -> None:
+    """Saving a DEF level can't pick one; the user sees a 500, so the log has to explain it."""
+    vin = test_vehicle["vin"]
+    fuel_id = fuel_record_ids[0]
+    await _two_def_records(db_session, vin, fuel_id)
+
+    with caplog_only("app.utils.def_sync"), pytest.raises(MultipleResultsFound):
+        await sync_def_from_fuel_record(
+            db_session, vin, date(2024, 6, 16), Decimal("80500"), Decimal("0.7"), fuel_id
+        )
+    await db_session.rollback()
+
+    # 4fcf4a63: raised with nothing logged
+    [logged] = problems(caplog, "app.utils.def_sync")
+    message = logged.getMessage()
+    assert str(fuel_id) in message and vin in message, message
+    assert "delete the extra one from the DEF page" in message, message
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_fill_up_edit_with_two_def_records_moves_neither_and_says_why(
+    db_session: AsyncSession,
+    test_vehicle,
+    clean_def_records,
+    fuel_record_ids: list[int],
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+) -> None:
+    """The normal fuel form sends no DEF level, so the edit goes through without them."""
+    vin = test_vehicle["vin"]
+    fuel_id = fuel_record_ids[0]
+    await _two_def_records(db_session, vin, fuel_id)
+
+    with caplog_only("app.utils.def_sync"):
+        # 1d79768c: raised MultipleResultsFound, a 500 on the fuel edit
+        await follow_fuel_edit(db_session, vin, fuel_id, date(2024, 6, 16), Decimal("80500"))
+    await db_session.commit()
+
+    [logged] = problems(caplog, "app.utils.def_sync")
+    message = logged.getMessage()
+    assert str(fuel_id) in message and vin in message, message
+    assert "delete the extra one from the DEF page" in message, message
+    db_session.expire_all()
+    left = await db_session.scalars(
+        select(DEFRecord)
+        .where(DEFRecord.origin_fuel_record_id == fuel_id)
+        .order_by(DEFRecord.fill_level)
+    )
+    assert [(r.date, r.odometer_km, r.fill_level) for r in left.all()] == [
+        (date(2024, 6, 15), None, Decimal("0.50")),
+        (date(2024, 6, 15), None, Decimal("0.60")),
+    ]

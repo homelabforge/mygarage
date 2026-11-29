@@ -6,6 +6,7 @@ import a route module's private helpers.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import date as date_type
 from decimal import Decimal
 from typing import Any, Self
@@ -28,6 +29,7 @@ from app.schemas.fuel import (
     _validate_price_basis,
 )
 from app.services.fuel_side_effects import apply_fuel_record_side_effects
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.household_time import household_today
 
 
@@ -158,13 +160,22 @@ async def resolve_vehicle(db: AsyncSession, vin_or_nick: str) -> Vehicle:
     return matches[0]
 
 
-async def create_fuel_record(db: AsyncSession, payload: WebhookFuelPayload) -> dict[str, Any]:
+async def create_fuel_record(
+    db: AsyncSession,
+    payload: WebhookFuelPayload,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
     """Log a fill-up and its side effects in ONE commit; returns its id, VIN and date.
 
-    Anything the session already holds (the Telegram poller stages its offset
-    there) is committed with it. No date means today in the household zone.
+    Takes the vehicle's write lock before anything writes, so the session must
+    hold no write yet. A caller with its own write to ride along (the Telegram
+    poller's offset) passes it as `before_commit`, which runs inside the lock
+    just before the commit. No date means today in the household zone.
     """
     vehicle = await resolve_vehicle(db, payload.vehicle_ref)
+    # The odometer sync's claim reads the day before it writes.
+    await lock_vehicle_for_write(db, vehicle.vin)
     fill_date = payload.date or household_today()
     price_basis = payload.price_basis
     if price_basis is None and payload.kwh is not None:
@@ -196,6 +207,8 @@ async def create_fuel_record(db: AsyncSession, payload: WebhookFuelPayload) -> d
     db.add(record)
     await db.flush()  # populate record.id without committing
     await apply_fuel_record_side_effects(db, record)
+    if before_commit is not None:
+        await before_commit()
     await db.commit()
     await db.refresh(record)
     return {"id": record.id, "vin": record.vin, "date": str(record.date)}

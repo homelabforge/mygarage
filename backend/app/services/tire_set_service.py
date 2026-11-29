@@ -333,10 +333,11 @@ class TireSetService:
                 open_before[tid] | TireService.open_period_ids(tire),
                 axes,
             )
-        # ONE reading for the whole swap. Marked as a set fit rather than as a
-        # per-tire operation, so deleting any one tire in the set does not take
-        # the vehicle's odometer reading with it. Published like every other
-        # tire event: a day that already has a record keeps it untouched.
+        # ONE reading for the whole swap. Owned by the set rather than by a
+        # tire, so deleting any one tire in the set doesn't take the vehicle's
+        # odometer reading with it, and deleting the set leaves it as a plain
+        # reading. Published like every other tire event: a day that already
+        # has a record keeps it untouched.
         await publish_tire_odometer(
             self.db, vin, when, data.odometer_km, ODOMETER_SOURCE_SET, tire_set.id
         )

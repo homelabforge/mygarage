@@ -606,10 +606,6 @@
     "notes": "Notes",
     "recordCount": "{{count}} enregistrement(s)",
     "source": "Source",
-    "sourceFuel": "Carburant",
-    "sourceManual": "Manuel",
-    "sourceServiceVisit": "Entretien",
-    "sourceTire": "Pneu",
     "tableCaption": "Historique des relevés d’heures moteur",
     "title": "Relevés d’heures moteur",
     "loadAction": "de charger les relevés d’heures moteur"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Suivez le kilométrage de votre véhicule au fil du temps",
     "notes": "Notes",
     "recordCount": "{{count}} enregistrement(s)",
+    "source": "Source",
     "tableCaption": "Historique des relevés de compteur",
     "title": "Relevés de compteur",
     "loadAction": "de charger les relevés de compteur"
@@ -2011,7 +2008,6 @@
     "confidenceRejected": "Rejetée"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Suivi automatique par LiveLink",
     "importCompleted": "Import terminé : {{summary}}",
     "importErrored": "{{count}} erreur(s)",
     "importErrorsLabel": "Erreurs",

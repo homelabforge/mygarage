@@ -6,8 +6,9 @@ Tests DEF record CRUD operations and analytics.
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import odometer_rows, owned
 
 
 @pytest.mark.integration
@@ -278,12 +279,9 @@ class TestDEFAnalytics:
         assert data["total_cost"] is not None
 
 
-async def _def_rows(client: AsyncClient, headers: dict, vin: str, def_id: int) -> list[dict]:
+async def _def_rows(db: AsyncSession, vin: str, def_id: int) -> list[dict]:
     """The odometer rows a DEF record synced."""
-    listed = await client.get(f"/api/vehicles/{vin}/odometer", headers=headers)
-    assert listed.status_code == 200, listed.text
-    marker = auto_sync_marker("def", def_id)
-    return [r for r in listed.json()["records"] if r["notes"] == marker]
+    return owned(await odometer_rows(db, vin), "def", def_id)
 
 
 @pytest.mark.integration
@@ -294,7 +292,7 @@ class TestDeletingDEFTakesItsReading:
     """A deleted DEF record takes the odometer reading it synced with it."""
 
     async def test_deleting_the_record_removes_its_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle, sample_def_payload
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session, sample_def_payload
     ):
         vin = own_vehicle.vin
         made = await client.post(
@@ -304,14 +302,14 @@ class TestDeletingDEFTakesItsReading:
         )
         assert made.status_code == 201, made.text
         def_id = made.json()["id"]
-        assert len(await _def_rows(client, auth_headers, vin, def_id)) == 1
+        assert len(await _def_rows(db_session, vin, def_id)) == 1
 
         gone = await client.delete(f"/api/vehicles/{vin}/def/{def_id}", headers=auth_headers)
         assert gone.status_code == 204, gone.text
-        assert await _def_rows(client, auth_headers, vin, def_id) == []
+        assert await _def_rows(db_session, vin, def_id) == []
 
     async def test_deleting_the_fill_up_removes_its_edited_def_records_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         """A DEF record a fill-up wrote syncs its own reading once edited, and goes with the fill-up."""
         vin = own_vehicle.vin
@@ -336,13 +334,13 @@ class TestDeletingDEFTakesItsReading:
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
-        assert len(await _def_rows(client, auth_headers, vin, def_record["id"])) == 1
+        assert len(await _def_rows(db_session, vin, def_record["id"])) == 1
 
         gone = await client.delete(
             f"/api/vehicles/{vin}/fuel/{fuel.json()['id']}", headers=auth_headers
         )
         assert gone.status_code == 204, gone.text
-        assert await _def_rows(client, auth_headers, vin, def_record["id"]) == []
+        assert await _def_rows(db_session, vin, def_record["id"]) == []
 
 
 async def _readings_on(client: AsyncClient, headers: dict, vin: str, day: str) -> list[dict]:
@@ -377,7 +375,7 @@ class TestDEFNeverTakesAnotherReading:
     """A DEF record only adds a reading when the day doesn't already read that high."""
 
     async def test_deleting_a_same_day_def_purchase_keeps_the_fill_ups_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         fuel = await client.post(
@@ -397,9 +395,9 @@ class TestDEFNeverTakesAnotherReading:
             f"/api/vehicles/{vin}/def/{made.json()['id']}", headers=auth_headers
         )
         assert gone.status_code == 204, gone.text
-        readings = await _readings_on(client, auth_headers, vin, "2026-08-06")
-        assert [(r["notes"], float(r["odometer_km"])) for r in readings] == [
-            (auto_sync_marker("fuel", fuel.json()["id"]), 50000.0)
+        readings = [r for r in await odometer_rows(db_session, vin) if r["date"] == "2026-08-06"]
+        assert [(r["source"], r["fuel_record_id"], r["odometer_km"]) for r in readings] == [
+            ("fuel", fuel.json()["id"], "50000.00")
         ]
 
     async def test_editing_a_fill_ups_def_record_adds_no_second_reading(
@@ -428,7 +426,7 @@ class TestClearingTheDEFLevelTakesItsReading:
     """Clearing a fill-up's DEF level drops its DEF record and the reading that record synced."""
 
     async def test_clearing_the_level_removes_the_edited_def_records_reading(
-        self, client: AsyncClient, auth_headers, own_vehicle
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
     ):
         vin = own_vehicle.vin
         fuel = await _fill_up_with_def(client, auth_headers, vin, "2026-08-06")
@@ -441,7 +439,7 @@ class TestClearingTheDEFLevelTakesItsReading:
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
-        assert len(await _def_rows(client, auth_headers, vin, def_record["id"])) == 1
+        assert len(await _def_rows(db_session, vin, def_record["id"])) == 1
 
         cleared = await client.put(
             f"/api/vehicles/{vin}/fuel/{fuel['id']}",
@@ -452,4 +450,4 @@ class TestClearingTheDEFLevelTakesItsReading:
         assert (await client.get(f"/api/vehicles/{vin}/def", headers=auth_headers)).json()[
             "records"
         ] == []
-        assert await _def_rows(client, auth_headers, vin, def_record["id"]) == []
+        assert await _def_rows(db_session, vin, def_record["id"]) == []

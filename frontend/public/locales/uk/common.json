@@ -711,5 +711,21 @@
   "numberInput": {
     "readAs": "Розпізнано як {{value}}",
     "invalidField": "{{field}}: введіть коректне число"
+  },
+  "readingSource": {
+    "manual": "Вручну",
+    "livelink": "LiveLink",
+    "webhook": "Вебхук",
+    "fuel": "Заправка",
+    "service_visit": "Сервіс",
+    "def": "Купівля DEF",
+    "tire": "Шина",
+    "syncedHint": "Синхронізовано із запису «{{source}}». Зміна запису «{{source}}» оновить це показання.",
+    "hint": {
+      "fuel": "заправка",
+      "service_visit": "сервісний візит",
+      "def": "купівля DEF",
+      "tire": "подія шини"
+    }
   }
 }

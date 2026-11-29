@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
-import { Gauge, Plus, Edit, Trash2, Download, Upload, Radio } from 'lucide-react'
+import { Gauge, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { OdometerRecord } from '../types/odometer'
 import api from '../services/api'
@@ -9,7 +9,8 @@ import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { importToastDuration, listMessages } from '../utils/importSummary'
-import { Button, IconButton, Card, Mono, Badge, DataTable, EmptyState, useConfirm } from './ui'
+import { readingSourceLabel } from '../utils/readingSource'
+import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 
 interface OdometerRecordListProps {
@@ -152,18 +153,10 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
       id: 'mileage',
       header: t('odometerRecordList.mileageColumn', { unit: u.distance.label }),
       align: 'right',
-      render: (r) => (
-        <span className="inline-flex items-center justify-end gap-2">
-          <Mono>{u.distance.format(parseFloat(String(r.odometer_km)))}</Mono>
-          {(r as Record<string, unknown>).source === 'livelink' && (
-            <Badge tone="info" icon={Radio}>
-              <span className="sr-only">{t('odometerRecordList.autoTrackedByLiveLink')}</span>
-            </Badge>
-          )}
-        </span>
-      ),
+      render: (r) => <Mono>{u.distance.format(parseFloat(String(r.odometer_km)))}</Mono>,
     },
     { id: 'notes', header: t('odometerList.notes'), render: (r) => (r.notes ? r.notes : <span className="text-text-mute">-</span>) },
+    { id: 'source', header: t('odometerList.source'), render: (r) => readingSourceLabel(r.source, t) },
     {
       id: 'actions',
       header: t('odometerList.actions'),

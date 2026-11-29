@@ -606,10 +606,6 @@
     "notes": "Notizen",
     "recordCount": "{{count}} Eintrag/Einträge",
     "source": "Quelle",
-    "sourceFuel": "Kraftstoff",
-    "sourceManual": "Manuell",
-    "sourceServiceVisit": "Service",
-    "sourceTire": "Reifen",
     "tableCaption": "Historie der Motorbetriebsstunden",
     "title": "Motorbetriebsstunden-Zählerstände",
     "loadAction": "Motorbetriebsstunden-Zählerstände laden"
@@ -896,6 +892,7 @@
     "noRecordsDesc": "Erfasse den Kilometerstand deines Fahrzeugs im Zeitverlauf",
     "notes": "Notizen",
     "recordCount": "{{count}} Eintrag/Einträge",
+    "source": "Quelle",
     "tableCaption": "Historie der Kilometerstände",
     "title": "Kilometerstände",
     "loadAction": "Kilometerstände laden"
@@ -2004,7 +2001,6 @@
     "confidenceRejected": "Abgelehnt"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Automatisch erfasst durch LiveLink",
     "importCompleted": "Import abgeschlossen: {{summary}}",
     "importErrored": "{{count}} Fehler",
     "importErrorsLabel": "Fehler",

@@ -606,10 +606,6 @@
     "notes": "Notes",
     "recordCount": "{{count}} record(s)",
     "source": "Source",
-    "sourceFuel": "Fuel",
-    "sourceManual": "Manual",
-    "sourceServiceVisit": "Service",
-    "sourceTire": "Tire",
     "tableCaption": "Engine hours reading history",
     "title": "Engine Hours Readings",
     "loadAction": "load engine hours readings"
@@ -896,6 +892,7 @@
     "noRecordsDesc": "Track your vehicle's mileage over time",
     "notes": "Notes",
     "recordCount": "{{count}} record(s)",
+    "source": "Source",
     "tableCaption": "Odometer reading history",
     "title": "Odometer Readings",
     "loadAction": "load odometer readings"
@@ -2004,7 +2001,6 @@
     "confidenceRejected": "Rejected"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Auto-tracked by LiveLink",
     "importCompleted": "Import completed: {{summary}}",
     "importErrored": "{{count}} error(s)",
     "importErrorsLabel": "Errors",

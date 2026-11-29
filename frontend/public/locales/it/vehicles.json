@@ -606,10 +606,6 @@
     "notes": "Note",
     "recordCount": "{{count}} record",
     "source": "Fonte",
-    "sourceFuel": "Carburante",
-    "sourceManual": "Manuale",
-    "sourceServiceVisit": "Tagliando",
-    "sourceTire": "Pneumatico",
     "tableCaption": "Cronologia letture ore motore",
     "title": "Letture ore motore",
     "loadAction": "caricare le letture delle ore motore"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Monitora il chilometraggio del tuo veicolo nel tempo",
     "notes": "Note",
     "recordCount": "{{count}} record",
+    "source": "Fonte",
     "tableCaption": "Cronologia letture contachilometri",
     "title": "Letture contachilometri",
     "loadAction": "caricare le letture del contachilometri"
@@ -2011,7 +2008,6 @@
     "confidenceRejected": "Rifiutato"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Monitorato automaticamente da LiveLink",
     "importCompleted": "Importazione completata: {{summary}}",
     "importErrored": "{{count}} errore/i",
     "importErrorsLabel": "Errori",

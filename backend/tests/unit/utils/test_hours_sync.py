@@ -75,8 +75,7 @@ class TestSyncHoursFromRecord:
         assert result.source == "fuel"
         assert result.fuel_record_id == fuel_record.id
         assert result.service_visit_id is None
-        assert result.notes is not None
-        assert f"[AUTO-SYNC from fuel #{fuel_record.id}]" in result.notes
+        assert result.notes is None
 
     async def test_second_call_same_fuel_id_updates_same_row(
         self, db_session: AsyncSession, test_vehicle, fuel_record
@@ -118,6 +117,34 @@ class TestSyncHoursFromRecord:
             .all()
         )
         assert len(rows) == 1
+
+    async def test_an_update_keeps_the_users_note(
+        self, db_session: AsyncSession, test_vehicle, fuel_record
+    ):
+        """The note on a synced row is the user's: a source edit never writes it."""
+        first = await sync_hours_from_record(
+            db=db_session,
+            vin=test_vehicle["vin"],
+            date=date(2024, 1, 15),
+            engine_hours=Decimal("100.5"),
+            source_type="fuel",
+            source_id=fuel_record.id,
+        )
+        assert first is not None
+        first.notes = "trip start"
+        await db_session.commit()
+
+        second = await sync_hours_from_record(
+            db=db_session,
+            vin=test_vehicle["vin"],
+            date=date(2024, 1, 22),
+            engine_hours=Decimal("108.2"),
+            source_type="fuel",
+            source_id=fuel_record.id,
+        )
+
+        assert second is not None
+        assert (second.id, second.notes) == (first.id, "trip start")
 
     async def test_engine_hours_none_deletes_synced_row(
         self, db_session: AsyncSession, test_vehicle, fuel_record
@@ -233,8 +260,7 @@ class TestSyncHoursFromRecord:
         assert result.source == "service_visit"
         assert result.service_visit_id == service_visit.id
         assert result.fuel_record_id is None
-        assert result.notes is not None
-        assert f"[AUTO-SYNC from service_visit #{service_visit.id}]" in result.notes
+        assert result.notes is None
 
     async def test_fuel_and_service_visit_sources_are_independent_identities(
         self, db_session: AsyncSession, test_vehicle, fuel_record, service_visit

@@ -14,13 +14,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import OdometerRecord
-from app.services import tire_service
-from app.utils.odometer_sync import (
-    auto_sync_marker,
-    is_sync_marked,
-    legacy_service_marker,
-    sync_odometer_from_record,
-)
+from app.utils import odometer_sync
+from app.utils.odometer_sync import sync_odometer_from_record
+from app.utils.reading_owner import SINGLE_ROW_KINDS
 
 
 @pytest_asyncio.fixture
@@ -113,7 +109,7 @@ class TestOdometerSync:
             vin=test_vehicle["vin"],
             date=test_date,
             odometer_km=odometer_km,
-            source_type="service",
+            source_type="fuel",
             source_id=1,
         )
 
@@ -121,9 +117,8 @@ class TestOdometerSync:
         assert result.odometer_km == odometer_km
         assert result.vin == test_vehicle["vin"]
         assert result.date == test_date
-        assert result.notes is not None
-        assert "[AUTO-SYNC from service #1]" in result.notes
-        assert result.source == "service"
+        assert result.notes is None
+        assert (result.source, result.fuel_record_id) == ("fuel", 1)
 
     async def test_sync_skips_when_mileage_is_none(self, db_session: AsyncSession, test_vehicle):
         """Test that sync does nothing when mileage is None."""
@@ -150,7 +145,7 @@ class TestOdometerSync:
             vin=test_vehicle["vin"],
             date=test_date,
             odometer_km=Decimal("82076.34"),
-            source_type="service",
+            source_type="fuel",
             source_id=1,
         )
         assert initial is not None
@@ -169,9 +164,8 @@ class TestOdometerSync:
         assert updated is not None
         assert updated.id == initial_id  # Same record updated
         assert updated.odometer_km == Decimal("82880.86")
-        assert updated.notes is not None
-        assert "[AUTO-SYNC from fuel #2]" in updated.notes
-        assert updated.source == "fuel"
+        assert updated.notes is None
+        assert (updated.source, updated.fuel_record_id) == ("fuel", 2)
 
     async def test_sync_does_not_overwrite_manual_entry(
         self, db_session: AsyncSession, test_vehicle, clean_odometer_records
@@ -196,7 +190,7 @@ class TestOdometerSync:
             vin=test_vehicle["vin"],
             date=test_date,
             odometer_km=Decimal("84490.33"),
-            source_type="service",
+            source_type="fuel",
             source_id=1,
         )
 
@@ -250,27 +244,52 @@ class TestOdometerSync:
         assert result is not None
         assert result.id == record_id  # Same record updated, not a new one
         assert result.odometer_km == Decimal("7898.66")
-        assert result.source == "fuel"
-        assert result.notes is not None
-        assert "[AUTO-SYNC from fuel #42]" in result.notes
+        assert (result.source, result.fuel_record_id) == ("fuel", 42)
+        # The device's note described the device, not the fill-up.
+        assert result.notes is None
 
-    async def test_sync_from_service_record(
+    async def test_a_note_is_written_only_on_a_row_the_sync_creates(
         self, db_session: AsyncSession, test_vehicle, clean_odometer_records
     ):
-        """Test sync creates correct notes and source for service source."""
+        """A created row takes the caller's note; an update leaves the user's note alone."""
         result = await sync_odometer_from_record(
             db=db_session,
             vin=test_vehicle["vin"],
             date=date(2024, 5, 1),
             odometer_km=Decimal("85294.85"),
-            source_type="service",
+            source_type="fuel",
             source_id=42,
+            note="carried over",
         )
-
         assert result is not None
-        assert result.notes is not None
-        assert "[AUTO-SYNC from service #42]" in result.notes
-        assert result.source == "service"
+        assert result.notes == "carried over"
+        result.notes = "typed by hand"
+        await db_session.commit()
+
+        again = await sync_odometer_from_record(
+            db=db_session,
+            vin=test_vehicle["vin"],
+            date=date(2024, 5, 1),
+            odometer_km=Decimal("85300.00"),
+            source_type="fuel",
+            source_id=42,
+            operation="update",
+            note="carried over",
+        )
+        assert again is not None
+        assert (again.id, again.notes) == (result.id, "typed by hand")
+
+    async def test_a_tire_source_never_claims(self, db_session: AsyncSession, test_vehicle):
+        """Tire events publish without claiming, so asking one to claim is a bug."""
+        with pytest.raises(ValueError, match="never takes over"):
+            await sync_odometer_from_record(
+                db=db_session,
+                vin=test_vehicle["vin"],
+                date=date(2024, 5, 2),
+                odometer_km=Decimal("85300.00"),
+                source_type="tire",
+                source_id=1,
+            )
 
     async def test_sync_from_fuel_record(self, db_session: AsyncSession, test_vehicle):
         """Test sync creates correct notes and source for fuel source."""
@@ -284,9 +303,8 @@ class TestOdometerSync:
         )
 
         assert result is not None
-        assert result.notes is not None
-        assert "[AUTO-SYNC from fuel #99]" in result.notes
-        assert result.source == "fuel"
+        assert result.notes is None
+        assert (result.source, result.fuel_record_id) == ("fuel", 99)
 
     async def test_sync_preserves_manual_entry_with_empty_notes(
         self, db_session: AsyncSession, test_vehicle, clean_odometer_records
@@ -311,7 +329,7 @@ class TestOdometerSync:
             vin=test_vehicle["vin"],
             date=test_date,
             odometer_km=Decimal("87708.41"),
-            source_type="service",
+            source_type="fuel",
             source_id=1,
         )
 
@@ -330,7 +348,7 @@ class TestOdometerSync:
             vin=test_vehicle["vin"],
             date=date1,
             odometer_km=Decimal("88513.92"),
-            source_type="service",
+            source_type="fuel",
             source_id=1,
         )
 
@@ -350,36 +368,8 @@ class TestOdometerSync:
         assert result2.date == date2
 
 
-#: Every source that writes a marker: the single-row ones plus each tire event.
-_MARKER_SOURCES = ("fuel", "service_visit", "def") + tuple(
-    value for name, value in vars(tire_service).items() if name.startswith("ODOMETER_SOURCE_")
-)
-
-
-def test_the_scan_finds_the_tire_sources():
-    tire = {"tire", "tire_rotation", "tire_set", "tire_mount", "tire_dismount", "tire_retire"}
-    assert tire | {"tire_lone_dismount"} <= set(_MARKER_SOURCES)
-
-
-@pytest.mark.parametrize("source_type", _MARKER_SOURCES)
-def test_every_marker_is_sync_marked(source_type):
-    assert is_sync_marked(auto_sync_marker(source_type, 4021))
-
-
-def test_the_legacy_service_marker_is_sync_marked():
-    assert is_sync_marked(legacy_service_marker(7))
-
-
-@pytest.mark.parametrize(
-    "notes",
-    [
-        None,
-        "",
-        "fixed typo",
-        f"{auto_sync_marker('fuel', 1)} copied by hand",
-        f"see {auto_sync_marker('fuel', 1)}",
-    ],
-)
-def test_a_note_that_isnt_a_whole_marker_is_not_sync_marked(notes):
-    """The owner lookups compare the whole note, so only a whole marker counts."""
-    assert not is_sync_marked(notes)
+def test_every_single_row_kind_can_back_a_day_in_tie_order():
+    """A kind missing here would never get a freed day's reading back."""
+    kinds = [kind for kind, _model, _column in odometer_sync._BACKERS]
+    assert kinds == ["fuel", "service_visit", "def"]
+    assert set(kinds) == SINGLE_ROW_KINDS

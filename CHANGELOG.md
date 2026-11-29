@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Log Reading on a tire takes notes, like editing a reading already did.
+- The odometer list shows where each reading came from, and a synced reading's edit form says which record it follows.
 
 ### Changed
 - Every language now has every string: missing ones were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md).
@@ -54,9 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A write no longer hangs when fetching the CSRF token stalls.
 - A tab still showing you signed in notices when sign-in was turned off elsewhere.
 - Signing out while a page was loading your account no longer marks this browser's offline data as yours.
-- Editing the note on an odometer or hour meter reading a fill-up, service visit or tire event created no longer detaches it, and a note can't fake that link.
+- A synced odometer or hour meter reading's note can be edited without cutting it loose from its record, a note can't fake that link, a same-day fill-up or visit adds its own reading instead of taking over one with a note, and editing the record never deletes a reading with a note.
 - Deleting a DEF record removes the odometer reading it synced, never a fill-up's, and editing a fill-up's DEF record no longer adds a second reading.
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
+- Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
+- Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
 
 ## [3.11.3] - 2026-11-23
 

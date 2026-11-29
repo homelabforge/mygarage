@@ -3,9 +3,10 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatHours } from '../utils/hoursFormat'
 import { Clock, Plus, Edit, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { HoursRecord, HoursSource } from '../types/hours'
+import type { HoursRecord } from '../types/hours'
 import { useHoursRecords, useDeleteHoursRecord } from '../hooks/queries/useHoursRecords'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 
@@ -50,20 +51,6 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
     return formatDateForDisplay(dateString)
   }
 
-  const sourceLabel = (source: string): string => {
-    // Tire events publish under their own sources (#217).
-    if (source.startsWith('tire')) return t('hoursList.sourceTire')
-    switch (source as HoursSource) {
-      case 'fuel':
-        return t('hoursList.sourceFuel')
-      case 'service_visit':
-        return t('hoursList.sourceServiceVisit')
-      case 'manual':
-      default:
-        return t('hoursList.sourceManual')
-    }
-  }
-
   const columns: DataTableColumn<HoursRecord>[] = [
     { id: 'date', header: t('hoursList.date'), mono: true, render: (r) => formatDate(r.date) },
     {
@@ -73,7 +60,7 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
       render: (r) => <Mono>{formatHours(r.engine_hours)}</Mono>,
     },
     { id: 'notes', header: t('hoursList.notes'), render: (r) => (r.notes ? r.notes : <span className="text-text-mute">-</span>) },
-    { id: 'source', header: t('hoursList.source'), render: (r) => sourceLabel(r.source) },
+    { id: 'source', header: t('hoursList.source'), render: (r) => readingSourceLabel(r.source, t) },
     {
       id: 'actions',
       header: t('hoursList.actions'),

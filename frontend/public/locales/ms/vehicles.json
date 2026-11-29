@@ -606,10 +606,6 @@
     "notes": "Nota",
     "recordCount": "{{count}} rekod",
     "source": "Sumber",
-    "sourceFuel": "Bahan Api",
-    "sourceManual": "Manual",
-    "sourceServiceVisit": "Servis",
-    "sourceTire": "Tayar",
     "tableCaption": "Sejarah bacaan jam enjin",
     "title": "Bacaan Jam Enjin",
     "loadAction": "memuatkan bacaan jam enjin"
@@ -895,6 +891,7 @@
     "noRecordsDesc": "Jejaki perbatuan kenderaan anda dari semasa ke semasa",
     "notes": "Nota",
     "recordCount": "{{count}} rekod",
+    "source": "Sumber",
     "tableCaption": "Sejarah bacaan odometer",
     "title": "Bacaan Odometer",
     "loadAction": "memuatkan bacaan odometer"
@@ -1997,7 +1994,6 @@
     "confidenceRejected": "Ditolak"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Dijejaki automatik oleh LiveLink",
     "importCompleted": "Import selesai: {{summary}}",
     "importErrored": "{{count}} ralat",
     "importErrorsLabel": "Ralat",

@@ -710,5 +710,21 @@
   "numberInput": {
     "readAs": "Interpretado como {{value}}",
     "invalidField": "{{field}}: insira um número válido"
+  },
+  "readingSource": {
+    "manual": "Manual",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Abastecimento",
+    "service_visit": "Serviço",
+    "def": "Compra de DEF",
+    "tire": "Pneu",
+    "syncedHint": "Sincronizado do registro “{{source}}”. Editar “{{source}}” atualiza esta leitura.",
+    "hint": {
+      "fuel": "abastecimento",
+      "service_visit": "visita de serviço",
+      "def": "compra de DEF",
+      "tire": "evento de pneu"
+    }
   }
 }

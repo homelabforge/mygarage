@@ -13,6 +13,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from app.schemas._figures import to_stored_tenth
 from app.schemas._nullability import reject_null
+from app.schemas._reading_source import null_source_is_manual
 
 
 class HoursRecordBase(BaseModel):
@@ -72,7 +73,12 @@ class HoursRecordResponse(HoursRecordBase):
     source: str
     fuel_record_id: int | None
     service_visit_id: int | None
+    synced: bool = Field(
+        ..., description="A source record owns this reading, so editing that record moves it"
+    )
     created_at: datetime
+
+    _null_source_is_manual = null_source_is_manual()
 
     model_config = {
         "from_attributes": True,
@@ -87,6 +93,7 @@ class HoursRecordResponse(HoursRecordBase):
                     "source": "manual",
                     "fuel_record_id": None,
                     "service_visit_id": None,
+                    "synced": False,
                     "created_at": "2025-01-15T09:00:00",
                 }
             ]
@@ -117,6 +124,7 @@ class HoursRecordListResponse(BaseModel):
                             "source": "manual",
                             "fuel_record_id": None,
                             "service_visit_id": None,
+                            "synced": False,
                             "created_at": "2025-01-15T09:00:00",
                         }
                     ],
@@ -136,3 +144,5 @@ class NearestHoursResponse(BaseModel):
     source: str
     #: Signed days from the requested date to the reading. Negative is before.
     days_away: int
+
+    _null_source_is_manual = null_source_is_manual()

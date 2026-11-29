@@ -211,6 +211,8 @@ async def init_db():
     await require_timestamp_repair()
     # Neither dialect starts without cost_estimated, which a failed 161 leaves unadded.
     await require_supply_usage_flag()
+    # Nor without the owner backfill: unstamped, every synced reading looks manual.
+    await require_reading_owners()
 
 
 async def require_timestamp_repair() -> None:
@@ -276,5 +278,38 @@ async def require_supply_usage_flag() -> None:
             "162_add_supply_usage_cost_estimated adds it, and the runner stops at the "
             "first failure: a migration before 162 failed, most likely "
             "161_price_unpriced_supply_usages. Fix the migration error logged above "
+            "and restart."
+        )
+
+
+async def require_reading_owners() -> None:
+    """Refuse to start unless the reading owner backfill (167) is stamped.
+
+    The app finds a synced reading by its owner column now, not its marker, so
+    a database without 167 would treat every synced row as a manual one. 167
+    is FATAL, but an earlier non-FATAL failure stops the run before it and
+    startup goes on, so this checks the stamp itself. Checked on both dialects.
+
+    Raises:
+        RuntimeError: the stem isn't in ``schema_migrations``, or it can't be read.
+    """
+    from app.migrations import runner
+
+    stem = runner.READING_OWNERS_STEM
+    try:
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT 1 FROM schema_migrations WHERE migration_name = :stem"),
+                {"stem": stem},
+            )
+            found = result.first()
+    except Exception as e:
+        raise RuntimeError(
+            f"Couldn't check that the reading owner backfill ({stem}) ran, so startup stops: {e}"
+        ) from e
+    if found is None:
+        raise RuntimeError(
+            f"The reading owner backfill ({stem}) hasn't run, so startup stops. The runner "
+            "stops at the first failed migration: fix the migration error logged above "
             "and restart."
         )

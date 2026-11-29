@@ -8,12 +8,15 @@ Tests hours record CRUD operations and authorization, mirroring
 recent date -- a physical hour meter is monotonic).
 """
 
+from datetime import date as date_type
 from datetime import datetime
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 
-from app.utils.odometer_sync import auto_sync_marker
+from app.models.hours import HoursRecord
+from tests._readings import rotate_two_tires
 
 
 @pytest.mark.integration
@@ -507,12 +510,9 @@ class TestHoursRecordAuthz:
 @pytest.mark.asyncio
 @pytest.mark.own_vehicle(vehicle_type="ATV", usage_unit="hours")
 class TestTireRowNoteEdit:
-    """A note edit on a tire-published hours row keeps the marker the tire deletes it by.
+    """A tire-published hours row belongs to its tire by FK, so its note is the user's."""
 
-    Service-visit and fuel hours rows are owned by FK, so their marker isn't load-bearing.
-    """
-
-    async def test_deleting_the_reading_still_removes_the_edited_row(
+    async def test_the_note_sticks_and_deleting_the_reading_still_removes_the_row(
         self, client: AsyncClient, auth_headers, own_vehicle
     ):
         vin = own_vehicle.vin
@@ -529,10 +529,10 @@ class TestTireRowNoteEdit:
             headers=auth_headers,
         )
         assert logged.status_code == 201, logged.text
-        marker = auto_sync_marker("tire", tire["id"])
         listed = await client.get(f"/api/vehicles/{vin}/hours", headers=auth_headers)
-        rows = [r for r in listed.json()["records"] if r["notes"] == marker]
+        rows = [r for r in listed.json()["records"] if r["source"] == "tire"]
         assert len(rows) == 1, listed.text
+        assert rows[0]["notes"] is None
 
         edited = await client.put(
             f"/api/vehicles/{vin}/hours/{rows[0]['id']}",
@@ -540,7 +540,8 @@ class TestTireRowNoteEdit:
             headers=auth_headers,
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] == marker
+        # main: the marker, since the note lock kept it
+        assert edited.json()["notes"] == "fixed typo"
 
         reading_id = logged.json()["readings"][0]["id"]
         gone = await client.delete(
@@ -553,10 +554,10 @@ class TestTireRowNoteEdit:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-class TestTheApiCantSetAnHoursMarker:
-    """Only a source writes a marker. A pasted tire one would hand the row to that tire."""
+class TestAPastedHoursMarkerIsJustANote:
+    """Nothing finds a reading by its note any more, so marker text is kept as typed."""
 
-    async def test_a_create_stores_no_marker(self, client: AsyncClient, auth_headers, own_vehicle):
+    async def test_a_create_keeps_the_note(self, client: AsyncClient, auth_headers, own_vehicle):
         vin = own_vehicle.vin
         made = await client.post(
             f"/api/vehicles/{vin}/hours",
@@ -564,27 +565,58 @@ class TestTheApiCantSetAnHoursMarker:
                 "vin": vin,
                 "date": "2026-06-21",
                 "engine_hours": 120.0,
-                "notes": auto_sync_marker("tire", 1),
+                "notes": "[AUTO-SYNC from tire #1]",
             },
             headers=auth_headers,
         )
         assert made.status_code == 201, made.text
-        assert made.json()["notes"] is None
+        # main: the marker was stripped to None
+        assert made.json()["notes"] == "[AUTO-SYNC from tire #1]"
 
-    async def test_a_put_on_a_manual_row_stores_no_marker(
-        self, client: AsyncClient, auth_headers, own_vehicle
+    @pytest.mark.parametrize("notes", ["[AUTO-SYNC from tire #2]", "fixed typo"])
+    async def test_a_put_keeps_the_note(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session, notes
     ):
+        """A row whose note is a whole marker, seeded as an old row could hold one, edits too."""
         vin = own_vehicle.vin
-        made = await client.post(
-            f"/api/vehicles/{vin}/hours",
-            json={"vin": vin, "date": "2026-06-21", "engine_hours": 120.0, "notes": "mine"},
-            headers=auth_headers,
+        row = HoursRecord(
+            vin=vin,
+            date=date_type(2026, 6, 21),
+            engine_hours=Decimal("120.0"),
+            notes="[AUTO-SYNC from tire #1]",
         )
-        assert made.status_code == 201, made.text
+        db_session.add(row)
+        await db_session.commit()
         edited = await client.put(
-            f"/api/vehicles/{vin}/hours/{made.json()['id']}",
-            json={"notes": auto_sync_marker("tire", 1)},
-            headers=auth_headers,
+            f"/api/vehicles/{vin}/hours/{row.id}", json={"notes": notes}, headers=auth_headers
         )
         assert edited.status_code == 200, edited.text
-        assert edited.json()["notes"] is None
+        # main: the lock kept "[AUTO-SYNC from tire #1]" for both
+        assert edited.json()["notes"] == notes
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.own_vehicle(vehicle_type="ATV", usage_unit="hours")
+class TestTheHoursListSaysWhereEachReadingCameFrom:
+    """The list carries whether a record still owns each row, next to its source."""
+
+    async def test_source_and_synced_per_row(self, client: AsyncClient, auth_headers, own_vehicle):
+        vin = own_vehicle.vin
+        fuel = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            json={"vin": vin, "date": "2026-08-01", "engine_hours": 120.0, "liters": 20.0},
+            headers=auth_headers,
+        )
+        assert fuel.status_code == 201, fuel.text
+        await rotate_two_tires(client, auth_headers, vin, engine_hours="130.0")
+
+        listed = await client.get(f"/api/vehicles/{vin}/hours", headers=auth_headers)
+        assert listed.status_code == 200, listed.text
+        rows = listed.json()["records"]
+        # main: no synced key
+        assert sorted((r["date"], r["source"], r.get("synced")) for r in rows) == [
+            ("2026-08-01", "fuel", True),
+            # A rotation has no record to own its row, so nothing to edit it from.
+            ("2026-08-02", "tire_rotation", False),
+        ]
