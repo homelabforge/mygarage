@@ -31,11 +31,13 @@ the first is never handed a second one. An odometer orphan goes to a fill-up,
 visit or standalone DEF record on the same vin, day and figure that owns no
 row (fuel, then visit, then DEF, lowest id first; each owner once). Every other
 orphan, and every hours one, becomes a manual reading. Both keep a user's note
-with any marker text cut out, and so does every row that ends up linked. A row
-nothing owns keeps its note exactly as typed.
+with any marker text cut out, and so does every row that ends up linked or that
+a sync wrote, owned or not: the same cut an import makes on those sources. A
+hand-typed row keeps its note exactly as typed.
 
 Unknown kinds (``def`` on hours included), LiveLink, webhook and manual rows
-are left alone. ``upgrade(conn)``: the work and the stamp commit together, and
+are left alone, bar that cut on a row a sync wrote. ``upgrade(conn)``: the work
+and the stamp commit together, and
 a rerun finds nothing to do. FATAL: the app finds owned rows by these columns,
 and ``init_db`` won't start without this stamped.
 """
@@ -496,14 +498,13 @@ def _plain_row(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
         return _LEAVE
     if bad == set_cols == {"tire_set_id"} and row.source == "tire_set":
         # What a set delete does to it anyway.
-        return _Link("tire_set", None, None, row.notes)
+        return _Link("tire_set", None, None, _strip(row.notes))
     return _ORPHAN
 
 
-def _owned(table_name: str, row: _Row) -> bool:
-    """Whether the row's own kind's column is set, which is how the app finds its owner."""
-    col = _KIND_COLUMN.get(_canon(row.source) or "")
-    return col is not None and col in _TABLE_COLUMNS[table_name] and row.owners[col] is not None
+def _synced(row: _Row) -> bool:
+    """Whether a sync wrote the row, the same sources an import cuts markers on."""
+    return _canon(row.source) in _KIND_COLUMN
 
 
 def _classify(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
@@ -565,8 +566,8 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
     recut: dict[int, str | None] = {}
     for row in rows:
         decided = _classify(table_name, row, owners)
-        if decided == _LEAVE and _owned(table_name, row):
-            # Already linked, so any marker text in its note is sync leftover.
+        if decided == _LEAVE and _synced(row):
+            # A sync wrote it, so any marker text in its note is leftover, owner or not.
             notes = _strip(row.notes)
             if notes != row.notes:
                 recut[row.id] = notes
@@ -666,7 +667,7 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
     )
     if recut:
         logger.info(
-            "167: %s: marker text cut from %d linked notes %s",
+            "167: %s: marker text cut from %d synced notes %s",
             table_name,
             len(recut),
             sorted(recut),

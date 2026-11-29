@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, text
 
+from app.routes.import_data._readings import _SYNC_SOURCES, _without_sync_marker
 from tests.migrations._loader import MIGRATIONS_DIR, load_migration
 
 pytestmark = pytest.mark.migrations
@@ -486,7 +487,71 @@ def test_a_linked_rows_note_loses_its_marker_text(engine_for_migration, caplog) 
     )
     assert _row(engine, "odometer_records", 3) == _expect("manual", "x [AUTO-SYNC from def #9] y")
     assert _row(engine, "odometer_records", 4) == _expect("livelink", "[AUTO-SYNC from fuel #5] z")
-    assert "167: odometer_records: marker text cut from 2 linked notes [1, 2]" in caplog.text
+    assert "167: odometer_records: marker text cut from 2 synced notes [1, 2]" in caplog.text
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
+#: (source, table, owner column, owner id) for a row a sync wrote. A live owner
+#: is made for id 7, and 99 names nothing. One case per source the import cuts,
+#: plus the owner-less shapes, which the cut used to skip.
+_SYNC_CUTS = [
+    pytest.param("fuel", "odometer_records", "fuel_record_id", 7, id="fuel"),
+    pytest.param("service_visit", "odometer_records", "service_visit_id", 7, id="service_visit"),
+    pytest.param("service", "odometer_records", "service_visit_id", 7, id="service"),
+    pytest.param("def", "odometer_records", "def_record_id", 7, id="def"),
+    pytest.param("tire", "odometer_records", "tire_id", 7, id="tire"),
+    pytest.param("tire_retire", "odometer_records", "tire_id", 7, id="tire_retire"),
+    pytest.param("tire_lone_dismount", "odometer_records", "tire_id", 7, id="tire_lone_dismount"),
+    pytest.param("tire_mount", "odometer_records", "tire_mount_period_id", 7, id="tire_mount"),
+    pytest.param(
+        "tire_dismount", "odometer_records", "tire_mount_period_id", 7, id="tire_dismount"
+    ),
+    pytest.param("tire_set", "odometer_records", "tire_set_id", 7, id="tire_set"),
+    pytest.param("tire_set", "odometer_records", None, None, id="tire_set-no-set"),
+    pytest.param("tire_set", "odometer_records", "tire_set_id", 99, id="tire_set-dead-set"),
+    pytest.param("tire_rotation", "odometer_records", None, None, id="tire_rotation"),
+    pytest.param("tire_rotation", "hours_records", None, None, id="tire_rotation-hours"),
+    pytest.param("tire_set", "hours_records", None, None, id="tire_set-hours-no-set"),
+    pytest.param("def", "hours_records", None, None, id="def-hours"),
+]
+
+
+def test_the_cut_cases_cover_every_sync_source() -> None:
+    assert {case.values[0] for case in _SYNC_CUTS} == _SYNC_SOURCES
+
+
+@_BOTH
+@pytest.mark.parametrize(("source", "table", "column", "owner_id"), _SYNC_CUTS)
+def test_a_synced_rows_note_is_cut_the_way_an_import_cuts_it(
+    engine_for_migration,
+    caplog,
+    source: str,
+    table: str,
+    column: str | None,
+    owner_id: int | None,
+) -> None:
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    note = f"oil [AUTO-SYNC from {source} #7] filter"
+    if table == "odometer_records":
+        _odo(engine, 1, notes=note, source=source)
+    else:
+        _hours(engine, 1, notes=note, source=source)
+    kept: dict[str, int] = {}
+    if column is not None and owner_id is not None:
+        _run(engine, f"UPDATE {table} SET {column} = :o WHERE id = 1", o=owner_id)
+        if owner_id == 7:
+            _owner_for(engine, column, 7)
+            kept[column] = 7
+    caplog.set_level(logging.INFO)
+    _upgrade(engine)
+    # A dead set goes, the way a set delete leaves it; every other column stays.
+    assert _row(engine, table, 1) == _expect(source, "oil filter", table, **kept)
+    assert _without_sync_marker(note, source=source) == "oil filter"
+    if owner_id != 99:
+        assert f"167: {table}: marker text cut from 1 synced notes [1]" in caplog.text
     first = _snapshot(engine)
     _upgrade(engine)
     assert _snapshot(engine) == first
@@ -552,16 +617,15 @@ def test_a_legacy_service_marker_whose_visit_is_gone_is_cleared(engine_for_migra
 
 
 @_BOTH
-def test_a_def_marker_on_an_hours_row_is_left_alone(engine_for_migration) -> None:
+def test_a_def_marker_on_an_hours_row_links_nothing(engine_for_migration) -> None:
+    # Hours have no DEF column. A def row still loses its marker, as an import cuts it.
     _dialect, engine, _url = engine_for_migration
     _tables(engine)
     _def(engine, 9)
     _hours(engine, 1, notes="[AUTO-SYNC from def #9]", source="def")
     _hours(engine, 2, notes="[AUTO-SYNC from def #9]", source="manual")
     _upgrade(engine)
-    assert _row(engine, "hours_records", 1) == _expect(
-        "def", "[AUTO-SYNC from def #9]", "hours_records"
-    )
+    assert _row(engine, "hours_records", 1) == _expect("def", None, "hours_records")
     assert _row(engine, "hours_records", 2) == _expect(
         "manual", "[AUTO-SYNC from def #9]", "hours_records"
     )
