@@ -397,6 +397,26 @@ def test_an_owner_column_already_set_to_another_live_record_wins(
 
 
 @_BOTH
+def test_a_manual_rows_column_only_says_it_kept_over_a_different_marker(
+    engine_for_migration, caplog
+) -> None:
+    # Pin: both rows link either way. Only a marker naming another owner of the
+    # same column gets the "keeps" line.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5)
+    _fuel(engine, 6)
+    _def(engine, 9)
+    _odo(engine, 1, notes="[AUTO-SYNC from fuel #5]", source="manual", fuel_record_id=5)
+    _odo(engine, 2, notes="[AUTO-SYNC from def #9]", source="manual", fuel_record_id=6)
+    caplog.set_level(logging.INFO)
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=5)
+    assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=6)
+    assert "keeps" not in caplog.text
+
+
+@_BOTH
 def test_a_dangling_owner_column_yields_to_the_markers_owner(engine_for_migration) -> None:
     _dialect, engine, _url = engine_for_migration
     _tables(engine)
