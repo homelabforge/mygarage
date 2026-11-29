@@ -4,17 +4,23 @@ A synced odometer or hours row was tied to its record by a note that was
 exactly ``[AUTO-SYNC from <kind> #<id>]``. 166 added a column per owner table;
 this moves each marker into its column, per table (odometer, then hours):
 
+- A ``manual`` or sourceless row with exactly one owner column set, live on
+  its vin and naming a single kind (fill-up, visit, DEF, set): the old app
+  found it by that column alone, so it links as that kind whatever its note
+  says, marker or not, and the note loses any marker text. A hand-typed row
+  whose dead columns go and leave one such column links the same way.
 - A marker its own kind wrote (``source`` is the kind, and ``service`` counts
   as ``service_visit``; on odometer rows fuel and visit markers, legacy
   ``service`` ones included, also take ``manual``, the pre-035 default, or no
   source at all; hours rows need the kind itself) whose owner is on the row's
   vin: the column gets the owner, ``source`` the kind, the note goes. An owner
   column already set to another live owner on the vin keeps it. On a
-  ``manual`` or sourceless row only the marker says who owns it, so it has to
-  sit on its owner's date too: those rows always did. On another date it was
-  typed.
+  ``manual`` or sourceless row with no live column only the marker says who
+  owns it, so it has to sit on its owner's date too: those rows always did.
+  On another date it was typed.
 - A rotation marker, or a set marker whose set is gone: the note goes, no owner.
-- The same marker on a row its kind didn't write: hand-typed, left alone.
+- The same marker on a row its kind didn't write, and no column to go by:
+  hand-typed, left alone.
 - A marker of one kind on a row whose column of another kind is set: when
   ``source`` is that column's kind, the column wins if its owner is on the vin
   and the row is an orphan if not; otherwise the marker rules above decide
@@ -22,9 +28,6 @@ this moves each marker into its column, per table (odometer, then hours):
 - Anything else that was synced but has no live owner on the vin (a gone or
   other-vin owner, or a kind's ``source`` with that column empty) is an orphan.
   ``tire_set`` rows aren't: a set delete keeps its reading by design.
-- A ``manual`` or sourceless row with no marker and one live owner column that
-  names a single kind: the old app found it by that column alone, so it links
-  as that kind and keeps its note.
 
 Orphans are placed in a second pass, so an owner whose own marker row links in
 the first is never handed a second one. An odometer orphan goes to a fill-up,
@@ -35,11 +38,11 @@ with any marker text cut out, and so does every row that ends up linked or that
 a sync wrote, owned or not: the same cut an import makes on those sources. A
 hand-typed row keeps its note exactly as typed.
 
-Unknown kinds (``def`` on hours included), LiveLink, webhook and manual rows
-are left alone, bar that cut on a row a sync wrote. ``upgrade(conn)``: the work
-and the stamp commit together, and
-a rerun finds nothing to do. FATAL: the app finds owned rows by these columns,
-and ``init_db`` won't start without this stamped.
+Unknown kinds (``def`` on hours included), LiveLink, webhook and any other
+manual rows are left alone, bar that cut on a row a sync wrote.
+``upgrade(conn)``: the work and the stamp commit together, and a rerun finds
+nothing to do. FATAL: the app finds owned rows by these columns, and
+``init_db`` won't start without this stamped.
 """
 
 from __future__ import annotations
@@ -489,12 +492,6 @@ def _plain_row(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
     set_cols = {c for c, v in row.owners.items() if v is not None}
     bad = {c for c in set_cols if not owners.on_vin(c, row.owners[c] or 0, row.vin)}
     if not bad:
-        if row.source in (None, "manual") and len(set_cols) == 1:
-            # The old app owned it by the column alone, whatever the source said.
-            (col,) = set_cols
-            kind = _SINGLE_KIND.get(col)
-            if kind is not None:
-                return _Link(kind, col, row.owners[col], _strip(row.notes))
         return _LEAVE
     if bad == set_cols == {"tire_set_id"} and row.source == "tire_set":
         # What a set delete does to it anyway.
@@ -507,14 +504,44 @@ def _synced(row: _Row) -> bool:
     return _canon(row.source) in _KIND_COLUMN
 
 
+def _live(row: _Row, owners: _Owners) -> dict[str, int | None]:
+    """The row's owner columns with any that name nothing on its vin cleared."""
+    return {
+        c: v if v is None or owners.on_vin(c, v, row.vin) else None for c, v in row.owners.items()
+    }
+
+
+def _column_link(row: _Row, owners: _Owners) -> _Link | None:
+    """A manual or sourceless row's link by its one owner column, if that's live and one kind's."""
+    if row.source not in (None, "manual"):
+        return None
+    set_cols = [(c, v) for c, v in row.owners.items() if v is not None]
+    if len(set_cols) != 1:
+        return None
+    ((col, owner_id),) = set_cols
+    kind = _SINGLE_KIND.get(col)
+    if kind is None or not owners.on_vin(col, owner_id, row.vin):
+        return None
+    return _Link(kind, col, owner_id, _strip(row.notes))
+
+
 def _classify(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
+    # The old app owned these by the column alone, so it beats whatever the note says.
+    by_column = _column_link(row, owners)
+    if by_column is not None:
+        return by_column
     match = _WHOLE_MARKER.fullmatch(row.notes) if row.notes is not None else None
     if match is not None:
         kind = _canon(match[1])
         if kind in _KIND_COLUMN:
             col = _KIND_COLUMN[kind]
             if col is None or col in _TABLE_COLUMNS[table_name]:
-                return _marker_row(table_name, row, kind, int(match[2]), owners)
+                decided = _marker_row(table_name, row, kind, int(match[2]), owners)
+                if decided == _TYPED:
+                    # Its dead columns go below, so judge it by the live ones, or a
+                    # rerun would link what's left.
+                    return _column_link(replace(row, owners=_live(row, owners)), owners) or decided
+                return decided
     return _plain_row(table_name, row, owners)
 
 
@@ -577,10 +604,7 @@ def _backfill(conn: Connection, table_name: str, owners: _Owners) -> None:
         elif decided == _TYPED:
             typed += 1
             # A typed note stays, but a column naming nothing on this vin doesn't.
-            live = {
-                c: v if v is None or owners.on_vin(c, v, row.vin) else None
-                for c, v in row.owners.items()
-            }
+            live = _live(row, owners)
             if live != row.owners:
                 pruned[row.id] = live
                 dead = ", ".join(

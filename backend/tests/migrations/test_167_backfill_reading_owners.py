@@ -671,21 +671,65 @@ def test_a_fill_up_row_with_a_dead_column_and_a_def_marker_is_an_orphan(
 
 
 @_BOTH
-def test_a_hand_typed_marker_on_a_manual_row_with_a_live_column_is_left_alone(
-    engine_for_migration,
+def test_a_marker_on_a_manual_row_with_a_live_column_links_to_the_column(
+    engine_for_migration, caplog
 ) -> None:
-    # Fill-up 3 is rowless on the same day and figure, so an orphan would land on it.
+    # The column beats the note on these. Fill-up 3 is rowless on the same day and
+    # figure, so an orphan would land on it.
     _dialect, engine, _url = engine_for_migration
     _tables(engine)
     _fuel(engine, 3)
     _fuel(engine, 5, day=NEXT_DAY)
+    _fuel(engine, 6, day=NEXT_DAY)
+    _fuel(engine, 7, day=NEXT_DAY)
+    _visit(engine, 4)
     _def(engine, 9)
     _tire(engine, 4)
+    _set(engine, 2)
     _odo(engine, 1, notes="[AUTO-SYNC from def #9]", source="manual", fuel_record_id=5)
-    _odo(engine, 2, notes="[AUTO-SYNC from tire #4]", source="manual", fuel_record_id=5)
-    before = _snapshot(engine)
+    _odo(engine, 2, notes="[AUTO-SYNC from tire #4]", source=None, fuel_record_id=6)
+    # A visit marker with a fill-up's column used to make it an orphan.
+    _odo(engine, 3, notes="[AUTO-SYNC from service_visit #4]", source="manual", fuel_record_id=7)
+    # A fill-up marker with a visit's column was an orphan too, and on a figure
+    # nothing else has it would have lost the column.
+    _odo(
+        engine,
+        4,
+        notes="[AUTO-SYNC from fuel #5]",
+        source="manual",
+        km="80000.00",
+        service_visit_id=4,
+    )
+    _odo(engine, 5, notes="[AUTO-SYNC from tire_set #2]", source="manual", tire_set_id=2)
+    # Pin: held before this change too. A tire column names three kinds, so it
+    # can't say which: still typed. Linking by any tire kind fails it.
+    _odo(engine, 6, notes="[AUTO-SYNC from def #9]", source="manual", tire_id=4)
+    # Hours need the kind as source for their own marker, but the column wins here.
+    _hours(engine, 1, notes="[AUTO-SYNC from fuel #5]", source="manual", fuel_record_id=5)
+    _hours(engine, 2, notes="[AUTO-SYNC from tire #4]", source="manual", service_visit_id=4)
+    caplog.set_level(logging.INFO)
     _upgrade(engine)
-    assert _snapshot(engine) == before
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=5)
+    assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=6)
+    assert _row(engine, "odometer_records", 3) == _expect("fuel", None, fuel_record_id=7)
+    assert _row(engine, "odometer_records", 4) == _expect("service_visit", None, service_visit_id=4)
+    assert _row(engine, "odometer_records", 5) == _expect("tire_set", None, tire_set_id=2)
+    assert _row(engine, "odometer_records", 6) == _expect(
+        "manual", "[AUTO-SYNC from def #9]", tire_id=4
+    )
+    assert _row(engine, "hours_records", 1) == _expect(
+        "fuel", None, "hours_records", fuel_record_id=5
+    )
+    assert _row(engine, "hours_records", 2) == _expect(
+        "service_visit", None, "hours_records", service_visit_id=4
+    )
+    assert (
+        "167: odometer_records: linked fuel 3, service_visit 1, tire_set 1; unowned none; "
+        "reassigned 0 []; cleared 0 []; hand-typed markers left alone 1;"
+    ) in caplog.text
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
 
 
 @_BOTH
@@ -700,6 +744,9 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration,
     _odo(engine, 2, notes=typed, source="manual", fuel_record_id=3)
     _odo(engine, 3, notes=typed, source="manual", fuel_record_id=5)
     _odo(engine, 4, notes=typed, source="manual", def_record_id=99)
+    # Once its dead column goes it has one live one, so it links now, not on a rerun.
+    _fuel(engine, 6, day=NEXT_DAY)
+    _odo(engine, 5, notes=typed, source="manual", fuel_record_id=6, service_visit_id=99)
     caplog.set_level(logging.INFO)
     _upgrade(engine)
     assert "167: odometer_records #1 keeps its typed note, cleared fuel_record_id 99" in caplog.text
@@ -709,8 +756,10 @@ def test_a_hand_typed_marker_row_drops_a_dead_owner_column(engine_for_migration,
     assert "#3 keeps its typed note" not in caplog.text
     assert _row(engine, "odometer_records", 1) == _expect("manual", typed)
     assert _row(engine, "odometer_records", 2) == _expect("manual", typed)
-    assert _row(engine, "odometer_records", 3) == _expect("manual", typed, fuel_record_id=5)
+    # A live column on a manual row owns it, whatever the note says.
+    assert _row(engine, "odometer_records", 3) == _expect("fuel", None, fuel_record_id=5)
     assert _row(engine, "odometer_records", 4) == _expect("manual", typed)
+    assert _row(engine, "odometer_records", 5) == _expect("fuel", None, fuel_record_id=6)
     first = _snapshot(engine)
     _upgrade(engine)
     assert _snapshot(engine) == first
@@ -1181,9 +1230,31 @@ def _mixed(engine: Engine) -> None:
         day=THIRD_DAY,
         fuel_record_id=99,
     )
+    # A live column on a manual row beats its marker, and once a dead one goes too.
+    _fuel(engine, 13, day=THIRD_DAY)
+    _odo(
+        engine,
+        13,
+        notes="[AUTO-SYNC from def #9]",
+        source="manual",
+        day=THIRD_DAY,
+        fuel_record_id=10,
+    )
+    _odo(
+        engine,
+        15,
+        notes="[AUTO-SYNC from def #9]",
+        source="manual",
+        day=THIRD_DAY,
+        fuel_record_id=13,
+        service_visit_id=99,
+    )
+    # A sync's row with no owner still loses its marker text.
+    _odo(engine, 14, notes="rotated [AUTO-SYNC from tire_rotation #4]", source="tire_rotation")
     _hours(engine, 1, notes="[AUTO-SYNC from tire #4]", source="tire")
     _hours(engine, 2, notes="[AUTO-SYNC from tire_set #6]", source="tire_set")
     _hours(engine, 3, notes="[AUTO-SYNC from tire #77]", source="tire")
+    _hours(engine, 4, notes="[AUTO-SYNC from fuel #1]", source="manual", fuel_record_id=1)
 
 
 @_BOTH
@@ -1200,6 +1271,12 @@ def test_a_second_run_changes_nothing(engine_for_migration) -> None:
     assert _row(engine, "odometer_records", 4) == _expect("tire_set", None)
     assert _row(engine, "odometer_records", 10) == _expect("fuel", None, fuel_record_id=11)
     assert _row(engine, "odometer_records", 11) == _expect("fuel", None, fuel_record_id=12)
+    assert _row(engine, "odometer_records", 13) == _expect("fuel", None, fuel_record_id=10)
+    assert _row(engine, "odometer_records", 14) == _expect("tire_rotation", "rotated")
+    assert _row(engine, "odometer_records", 15) == _expect("fuel", None, fuel_record_id=13)
+    assert _row(engine, "hours_records", 4) == _expect(
+        "fuel", None, "hours_records", fuel_record_id=1
+    )
     _upgrade(engine)
     assert _snapshot(engine) == first
 
@@ -1212,12 +1289,12 @@ def test_the_log_counts_each_table(engine_for_migration, caplog) -> None:
     caplog.set_level(logging.INFO)
     _upgrade(engine)
     assert (
-        "167: odometer_records: linked fuel 3, service_visit 1, tire_mount 1; unowned "
+        "167: odometer_records: linked fuel 5, service_visit 1, tire_mount 1; unowned "
         "tire_rotation 1, tire_set 1; reassigned 1 [6]; cleared 1 [7]; hand-typed markers "
         "left alone 1; hand-typed, dead owner columns cleared 1"
     ) in caplog.text
     assert (
-        "167: hours_records: linked tire 1; unowned tire_set 1; reassigned 0 []; "
+        "167: hours_records: linked fuel 1, tire 1; unowned tire_set 1; reassigned 0 []; "
         "cleared 1 [3]; hand-typed markers left alone 0; hand-typed, dead owner columns "
         "cleared 0"
     ) in caplog.text
