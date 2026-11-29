@@ -384,10 +384,16 @@ def test_an_owner_column_already_set_to_another_live_record_wins(
     _fuel(engine, 5)
     _fuel(engine, 6)
     _odo(engine, 1, notes="[AUTO-SYNC from fuel #5]", source="fuel", fuel_record_id=6)
+    # A manual row's column wins too, and says so.
+    _fuel(engine, 7)
+    _fuel(engine, 8)
+    _odo(engine, 2, notes="[AUTO-SYNC from fuel #7]", source="manual", fuel_record_id=8)
     caplog.set_level(logging.INFO)
     _upgrade(engine)
     assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=6)
     assert "odometer_records #1 keeps fuel_record_id 6 over its marker's 5" in caplog.text
+    assert _row(engine, "odometer_records", 2) == _expect("fuel", None, fuel_record_id=8)
+    assert "odometer_records #2 keeps fuel_record_id 8 over its marker's 7" in caplog.text
 
 
 @_BOTH
@@ -727,6 +733,83 @@ def test_a_marker_on_a_manual_row_with_a_live_column_links_to_the_column(
         "167: odometer_records: linked fuel 3, service_visit 1, tire_set 1; unowned none; "
         "reassigned 0 []; cleared 0 []; hand-typed markers left alone 1;"
     ) in caplog.text
+    first = _snapshot(engine)
+    _upgrade(engine)
+    assert _snapshot(engine) == first
+
+
+@_BOTH
+def test_a_manual_rows_one_live_column_wins_over_dead_ones(engine_for_migration) -> None:
+    # Dead columns name nothing here, so they don't count against the live one. The
+    # figure matches no record, so an orphan would end with no owner at all.
+    _dialect, engine, _url = engine_for_migration
+    _tables(engine)
+    _fuel(engine, 5)
+    _fuel(engine, 6, day=NEXT_DAY)
+    _fuel(engine, 7, day=NEXT_DAY)
+    _visit(engine, 4)
+    _visit(engine, 8, day=NEXT_DAY)
+    far = "80000.00"
+    _odo(
+        engine,
+        1,
+        notes="[AUTO-SYNC from fuel #5]",
+        source="manual",
+        km=far,
+        fuel_record_id=5,
+        service_visit_id=99,
+    )
+    _odo(
+        engine,
+        2,
+        notes="receipt [AUTO-SYNC from fuel #6]",
+        source="manual",
+        km=far,
+        fuel_record_id=6,
+        tire_id=99,
+    )
+    _odo(engine, 3, notes="topped off", source=None, km=far, service_visit_id=4, def_record_id=99)
+    # Two live columns: no way to tell which, so it stays as it is.
+    _odo(
+        engine,
+        4,
+        notes="[AUTO-SYNC from def #9]",
+        source="manual",
+        km=far,
+        fuel_record_id=7,
+        service_visit_id=8,
+    )
+    _hours(
+        engine,
+        1,
+        notes="[AUTO-SYNC from fuel #5]",
+        source="manual",
+        fuel_record_id=5,
+        service_visit_id=99,
+    )
+    _hours(
+        engine,
+        2,
+        notes="checked [AUTO-SYNC from fuel #6]",
+        source="manual",
+        fuel_record_id=6,
+        tire_id=99,
+    )
+    _upgrade(engine)
+    assert _row(engine, "odometer_records", 1) == _expect("fuel", None, fuel_record_id=5)
+    assert _row(engine, "odometer_records", 2) == _expect("fuel", "receipt", fuel_record_id=6)
+    assert _row(engine, "odometer_records", 3) == _expect(
+        "service_visit", "topped off", service_visit_id=4
+    )
+    assert _row(engine, "odometer_records", 4) == _expect(
+        "manual", "[AUTO-SYNC from def #9]", fuel_record_id=7, service_visit_id=8
+    )
+    assert _row(engine, "hours_records", 1) == _expect(
+        "fuel", None, "hours_records", fuel_record_id=5
+    )
+    assert _row(engine, "hours_records", 2) == _expect(
+        "fuel", "checked", "hours_records", fuel_record_id=6
+    )
     first = _snapshot(engine)
     _upgrade(engine)
     assert _snapshot(engine) == first

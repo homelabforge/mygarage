@@ -4,11 +4,11 @@ A synced odometer or hours row was tied to its record by a note that was
 exactly ``[AUTO-SYNC from <kind> #<id>]``. 166 added a column per owner table;
 this moves each marker into its column, per table (odometer, then hours):
 
-- A ``manual`` or sourceless row with exactly one owner column set, live on
-  its vin and naming a single kind (fill-up, visit, DEF, set): the old app
-  found it by that column alone, so it links as that kind whatever its note
-  says, marker or not, and the note loses any marker text. A hand-typed row
-  whose dead columns go and leave one such column links the same way.
+- A ``manual`` or sourceless row with exactly one live owner column (one on
+  its vin) naming a single kind (fill-up, visit, DEF, set): the old app found
+  it by that column alone, so it links as that kind whatever its note says,
+  marker or not. Dead columns beside it don't count and are cleared, and the
+  note loses any marker text.
 - A marker its own kind wrote (``source`` is the kind, and ``service`` counts
   as ``service_visit``; on odometer rows fuel and visit markers, legacy
   ``service`` ones included, also take ``manual``, the pre-035 default, or no
@@ -526,22 +526,32 @@ def _column_link(row: _Row, owners: _Owners) -> _Link | None:
 
 
 def _classify(table_name: str, row: _Row, owners: _Owners) -> _Link | str:
-    # The old app owned these by the column alone, so it beats whatever the note says.
-    by_column = _column_link(row, owners)
-    if by_column is not None:
-        return by_column
     match = _WHOLE_MARKER.fullmatch(row.notes) if row.notes is not None else None
+    # The old app owned these by the column alone, so a live one beats whatever the
+    # note says. Dead ones don't count and go with the link.
+    by_column = _column_link(replace(row, owners=_live(row, owners)), owners)
+    if by_column is not None:
+        marker_col = _KIND_COLUMN.get(_canon(match[1]) or "") if match is not None else None
+        if (
+            match is not None
+            and marker_col == by_column.col
+            and int(match[2]) != by_column.owner_id
+        ):
+            logger.info(
+                "167: %s #%d keeps %s %d over its marker's %d",
+                table_name,
+                row.id,
+                by_column.col,
+                by_column.owner_id,
+                int(match[2]),
+            )
+        return by_column
     if match is not None:
         kind = _canon(match[1])
         if kind in _KIND_COLUMN:
             col = _KIND_COLUMN[kind]
             if col is None or col in _TABLE_COLUMNS[table_name]:
-                decided = _marker_row(table_name, row, kind, int(match[2]), owners)
-                if decided == _TYPED:
-                    # Its dead columns go below, so judge it by the live ones, or a
-                    # rerun would link what's left.
-                    return _column_link(replace(row, owners=_live(row, owners)), owners) or decided
-                return decided
+                return _marker_row(table_name, row, kind, int(match[2]), owners)
     return _plain_row(table_name, row, owners)
 
 
