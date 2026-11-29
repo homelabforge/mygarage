@@ -74,6 +74,7 @@ from app.utils.odometer_sync import (
 from app.utils.reading_owner import (
     ReadingOwner,
     TireKind,
+    has_typed_note,
     is_own_row,
     is_single_row_kind,
     owned_by,
@@ -2480,7 +2481,10 @@ class TireService:
         When it owns one and another record on the target day reads at or above
         the new figure, the owned record is deleted rather than moved there:
         the day already has a reading at least as high, and a period moving
-        off its old day must not leave its record behind. When the target day
+        off its old day must not leave its record behind. Unless someone typed
+        a note on it (`has_typed_note`): then it's moved there anyway, beside
+        the higher reading, owner, source and note intact, since deleting it
+        would lose the note while the period still stands. When the target day
         holds only lower records but one of them has a newer id, the owned
         record is deleted and created again for the same owner, with the same
         note, rather than moved. Either leaves the right current reading, which is the day's
@@ -2488,7 +2492,9 @@ class TireService:
         created again, the record is also the newest row on its day, so a
         listing ordered by date, then id, shows the day's rows in the order
         they were last recorded. Otherwise the owned record is moved or
-        updated in place. The other records on either day are never touched.
+        updated in place. A kept note never changes the current reading:
+        the day already reads at least as high. The other records on either
+        day are never touched.
 
         Both the move and the delete are flushed before returning. Request
         sessions do not autoflush (`app/database.py`), and the dismount pair's
@@ -2515,9 +2521,13 @@ class TireService:
                     for record in await _same_day_usage(self.db, vin, axis, when)
                     if record.id != owned.id
                 ]
-                if any(not axis.below(_usage_value(r), value) for r in others) or any(
-                    record.id > owned.id for record in others
-                ):
+                held_back = any(not axis.below(_usage_value(r), value) for r in others)
+                if held_back and has_typed_note(owned):
+                    # A republish here would publish nothing and lose the note,
+                    # so the row moves beside the higher reading instead.
+                    _move_usage_record(owned, when, value)
+                    await self.db.flush()
+                elif held_back or any(record.id > owned.id for record in others):
                     # Deleted, then published afresh for the same owner:
                     # nothing when the day already reads at least as high,
                     # otherwise a new record, the day's highest reading and
@@ -2962,10 +2972,32 @@ class TireService:
             # note goes on that one too, unless it has its own.
             if note is not None and published_row is not None and published_row.notes is None:
                 published_row.notes = note
+            elif published_row is None and now is not None and note and note.strip():
+                await self._keep_held_back_note(vin, tire.id, reading.recorded_at, now, note, axis)
 
         # A withdraw above may have flushed the tire's setattrs already, or not;
         # `_reload_and_sync` flushes first either way.
         return await self._reload_and_sync(tire.id, vin, axes)
+
+    async def _keep_held_back_note(
+        self, vin: str, tire_id: int, when: dt.date, value: Decimal, note: str, axis: UsageAxis
+    ) -> None:
+        """Put back the noted row a reading edit withdrew when its publish was held back.
+
+        The day already reads at least as high, so this never changes the current
+        reading. The tire's own row on the day takes the note when it has none,
+        since a tire keeps one row a day; otherwise the row goes back beside it.
+        """
+        owner = ReadingOwner(ODOMETER_SOURCE_TIRE, tire_id)
+        same_day = await _same_day_usage(self.db, vin, axis, when)
+        own = next((r for r in same_day if is_own_row(r, owner)), None)
+        if own is not None and not has_typed_note(own):
+            own.notes = note
+        else:
+            record = _event_record(vin, axis, when, value, owner)
+            record.notes = note
+            self.db.add(record)
+        await self.db.flush()
 
     async def _withdraw_reading_usage(
         self,
@@ -3009,7 +3041,8 @@ class TireService:
 
         Takes the day and figure rather than the reading, so an edit can
         withdraw what it published after the reading changed. Returns the
-        withdrawn row's note, so an edit can carry it to the row it publishes.
+        withdrawn row's note, so an edit can carry it to the row it publishes, or
+        put the row back when that publish is held back (`_keep_held_back_note`).
 
         Per axis (#217).
         """

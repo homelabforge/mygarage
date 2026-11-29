@@ -162,6 +162,11 @@ def is_tire_row(row: OdometerRecord | HoursRecord) -> bool:
     return row.source in TIRE_KINDS
 
 
+def has_typed_note(row: OdometerRecord | HoursRecord) -> bool:
+    """Whether someone typed a note on `row`. Whitespace doesn't count."""
+    return bool((row.notes or "").strip())
+
+
 def is_claimable(row: OdometerRecord | HoursRecord) -> bool:
     """Whether a new fill-up or visit may take `row` over on its day.
 
@@ -171,4 +176,4 @@ def is_claimable(row: OdometerRecord | HoursRecord) -> bool:
     if row.source == "livelink":
         return True
     owner = owner_of(row)
-    return owner is not None and owner.kind in SINGLE_ROW_KINDS and not (row.notes or "").strip()
+    return owner is not None and owner.kind in SINGLE_ROW_KINDS and not has_typed_note(row)

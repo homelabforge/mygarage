@@ -415,3 +415,74 @@ class TestAFreedDayGetsTheTireFigureBack:
         assert await _rows(db_session, vin) == [
             (DAY, Decimal("95.0"), owner_tag("tire", tire["id"]))
         ]
+
+
+async def _hours_records(db_session, vin) -> list[HoursRecord]:
+    db_session.expire_all()
+    return list(
+        (
+            await db_session.execute(
+                select(HoursRecord)
+                .where(HoursRecord.vin == vin)
+                .order_by(HoursRecord.date, HoursRecord.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _held_back_mount(client, headers, db_session, vin, note: str) -> tuple[dict, int, int]:
+    """A mount row noted `note`, then its period moved under a higher manual row."""
+    later = DAY + timedelta(days=5)
+    tire = await _tire(client, headers, vin, mounted_hours="100.0")
+    (row,) = await _hours_records(db_session, vin)
+    noted = await client.put(
+        f"/api/vehicles/{vin}/hours/{row.id}", headers=headers, json={"notes": note}
+    )
+    assert noted.status_code == 200, noted.text
+    manual = await client.post(
+        f"/api/vehicles/{vin}/hours",
+        headers=headers,
+        json={"vin": vin, "date": later.isoformat(), "engine_hours": "150.0"},
+    )
+    assert manual.status_code == 201, manual.text
+    edited = await _edit(
+        client, headers, vin, tire, mounted_on=later.isoformat(), mounted_hours="120.0"
+    )
+    assert edited.status_code == 200, edited.text
+    return tire, row.id, manual.json()["id"]
+
+
+@pytest.mark.asyncio
+class TestAHeldBackFollowKeepsTheNote:
+    async def test_a_noted_mount_row_moves_beside_a_higher_reading(
+        self, client, auth_headers, db_session, vin
+    ):
+        later = DAY + timedelta(days=5)
+        tire, row_id, manual_id = await _held_back_mount(
+            client, auth_headers, db_session, vin, "rotated at shop"
+        )
+        period_id = tire["mount_periods"][0]["id"]
+
+        # 4cebfda1: only the manual row is left, the note is gone
+        kept, hand = await _hours_records(db_session, vin)
+        assert (
+            kept.id,
+            kept.date,
+            kept.engine_hours,
+            kept.source,
+            kept.tire_mount_period_id,
+            kept.notes,
+        ) == (row_id, later, Decimal("120.0"), "tire_mount", period_id, "rotated at shop")
+        assert (hand.id, hand.engine_hours) == (manual_id, Decimal("150.0"))
+        assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("150.0"), later)
+
+    async def test_an_un_noted_mount_row_still_goes(self, client, auth_headers, db_session, vin):
+        later = DAY + timedelta(days=5)
+        _, _, manual_id = await _held_back_mount(client, auth_headers, db_session, vin, " ")
+
+        rows = await _hours_records(db_session, vin)
+        assert [(r.id, r.date, r.engine_hours) for r in rows] == [
+            (manual_id, later, Decimal("150.0"))
+        ]

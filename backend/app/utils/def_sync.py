@@ -66,7 +66,8 @@ async def sync_def_from_fuel_record(
 
     Metric-canonical since v2.26.2: odometer_km (Decimal km). An update also
     drops the row the record synced after a DEF-page edit: the fill-up's own
-    row carries its reading now.
+    row carries its reading now. One with a typed note moves to the fill-up's
+    date and figure instead (`_drop_own_row`).
 
     Args:
         commit: When True (default) commits the change. When False the
@@ -80,7 +81,7 @@ async def sync_def_from_fuel_record(
         existing.date = date
         existing.odometer_km = odometer_km
         await db.flush()
-        await remove_synced_odometer(db, vin, "def", existing.id)
+        await _drop_own_row(db, vin, existing)
         if commit:
             await db.commit()
             await db.refresh(existing)
@@ -122,7 +123,8 @@ async def follow_fuel_edit(
 
     For an edit that didn't send a DEF level (the normal fuel form doesn't),
     so the fill level stays. The record's own row goes too, the way an update
-    through `sync_def_from_fuel_record` drops it. Flushes, never commits.
+    through `sync_def_from_fuel_record` drops it, unless it has a typed note.
+    Flushes, never commits.
 
     Old data with two DEF records on one fill-up leaves both where they are:
     the fuel edit didn't touch DEF before, so it shouldn't fail over it now.
@@ -137,7 +139,17 @@ async def follow_fuel_edit(
     record.date = date
     record.odometer_km = odometer_km
     await db.flush()
-    await remove_synced_odometer(db, vin, "def", record.id)
+    await _drop_own_row(db, vin, record)
+
+
+async def _drop_own_row(db: AsyncSession, vin: str, record: DEFRecord) -> None:
+    """Drop the row a fill-up's DEF record synced, since the fill-up's row carries it.
+
+    A row with a typed note stays and moves to the record's date and figure,
+    beside the fill-up's. A record with no figure left takes it along anyway.
+    """
+    keep_at = (record.date, record.odometer_km) if record.odometer_km else None
+    await remove_synced_odometer(db, vin, "def", record.id, keep_noted_at=keep_at)
 
 
 async def delete_def_for_fuel_record(

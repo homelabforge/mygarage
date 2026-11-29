@@ -407,6 +407,45 @@ class TestASyncedRowsNoteIsTheUsers:
         assert await _hours_rows(db_session, vin) == []
 
 
+class TestALeftoverRowWithANoteFollowsItsSource:
+    async def test_a_noted_leftover_row_follows_its_fill_up_and_a_bare_one_goes(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session: AsyncSession
+    ):
+        """Old date edits left extra rows owned by one fill-up. The next edit
+        keeps the newest and drops the rest, except one with a note."""
+        vin = own_vehicle.vin
+        fuel_id = await _fuel(client, auth_headers, vin, D, 50000)
+        [first] = await _rows(db_session, vin)
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/odometer/{first.id}",
+            {"notes": "first fill"},
+        )
+        for km in ("49000", "49500"):
+            db_session.add(
+                OdometerRecord(
+                    vin=vin,
+                    date=date(2031, 5, 1),
+                    odometer_km=Decimal(km),
+                    source="fuel",
+                    fuel_record_id=fuel_id,
+                )
+            )
+        await db_session.commit()
+        first_id, bare_id, newest_id = (r.id for r in await _rows(db_session, vin))
+
+        await _put(client, auth_headers, f"/api/vehicles/{vin}/fuel/{fuel_id}", {"date": D2})
+
+        rows = await _rows(db_session, vin)
+        # 4cebfda1: only the newest is left, the note is gone
+        assert [(r.id, r.date, r.value, r.fuel_record_id, r.notes) for r in rows] == [
+            (first_id, D2, Decimal("50000.00"), fuel_id, "first fill"),
+            (newest_id, D2, Decimal("50000.00"), fuel_id, None),
+        ]
+        assert bare_id not in {r.id for r in rows}
+
+
 class TestAFillUpCarriesItsDEFRecord:
     @pytest.mark.parametrize("sends_def_level", [True, False], ids=["def-level", "normal-form"])
     async def test_a_fill_up_edit_drops_its_def_records_own_row(
@@ -452,6 +491,74 @@ class TestAFillUpCarriesItsDEFRecord:
         # main: the 50,020 row stays on D
         assert [r for r in rows if r.source == "def"] == []
         assert _owners(rows) == [("fuel", fuel_id, Decimal("51000.00"))]
+
+    @pytest.mark.parametrize("sends_def_level", [True, False], ids=["def-level", "normal-form"])
+    async def test_a_noted_def_row_moves_with_the_fill_up_instead_of_going(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle,
+        db_session: AsyncSession,
+        sends_def_level: bool,
+    ):
+        vin = own_vehicle.vin
+        fuel_id = await _fuel(client, auth_headers, vin, D, 50000, def_fill_level=0.75)
+        [def_record] = (await client.get(f"/api/vehicles/{vin}/def", headers=auth_headers)).json()[
+            "records"
+        ]
+        def_id = def_record["id"]
+        await _put(
+            client, auth_headers, f"/api/vehicles/{vin}/def/{def_id}", {"odometer_km": 50020}
+        )
+        [def_row] = [r for r in await _rows(db_session, vin) if r.source == "def"]
+        await _put(
+            client, auth_headers, f"/api/vehicles/{vin}/odometer/{def_row.id}", {"notes": "receipt"}
+        )
+
+        body: dict[str, Any] = {"date": D2, "odometer_km": 51000}
+        if sends_def_level:
+            body["def_fill_level"] = 0.75
+        await _put(client, auth_headers, f"/api/vehicles/{vin}/fuel/{fuel_id}", body)
+
+        rows = await _rows(db_session, vin)
+        # 4cebfda1: the DEF row is gone, note and all
+        assert [
+            (r.id, r.date, r.value, r.def_record_id, r.notes) for r in rows if r.source == "def"
+        ] == [(def_row.id, D2, Decimal("51000.00"), def_id, "receipt")]
+        assert _owners(rows) == [
+            ("fuel", fuel_id, Decimal("51000.00")),
+            ("def", def_id, Decimal("51000.00")),
+        ]
+
+        await _delete(client, auth_headers, f"/api/vehicles/{vin}/fuel/{fuel_id}")
+        assert await _rows(db_session, vin) == []
+
+    async def test_a_noted_def_row_still_goes_when_the_fill_up_loses_its_odometer(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session: AsyncSession
+    ):
+        vin = own_vehicle.vin
+        fuel_id = await _fuel(
+            client, auth_headers, vin, D, 50000, def_fill_level=0.75, engine_hours=812.5
+        )
+        [def_record] = (await client.get(f"/api/vehicles/{vin}/def", headers=auth_headers)).json()[
+            "records"
+        ]
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/def/{def_record['id']}",
+            {"odometer_km": 50020},
+        )
+        [def_row] = [r for r in await _rows(db_session, vin) if r.source == "def"]
+        await _put(
+            client, auth_headers, f"/api/vehicles/{vin}/odometer/{def_row.id}", {"notes": "receipt"}
+        )
+
+        await _put(
+            client, auth_headers, f"/api/vehicles/{vin}/fuel/{fuel_id}", {"odometer_km": None}
+        )
+
+        assert await _rows(db_session, vin) == []
 
     async def test_a_fill_up_delete_never_hands_its_day_back_to_itself(
         self,

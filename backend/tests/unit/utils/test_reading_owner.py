@@ -12,6 +12,7 @@ from app.utils.reading_owner import (
     SINGLE_ROW_KINDS,
     TIRE_KINDS,
     ReadingOwner,
+    has_typed_note,
     is_claimable,
     is_tire_row,
     owned_by,
@@ -189,6 +190,14 @@ def test_is_claimable() -> None:
     assert not is_claimable(OdometerRecord(source="fuel", fuel_record_id=1, notes="trip"))
     assert is_claimable(OdometerRecord(source="fuel", fuel_record_id=1, notes=" \n "))
     assert is_claimable(OdometerRecord(source="livelink", notes="Auto-recorded from LiveLink"))
+
+
+def test_has_typed_note() -> None:
+    assert has_typed_note(OdometerRecord(notes="trip"))
+    assert has_typed_note(HoursRecord(notes=" x "))
+    assert not has_typed_note(OdometerRecord(notes=None))
+    assert not has_typed_note(OdometerRecord(notes=""))
+    assert not has_typed_note(HoursRecord(notes=" \n\t "))
 
 
 def test_synced_means_an_owner_column_is_set() -> None:

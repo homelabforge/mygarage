@@ -1510,3 +1510,234 @@ class TestADeleteAndRepublishKeepsTheNote:
             tire_id,
             "new tires",
         )
+
+
+async def _manual(client: AsyncClient, headers, vin: str, day: date, km: str) -> int:
+    made = await client.post(
+        f"/api/vehicles/{vin}/odometer",
+        headers=headers,
+        json={"vin": vin, "date": day.isoformat(), "odometer_km": km},
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+async def _period_id(db_session, tire_id: int) -> int:
+    (period_id,) = (
+        (
+            await db_session.execute(
+                select(TireMountPeriod.id).where(TireMountPeriod.tire_id == tire_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return period_id
+
+
+@pytest.mark.asyncio
+class TestAHeldBackFollowKeepsTheNote:
+    """A follow onto a day that already reads higher publishes nothing. A row
+    someone typed a note on moves there anyway, so the note survives."""
+
+    async def test_a_noted_mount_row_moves_beside_a_higher_reading(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        next_day = DAY + timedelta(days=1)
+        tire_id = await _create_and_mount(
+            client,
+            auth_headers,
+            vehicle,
+            "FL",
+            mounted_on=DAY.isoformat(),
+            mounted_odometer_km="50012",
+        )
+        (mount_row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, mount_row.id, notes="rotated at shop")
+        manual_id = await _manual(client, auth_headers, vehicle, next_day, "50100")
+        period_id = await _period_id(db_session, tire_id)
+
+        moved = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/mount-periods/{period_id}",
+            headers=auth_headers,
+            json={"mounted_on": next_day.isoformat(), "mounted_odometer_km": "50050"},
+        )
+        assert moved.status_code == 200, moved.text
+
+        # 4cebfda1: only the manual row is left, the note is gone
+        kept, hand = await _records(db_session, vehicle)
+        assert (
+            kept.id,
+            kept.date,
+            kept.odometer_km,
+            kept.source,
+            kept.tire_mount_period_id,
+            kept.notes,
+        ) == (
+            mount_row.id,
+            next_day,
+            Decimal("50050.00"),
+            ODOMETER_SOURCE_TIRE_MOUNT,
+            period_id,
+            "rotated at shop",
+        )
+        assert (hand.id, hand.odometer_km) == (manual_id, Decimal("50100.00"))
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50100.00"),
+            next_day,
+        )
+
+    async def test_an_un_noted_mount_row_still_goes(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        next_day = DAY + timedelta(days=1)
+        tire_id = await _create_and_mount(
+            client,
+            auth_headers,
+            vehicle,
+            "FL",
+            mounted_on=DAY.isoformat(),
+            mounted_odometer_km="50012",
+        )
+        (mount_row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, mount_row.id, notes="  ")
+        await _manual(client, auth_headers, vehicle, next_day, "50100")
+        period_id = await _period_id(db_session, tire_id)
+
+        moved = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/mount-periods/{period_id}",
+            headers=auth_headers,
+            json={"mounted_on": next_day.isoformat(), "mounted_odometer_km": "50050"},
+        )
+        assert moved.status_code == 200, moved.text
+
+        assert await _rows(db_session, vehicle) == [(next_day, Decimal("50100.00"), None, "manual")]
+
+    async def test_a_noted_reading_row_goes_back_beside_a_higher_reading(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        reading_id = read["readings"][0]["id"]
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="rotated at shop")
+        manual_id = await _manual(client, auth_headers, vehicle, DAY, "50200")
+
+        edited = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}",
+            headers=auth_headers,
+            json={"odometer_km": "50100"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        # 4cebfda1: only the manual row is left, the note is gone
+        hand, kept = await _records(db_session, vehicle)
+        assert (hand.id, hand.odometer_km) == (manual_id, Decimal("50200.00"))
+        assert (kept.date, kept.odometer_km, kept.source, kept.tire_id, kept.notes) == (
+            DAY,
+            Decimal("50100.00"),
+            ODOMETER_SOURCE_TIRE,
+            tire_id,
+            "rotated at shop",
+        )
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50200.00"),
+            DAY,
+        )
+
+    async def test_a_reading_moved_under_its_tires_own_row_hands_it_the_note(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """A tire keeps one row a day, so the note lands on the one already there."""
+        later = DAY + timedelta(days=3)
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        reading_id = read["readings"][0]["id"]
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="rotated at shop")
+        logged = await client.post(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings",
+            headers=auth_headers,
+            json={
+                "recorded_at": later.isoformat(),
+                "odometer_km": "50300",
+                "tread_depth_mm": "6.5",
+            },
+        )
+        assert logged.status_code == 201, logged.text
+
+        edited = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}",
+            headers=auth_headers,
+            json={"recorded_at": later.isoformat(), "odometer_km": "50200"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        # 4cebfda1: the one row has no note
+        (own,) = await _records(db_session, vehicle)
+        assert (own.date, own.odometer_km, own.tire_id, own.notes) == (
+            later,
+            Decimal("50300.00"),
+            tire_id,
+            "rotated at shop",
+        )
+
+    async def test_an_un_noted_reading_row_still_goes(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        reading_id = read["readings"][0]["id"]
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes=" \n ")
+        await _manual(client, auth_headers, vehicle, DAY, "50200")
+
+        edited = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}",
+            headers=auth_headers,
+            json={"odometer_km": "50100"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        assert await _rows(db_session, vehicle) == [(DAY, Decimal("50200.00"), None, "manual")]
+
+    async def test_a_reading_moved_under_its_tires_noted_row_keeps_both_notes(
+        self, client: AsyncClient, auth_headers, vehicle, db_session
+    ):
+        """The row already there has a note of its own, so the moved one goes beside it."""
+        later = DAY + timedelta(days=3)
+        tire_id = await _stored_tire(client, auth_headers, vehicle)
+        read = await _read_odometer(client, auth_headers, vehicle, tire_id, "50000")
+        reading_id = read["readings"][0]["id"]
+        (row,) = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, row.id, notes="rotated at shop")
+        logged = await client.post(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings",
+            headers=auth_headers,
+            json={
+                "recorded_at": later.isoformat(),
+                "odometer_km": "50300",
+                "tread_depth_mm": "6.5",
+            },
+        )
+        assert logged.status_code == 201, logged.text
+        _, other = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, other.id, notes="spare check")
+
+        edited = await client.put(
+            f"/api/vehicles/{vehicle}/tires/{tire_id}/readings/{reading_id}",
+            headers=auth_headers,
+            json={"recorded_at": later.isoformat(), "odometer_km": "50200"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        # 4cebfda1: only "spare check" is left
+        rows = await _records(db_session, vehicle)
+        assert [(r.date, r.odometer_km, r.tire_id, r.notes) for r in rows] == [
+            (later, Decimal("50300.00"), tire_id, "spare check"),
+            (later, Decimal("50200.00"), tire_id, "rotated at shop"),
+        ]
+        assert await latest_odometer_km_and_date(db_session, vehicle) == (
+            Decimal("50300.00"),
+            later,
+        )

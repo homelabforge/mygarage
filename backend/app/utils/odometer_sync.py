@@ -21,6 +21,7 @@ from app.utils.odometer_tolerance import odometer_below
 from app.utils.reading_owner import (
     ReadingOwner,
     SingleRowKind,
+    has_typed_note,
     is_claimable,
     is_own_row,
     is_single_row_kind,
@@ -68,7 +69,12 @@ async def _own_records(db: AsyncSession, vin: str, owner: ReadingOwner) -> list[
 
 
 async def remove_synced_odometer(
-    db: AsyncSession, vin: str, source_type: SingleRowKind, source_id: int
+    db: AsyncSession,
+    vin: str,
+    source_type: SingleRowKind,
+    source_id: int,
+    *,
+    keep_noted_at: tuple[date_type, Decimal] | None = None,
 ) -> None:
     """Delete the odometer reading(s) a source synced, then give each freed day its reading back.
 
@@ -77,14 +83,34 @@ async def remove_synced_odometer(
     source's own rows go, so a manual, LiveLink or tire reading on the same
     day is never touched. A same-day record whose row this one claimed gets
     it back (`restore_day_reading`). Flushes, never commits.
+
+    `keep_noted_at` is for a source that still stands at that date and figure
+    but whose reading another row carries now (a fill-up's DEF record). A row
+    with a typed note moves there instead of going, so the note isn't lost.
     """
     owner = ReadingOwner(source_type, source_id)
-    own = await _own_records(db, vin, owner)
-    for record in own:
-        await db.delete(record)
+    freed: set[date_type] = set()
+    for record in await _own_records(db, vin, owner):
+        if keep_noted_at is not None and has_typed_note(record):
+            freed |= _follow(record, *keep_noted_at)
+        else:
+            freed.add(record.date)
+            await db.delete(record)
     await db.flush()
-    for day in sorted({record.date for record in own}):
+    for day in sorted(freed):
         await restore_day_reading(db, vin, day, exclude=owner)
+
+
+def _follow(record: OdometerRecord, date: date_type, odometer_km: Decimal) -> set[date_type]:
+    """Move an owned row to its source's date and figure; returns the day it freed, if any."""
+    freed: set[date_type] = set()
+    if record.date != date:
+        freed.add(record.date)
+    elif odometer_below(odometer_km, record.odometer_km):
+        freed.add(date)
+    record.date = date
+    record.odometer_km = odometer_km
+    return freed
 
 
 #: Who can back a day, with the column their own row carries: one entry per
@@ -290,18 +316,17 @@ async def _sync_owned_row(
     freed: set[date_type] = set()
     for extra in own[1:]:
         # Self-heal: pre-fix date edits left one owned row per edit behind
-        # (issue #171). Keep the newest, drop the leftovers.
+        # (issue #171). Keep the newest, drop the leftovers. One with a typed
+        # note follows along instead, so the note isn't lost.
+        if has_typed_note(extra):
+            freed |= _follow(extra, date, odometer_km)
+            continue
         freed.add(extra.date)
         await db.delete(extra)
 
     record: OdometerRecord | None = existing
     if existing is not None:
-        if existing.date != date:
-            freed.add(existing.date)
-        elif odometer_below(odometer_km, existing.odometer_km):
-            freed.add(date)
-        existing.date = date
-        existing.odometer_km = odometer_km
+        freed |= _follow(existing, date, odometer_km)
     else:
         same_day = await same_day_records(db, vin, date)
         if claim_other_records:
