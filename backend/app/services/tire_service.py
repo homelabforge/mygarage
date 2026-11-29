@@ -1315,6 +1315,11 @@ async def sync_low_tread_reminder(db: AsyncSession, tire: Tire) -> bool:
     return dirty
 
 
+def _day_figures(readings: Iterable[TireReading], day: dt.date, axis: UsageAxis) -> list[Decimal]:
+    """The figures `readings` hold on `day` and `axis`."""
+    return [v for r in readings if r.recorded_at == day and (v := axis.reading(r)) is not None]
+
+
 class TireService:
     """CRUD + wear projection + low-tread reminder hooks."""
 
@@ -2790,7 +2795,8 @@ class TireService:
         Undoes what `add_reading` left behind, and only that: the tread and
         pressure it may have copied onto the tire, the vehicle odometer record
         it published, and, through the same reload-and-sync path, the
-        low-tread reminder that copied tread may have raised.
+        low-tread reminder that copied tread may have raised. A note typed on
+        that record stays while another reading of the tire holds the day.
         """
         from app.services.auth import get_vehicle_or_403
 
@@ -2842,7 +2848,7 @@ class TireService:
 
             # Each captured axis published its own row; a junk odometer on an hours vehicle stays put.
             for axis in axes.captured:
-                await self._withdraw_reading_usage(
+                note = await self._withdraw_reading_usage(
                     vin,
                     tire.id,
                     reading.id,
@@ -2851,6 +2857,13 @@ class TireService:
                     remaining,
                     axis,
                 )
+                # Another reading of this tire still holds the day, so its row
+                # keeps the note. With none left, the note goes with the row.
+                left = _day_figures(remaining, reading.recorded_at, axis)
+                if left and note is not None and note.strip():
+                    await self._land_withdrawn_note(
+                        vin, tire.id, reading.recorded_at, max(left), note, None, axis
+                    )
 
             # Taken out of the collection, and `delete-orphan` issues the DELETE
             # at the flush, before the sync's reload.
@@ -2969,16 +2982,11 @@ class TireService:
             )
             # A typed note the withdraw took never dies, wherever the publish landed.
             if now is not None and note is not None and note.strip():
-                same_day = [
-                    v
-                    for r in others
-                    if r.recorded_at == reading.recorded_at and (v := axis.reading(r)) is not None
-                ]
                 await self._land_withdrawn_note(
                     vin,
                     tire.id,
                     reading.recorded_at,
-                    max([now, *same_day]),
+                    max([now, *_day_figures(others, reading.recorded_at, axis)]),
                     note,
                     published_row,
                     axis,
@@ -2998,24 +3006,27 @@ class TireService:
         landed: OdometerRecord | HoursRecord | None,
         axis: UsageAxis,
     ) -> None:
-        """Make sure the typed note a reading edit withdrew is still on a row of this tire.
+        """Put the typed note a reading's withdraw took back on this tire's row for the day.
 
-        `landed` is the row the edit's publish wrote, or None when it was held
-        back. The note goes on that row, or on the tire's own row for the day,
-        unless the row has a typed note of its own. Then the note gets a row
-        beside it at `top`, this tire's highest figure that day, so the day still
-        reads it and the backer, which skips a tire that holds a row, loses nothing.
+        `landed` is the row the edit's publish wrote, else the tire's own row on
+        the day is looked up. A tire keeps one row a day, so a row with a note of
+        its own gets this one joined on a new line. With no row at all (the
+        publish was held back) the note gets one at `top`, the tire's highest
+        figure that day: that row makes the tire a holder, and the backer skips
+        a holder's other readings.
         """
         owner = ReadingOwner(ODOMETER_SOURCE_TIRE, tire_id)
         if landed is None:
             same_day = await _same_day_usage(self.db, vin, axis, when)
             landed = next((r for r in same_day if is_own_row(r, owner)), None)
-        if landed is not None and (landed.notes == note or not has_typed_note(landed)):
-            landed.notes = note
-        else:
+        if landed is None:
             record = _event_record(vin, axis, when, top, owner)
             record.notes = note
             self.db.add(record)
+        elif not has_typed_note(landed):
+            landed.notes = note
+        elif note not in (landed.notes or ""):
+            landed.notes = f"{landed.notes}\n{note}"
         await self.db.flush()
 
     async def _withdraw_reading_usage(
@@ -3060,8 +3071,8 @@ class TireService:
 
         Takes the day and figure rather than the reading, so an edit can
         withdraw what it published after the reading changed. Returns the
-        withdrawn row's note, so an edit can carry it to the row it publishes, or
-        keep it when that publish lands elsewhere or is held back (`_land_withdrawn_note`).
+        withdrawn row's note, so an edit or a delete can put it back on the
+        tire's row for the day (`_land_withdrawn_note`).
 
         Per axis (#217).
         """

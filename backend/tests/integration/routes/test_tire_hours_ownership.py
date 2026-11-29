@@ -524,3 +524,39 @@ class TestAHeldBackFollowKeepsTheNote:
             (later, Decimal("130.0"), "tire", tire["id"], "rotated at shop"),
         ]
         assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("150.0"), later)
+
+    async def test_an_edit_under_then_the_higher_reading_deleted(
+        self, client, auth_headers, db_session, vin
+    ):
+        """The hours twin: one row, at the reading that's left, with both notes."""
+        first, later = DAY + timedelta(days=1), DAY + timedelta(days=5)
+        tire = await _tire(client, auth_headers, vin)
+        read = await _reading(client, auth_headers, vin, tire["id"], first, "100.0")
+        low_id = _reading_id(read, "100.0")
+        read = await _reading(client, auth_headers, vin, tire["id"], later, "130.0")
+        high_id = _reading_id(read, "130.0")
+        for row, note in zip(
+            await _hours_records(db_session, vin), ("rotated at shop", "spare check")
+        ):
+            noted = await client.put(
+                f"/api/vehicles/{vin}/hours/{row.id}", headers=auth_headers, json={"notes": note}
+            )
+            assert noted.status_code == 200, noted.text
+        edited = await client.put(
+            f"/api/vehicles/{vin}/tires/{tire['id']}/readings/{low_id}",
+            headers=auth_headers,
+            json={"recorded_at": later.isoformat(), "engine_hours": "120.0"},
+        )
+        assert edited.status_code == 200, edited.text
+
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/tires/{tire['id']}/readings/{high_id}", headers=auth_headers
+        )
+        assert gone.status_code == 204, gone.text
+
+        # edb6ac4e: one row left at 130.0, which no reading holds
+        rows = await _hours_records(db_session, vin)
+        assert [(r.date, r.engine_hours, r.tire_id, r.notes) for r in rows] == [
+            (later, Decimal("120.0"), tire["id"], "spare check\nrotated at shop")
+        ]
+        assert await latest_engine_hours_and_date(db_session, vin) == (Decimal("120.0"), later)
