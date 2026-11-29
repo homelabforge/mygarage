@@ -1320,6 +1320,16 @@ def _day_figures(readings: Iterable[TireReading], day: dt.date, axis: UsageAxis)
     return [v for r in readings if r.recorded_at == day and (v := axis.reading(r)) is not None]
 
 
+def _holds_note(existing: str, note: str) -> bool:
+    """Whether `note` already sits in `existing` as whole lines, spacing aside.
+
+    Line by line, so "check" isn't found inside "spare check".
+    """
+    lines = [line.strip() for line in existing.strip().splitlines()]
+    block = [line.strip() for line in note.strip().splitlines()]
+    return any(lines[i : i + len(block)] == block for i in range(len(lines) - len(block) + 1))
+
+
 class TireService:
     """CRUD + wear projection + low-tread reminder hooks."""
 
@@ -3010,7 +3020,8 @@ class TireService:
 
         `landed` is the row the edit's publish wrote, else the tire's own row on
         the day is looked up. A tire keeps one row a day, so a row with a note of
-        its own gets this one joined on a new line. With no row at all (the
+        its own gets this one joined on a new line, unless it already holds it as
+        whole lines (`_holds_note`). With no row at all (the
         publish was held back) the note gets one at `top`, the tire's highest
         figure that day: that row makes the tire a holder, and the backer skips
         a holder's other readings.
@@ -3025,7 +3036,7 @@ class TireService:
             self.db.add(record)
         elif not has_typed_note(landed):
             landed.notes = note
-        elif note not in (landed.notes or ""):
+        elif not _holds_note(landed.notes or "", note):
             landed.notes = f"{landed.notes}\n{note}"
         await self.db.flush()
 

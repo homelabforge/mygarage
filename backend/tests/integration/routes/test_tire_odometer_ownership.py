@@ -2070,12 +2070,42 @@ class TestATireKeepsOneRowADay:
 
         assert [r.notes for r in await _records(db_session, vehicle)] == ["spare check"]
 
-    async def test_a_note_already_on_the_row_isnt_joined_twice(
-        self, client: AsyncClient, auth_headers, vehicle, db_session
+    @pytest.mark.parametrize(
+        ("row_note", "moved_note", "expected"),
+        [
+            # 419d2526: "check" is inside "spare check", so it was dropped
+            ("spare check", "check", "spare check\ncheck"),
+            # 419d2526: dropped, it's only part of a line
+            (
+                "spare check, rotated at shop",
+                "rotated at shop",
+                "spare check, rotated at shop\nrotated at shop",
+            ),
+            ("spare check", "spare check", "spare check"),
+            # 419d2526: joined a second time over the spacing
+            ("spare check", "  spare check ", "spare check"),
+            (
+                "front left\nrotated at shop\nspare check",
+                "rotated at shop \n spare check",
+                "front left\nrotated at shop\nspare check",
+            ),
+        ],
+        ids=["part-of-a-line", "part-of-a-sentence", "same-note", "same-note-spaced", "block"],
+    )
+    async def test_a_note_joins_unless_the_row_holds_it_as_whole_lines(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        vehicle,
+        db_session,
+        row_note: str,
+        moved_note: str,
+        expected: str,
     ):
         tire_id, r1, _, later = await _two_noted_readings(client, auth_headers, vehicle, db_session)
-        _, row = await _records(db_session, vehicle)
-        await _put_row(client, auth_headers, vehicle, row.id, notes="spare check, rotated at shop")
+        moving, landing = await _records(db_session, vehicle)
+        await _put_row(client, auth_headers, vehicle, moving.id, notes=moved_note)
+        await _put_row(client, auth_headers, vehicle, landing.id, notes=row_note)
 
         await _edit_reading(
             client,
@@ -2088,4 +2118,4 @@ class TestATireKeepsOneRowADay:
         )
 
         rows = await _records(db_session, vehicle)
-        assert [r.notes for r in rows] == ["spare check, rotated at shop"]
+        assert [r.notes for r in rows] == [expected]
