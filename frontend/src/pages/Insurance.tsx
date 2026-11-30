@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Download, History } from 'lucide-react'
 import PolicyBoard from '@/components/insurance/PolicyBoard'
@@ -11,13 +11,27 @@ import { useDownloadExport } from '@/hooks/useDownloadExport'
  *  it covers listed beneath it. */
 export default function Insurance() {
   const { t } = useTranslation('vehicles')
+  const location = useLocation()
   const [searchParams] = useSearchParams()
-  // A calendar renewal links here with ?policy=; an expired one must be visible.
+  // A calendar renewal or a search hit links here with ?policy=.
   const linkedPolicy = Number(searchParams.get('policy')) || null
-  const [showHistory, setShowHistory] = useState(linkedPolicy != null)
+  const [showHistory, setShowHistory] = useState(false)
   const { data: policies = [], isLoading, error } = useInsurancePolicies(
     showHistory ? 'all' : 'current'
   )
+
+  // Each visit to a link gets one look: if the shown list doesn't have the
+  // policy (an expired term), history comes on. After that the toggle is yours.
+  const checkedLink = useRef<string | null>(null)
+  useEffect(() => {
+    if (linkedPolicy == null || isLoading || error || checkedLink.current === location.key) return
+    if (showHistory || policies.some((policy) => policy.id === linkedPolicy)) {
+      checkedLink.current = location.key
+      return
+    }
+    setShowHistory(true)
+  }, [linkedPolicy, location.key, isLoading, error, policies, showHistory])
+
   // Every policy you can read, past ones too, whatever the history toggle shows.
   const { exporting, run: handleExportCSV } = useDownloadExport(
     '/export/insurance/csv',
@@ -31,6 +45,8 @@ export default function Insurance() {
         policies={policies}
         isLoading={isLoading}
         error={error}
+        linkedPolicyId={linkedPolicy}
+        linkKey={location.key}
         toolbar={
           <>
             <Button

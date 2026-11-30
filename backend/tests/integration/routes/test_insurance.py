@@ -23,6 +23,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.insurance import InsuranceCoverage, InsurancePolicy
+from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
@@ -1731,3 +1732,202 @@ class TestHouseholdExport:
 
     async def test_requires_authentication(self, client):
         assert (await client.get(HOUSEHOLD_EXPORT)).status_code == 401
+
+
+SEARCH = "/api/search"
+
+
+def _policy_hits(response) -> list[dict]:
+    assert response.status_code == 200, response.text
+    return [hit for hit in response.json()["results"] if hit["type"] == "policy"]
+
+
+def _span(start: int, end: int) -> dict:
+    today = household_today()
+    return {
+        "start_date": (today + timedelta(days=start)).isoformat(),
+        "end_date": (today + timedelta(days=end)).isoformat(),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestGlobalSearch:
+    async def test_finds_a_policy_by_provider_and_by_a_policy_number_fragment(
+        self, client, owner_headers, owned_vehicle
+    ):
+        policy = await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="GEICO",
+            policy_number="GZ-48213-77",
+        )
+        expected = {
+            "type": "policy",
+            "id": str(policy["id"]),
+            "title": "GEICO",
+            "subtitle": "GZ-48213-77",
+            "vin": None,
+            "href": f"/insurance?policy={policy['id']}",
+        }
+
+        for needle in ("geico", "48213"):
+            hits = _policy_hits(
+                await client.get(SEARCH, params={"q": needle}, headers=owner_headers)
+            )
+            assert expected in hits, needle
+
+    async def test_the_policys_own_notes_match_but_a_vehicle_links_notes_dont(
+        self, client, owner_headers, owned_vehicle
+    ):
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="Notes Policy Co",
+            notes="garaged at the lakehouse",
+        )
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin, notes="lakehouse in summer")],
+            provider="Link Notes Co",
+        )
+
+        hits = _policy_hits(
+            await client.get(SEARCH, params={"q": "lakehouse"}, headers=owner_headers)
+        )
+
+        titles = [hit["title"] for hit in hits]
+        assert "Notes Policy Co" in titles
+        assert "Link Notes Co" not in titles
+
+    async def test_a_percent_in_the_query_is_literal(self, client, owner_headers, owned_vehicle):
+        await _create(client, owner_headers, [_on(owned_vehicle.vin)], provider="Rate 50% Mutual")
+        await _create(client, owner_headers, [_on(owned_vehicle.vin)], provider="Rate 5050 Mutual")
+
+        hits = _policy_hits(await client.get(SEARCH, params={"q": "50%"}, headers=owner_headers))
+
+        titles = [hit["title"] for hit in hits]
+        assert "Rate 50% Mutual" in titles
+        assert "Rate 5050 Mutual" not in titles
+
+    async def test_a_family_member_finds_only_the_policies_they_can_read(
+        self,
+        client,
+        owner_headers,
+        reader_headers,
+        unrelated_headers,
+        owned_vehicle,
+        second_vehicle,
+    ):
+        # The reader has a read share on `owned_vehicle` and nothing on the second.
+        await _create(client, owner_headers, [_on(owned_vehicle.vin)], provider="Kestrel Shared")
+        await _create(client, owner_headers, [_on(SECOND_VIN)], provider="Kestrel Hidden")
+
+        async def titles(headers) -> list[str]:
+            response = await client.get(SEARCH, params={"q": "kestrel"}, headers=headers)
+            return sorted(hit["title"] for hit in _policy_hits(response))
+
+        assert await titles(owner_headers) == ["Kestrel Hidden", "Kestrel Shared"]
+        assert await titles(reader_headers) == ["Kestrel Shared"]
+        assert await titles(unrelated_headers) == []
+
+    async def test_an_expired_policy_is_found(self, client, owner_headers, owned_vehicle):
+        policy = await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="Bygone Mutual",
+            **_span(-700, -400),
+        )
+        assert policy["status"] == "expired"
+
+        hits = _policy_hits(await client.get(SEARCH, params={"q": "bygone"}, headers=owner_headers))
+
+        assert [hit["href"] for hit in hits] == [f"/insurance?policy={policy['id']}"]
+
+    async def test_results_stop_at_the_limit(self, client, owner_headers, owned_vehicle):
+        for number in range(4):
+            await _create(
+                client,
+                owner_headers,
+                [_on(owned_vehicle.vin)],
+                provider="Osprey Mutual",
+                policy_number=f"OSP-{number}",
+            )
+
+        response = await client.get(
+            SEARCH, params={"q": "osprey", "limit": 3}, headers=owner_headers
+        )
+
+        assert len(_policy_hits(response)) == 3
+        assert len(response.json()["results"]) == 3
+
+    async def test_unreadable_matches_past_the_limit_dont_hide_a_readable_one(
+        self, client, owner_headers, reader_headers, owned_vehicle, second_vehicle
+    ):
+        # The unreadable ones end later, so they sort ahead of the one the reader can see.
+        for number in range(4):
+            await _create(
+                client,
+                owner_headers,
+                [_on(SECOND_VIN)],
+                provider="Heron Mutual",
+                policy_number=f"HER-HIDDEN-{number}",
+                **_span(-30, 300 + number),
+            )
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="Heron Mutual",
+            policy_number="HER-SHARED",
+            **_span(-30, 100),
+        )
+
+        response = await client.get(
+            SEARCH, params={"q": "heron", "limit": 3}, headers=reader_headers
+        )
+
+        assert [hit["subtitle"] for hit in _policy_hits(response)] == ["HER-SHARED"]
+
+    async def test_policies_rank_after_vehicles_and_before_reminders(
+        self, client, owner_headers, owned_vehicle, db_session
+    ):
+        vin = owned_vehicle.vin  # the commit below expires the fixture's row
+        # 25 matching reminders: ranked ahead, they'd fill all 20 slots.
+        db_session.add_all(
+            [
+                Reminder(
+                    vin=vin,
+                    title=f"Audi inspection {i}",
+                    reminder_type="date",
+                    status="pending",
+                )
+                for i in range(25)
+            ]
+        )
+        await db_session.commit()
+        try:
+            policy = await _create(client, owner_headers, [_on(vin)], provider="Audi Insurance")
+
+            response = await client.get(SEARCH, params={"q": "audi"}, headers=owner_headers)
+
+            assert response.status_code == 200, response.text
+            results = response.json()["results"]
+            keys = [(hit["type"], hit["id"]) for hit in results]
+            vehicle_at = keys.index(("vehicle", vin))
+            policy_at = keys.index(("policy", str(policy["id"])))
+            reminder_at = [i for i, hit in enumerate(results) if hit["type"] == "reminder"]
+            assert reminder_at, "the reminders should fill the rest of the page"
+            assert vehicle_at < policy_at < min(reminder_at)
+        finally:
+            await db_session.rollback()
+            await db_session.execute(
+                delete(Reminder).where(
+                    Reminder.vin == vin, Reminder.title.like("Audi inspection %")
+                )
+            )
+            await db_session.commit()

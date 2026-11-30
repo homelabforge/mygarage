@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, Car, Search } from 'lucide-react'
+import { Bell, Car, Search, Shield, type LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Drawer, EmptyState, SearchField } from '../ui'
 import api from '../../services/api'
@@ -12,7 +12,7 @@ interface NavSearchProps {
 }
 
 interface SearchHit {
-  type: 'vehicle' | 'reminder'
+  type: 'vehicle' | 'policy' | 'reminder'
   id: string
   title: string
   subtitle?: string | null
@@ -20,8 +20,20 @@ interface SearchHit {
   href: string
 }
 
+const HIT_ICON: Record<SearchHit['type'], LucideIcon> = {
+  vehicle: Car,
+  policy: Shield,
+  reminder: Bell,
+}
+
+const HIT_LABEL: Record<SearchHit['type'], string> = {
+  vehicle: 'searchTypeVehicle',
+  policy: 'searchTypePolicy',
+  reminder: 'searchTypeReminder',
+}
+
 /**
- * Global search — vehicles (nickname/VIN/plate) and pending reminders.
+ * Global search: vehicles (nickname/VIN/plate), insurance policies and pending reminders.
  */
 export default function NavSearch({ placeholder, className = '' }: NavSearchProps) {
   const { t } = useTranslation('nav')
@@ -90,30 +102,29 @@ export default function NavSearch({ placeholder, className = '' }: NavSearchProp
           )}
           {!loading && results.length > 0 && (
             <ul className="space-y-1">
-              {results.map((hit) => (
-                <li key={`${hit.type}-${hit.id}`}>
-                  <Link
-                    to={hit.href}
-                    onClick={close}
-                    className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 px-3 py-2 hover:border-primary transition-colors"
-                  >
-                    {hit.type === 'vehicle' ? (
-                      <Car className="w-4 h-4 mt-0.5 text-text-mute shrink-0" />
-                    ) : (
-                      <Bell className="w-4 h-4 mt-0.5 text-text-mute shrink-0" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-text truncate">{hit.title}</span>
-                      {hit.subtitle && (
-                        <span className="block text-xs text-text-mute truncate">{hit.subtitle}</span>
-                      )}
-                      <span className="block text-[10px] uppercase tracking-wide text-text-faint mt-0.5">
-                        {hit.type === 'vehicle' ? t('searchTypeVehicle') : t('searchTypeReminder')}
+              {results.map((hit) => {
+                const Icon = HIT_ICON[hit.type]
+                return (
+                  <li key={`${hit.type}-${hit.id}`}>
+                    <Link
+                      to={hit.href}
+                      onClick={close}
+                      className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 px-3 py-2 hover:border-primary transition-colors"
+                    >
+                      <Icon aria-hidden="true" className="w-4 h-4 mt-0.5 text-text-mute shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-text truncate">{hit.title}</span>
+                        {hit.subtitle && (
+                          <span className="block text-xs text-text-mute truncate">{hit.subtitle}</span>
+                        )}
+                        <span className="block text-[10px] uppercase tracking-wide text-text-faint mt-0.5">
+                          {t(HIT_LABEL[hit.type])}
+                        </span>
                       </span>
-                    </span>
-                  </Link>
-                </li>
-              ))}
+                    </Link>
+                  </li>
+                )
+              })}
             </ul>
           )}
           {!loading && !query.trim() && (

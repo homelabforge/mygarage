@@ -2209,8 +2209,10 @@ export interface paths {
          *
          *     A PDF with a text layer is read on the server (the North American
          *     parsers, the French one, the generic fallback); a photo or a scan goes
-         *     to the vision model when document reading is on, else 409
-         *     `ai_reading_not_configured` (#211). `source` says which. A vision model
+         *     to the vision model when document reading is on (#211). With it off, a
+         *     photo goes through Tesseract and the same parsers, and one it can't read
+         *     is 422 `photo_unreadable`; a scan nothing reads offline is 409
+         *     `ai_reading_not_configured`. `source` says which path read it. A vision model
          *     outside the household's network answers 409 `vision_consent_required`
          *     first, until the request carries `allow_external_vision=true`.
          *
@@ -3720,7 +3722,8 @@ export interface paths {
         };
         /**
          * Global Search
-         * @description Search vehicles (nickname/VIN/plate/make/model) and pending reminders.
+         * @description Search vehicles (nickname/VIN/plate/make/model), insurance policies
+         *     (provider/policy number/notes) and pending reminders, in that order.
          */
         get: operations["global_search_api_search_get"];
         put?: never;
@@ -16260,7 +16263,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "vehicle" | "reminder";
+            type: "vehicle" | "policy" | "reminder";
             /** Vin */
             vin?: string | null;
         };

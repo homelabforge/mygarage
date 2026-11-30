@@ -1,4 +1,4 @@
-"""Global search across vehicles and reminders."""
+"""Global search across vehicles, insurance policies and reminders."""
 
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.models.insurance import InsurancePolicy
 from app.models.reminder import Reminder
 from app.models.user import User
 from app.services.auth import accessible_vehicles, require_auth
+from app.services.insurance_service import InsuranceService
 
 router = APIRouter(prefix="/api/search", tags=["Search"])
 
@@ -29,7 +31,7 @@ def _escape_like(value: str) -> str:
 class SearchHit(BaseModel):
     """A single search result."""
 
-    type: Literal["vehicle", "reminder"]
+    type: Literal["vehicle", "policy", "reminder"]
     id: str
     title: str
     subtitle: str | None = None
@@ -51,7 +53,8 @@ async def global_search(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> SearchResponse:
-    """Search vehicles (nickname/VIN/plate/make/model) and pending reminders."""
+    """Search vehicles (nickname/VIN/plate/make/model), insurance policies
+    (provider/policy number/notes) and pending reminders, in that order."""
     query = q.strip()
     if not query:
         return SearchResponse(query=q, results=[])
@@ -60,6 +63,7 @@ async def global_search(
     vins = [v.vin for v in vehicles]
     vin_lookup = {v.vin: v for v in vehicles}
     needle = query.lower()
+    pattern = f"%{_escape_like(needle)}%"
 
     results: list[SearchHit] = []
 
@@ -94,11 +98,41 @@ async def global_search(
         if len(results) >= limit:
             return SearchResponse(query=query, results=results[:limit])
 
+    # Policies go before reminders so a pile of reminder hits can't bury them.
+    # Expired ones count too, the Insurance page opens them from the link. No
+    # LIMIT here: the read rule runs in Python, so a LIMITed page of policies
+    # this caller can't read would hide the one they can.
+    access = await InsuranceService(db).access_for(current_user)
+    policy_result = await db.execute(
+        select(InsurancePolicy)
+        .where(
+            or_(
+                InsurancePolicy.provider.ilike(pattern, escape="\\"),
+                InsurancePolicy.policy_number.ilike(pattern, escape="\\"),
+                InsurancePolicy.notes.ilike(pattern, escape="\\"),
+            )
+        )
+        .order_by(InsurancePolicy.end_date.desc(), InsurancePolicy.id.desc())
+    )
+    for policy in policy_result.scalars().all():
+        if not access.can_read(policy):
+            continue
+        results.append(
+            SearchHit(
+                type="policy",
+                id=str(policy.id),
+                title=policy.provider,
+                subtitle=policy.policy_number,
+                href=f"/insurance?policy={policy.id}",
+            )
+        )
+        if len(results) >= limit:
+            return SearchResponse(query=query, results=results[:limit])
+
     if vins:
         # Match in SQL, not in Python after the fact. Filtering a LIMITed page
         # meant a reminder outside the newest `limit` rows could never be found,
         # so a real match reported "no results".
-        pattern = f"%{_escape_like(needle)}%"
         reminder_result = await db.execute(
             select(Reminder)
             .where(
