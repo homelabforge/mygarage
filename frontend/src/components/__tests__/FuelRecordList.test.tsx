@@ -81,6 +81,8 @@ vi.mock('react-i18next', () => ({
         count?: number
       },
     ) => {
+      // The import lists' separator reads as the English it ships as.
+      if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
       if (options?.message !== undefined) {
         return `${key} (${options.message} | ${options.errors ?? options.warnings})`
       }

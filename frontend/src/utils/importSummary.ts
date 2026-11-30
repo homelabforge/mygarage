@@ -157,9 +157,11 @@ export function importResultToast(
 ): CsvImportToast {
   const errors = result.errors ?? []
   const warnings = result.warnings ?? []
+  // The same separator the count line uses, since the toast reads as one sentence.
+  const separator = t('vehicles:detail.misc.importClauseSeparator')
   let message = summary
-  if (errors.length > 0) message = t(keys.errors, { message, errors: listMessages(errors, t, ', ') })
-  if (warnings.length > 0) message = t(keys.warnings, { message, warnings: listMessages(warnings, t, ', ') })
+  if (errors.length > 0) message = t(keys.errors, { message, errors: listMessages(errors, t, separator) })
+  if (warnings.length > 0) message = t(keys.warnings, { message, warnings: listMessages(warnings, t, separator) })
   return { message, isError: errors.length > 0, duration: importToastDuration(errors, warnings) }
 }
 

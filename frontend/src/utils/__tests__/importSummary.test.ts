@@ -322,6 +322,17 @@ describe('importResultToast: the CSV import toast the odometer, hours and fuel l
     )
   })
 
+  it('joins the listed errors and warnings with the bundle\'s separator too', () => {
+    const slashT = ((key: string, options?: { message?: string; errors?: string; warnings?: string; count?: number }): string => {
+      if (key === 'vehicles:detail.misc.importClauseSeparator') return ' / '
+      if (options?.errors !== undefined) return `${options.message} E[${options.errors}]`
+      if (options?.warnings !== undefined) return `${options.message} W[${options.warnings}]`
+      return `${key}=${options?.count}`
+    }) as unknown as TFunction
+    const result: CsvImportResult = { success_count: 1, skipped_count: 0, error_count: 2, errors: ['e1', 'e2'], warnings: ['w1', 'w2'] }
+    expect(importResultToast(result, slashT, 'S', HOURS_IMPORT_KEYS).message).toBe('S E[e1 / e2] W[w1 / w2]')
+  })
+
   it('fuel: hangs the lists off its own count line', async () => {
     const en = await vehiclesT()
     const summary = en('fuelList.importCompleted', { success: 3, skipped: 1, errors: 1 })
