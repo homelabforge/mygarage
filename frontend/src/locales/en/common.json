@@ -101,7 +101,12 @@
     "editContactNamed": "Edit {{name}}",
     "saveChanges": "Save Changes",
     "saveAction": "save the contact",
-    "deleteAction": "delete the contact"
+    "deleteAction": "delete the contact",
+    "stationSpent": "Spent {{amount}} over {{count}} fill-ups",
+    "stationSpent_one": "Spent {{amount}} over {{count}} fill-up",
+    "stationSpent_other": "Spent {{amount}} over {{count}} fill-ups",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Fuel"
   },
   "supplies": {
     "title": "Supplies",

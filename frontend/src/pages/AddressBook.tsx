@@ -34,6 +34,11 @@ import FormModalWrapper from '../components/FormModalWrapper'
 import api from '../services/api'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { getActionErrorMessage, actionErrorMessage } from '../utils/httpErrorHandler'
+import { useUnitPreference } from '../hooks/useUnitPreference'
+import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { formatCurrencyZero } from '../utils/formatUtils'
+import { formatPricePerUnit } from '../utils/decimalSafe'
+import { singleVolumeUnitLabel } from '../utils/unitFormat'
 
 // Icon per canonical category, used on both the filter chips and the card badge.
 const CATEGORY_ICONS: Record<string, IconType> = {
@@ -55,6 +60,49 @@ export function displayCategory(entry: Pick<AddressBookEntry, 'category' | 'poi_
   const chip = ADDRESS_BOOK_CATEGORIES.find((c) => c.value.toLowerCase() === manual.toLowerCase())
   if (chip) return chip.value
   return manual || chipForPoiCategory(entry.poi_category)
+}
+
+type StationFuelStats = NonNullable<AddressBookEntry['fuel_stats']>
+
+// What you've spent at a station and the average price per fuel kind. The
+// average is spend over quantity, both already limited to fills that had both.
+function StationSpend({ stats }: { stats: StationFuelStats }): React.JSX.Element {
+  const { t } = useTranslation('common')
+  const { units } = useUnitPreference()
+  const { currencyCode, locale } = useCurrencyPreference()
+
+  const kindLabel = (kind: string): string => {
+    if (kind === 'liquid') return t('addressBook.fuelKindLiquid')
+    if (kind === 'propane') return t('forms:fuel.fuelTypes.propane_lpg')
+    return t(`forms:fuel.fuelTypes.${kind}`, { defaultValue: kind })
+  }
+
+  return (
+    <div className="space-y-0.5 text-text-mute">
+      <p>
+        {t('addressBook.stationSpent', {
+          amount: formatCurrencyZero(stats.total_spent, { currencyCode, locale }),
+          count: stats.fill_count,
+        })}
+      </p>
+      {stats.kinds.map(({ kind, quantity, spent }) => {
+        const electric = kind === 'electric'
+        return (
+          <p key={kind}>
+            {t('addressBook.stationAverage', {
+              kind: kindLabel(kind),
+              price: formatPricePerUnit(Number(spent) / Number(quantity), units, electric ? 'per_kwh' : 'per_volume', {
+                currencyCode,
+                locale,
+                zeroIsValid: true,
+              }),
+              unit: electric ? 'kWh' : singleVolumeUnitLabel(units),
+            })}
+          </p>
+        )
+      })}
+    </div>
+  )
 }
 
 export default function AddressBook() {
@@ -200,6 +248,8 @@ export default function AddressBook() {
                       {categoryLabel(cat)}
                     </Chip>
                   )}
+
+                  {cat === 'Gas Station' && entry.fuel_stats && <StationSpend stats={entry.fuel_stats} />}
 
                   {entry.email && (
                     <a

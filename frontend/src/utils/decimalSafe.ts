@@ -210,14 +210,15 @@ function priceToDisplay(
  * @param value The stored canonical price, as a number or an API string.
  * @param units The client's resolved unit set.
  * @param basis The record's price basis.
- * @param opts The currency code and locale to format with.
+ * @param opts The currency code and locale to format with. `zeroIsValid` shows
+ *   a real $0 average (free charging) instead of the dash.
  * @returns The formatted price per displayed unit, or `-` when there is none.
  */
 export function formatPricePerUnit(
   value: number | string | null | undefined,
   units: UnitSet,
   basis: PriceBasis | string | null | undefined,
-  opts: { currencyCode: string; locale: string },
+  opts: { currencyCode: string; locale: string; zeroIsValid?: boolean },
 ): string {
   return formatCurrency(priceToDisplay(value, units, basis), { ...opts, fractionDigits: RATE_DIGITS })
 }

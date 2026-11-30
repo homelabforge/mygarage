@@ -1,23 +1,29 @@
 """Address book routes for MyGarage API."""
 
 import logging
+from collections.abc import Collection
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import AddressBookEntry
+from app.models.fuel import FuelRecord
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
 from app.schemas.address_book import (
     AddressBookEntryCreate,
     AddressBookEntryResponse,
     AddressBookEntryUpdate,
     AddressBookListResponse,
+    StationFuelKind,
+    StationFuelStats,
 )
-from app.services.auth import require_auth
+from app.services.auth import require_auth, visible_vehicles_filter
 from app.utils.gas_station import GAS_STATION_POI, gas_station_clause, is_gas_station
 from app.utils.logging_utils import sanitize_for_log
 
@@ -72,6 +78,93 @@ async def _sync_to_vendor(
     except Exception:
         logger.exception("Failed to sync address book entry %r to vendors", sanitize_for_log(name))
         # SAVEPOINT was rolled back; parent transaction (address book write) unaffected
+
+
+async def _station_fuel_stats(
+    db: AsyncSession, entry_ids: Collection[int], current_user: User | None
+) -> dict[int, StationFuelStats]:
+    """Each station's fill-ups on the vehicles this caller can see, in one query.
+
+    Archived vehicles count, it's history. A fill is electric if it has kWh,
+    else propane if it has propane litres or a tank size and count, else its
+    fuel_type_used ("liquid" when there's none). The average per kind is spend
+    over quantity, from fills with both.
+    """
+    electric = FuelRecord.kwh.is_not(None)
+    propane = or_(
+        FuelRecord.propane_liters.is_not(None),
+        and_(FuelRecord.tank_size_kg.is_not(None), FuelRecord.tank_quantity.is_not(None)),
+    )
+    # A litre fill tagged electric would land in the kWh average otherwise.
+    untyped = or_(FuelRecord.fuel_type_used.is_(None), FuelRecord.fuel_type_used == "electric")
+    kind = case(
+        (electric, literal("electric")),
+        (propane, literal("propane")),
+        (untyped, literal("liquid")),
+        else_=FuelRecord.fuel_type_used,
+    )
+    # kwh, propane_liters and liters are all scale 3.
+    quantity = case(
+        (electric, FuelRecord.kwh),
+        (propane, FuelRecord.propane_liters),
+        else_=FuelRecord.liters,
+    )
+    fills = (
+        select(
+            FuelRecord.station_address_book_id.label("station_id"),
+            kind.label("kind"),
+            quantity.label("quantity"),
+            FuelRecord.cost.label("cost"),
+        )
+        .join(Vehicle, Vehicle.vin == FuelRecord.vin)
+        .where(FuelRecord.station_address_book_id.in_(entry_ids))
+    )
+    scope = visible_vehicles_filter(current_user)
+    if scope is not None:
+        fills = fills.where(scope)
+    # One row per fill with its kind and quantity, then summed per station and kind.
+    sub = fills.subquery()
+    priced = and_(sub.c.cost.is_not(None), sub.c.quantity > 0)
+    rows = await db.execute(
+        select(
+            sub.c.station_id,
+            sub.c.kind,
+            func.count(),
+            func.sum(sub.c.cost),
+            func.sum(case((priced, sub.c.cost))),
+            func.sum(case((priced, sub.c.quantity))),
+        ).group_by(sub.c.station_id, sub.c.kind)
+    )
+
+    stats: dict[int, StationFuelStats] = {}
+    for station_id, kind_name, count, spent_all, spent, qty in rows.all():
+        station = stats.setdefault(
+            station_id, StationFuelStats(fill_count=0, total_spent=Decimal("0.00"), kinds=[])
+        )
+        station.fill_count += count
+        if spent_all is not None:
+            station.total_spent += spent_all
+        # Only priced fills with a positive quantity add up here, so None is
+        # the only empty case.
+        if qty is not None:
+            station.kinds.append(StationFuelKind(kind=kind_name, quantity=qty, spent=spent))
+    # Biggest spend first, so the station's usual fuel leads.
+    for station in stats.values():
+        station.kinds.sort(key=lambda k: k.spent, reverse=True)
+    return stats
+
+
+async def _with_fuel_stats(
+    db: AsyncSession, entries: Collection[AddressBookEntry], current_user: User | None
+) -> list[AddressBookEntryResponse]:
+    """Entries as responses, each with the caller's fuel stats at it."""
+    stats = await _station_fuel_stats(db, [e.id for e in entries], current_user)
+    return [
+        AddressBookEntryResponse.model_validate(e).model_copy(
+            update={"fuel_stats": stats.get(e.id)}
+        )
+        for e in entries
+    ]
 
 
 @router.get("", response_model=AddressBookListResponse)
@@ -150,7 +243,7 @@ async def list_entries(
     total = count_result.scalar_one()
 
     return AddressBookListResponse(
-        entries=[AddressBookEntryResponse.model_validate(e) for e in entries],
+        entries=await _with_fuel_stats(db, entries, current_user),
         total=total,
     )
 
@@ -207,7 +300,7 @@ async def get_entry(
     if not entry:
         raise HTTPException(status_code=404, detail="Address book entry not found")
 
-    return AddressBookEntryResponse.model_validate(entry)
+    return (await _with_fuel_stats(db, [entry], current_user))[0]
 
 
 @router.put("/{entry_id}", response_model=AddressBookEntryResponse)
@@ -253,7 +346,7 @@ async def update_entry(
     await db.commit()
     await db.refresh(entry)
 
-    return AddressBookEntryResponse.model_validate(entry)
+    return (await _with_fuel_stats(db, [entry], current_user))[0]
 
 
 @router.delete("/{entry_id}", status_code=204)

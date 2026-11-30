@@ -303,6 +303,16 @@
             ],
             "title": "External Id"
           },
+          "fuel_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationFuelStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -22926,6 +22936,57 @@
           }
         },
         "title": "SpotRentalUpdate",
+        "type": "object"
+      },
+      "StationFuelKind": {
+        "description": "What the caller bought of one fuel kind at a station.\n\nOnly fills with a cost and a quantity count here, so `spent / quantity` is\nthe average price. Quantity is litres, or kWh for `electric`.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "quantity",
+          "spent"
+        ],
+        "title": "StationFuelKind",
+        "type": "object"
+      },
+      "StationFuelStats": {
+        "description": "The caller's fill-ups at a station, over all time.\n\n`fill_count` and `total_spent` take every fill on a vehicle the caller can\nsee, archived ones too; a fill with no cost adds to the count only.",
+        "properties": {
+          "fill_count": {
+            "title": "Fill Count",
+            "type": "integer"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/StationFuelKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "total_spent": {
+            "title": "Total Spent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fill_count",
+          "total_spent",
+          "kinds"
+        ],
+        "title": "StationFuelStats",
         "type": "object"
       },
       "StationPricesResponse": {

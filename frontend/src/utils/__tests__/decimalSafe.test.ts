@@ -209,6 +209,14 @@ describe('formatPricePerUnit, the list columns\' one price formatter', () => {
     expect(formatPricePerUnit('Infinity', US, 'per_volume', money)).toBe('-')
     expect(formatPricePerUnit(Number.POSITIVE_INFINITY, UK, 'per_volume', money)).toBe('-')
   })
+
+  it('shows a real zero when the caller says zero means free', () => {
+    const zeroOk = { ...money, zeroIsValid: true }
+    expect(formatPricePerUnit(0, US, 'per_volume', zeroOk)).toBe('$0.00')
+    expect(formatPricePerUnit(0, US, 'per_kwh', zeroOk)).toBe('$0.00')
+    // Still a dash for no price at all.
+    expect(formatPricePerUnit(null, US, 'per_volume', zeroOk)).toBe('-')
+  })
 })
 
 describe('seedPriceField / canonicalFromPriceField — the origin', () => {

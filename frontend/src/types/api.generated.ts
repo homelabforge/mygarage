@@ -8346,6 +8346,7 @@ export interface components {
             email?: string | null;
             /** External Id */
             external_id?: string | null;
+            fuel_stats?: components["schemas"]["StationFuelStats"] | null;
             /** Id */
             id: number;
             /** Latitude */
@@ -17392,6 +17393,36 @@ export interface components {
             water?: number | string | null;
             /** Weekly Rate */
             weekly_rate?: number | string | null;
+        };
+        /**
+         * StationFuelKind
+         * @description What the caller bought of one fuel kind at a station.
+         *
+         *     Only fills with a cost and a quantity count here, so `spent / quantity` is
+         *     the average price. Quantity is litres, or kWh for `electric`.
+         */
+        StationFuelKind: {
+            /** Kind */
+            kind: string;
+            /** Quantity */
+            quantity: string;
+            /** Spent */
+            spent: string;
+        };
+        /**
+         * StationFuelStats
+         * @description The caller's fill-ups at a station, over all time.
+         *
+         *     `fill_count` and `total_spent` take every fill on a vehicle the caller can
+         *     see, archived ones too; a fill with no cost adds to the count only.
+         */
+        StationFuelStats: {
+            /** Fill Count */
+            fill_count: number;
+            /** Kinds */
+            kinds: components["schemas"]["StationFuelKind"][];
+            /** Total Spent */
+            total_spent: string;
         };
         /** StationPricesResponse */
         StationPricesResponse: {
