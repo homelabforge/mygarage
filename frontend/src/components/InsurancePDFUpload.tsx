@@ -1,7 +1,7 @@
 import { useState, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../services/api'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, statusDetail } from '../utils/httpErrorHandler'
 import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
 import type { InsurancePDFParseResponse } from '../types/insurance'
 import { CloudUpload, AlertTriangle, CheckCircle } from 'lucide-react'
@@ -33,11 +33,7 @@ const acceptable = (file: File): boolean => isPdfFile(file) || isImageFile(file)
 /** The 422 detail the parse answers with when Tesseract got nothing out of a photo. */
 const PHOTO_UNREADABLE = 'photo_unreadable'
 
-function isPhotoUnreadable(error: unknown): boolean {
-  if (!error || typeof error !== 'object' || !('response' in error)) return false
-  const response = (error as { response?: { status?: number; data?: { detail?: unknown } } }).response
-  return response?.status === 422 && response.data?.detail === PHOTO_UNREADABLE
-}
+const isPhotoUnreadable = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_UNREADABLE
 
 /**
  * Parsed-policy field name -> translation key.

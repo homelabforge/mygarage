@@ -4,6 +4,7 @@
  */
 
 import api from './api'
+import { statusDetail } from '../utils/httpErrorHandler'
 import type { components } from '@/types/api.generated'
 
 export type RegistrationParseResponse = components['schemas']['RegistrationParseResponse']
@@ -21,13 +22,7 @@ export const CERTIFICATE_MAX_BYTES = 25 * 1024 * 1024
  *  vision model outside the household's network: the person says yes first. */
 export const VISION_CONSENT_REQUIRED = 'vision_consent_required'
 
-type ErrorWithDetail = { response?: { status?: number; data?: { detail?: unknown } } }
-
-function conflictDetail(error: unknown): unknown {
-  if (!error || typeof error !== 'object' || !('response' in error)) return undefined
-  const response = (error as ErrorWithDetail).response
-  return response?.status === 409 ? response.data?.detail : undefined
-}
+const conflictDetail = (error: unknown): unknown => statusDetail(error, 409)
 
 /** Duck-typed on the response, like `httpErrorHandler`: no axios class check. */
 export function isAiNotConfigured(error: unknown): boolean {

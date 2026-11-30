@@ -328,3 +328,14 @@ export function isPermissionError(error: unknown): boolean {
   }
   return false
 }
+
+/**
+ * The response's `detail` when it answered with `status`, else undefined.
+ * Duck-typed on the response, no axios class check, so a plain object a test
+ * rejects with works too.
+ */
+export function statusDetail(error: unknown, status: number): unknown {
+  if (!error || typeof error !== 'object' || !('response' in error)) return undefined
+  const response = (error as { response?: { status?: number; data?: { detail?: unknown } } }).response
+  return response?.status === status ? response.data?.detail : undefined
+}

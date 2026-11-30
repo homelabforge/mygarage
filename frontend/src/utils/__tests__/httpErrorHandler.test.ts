@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseApiError, getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
+import { parseApiError, getActionErrorMessage, actionErrorMessage, statusDetail } from '@/utils/httpErrorHandler'
 
 const axios422 = (detail: unknown): unknown => ({
   isAxiosError: true,
@@ -265,5 +265,15 @@ describe('an already-parsed error', () => {
     // JSON drops the stamp, so the copy is parsed like any unknown value.
     const lookalike: unknown = JSON.parse(JSON.stringify(parseApiError(err403)))
     expect(parseApiError(lookalike).message).toBe('An unexpected error occurred.')
+  })
+})
+
+describe('statusDetail', () => {
+  it('hands back the detail only for the status asked about', () => {
+    const conflict = { response: { status: 409, data: { detail: 'ai_reading_not_configured' } } }
+    expect(statusDetail(conflict, 409)).toBe('ai_reading_not_configured')
+    expect(statusDetail(conflict, 422)).toBeUndefined()
+    expect(statusDetail(new Error('network'), 409)).toBeUndefined()
+    expect(statusDetail(null, 409)).toBeUndefined()
   })
 })
