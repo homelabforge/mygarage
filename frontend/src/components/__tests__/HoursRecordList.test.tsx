@@ -1,15 +1,31 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import type { HoursRecord } from '../../types/hours'
 
 const useHoursRecordsMock = vi.fn()
 const deleteMutate = vi.fn()
+const importMutate = vi.fn()
+const apiGet = vi.hoisted(() => vi.fn())
 
 vi.mock('../../hooks/queries/useHoursRecords', () => ({
   useHoursRecords: () => useHoursRecordsMock(),
   useDeleteHoursRecord: () => ({ mutate: deleteMutate, isPending: false, variables: undefined }),
+  useImportHoursCSV: () => ({ mutate: importMutate, isPending: false }),
 }))
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// A t that shows its values, so the import toast's counts are visible. Hoisted
+// so t keeps one identity across renders, like the global mock.
+const i18n = vi.hoisted(() => ({
+  t: (key: string, params?: Record<string, unknown>): string =>
+    params ? `${key}|${Object.values(params).join('|')}` : key,
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
+import { toast } from 'sonner'
 
 import HoursRecordList from '../HoursRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
@@ -109,5 +125,105 @@ describe('HoursRecordList: rows a tire published (#217)', () => {
     // main: hoursList.sourceTire
     expect(within(row).getByText('common:readingSource.tire')).toBeInTheDocument()
     expect(within(row).queryByText('common:readingSource.manual')).toBeNull()
+  })
+})
+
+describe('HoursRecordList: CSV export', () => {
+  const downloads: string[] = []
+
+  beforeEach(() => {
+    downloads.length = 0
+    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
+    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+  })
+
+  it('fetches the hours CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date,Engine Hours\n']),
+      headers: { 'content-disposition': 'attachment; filename="atv_hours_records_20261130.csv"' },
+    })
+    render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    // main: no export button at all
+    fireEvent.click(screen.getByRole('button', { name: 'hoursList.exportCSV' }))
+    await waitFor(() => expect(downloads).toEqual(['atv_hours_records_20261130.csv']))
+    expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/hours/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'hoursList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('hoursList.exportAction')
+    expect(downloads).toEqual([])
+  })
+
+  it('hides export with nothing to export, but still offers import', () => {
+    useHoursRecordsMock.mockReturnValue({ data: { records: [], latest_engine_hours: null }, isLoading: false, error: null })
+    render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    expect(screen.queryByRole('button', { name: 'hoursList.exportCSV' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'hoursList.importCSV' })).toBeInTheDocument()
+  })
+})
+
+describe('HoursRecordList: CSV import', () => {
+  type ImportResult = { success_count: number; skipped_count: number; error_count: number; errors: string[]; warnings?: string[] }
+  type ImportOptions = { onSuccess: (r: ImportResult) => void; onError: (e: unknown) => void; onSettled: () => void }
+
+  const pickFile = (container: HTMLElement, file: File): void => {
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    fireEvent.change(input, { target: { files: [file] } })
+  }
+
+  it('posts the chosen file with skip_duplicates on', () => {
+    const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    const file = new File(['Date,Engine Hours\n'], 'hours.csv')
+    pickFile(container, file)
+    // main: no file input, so nothing posts
+    expect(importMutate).toHaveBeenCalledTimes(1)
+    const form = importMutate.mock.calls[0][0] as FormData
+    expect(form.get('file')).toBe(file)
+    expect(form.get('skip_duplicates')).toBe('true')
+  })
+
+  it('a clean import says how many landed, at the default duration', () => {
+    importMutate.mockImplementation((_form: FormData, options: ImportOptions) =>
+      options.onSuccess({ success_count: 2, skipped_count: 0, error_count: 0, errors: [], warnings: [] }),
+    )
+    const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    pickFile(container, new File(['x'], 'hours.csv'))
+    expect(toast.success).toHaveBeenCalledWith('hoursList.importCompleted|hoursList.importImported|2', { duration: undefined })
+  })
+
+  it('counts imported and skipped apart, then five errors and five warnings at most', () => {
+    importMutate.mockImplementation((_form: FormData, options: ImportOptions) =>
+      options.onSuccess({
+        success_count: 3,
+        skipped_count: 1,
+        error_count: 1,
+        errors: ['Row 9: Engine Hours is required'],
+        warnings: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'],
+      }),
+    )
+    const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    pickFile(container, new File(['x'], 'hours.csv'))
+    expect(toast.error).toHaveBeenCalledWith(
+      'hoursList.importCompleted|hoursList.importImported|3, hoursList.importSkipped|1, hoursList.importErrored|1' +
+        ' - hoursList.importErrorsLabel: Row 9: Engine Hours is required' +
+        ' - hoursList.importWarningsLabel: w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount|2',
+      { duration: 10_000 },
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('toasts the import action when the upload fails', () => {
+    importMutate.mockImplementation((_form: FormData, options: ImportOptions) => options.onError(new Error('boom')))
+    const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    pickFile(container, new File(['x'], 'hours.csv'))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('hoursList.importAction')
   })
 })

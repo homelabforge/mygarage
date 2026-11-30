@@ -923,6 +923,14 @@ class TestHoursCSVRoundTrip:
 
         db_session.add_all(
             [
+                # A brand-new machine reads 0.0, and that's a real reading.
+                HoursRecord(
+                    vin=vin_a,
+                    date=date(2026, 4, 30),
+                    engine_hours=Decimal("0.0"),
+                    notes="Delivery",
+                    source="manual",
+                ),
                 HoursRecord(
                     vin=vin_a,
                     date=date(2026, 5, 1),
@@ -953,26 +961,29 @@ class TestHoursCSVRoundTrip:
         )
         assert import_resp.status_code == 200
         data = import_resp.json()
-        assert data["success_count"] == 2
-        assert data["error_count"] == 0
+        assert data["error_count"] == 0, data["errors"]
+        assert data["success_count"] == 3
 
         result = await db_session.execute(
             select(HoursRecord).where(HoursRecord.vin == vin_b).order_by(HoursRecord.date)
         )
         rows = result.scalars().all()
-        assert len(rows) == 2
+        assert [(r.date, r.engine_hours) for r in rows] == [
+            (date(2026, 4, 30), Decimal("0.0")),
+            (date(2026, 5, 1), Decimal("100.0")),
+            (date(2026, 5, 2), Decimal("105.3")),
+        ]
+        assert rows[0].notes == "Delivery"
 
-        assert rows[0].engine_hours == Decimal("100.0")
-        assert rows[0].source == "manual"
-        assert rows[0].fuel_record_id is None
-        assert rows[0].service_visit_id is None
-
-        # Exported as source='fuel' -- normalized to 'manual' on import since
-        # there is no real fuel record in vehicle B to link.
-        assert rows[1].engine_hours == Decimal("105.3")
         assert rows[1].source == "manual"
         assert rows[1].fuel_record_id is None
         assert rows[1].service_visit_id is None
+
+        # Exported as source='fuel' -- normalized to 'manual' on import since
+        # there is no real fuel record in vehicle B to link.
+        assert rows[2].source == "manual"
+        assert rows[2].fuel_record_id is None
+        assert rows[2].service_visit_id is None
 
 
 @pytest_asyncio.fixture

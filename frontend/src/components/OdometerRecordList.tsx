@@ -4,9 +4,9 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { Gauge, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { OdometerRecord } from '../types/odometer'
-import api from '../services/api'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { importToastDuration, listMessages } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
@@ -51,25 +51,7 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
       // the parameter tells the backend to export in the caller's resolved
       // unit set, which CSV schema v6 spells out per column
       // (`Odometer (km)`, `Volume (gal_uk)`).
-      const response = await api.get(`/export/vehicles/${vin}/odometer/csv`, {
-        responseType: 'blob'
-      })
-
-      // Get the filename from Content-Disposition header
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'odometer_records.csv'
-
-      // Download the file
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
+      await downloadExport(`/export/vehicles/${vin}/odometer/csv`, 'odometer_records.csv')
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('odometerList.exportAction')))
     } finally {

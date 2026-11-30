@@ -20,6 +20,7 @@ import {
 import { formatPricePerUnit } from '../utils/decimalSafe'
 import { getUsageTracking } from '../utils/usageTracking'
 import { useFuelRecords, useDeleteFuelRecord, useImportFuelCSV } from '../hooks/queries/useFuelRecords'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { importToastDuration, listMessages } from '../utils/importSummary'
 import { Button, IconButton, Card, Mono, DataTable, Badge, SearchField, EmptyState, Checkbox, Select, useConfirm } from './ui'
@@ -143,25 +144,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
       // the parameter tells the backend to export in the caller's resolved
       // unit set, which CSV schema v6 spells out per column
       // (`Odometer (km)`, `Volume (gal_uk)`).
-      const response = await api.get(`/export/vehicles/${vin}/fuel/csv`, {
-        responseType: 'blob'
-      })
-
-      // Get the filename from Content-Disposition header
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'fuel_records.csv'
-
-      // Download the file
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
+      await downloadExport(`/export/vehicles/${vin}/fuel/csv`, 'fuel_records.csv')
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('fuelList.exportAction')))
     } finally {
