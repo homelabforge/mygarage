@@ -5,6 +5,8 @@ Tests data export functionality (CSV, JSON).
 Note: PDF export is not implemented in this API.
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from httpx import AsyncClient
 
@@ -565,3 +567,66 @@ class TestServiceVisitExportOrder:
         assert response.status_code == 200, response.text
         rows = list(csv.DictReader(io.StringIO(response.text)))
         assert [r["Visit Notes"] for r in rows] == ["later", "first", "second", "third"]
+
+
+#: 02:00 UTC on 2026-09-17 is still the 16th in Chicago.
+_FROZEN_UTC = datetime(2026, 9, 17, 2, 0, tzinfo=UTC)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestExportFilenameDate:
+    """A late-evening export is dated the household's day, not tomorrow in UTC."""
+
+    @pytest.mark.parametrize(
+        ("path", "stem"),
+        [
+            ("service/csv", "service_records"),
+            ("fuel/csv", "fuel_records"),
+            ("def/csv", "def_records"),
+            ("odometer/csv", "odometer_records"),
+            ("hours/csv", "hours_records"),
+            ("warranties/csv", "warranties"),
+            ("insurance/csv", "insurance"),
+            ("tax/csv", "tax_records"),
+            ("financing/csv", "financing_records"),
+            ("notes/csv", "notes"),
+            ("json", "complete_data"),
+        ],
+    )
+    async def test_filename_carries_the_household_date(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle,
+        db_session,
+        keep_rows,
+        monkeypatch,
+        path: str,
+        stem: str,
+    ):
+        from sqlalchemy import delete
+
+        from app.models.settings import Setting
+        from app.utils import household_time
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: D102 - datetime API
+                return _FROZEN_UTC.astimezone(tz) if tz else _FROZEN_UTC.replace(tzinfo=None)
+
+        await keep_rows("timezone")
+        await db_session.execute(delete(Setting).where(Setting.key == "timezone"))
+        db_session.add(Setting(key="timezone", value="America/Chicago"))
+        await db_session.commit()
+        monkeypatch.setattr(household_time, "datetime", _Frozen)
+
+        response = await client.get(
+            f"/api/export/vehicles/{own_vehicle.vin}/{path}", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        ext = "json" if path == "json" else "csv"
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="2015_Honda_Fit_{stem}_20260916.{ext}"'
+        )

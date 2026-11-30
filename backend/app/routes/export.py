@@ -49,6 +49,7 @@ from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles
 from app.services.fuel_service import resolve_station_names
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
 from app.utils.csv_safe import sanitize_csv_row
+from app.utils.household_time import household_today
 from app.utils.insurance_coverages import coverage_text
 from app.utils.insurance_shares import effective_shares
 from app.utils.render_context import render_context_for_request
@@ -642,7 +643,9 @@ async def export_service_records_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_service_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = (
+        f"{export_basename(vehicle)}_service_records_{household_today().strftime('%Y%m%d')}.csv"
+    )
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -792,7 +795,7 @@ async def export_fuel_records_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_fuel_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_fuel_records_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -854,7 +857,7 @@ async def export_def_records_csv(
         headers, rows, await resolve_export_units(units, current_user, db, vehicle=vehicle)
     )
 
-    filename = f"{export_basename(vehicle)}_def_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_def_records_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -907,7 +910,7 @@ async def export_odometer_records_csv(
 
     # Generate filename
     filename = (
-        f"{export_basename(vehicle)}_odometer_records_{datetime.now().strftime('%Y%m%d')}.csv"
+        f"{export_basename(vehicle)}_odometer_records_{household_today().strftime('%Y%m%d')}.csv"
     )
 
     return StreamingResponse(
@@ -964,7 +967,9 @@ async def export_hours_records_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_hours_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = (
+        f"{export_basename(vehicle)}_hours_records_{household_today().strftime('%Y%m%d')}.csv"
+    )
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1036,7 +1041,7 @@ async def export_warranties_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_warranties_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_warranties_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1133,7 +1138,7 @@ async def export_insurance_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_insurance_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_insurance_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1184,7 +1189,7 @@ async def export_tax_records_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_tax_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_tax_records_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1230,7 +1235,7 @@ async def export_financing_records_csv(
     output = generate_csv_stream(headers, rows)
 
     filename = (
-        f"{export_basename(vehicle)}_financing_records_{datetime.now().strftime('%Y%m%d')}.csv"
+        f"{export_basename(vehicle)}_financing_records_{household_today().strftime('%Y%m%d')}.csv"
     )
 
     return StreamingResponse(
@@ -1276,7 +1281,7 @@ async def export_notes_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_notes_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_notes_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1696,7 +1701,9 @@ async def export_vehicle_json(
     }
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_complete_data_{datetime.now().strftime('%Y%m%d')}.json"
+    filename = (
+        f"{export_basename(vehicle)}_complete_data_{household_today().strftime('%Y%m%d')}.json"
+    )
 
     # Convert to JSON string
     json_str = json.dumps(export_data, indent=2)
