@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import logging
 import math
+import threading
 
 from PIL import Image, ImageOps
 
@@ -32,10 +33,16 @@ JPEG = "image/jpeg"
 _PDF_ZOOM = 2.0
 #: The text layer a PDF needs before it counts as text (not a scan).
 MIN_TEXT_CHARS = 100
-#: The most pixels an uploaded photo may decode to for OCR. A 48 MP iPhone
-#: HEIF Max or a 50 MP Android shot fits; HEIC can't decode smaller, so the
-#: budget has to cover them whole.
-MAX_OCR_PIXELS = 50_000_000
+#: The most pixels a photo may decode to, or a PDF page render to. HEIC can't
+#: decode smaller, so it covers a "50 MP" sensor whole: those write 8160x6144 or
+#: 8192x6144, a touch over 50 million.
+MAX_OCR_PIXELS = 52_000_000
+#: Below this zoom (about 7 dpi) a page is too small to read, so one that only
+#: fits the budget smaller is skipped.
+MIN_RENDER_ZOOM = 0.1
+#: PyMuPDF isn't thread-safe and its calls run in worker threads, so every use
+#: of it takes this. Two uploads at once wait their turn.
+PYMUPDF_LOCK = threading.Lock()
 
 
 def is_pdf(filename: str | None, content_type: str | None) -> bool:
@@ -49,7 +56,7 @@ def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool
         import pymupdf
 
         total = 0
-        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
             for page in doc:
                 text = page.get_text()
                 # Plain get_text() is always a str; its stub says str | list | dict.
@@ -104,17 +111,64 @@ def open_upright(image_bytes: bytes) -> Image.Image:
     return image if image.mode == "RGB" else image.convert("RGB")
 
 
-def _pdf_pages(pdf_bytes: bytes, max_pages: int) -> list[Image.Image]:
+def pdf_text(pdf_bytes: bytes) -> str:
+    """Every page's text layer, joined. Blocking; run it in a thread."""
     import pymupdf
 
-    pages: list[Image.Image] = []
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+    with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        texts = [page.get_text() for page in doc]
+    # Plain get_text() is always a str; its stub says str | list | dict.
+    return "\n".join(text for text in texts if isinstance(text, str))
+
+
+def _fitted_zoom(width: float, height: float, zoom: float) -> float | None:
+    """``zoom``, or less if that would render over ``MAX_OCR_PIXELS``. None when
+    the page only fits below ``MIN_RENDER_ZOOM``."""
+    area = width * height
+    if area <= 0:
+        return None
+    if area * zoom * zoom <= MAX_OCR_PIXELS:
+        return zoom
+    # A hair under, since the pixmap rounds its sides up.
+    fitted = math.sqrt(MAX_OCR_PIXELS / area) * 0.99
+    return fitted if fitted >= MIN_RENDER_ZOOM else None
+
+
+def render_pdf_pages(pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM) -> list[bytes]:
+    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``.
+    Blocking; run it in a thread."""
+    import pymupdf
+
+    pages: list[bytes] = []
+    with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        total = doc.page_count
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(_PDF_ZOOM, _PDF_ZOOM))
-            pages.append(Image.open(io.BytesIO(pix.tobytes("png"))))
+            # The page size comes from the file, so a few bytes can ask for a
+            # gigapixel. Checked before anything is allocated.
+            fitted = _fitted_zoom(page.rect.width, page.rect.height, zoom)
+            if fitted is None:
+                logger.warning(
+                    "Skipped PDF page %d: %.0fx%.0f pt is too big to render",
+                    index + 1,
+                    page.rect.width,
+                    page.rect.height,
+                )
+                continue
+            pages.append(page.get_pixmap(matrix=pymupdf.Matrix(fitted, fitted)).tobytes("png"))
+    if total > max_pages:
+        logger.info(
+            "Read the first %d of %d PDF pages, %d skipped",
+            max_pages,
+            total,
+            total - max_pages,
+        )
     return pages
+
+
+def _pdf_pages(pdf_bytes: bytes, max_pages: int) -> list[Image.Image]:
+    return [Image.open(io.BytesIO(png)) for png in render_pdf_pages(pdf_bytes, max_pages=max_pages)]
 
 
 def to_images(

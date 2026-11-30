@@ -10,8 +10,12 @@ from typing import Any
 
 import pytesseract
 
-from app.services.document_images import open_upright
-from app.services.document_ocr import TESSERACT_TIMEOUT_SECONDS, render_pdf_pages
+from app.services.document_images import open_upright, pdf_text, render_pdf_pages
+from app.services.document_ocr import (
+    MAX_OCR_PDF_PAGES,
+    TESSERACT_TIMEOUT_SECONDS,
+    log_missing_tesseract,
+)
 from app.services.window_sticker_parsers import (
     ParserRegistry,
     WindowStickerData,
@@ -185,14 +189,8 @@ class WindowStickerOCRService:
             Extracted text content
         """
         try:
-            import pymupdf
-
-            text_content = []
-            with pymupdf.open(file_path) as doc:
-                for page in doc:
-                    text_content.append(page.get_text())
-
-            full_text = "\n".join(text_content)
+            pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+            full_text = await asyncio.to_thread(pdf_text, pdf_bytes)
 
             # If PDF has minimal text, it might be a scanned image
             if len(full_text.strip()) < 100:
@@ -213,7 +211,9 @@ class WindowStickerOCRService:
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
             # Rendered off the event loop, and only the first few pages.
-            pages = await asyncio.to_thread(render_pdf_pages, pdf_bytes)
+            pages = await asyncio.to_thread(
+                render_pdf_pages, pdf_bytes, max_pages=MAX_OCR_PDF_PAGES
+            )
             text_content = []
             for img_data in pages:
                 text = await self._ocr_image_bytes(img_data)
@@ -261,6 +261,9 @@ class WindowStickerOCRService:
                     pytesseract.image_to_string, image, timeout=TESSERACT_TIMEOUT_SECONDS
                 )
             )
+        except pytesseract.TesseractNotFoundError:
+            log_missing_tesseract()
+            return ""
         except Exception as e:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""

@@ -24,8 +24,8 @@ import pytesseract
 import pytest
 from PIL import Image, ImageFile
 
-from app.services import document_ocr
-from app.services.document_images import open_upright
+from app.services import document_images, document_ocr
+from app.services.document_images import open_upright, to_images
 from app.services.document_ocr import DocumentOCRService
 from app.services.window_sticker_ocr import WindowStickerOCRService
 from tests._logged import CaplogOnly
@@ -181,11 +181,15 @@ def test_a_huge_jpeg_is_decoded_small():
     assert image.mode == "RGB"
 
 
+@pytest.mark.parametrize("service_type", SERVICES)
 async def test_a_missing_tesseract_is_logged_once(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+    service_type: type,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
 ):
     monkeypatch.setattr(document_ocr, "_missing_tesseract_logged", False)
-    service = DocumentOCRService()
+    service = service_type()
     with (
         caplog_only(document_ocr.__name__),
         caplog.at_level(logging.ERROR, logger=document_ocr.__name__),
@@ -254,3 +258,154 @@ async def test_a_scanned_window_sticker_is_read_up_to_five_pages(tmp_path: Path)
     with patch.object(WindowStickerOCRService, "_ocr_image_bytes", new=ocr):
         await WindowStickerOCRService()._ocr_pdf(str(scan))
     assert ocr.await_count == 5
+
+
+class _DecodedError(Exception):
+    """Raised by a patched decode: the image got past every size check."""
+
+
+def test_a_50_mp_phone_photo_is_not_refused():
+    """8192x6144 is what common 50 MP sensors write. It has to reach the
+    decoder, not be refused off its header."""
+    buffer = io.BytesIO()
+    Image.new("1", (8192, 6144), 1).save(buffer, format="PNG")
+    with (
+        patch.object(ImageFile.ImageFile, "load", side_effect=_DecodedError),
+        pytest.raises(_DecodedError),
+    ):
+        open_upright(buffer.getvalue())
+
+
+def _one_page_pdf(side: float) -> bytes:
+    doc = pymupdf.open()
+    doc.new_page(width=side, height=side)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+class _PixmapSpy:
+    """Stands in for Page.get_pixmap: records the zoom, the page size and
+    whether PyMuPDF's lock was held, then renders a thumbnail so nothing big
+    is ever allocated."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[float, float, float, bool]] = []
+        self._real = pymupdf.Page.get_pixmap
+
+    def method(self) -> Any:
+        """A plain function, so it binds to the page like the real method."""
+
+        def get_pixmap(page: Any, *args: Any, matrix: Any = None, **kwargs: Any) -> Any:
+            self.calls.append(
+                (matrix.a, page.rect.width, page.rect.height, document_images.PYMUPDF_LOCK.locked())
+            )
+            return self._real(page, matrix=pymupdf.Matrix(0.01, 0.01))
+
+        return get_pixmap
+
+
+async def _render_document(pdf: bytes, _tmp: Path) -> None:
+    with patch.object(DocumentOCRService, "_ocr_image_bytes", new=AsyncMock(return_value="")):
+        await DocumentOCRService().extract_text_from_bytes(pdf, is_pdf=True)
+
+
+async def _render_window_sticker(pdf: bytes, tmp: Path) -> None:
+    scan = tmp / "sticker.pdf"
+    scan.write_bytes(pdf)
+    with patch.object(WindowStickerOCRService, "_ocr_image_bytes", new=AsyncMock(return_value="")):
+        await WindowStickerOCRService()._extract_text_from_pdf(str(scan))
+
+
+async def _render_for_vision(pdf: bytes, _tmp: Path) -> None:
+    to_images(pdf, "scan.pdf", "application/pdf")
+
+
+RENDERERS = [
+    pytest.param(_render_document, id="document"),
+    pytest.param(_render_window_sticker, id="window_sticker"),
+    pytest.param(_render_for_vision, id="vision"),
+]
+
+
+@pytest.mark.parametrize("render", RENDERERS)
+async def test_a_huge_page_renders_within_the_pixel_budget(render: Any, tmp_path: Path):
+    """A 200-inch page at 2x is 830 MP; it renders smaller, under the lock."""
+    spy = _PixmapSpy()
+    with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
+        await render(_one_page_pdf(14400), tmp_path)
+    ((zoom, width, height, locked),) = spy.calls
+    assert zoom < 2
+    assert width * zoom * height * zoom <= document_images.MAX_OCR_PIXELS
+    assert locked
+
+
+def test_a_page_too_big_to_render_readably_is_skipped(
+    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+):
+    spy = _PixmapSpy()
+    with (
+        caplog_only(document_images.__name__),
+        caplog.at_level(logging.INFO, logger=document_images.__name__),
+        patch.object(pymupdf.Page, "get_pixmap", new=spy.method()),
+    ):
+        pages = document_images.render_pdf_pages(_one_page_pdf(100000), max_pages=5)
+    assert pages == []
+    assert spy.calls == []
+    assert any("too big to render" in r.getMessage() for r in caplog.records)
+
+
+def test_pages_past_the_cap_are_logged(caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly):
+    with (
+        caplog_only(document_images.__name__),
+        caplog.at_level(logging.INFO, logger=document_images.__name__),
+    ):
+        pages = document_images.render_pdf_pages(_blank_pdf(7), max_pages=5)
+    assert len(pages) == 5
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("first 5 of 7" in m and "2 skipped" in m for m in messages), messages
+
+
+def _text_pdf() -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 72), "\n".join(f"Policy line {n} for the lock test" for n in range(8)))
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+async def _text_document(pdf: bytes, _tmp: Path) -> None:
+    await DocumentOCRService().extract_text_from_bytes(pdf, is_pdf=True)
+
+
+async def _text_window_sticker(pdf: bytes, tmp: Path) -> None:
+    sticker = tmp / "sticker.pdf"
+    sticker.write_bytes(pdf)
+    await WindowStickerOCRService()._extract_text_from_pdf(str(sticker))
+
+
+async def _text_layer_check(pdf: bytes, _tmp: Path) -> None:
+    document_images.has_text_layer(pdf)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(_text_document, id="document"),
+        pytest.param(_text_window_sticker, id="window_sticker"),
+        pytest.param(_text_layer_check, id="has_text_layer"),
+    ],
+)
+async def test_text_layer_reads_hold_the_pymupdf_lock(read: Any, tmp_path: Path):
+    held: list[bool] = []
+    real = pymupdf.Page.get_text
+
+    def _spy(page: Any, *args: Any, **kwargs: Any) -> Any:
+        held.append(document_images.PYMUPDF_LOCK.locked())
+        return real(page, *args, **kwargs)
+
+    with patch.object(pymupdf.Page, "get_text", new=_spy):
+        await read(_text_pdf(), tmp_path)
+    assert held
+    assert all(held)

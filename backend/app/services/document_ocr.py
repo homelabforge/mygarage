@@ -15,7 +15,7 @@ import pytesseract
 
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
-from app.services.document_images import open_upright
+from app.services.document_images import open_upright, pdf_text, render_pdf_pages
 from app.services.document_parsers import (
     DocumentParserRegistry,
     DocumentType,
@@ -37,28 +37,16 @@ MAX_OCR_PDF_PAGES = 5
 _missing_tesseract_logged = False
 
 
-def _log_missing_tesseract() -> None:
-    """Say it once: without the binary every photo reads as unreadable."""
+def log_missing_tesseract() -> None:
+    """Say it once, for both OCR services: without the binary every photo and
+    scan reads as unreadable."""
     global _missing_tesseract_logged
     if not _missing_tesseract_logged:
         _missing_tesseract_logged = True
         logger.error(
-            "Tesseract isn't installed, so photos and scanned PDFs can't be read offline. "
-            "Install tesseract-ocr, or turn on AI document reading."
+            "Tesseract isn't installed, so photos and scanned PDFs (insurance policies, "
+            "window stickers) can't be read offline. Install tesseract-ocr."
         )
-
-
-def render_pdf_pages(pdf_bytes: bytes, max_pages: int = MAX_OCR_PDF_PAGES) -> list[bytes]:
-    """The first ``max_pages`` pages as PNGs at 2x. CPU-bound; run it in a thread."""
-    import pymupdf
-
-    pages: list[bytes] = []
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        for index, page in enumerate(doc.pages()):
-            if index >= max_pages:
-                break
-            pages.append(page.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes("png"))
-    return pages
 
 
 class DocumentOCRService:
@@ -232,40 +220,16 @@ class DocumentOCRService:
     async def _extract_text_from_pdf(self, file_path: str) -> str:
         """Extract text from a PDF file using PyMuPDF."""
         try:
-            import pymupdf
-
-            text_content = []
-            with pymupdf.open(file_path) as doc:
-                for page in doc:
-                    text_content.append(page.get_text())
-
-            full_text = "\n".join(text_content)
-
-            # If PDF has minimal text, it might be a scanned image
-            if len(full_text.strip()) < 100:
-                logger.info("PDF appears to be scanned, attempting OCR")
-                return await self._ocr_pdf(file_path)
-
-            return full_text
-
-        except ImportError:
-            logger.warning("PyMuPDF not installed, falling back to OCR")
-            return await self._ocr_pdf(file_path)
-        except Exception as e:
+            pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+        except OSError as e:
             logger.error("Error extracting text from PDF: %s", e)
             return ""
+        return await self._extract_text_from_pdf_bytes(pdf_bytes)
 
     async def _extract_text_from_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """Extract text from PDF bytes."""
         try:
-            import pymupdf
-
-            text_content = []
-            with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-                for page in doc:
-                    text_content.append(page.get_text())
-
-            full_text = "\n".join(text_content)
+            full_text = await asyncio.to_thread(pdf_text, pdf_bytes)
 
             # If PDF has minimal text, OCR it
             if len(full_text.strip()) < 100:
@@ -281,19 +245,12 @@ class DocumentOCRService:
             logger.error("Error extracting text from PDF bytes: %s", e)
             return ""
 
-    async def _ocr_pdf(self, file_path: str) -> str:
-        """OCR a PDF by converting to images first."""
-        try:
-            pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
-        except OSError as e:
-            logger.error("Error OCR-ing PDF: %s", e)
-            return ""
-        return await self._ocr_pdf_bytes(pdf_bytes)
-
     async def _ocr_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages."""
         try:
-            pages = await asyncio.to_thread(render_pdf_pages, pdf_bytes)
+            pages = await asyncio.to_thread(
+                render_pdf_pages, pdf_bytes, max_pages=MAX_OCR_PDF_PAGES
+            )
             text_content = []
             for img_data in pages:
                 text = await self._ocr_image_bytes(img_data)
@@ -350,7 +307,7 @@ class DocumentOCRService:
                 )
             )
         except pytesseract.TesseractNotFoundError:
-            _log_missing_tesseract()
+            log_missing_tesseract()
             return ""
         except Exception as e:
             logger.error("Error OCR-ing image bytes: %s", e)
