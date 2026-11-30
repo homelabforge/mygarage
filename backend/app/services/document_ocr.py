@@ -11,6 +11,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+# open_upright's module registers the HEIC codec on import, so photos open here
+# without counting on some route having imported it first.
+from app.services.document_images import open_upright
 from app.services.document_parsers import (
     DocumentParserRegistry,
     DocumentType,
@@ -318,12 +321,10 @@ class DocumentOCRService:
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         try:
-            import io
-
             import pytesseract
-            from PIL import Image
 
-            image = Image.open(io.BytesIO(img_bytes))
+            # A phone photo is stored sideways with an EXIF turn; Tesseract reads it upright.
+            image = await asyncio.to_thread(open_upright, img_bytes)
             return str(await asyncio.to_thread(pytesseract.image_to_string, image))
         except Exception as e:
             logger.error("Error OCR-ing image bytes: %s", e)
@@ -359,18 +360,14 @@ class DocumentOCRService:
     async def _paddleocr_extract_bytes(self, img_bytes: bytes) -> str:
         """Extract text from image bytes using PaddleOCR."""
         try:
-            import io
-
             import numpy as np
-            from PIL import Image
 
             if self._paddleocr is None:
                 from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
 
                 self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
-            image = Image.open(io.BytesIO(img_bytes))
-            img_array = np.array(image)
+            img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
             result = self._paddleocr.ocr(img_array, cls=True)
 

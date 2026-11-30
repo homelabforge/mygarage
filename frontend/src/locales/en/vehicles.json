@@ -1998,8 +1998,6 @@
     "confidenceHigh": "High",
     "confidenceLow": "Low",
     "confidenceMedium": "Medium",
-    "dragDrop": "Drag and drop your insurance PDF here",
-    "errorInvalidType": "Please upload a PDF file",
     "extractedData": "Extracted Data",
     "or": "or",
     "parse": "Parse PDF",
@@ -2017,11 +2015,13 @@
     "vehicleNotInGarage": "Not in your garage",
     "dragDropAny": "Drag and drop your insurance PDF or photo here",
     "errorInvalidTypeAny": "Please upload a PDF, JPEG, PNG or HEIC file",
-    "aiNotConfigured": "Reading a photo needs AI document reading (Settings → Integrations). Upload a PDF, or type the values by hand.",
     "readByAi": "Read by the vision model",
     "readFromPdf": "Read from the PDF text",
     "vehicleMatchedByPlate": "Will be added (matched by plate)",
-    "confidenceRejected": "Rejected"
+    "confidenceRejected": "Rejected",
+    "photoUnreadable": "Couldn't read this photo; try a clearer one, a PDF, or turn on AI reading.",
+    "scanNeedsAi": "Couldn't read any text in this scan. Turn on AI document reading (Settings → Integrations), or type the values by hand.",
+    "readFromPhoto": "Read from the photo's text"
   },
   "odometerRecordList": {
     "importCompleted": "Import completed: {{summary}}",

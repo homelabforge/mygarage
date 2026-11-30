@@ -7,11 +7,6 @@ import api from '../../services/api'
 
 vi.mock('../../services/api', () => ({ default: { post: vi.fn() } }))
 const postMock = api.post as unknown as ReturnType<typeof vi.fn>
-// #211: a photo is accepted only when the vision model can read it.
-const aiState = { enabled: false }
-vi.mock('../../hooks/queries/useAiDocumentReading', () => ({
-  useAiDocumentReading: () => ({ enabled: aiState.enabled, isLoading: false }),
-}))
 
 // B5: the component imports Chip from './ui'. Keep the REAL Button/IconButton (importOriginal)
 // and replace ONLY Chip with a probe that surfaces its `tone` prop as data-tone, so the LD3
@@ -24,7 +19,8 @@ vi.mock('../ui', async (importOriginal) => {
   }
 })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => vi.resetAllMocks())
+afterEach(() => vi.restoreAllMocks())
 
 const emptyData = {
   provider: null, policy_number: null, policy_type: null, start_date: null, end_date: null,
@@ -58,7 +54,7 @@ describe('InsurancePDFUpload — labelled dropzone: upload guard + parse + confi
     const user = userEvent.setup({ applyAccept: false })
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: 'text/plain' }))
-    expect(screen.getByText('insurancePdfUpload.errorInvalidType')).toBeInTheDocument()
+    expect(screen.getByText('insurancePdfUpload.errorInvalidTypeAny')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'insurancePdfUpload.parse' })).not.toBeInTheDocument()
     expect(postMock).not.toHaveBeenCalled()
   })
@@ -219,17 +215,8 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     ...over,
   })
 
-  it('rejects a photo while AI document reading is off, and accepts it once it is on', async () => {
+  it('takes a photo with AI document reading off: the server reads it with Tesseract', async () => {
     const user = userEvent.setup({ applyAccept: false })
-    aiState.enabled = false
-    const { unmount } = render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
-    expect(fileInput().accept).toBe('.pdf,application/pdf')
-    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
-    expect(screen.getByText('insurancePdfUpload.errorInvalidType')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'insurancePdfUpload.parse' })).not.toBeInTheDocument()
-    unmount()
-
-    aiState.enabled = true
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     expect(fileInput().accept).toContain('image/heic')
     expect(screen.getByText('insurancePdfUpload.dragDropAny')).toBeInTheDocument()
@@ -238,7 +225,27 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     expect(screen.getByRole('button', { name: 'insurancePdfUpload.parse' })).toBeInTheDocument()
     await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: 'text/plain' }))
     expect(screen.getByText('insurancePdfUpload.errorInvalidTypeAny')).toBeInTheDocument()
-    aiState.enabled = false
+  })
+
+  it('a photo the server could not read says so, not that it needs AI', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({ response: { status: 422, data: { detail: 'photo_unreadable' } } })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('insurancePdfUpload.photoUnreadable')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.scanNeedsAi')).not.toBeInTheDocument()
+  })
+
+  it('a photo read on the server is labelled as read from the photo, not the PDF', async () => {
+    const user = userEvent.setup()
+    postMock.mockResolvedValue({ data: parsed() })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await screen.findByText('insurancePdfUpload.parseSuccess')
+    expect(screen.getByText('insurancePdfUpload.readFromPhoto')).toHaveAttribute('data-tone', 'muted')
+    expect(screen.queryByText('insurancePdfUpload.readFromPdf')).not.toBeInTheDocument()
   })
 
   it('says what to do when the reader answers that no vision model is configured', async () => {
@@ -247,7 +254,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['%PDF-1.4'], 'scan.pdf', { type: 'application/pdf' }))
     await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
-    expect(await screen.findByText('insurancePdfUpload.aiNotConfigured')).toBeInTheDocument()
+    expect(await screen.findByText('insurancePdfUpload.scanNeedsAi')).toBeInTheDocument()
   })
 
   it('asks before a scan goes to a vision model outside the network, and retries with consent', async () => {

@@ -73,6 +73,21 @@ def _prepare(image: Image.Image, max_side: int) -> Image.Image:
     return oriented
 
 
+def open_upright(image_bytes: bytes) -> Image.Image:
+    """A photo as OCR should see it: EXIF turn applied, RGB, any see-through
+    bits laid on white (transparent black reads as a black page). HEIC opens
+    too, since importing this module registers the codec.
+    """
+    opened = Image.open(io.BytesIO(image_bytes))
+    image = ImageOps.exif_transpose(opened) or opened
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        flat = Image.new("RGB", rgba.size, "white")
+        flat.paste(rgba, mask=rgba.getchannel("A"))
+        return flat
+    return image if image.mode == "RGB" else image.convert("RGB")
+
+
 def _pdf_pages(pdf_bytes: bytes, max_pages: int) -> list[Image.Image]:
     import pymupdf
 

@@ -37,7 +37,7 @@ from app.services import document_reader_service
 from app.services.auth import get_current_admin_user, require_auth
 from app.services.document_images import is_pdf
 from app.services.document_ocr import document_ocr_service
-from app.services.document_parsers.insurance import from_llm_fields
+from app.services.document_parsers.insurance import InsuranceDocumentParser, from_llm_fields
 from app.services.insurance_service import InsuranceService, plate_key
 from app.utils.logging_utils import sanitize_for_log
 
@@ -48,11 +48,22 @@ logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address)
 
 #: A PDF is read from its text layer; a photo or a scan (JPEG, PNG, HEIC)
-#: goes to the vision model when document reading is on (#211).
+#: goes to the vision model when document reading is on (#211), else to Tesseract.
 _ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 #: What `parse_insurance_text` needs to read anything at all.
 _MIN_OFFLINE_TEXT = 30
+#: The 422 detail the frontend matches on: a photo Tesseract got nothing out of.
+PHOTO_UNREADABLE = "photo_unreadable"
+
+
+def _found_nothing(parsed: dict[str, Any]) -> bool:
+    """No provider, policy number or date. OCR noise parses "successfully", and a
+    failed parse carries none of them either."""
+    provider = parsed.get("provider")
+    if provider and provider != InsuranceDocumentParser.PROVIDER_NAME:
+        return False
+    return not any(parsed.get(key) for key in ("policy_number", "start_date", "end_date"))
 
 
 # ---------------------------------------------------------------------------
@@ -233,8 +244,10 @@ async def parse_insurance_pdf(
 
     A PDF with a text layer is read on the server (the North American
     parsers, the French one, the generic fallback); a photo or a scan goes
-    to the vision model when document reading is on, else 409
-    `ai_reading_not_configured` (#211). `source` says which. A vision model
+    to the vision model when document reading is on (#211). With it off, a
+    photo goes through Tesseract and the same parsers, and one it can't read
+    is 422 `photo_unreadable`; a scan nothing reads offline is 409
+    `ai_reading_not_configured`. `source` says which path read it. A vision model
     outside the household's network answers 409 `vision_consent_required`
     first, until the request carries `allow_external_vision=true`.
 
@@ -247,14 +260,21 @@ async def parse_insurance_pdf(
     contents = await _read_upload(file)
     # A PDF is read offline first: its text layer, else Tesseract on the
     # rendered pages, as before #211. Only a PDF neither yields text for, or a
-    # photo, goes to the document reader (the vision model, or 409).
+    # photo with reading on, goes to the document reader (the vision model, or 409).
     offline_text = ""
+    offline_photo = False
     if is_pdf(file.filename, file.content_type):
         offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
+    elif not await document_reader_service.reading_enabled(db):
+        # No AI reading: Tesseract reads the photo like a scanned page.
+        offline_photo = True
+        offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=False)
     if len(offline_text.strip()) >= _MIN_OFFLINE_TEXT:
         read = document_reader_service.DocumentReadResult(
             kind="insurance_policy", source="text", raw_text=offline_text
         )
+    elif offline_photo:
+        raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
     else:
         read = await document_reader_service.read_document(
             db,
@@ -269,6 +289,8 @@ async def parse_insurance_pdf(
             parsed = document_ocr_service.parse_insurance_text(
                 read.raw_text, provider_hint=provider
             )
+            if offline_photo and _found_nothing(parsed):
+                raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
             if not parsed.get("success"):
                 raise ValueError(parsed.get("error", "Failed to extract data"))
         else:

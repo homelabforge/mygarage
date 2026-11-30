@@ -8,6 +8,8 @@ and its vehicles' shares from drifting apart.
 
 import csv
 import io
+import os
+import shutil
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -16,6 +18,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from httpx import AsyncClient
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1151,6 +1154,13 @@ Franchise : 300 €
 """
 
 READ_DOCUMENT = "app.routes.insurance.document_reader_service.read_document"
+READING_ENABLED = "app.routes.insurance.document_reader_service.reading_enabled"
+TESSERACT = "pytesseract.image_to_string"
+
+
+def _reading(on: bool):
+    """Document reading on or off for one request, whatever the settings table holds."""
+    return patch(READING_ENABLED, new=AsyncMock(return_value=on))
 
 
 def _text_read(text: str) -> DocumentReadResult:
@@ -1305,7 +1315,7 @@ class TestEuropeanPolicies:
             "no_claims_class": "0.64",
             "currency": "EUR",
         }
-        with patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read(fields))):
+        with _reading(True), patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read(fields))):
             response = await client.post(
                 "/api/insurance/parse-pdf",
                 files=_upload("avis.jpg", "image/jpeg"),
@@ -1327,6 +1337,7 @@ class TestEuropeanPolicies:
         assert "Coverage not in the catalogue: Protection des bagages" in body["warnings"]
 
     async def test_the_reader_409_is_relayed(self, client: AsyncClient, auth_headers):
+        # A scanned PDF nothing offline can read still asks for AI reading.
         with patch(
             READ_DOCUMENT,
             new=AsyncMock(
@@ -1334,15 +1345,16 @@ class TestEuropeanPolicies:
             ),
         ):
             response = await client.post(
-                "/api/insurance/parse-pdf",
-                files=_upload("avis.jpg", "image/jpeg"),
-                headers=auth_headers,
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
             )
         assert response.status_code == 409
         assert response.json()["detail"] == AI_READING_NOT_CONFIGURED
 
     async def test_a_heic_photo_is_an_accepted_upload(self, client: AsyncClient, auth_headers):
-        with patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read({"insurer": "AXA"}))):
+        with (
+            _reading(True),
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read({"insurer": "AXA"}))),
+        ):
             response = await client.post(
                 "/api/insurance/parse-pdf",
                 files=_upload("avis.heic", "image/heic"),
@@ -1350,6 +1362,126 @@ class TestEuropeanPolicies:
             )
         assert response.status_code == 200, response.text
         assert response.json()["data"]["provider"] == "AXA"
+
+
+POLICY_PHOTO_TEXT = """Progressive Direct
+Policy Number: 123456789
+Policy Period: 01/15/2026 - 07/15/2026
+Total Premium: $612.40
+"""
+#: The test image carries the binary and says so; a bare runner may not.
+_HAS_TESSERACT = (
+    shutil.which("tesseract") is not None or os.environ.get("MYGARAGE_REQUIRE_TESSERACT") == "1"
+)
+
+
+def _png(text: str | None = None) -> bytes:
+    """A white PNG, with ``text`` printed big enough for Tesseract to read."""
+    image = Image.new("RGB", (900, 260), "white")
+    if text:
+        font = ImageFont.load_default(size=28)
+        ImageDraw.Draw(image).multiline_text((30, 30), text, fill="black", font=font, spacing=14)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _photo(data: bytes | None = None, name: str = "policy.png", mime: str = "image/png"):
+    return {"file": (name, _png() if data is None else data, mime)}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestPolicyPhotosWithoutAi:
+    """With document reading off, a photo goes through Tesseract and the same
+    parsers a scanned PDF does, and one it can't read is `photo_unreadable`."""
+
+    async def test_a_photo_is_read_offline(self, client: AsyncClient, auth_headers):
+        with _reading(False), patch(TESSERACT, return_value=POLICY_PHOTO_TEXT) as ocr:
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["source"] == "text"
+        assert body["data"]["provider"] == "Progressive"
+        assert body["data"]["policy_number"] == "123456789"
+        assert body["data"]["start_date"] == "2026-01-15"
+        ocr.assert_called_once()
+
+    async def test_an_insurer_no_parser_knows_still_reads(self, client: AsyncClient, auth_headers):
+        text = "Acme Mutual\nPolicy Number: ACME12345\nPolicy Period: 02/01/2026 - 08/01/2026\n"
+        with _reading(False), patch(TESSERACT, return_value=text):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert (data["provider"], data["policy_number"]) == ("Unknown", "ACME12345")
+        assert data["start_date"] == "2026-02-01"
+
+    @pytest.mark.parametrize(
+        ("ocr_text", "data"),
+        [
+            pytest.param("Pol1cy", None, id="too_little_text"),
+            pytest.param(
+                "lorem ipsum dolor sit amet consectetur adipiscing elit sed do", None, id="noise"
+            ),
+            pytest.param("", b"not an image at all", id="not_an_image"),
+        ],
+    )
+    async def test_a_photo_it_cannot_read_is_photo_unreadable(
+        self, client: AsyncClient, auth_headers, ocr_text: str, data: bytes | None
+    ):
+        with _reading(False), patch(TESSERACT, return_value=ocr_text):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(data), headers=auth_headers
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_unreadable"
+
+    async def test_a_parse_that_fails_is_photo_unreadable(self, client: AsyncClient, auth_headers):
+        failed = {"success": False, "error": "Could not extract text from document"}
+        with (
+            _reading(False),
+            patch(TESSERACT, return_value=POLICY_PHOTO_TEXT),
+            patch(
+                "app.routes.insurance.document_ocr_service.parse_insurance_text",
+                return_value=failed,
+            ),
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(), headers=auth_headers
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_unreadable"
+
+    async def test_with_reading_on_a_photo_still_goes_to_the_model(
+        self, client: AsyncClient, auth_headers
+    ):
+        reader = AsyncMock(return_value=_llm_read({"insurer": "AXA"}))
+        with _reading(True), patch(READ_DOCUMENT, new=reader), patch(TESSERACT) as ocr:
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        reader.assert_awaited_once()
+        ocr.assert_not_called()
+
+    @pytest.mark.skipif(not _HAS_TESSERACT, reason="no tesseract binary on this runner")
+    async def test_real_tesseract_reads_a_rendered_policy(self, client: AsyncClient, auth_headers):
+        with _reading(False):
+            response = await client.post(
+                "/api/insurance/parse-pdf",
+                files=_photo(_png(POLICY_PHOTO_TEXT)),
+                headers=auth_headers,
+            )
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["provider"] == "Progressive"
+        assert data["policy_number"] == "123456789"
+        assert (data["start_date"], data["end_date"]) == ("2026-01-15", "2026-07-15")
 
 
 HOUSEHOLD_EXPORT = "/api/export/insurance/csv"
