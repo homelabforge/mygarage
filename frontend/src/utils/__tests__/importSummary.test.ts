@@ -311,6 +311,17 @@ describe('importResultToast: the CSV import toast the odometer, hours and fuel l
     })
   })
 
+  it('joins the count clauses with the bundle\'s separator, not a comma in code', () => {
+    // A language that doesn't use a comma there gets its own.
+    const slashT = ((key: string, options?: { count?: number; summary?: string }): string => {
+      if (key === 'vehicles:detail.misc.importClauseSeparator') return ' / '
+      return options?.summary ?? `${key}=${options?.count}`
+    }) as unknown as TFunction
+    expect(importCountSummary(messy, slashT, HOURS_IMPORT_KEYS)).toBe(
+      'hoursList.importImported=3 / hoursList.importSkipped=1 / hoursList.importErrored=1',
+    )
+  })
+
   it('fuel: hangs the lists off its own count line', async () => {
     const en = await vehiclesT()
     const summary = en('fuelList.importCompleted', { success: 3, skipped: 1, errors: 1 })

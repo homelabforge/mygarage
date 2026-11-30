@@ -46,6 +46,9 @@ vi.mock('../../contexts/AuthContext', () => ({
 
 import SupplyHistoryModal from '../SupplyHistoryModal'
 import { answerConfirm, escapeConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
+import api from '../../services/api'
+import { toast } from 'sonner'
 
 const mockSupply: Supply = {
   id: 1,
@@ -244,6 +247,44 @@ describe('SupplyHistoryModal', () => {
 
     expect(screen.getByLabelText('supplies.history.chooseReceipt')).toBeInTheDocument()
     expect(screen.queryByLabelText('supplies.history.downloadReceipt')).not.toBeInTheDocument()
+  })
+
+  describe('a purchase with a receipt', () => {
+    const dl = installDownloadStubs()
+    const withReceipt = () =>
+      useSupplyHistoryMock.mockReturnValue({
+        data: {
+          supply_id: 1,
+          on_hand: '3.500',
+          avg_unit_cost: '5.25',
+          entries: [{ ...mockEntries[0], receipt: { file_name: 'scan.png', file_type: 'image/png' } }],
+        },
+        isLoading: false,
+        error: null,
+      })
+
+    it('downloads the receipt under a name built from the purchase, not the server\'s', async () => {
+      withReceipt()
+      const get = vi.spyOn(api, 'get').mockResolvedValue({
+        data: new Blob(['png']),
+        headers: { 'content-disposition': 'attachment; filename="stored_10.png"' },
+      })
+      render(<SupplyHistoryModal supply={mockSupply} onClose={vi.fn()} />)
+      fireEvent.click(screen.getByLabelText('supplies.history.downloadReceipt'))
+      await waitFor(() => expect(dl.downloads).toEqual(['receipt-10.png']))
+      expect(get).toHaveBeenCalledWith('/supplies/1/purchases/10/receipt', { responseType: 'blob' })
+    })
+
+    it('toasts the download action when it fails', async () => {
+      withReceipt()
+      vi.spyOn(api, 'get').mockRejectedValue(new Error('boom'))
+      const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+      render(<SupplyHistoryModal supply={mockSupply} onClose={vi.fn()} />)
+      fireEvent.click(screen.getByLabelText('supplies.history.downloadReceipt'))
+      await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+      expect(toastError.mock.calls[0][0]).toContain('supplies.history.downloadAction')
+      expect(dl.downloads).toEqual([])
+    })
   })
 
   it('shows the on-hand and average unit cost header', () => {

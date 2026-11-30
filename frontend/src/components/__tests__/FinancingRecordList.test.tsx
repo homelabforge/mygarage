@@ -22,6 +22,7 @@ vi.mock('../FinancingRecordForm', () => ({
 import FinancingRecordList from '../FinancingRecordList'
 import { toast } from 'sonner'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const recA = {
   id: 1, date: '2026-03-01', category: 'lease_payment', amount: '450.00', vendor_id: 5, notes: 'monthly',
@@ -31,10 +32,6 @@ const recB = { id: 2, date: '2026-04-01', category: 'upfront_fee', amount: '1200
 const money = (v: number | string) => formatCurrency(v, { currencyCode: 'USD', locale: 'en-US' })
 const table = () => screen.getByRole('table', { name: 'financingList.tableCaption' })
 
-// jsdom has no object URLs, so the export tests define them; put back whatever was there.
-const urlProps = ['createObjectURL', 'revokeObjectURL'] as const
-const savedUrl = urlProps.map((name) => Object.getOwnPropertyDescriptor(window.URL, name))
-
 beforeEach(() => {
   // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
   vi.resetAllMocks()
@@ -43,11 +40,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  urlProps.forEach((name, i) => {
-    const saved = savedUrl[i]
-    if (saved) Object.defineProperty(window.URL, name, saved)
-    else delete (window.URL as unknown as Record<string, unknown>)[name]
-  })
 })
 
 describe('FinancingRecordList — DataTable cells scoped to the named table', () => {
@@ -151,16 +143,7 @@ describe('FinancingRecordList — empty state', () => {
 })
 
 describe('FinancingRecordList: CSV export', () => {
-  const downloads: string[] = []
-
-  beforeEach(() => {
-    downloads.length = 0
-    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      downloads.push(this.download)
-    })
-  })
+  const dl = installDownloadStubs()
 
   it('fetches the financing CSV as a blob and saves it under the server\'s filename', async () => {
     apiGet.mockResolvedValue({
@@ -170,7 +153,7 @@ describe('FinancingRecordList: CSV export', () => {
     render(<FinancingRecordList vin="V1" />)
     // main: no export button at all
     fireEvent.click(screen.getByRole('button', { name: 'financingList.exportCSV' }))
-    await waitFor(() => expect(downloads).toEqual(['2018_Honda_Accord_financing_records_20261130.csv']))
+    await waitFor(() => expect(dl.downloads).toEqual(['2018_Honda_Accord_financing_records_20261130.csv']))
     expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/financing/csv', { responseType: 'blob' })
   })
 
@@ -180,7 +163,7 @@ describe('FinancingRecordList: CSV export', () => {
     fireEvent.click(screen.getByRole('button', { name: 'financingList.exportCSV' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
     expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('financingList.exportAction')
-    expect(downloads).toEqual([])
+    expect(dl.downloads).toEqual([])
   })
 
   it('hides export with nothing to export', () => {

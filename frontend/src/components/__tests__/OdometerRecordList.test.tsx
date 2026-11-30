@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import { makeUnitFormat } from '../../utils/unitFormat'
 import { METRIC_UNITS } from '../../__tests__/factories'
 import type { OdometerRecord } from '../../types/odometer'
@@ -7,13 +7,14 @@ import type { OdometerRecord } from '../../types/odometer'
 const useOdometerRecordsMock = vi.fn()
 const deleteMutate = vi.fn()
 const importMutate = vi.fn()
+const apiGet = vi.hoisted(() => vi.fn())
 
 vi.mock('../../hooks/queries/useOdometerRecords', () => ({
   useOdometerRecords: () => useOdometerRecordsMock(),
   useDeleteOdometerRecord: () => ({ mutate: deleteMutate, isPending: false, variables: undefined }),
   useImportOdometerCSV: () => ({ mutate: importMutate, isPending: false }),
 }))
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }))
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('../../hooks/useUnitPreference', () => ({
   useUnitPreference: () => ({
     system: 'metric',
@@ -28,8 +29,11 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 // A t that shows the import keys' values, so the toast's counts and lists are
 // visible. Hoisted so t keeps one identity across renders, like the global mock.
 const i18n = vi.hoisted(() => ({
-  t: (key: string, params?: Record<string, unknown>): string =>
-    params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key,
+  t: (key: string, params?: Record<string, unknown>): string => {
+    // The clause separator reads as the English it ships as.
+    if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
+    return params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key
+  },
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
@@ -40,6 +44,7 @@ import { toast } from 'sonner'
 
 import OdometerRecordList from '../OdometerRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const record = {
   id: 1, vin: 'V1', date: '2026-03-01', odometer_km: '80467', notes: 'road trip', source: 'manual', synced: false,
@@ -66,7 +71,8 @@ const table = () => screen.getByRole('table', { name: 'odometerList.tableCaption
 const km = (canonical: number): string => makeUnitFormat(METRIC_UNITS).distance.format(canonical)
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
+  vi.resetAllMocks()
   // latest (80500) is deliberately DISTINCT from the single row (80467) so the hero
   // test proves the hero binds to latest_odometer_km, not to a row value.
   useOdometerRecordsMock.mockReturnValue({ data: { records: [record], latest_odometer_km: '80500' }, isLoading: false, error: null })
@@ -134,6 +140,35 @@ describe('OdometerRecordList — row actions + empty state', () => {
     expect(screen.getByText('odometerList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'odometerList.addFirstReading' }))
     expect(onAddClick).toHaveBeenCalled()
+  })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('OdometerRecordList: CSV export', () => {
+  const dl = installDownloadStubs()
+
+  it('fetches the odometer CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date,Odometer (km)\n']),
+      headers: { 'content-disposition': 'attachment; filename="2018_Honda_Accord_odometer_records_20261130.csv"' },
+    })
+    render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'odometerList.exportCSV' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['2018_Honda_Accord_odometer_records_20261130.csv']))
+    // No `units` param: the backend exports in the caller's own unit set.
+    expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/odometer/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'odometerList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('odometerList.exportAction')
+    expect(dl.downloads).toEqual([])
   })
 })
 

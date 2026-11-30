@@ -38,6 +38,7 @@ const en = analyticsEn.reports
 
 import ReportsPanel from '../ReportsPanel'
 import { setActiveDateFormat } from '@/constants/i18n'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const SERVICE_PDF = 'Download PDF: Service History Report'
 const COST_PDF = 'Download PDF: Annual Cost Summary'
@@ -46,13 +47,12 @@ const SALE_PDF = 'Download PDF: Sale history (sanitized)'
 const SERVICE_CSV = 'Export CSV: Service History (CSV)'
 const ALL_CSV = 'Export CSV: All Records (CSV)'
 
+const dl = installDownloadStubs()
+// What the server would call the file; the panel names its own.
+const SERVER_NAME = { 'content-disposition': 'attachment; filename="server_name.pdf"' }
+
 beforeEach(() => {
   vi.clearAllMocks()
-  Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-  Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-  // jsdom cannot navigate to the blob: URL a download anchor points at, and
-  // logs "Not implemented: navigation to another Document" on every click.
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 })
 
 describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', () => {
@@ -61,7 +61,7 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   // expression rather than hard-coding a year.
 
   it('the service-history PDF button GETs the exact PDF URL (typed start date + currency/locale, no year) as a blob (fails if the date input is unwired, the endpoint is wrong, or a param is dropped/added)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }) })
+    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }), headers: SERVER_NAME })
     render(<ReportsPanel vin="V1" />)
     fireEvent.change(screen.getByLabelText(en.startDate), { target: { value: '2026-01-01' } })
     fireEvent.click(screen.getByRole('button', { name: SERVICE_PDF }))
@@ -71,6 +71,9 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
       '/vehicles/V1/reports/service-history-pdf?start_date=2026-01-01&currency_code=USD&locale=en-US&date_format=mdy',
       { responseType: 'blob' },
     ])
+    // Saved under the panel's own name, not the server's.
+    await waitFor(() => expect(dl.downloads).toHaveLength(1))
+    expect(dl.downloads[0]).toMatch(/^service-history_V1_\d+\.pdf$/)
   })
 
   it('the PDFs print dates in the order the page shows (#278)', async () => {
@@ -131,12 +134,14 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the all-records CSV button GETs the exact CSV URL (year = current year) as a blob (fails if export is unwired or the endpoint/year is wrong)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']) })
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: SERVER_NAME })
     render(<ReportsPanel vin="V1" />)
     const year = new Date().getFullYear()
     fireEvent.click(screen.getByRole('button', { name: ALL_CSV }))
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(1))
     expect(apiGet.mock.calls[0]).toStrictEqual([`/vehicles/V1/reports/all-records-csv?year=${year}`, { responseType: 'blob' }])
+    await waitFor(() => expect(dl.downloads).toHaveLength(1))
+    expect(dl.downloads[0]).toMatch(/^all-records_V1_\d+\.csv$/)
   })
 })
 

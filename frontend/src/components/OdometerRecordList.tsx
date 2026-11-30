@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { Gauge, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import type { OdometerRecord } from '../types/odometer'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
-import { downloadExport } from '../utils/downloadExport'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { ODOMETER_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
@@ -23,7 +23,6 @@ interface OdometerRecordListProps {
 export default function OdometerRecordList({ vin, onAddClick, onEditClick }: OdometerRecordListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
-  const [exporting, setExporting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const u = useUnitFormat()
 
@@ -36,28 +35,23 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
     ? (typeof data.latest_odometer_km === 'string' ? parseFloat(data.latest_odometer_km) : data.latest_odometer_km)
     : null
 
-  const handleExportCSV = async () => {
-    setExporting(true)
-    try {
-      // Export in the units the user actually reads. Storage is
-      // metric-canonical, so without this an imperial account got a
-      // metric file (#128). The backend stamps a `unit_system` column
-      // so re-importing converts back correctly.
-      //
-      // `units` is deliberately NOT sent. It used to carry `system`, the
-      // binary metric/imperial collapse of the account's volume unit, which
-      // meant an account with mixed preferences (km with UK gallons, say)
-      // asked for a clean preset and never received its own units. Omitting
-      // the parameter tells the backend to export in the caller's resolved
-      // unit set, which CSV schema v6 spells out per column
-      // (`Odometer (km)`, `Volume (gal_uk)`).
-      await downloadExport(`/export/vehicles/${vin}/odometer/csv`, 'odometer_records.csv')
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('odometerList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  // Export in the units the user actually reads. Storage is
+  // metric-canonical, so without this an imperial account got a
+  // metric file (#128). The backend stamps a `unit_system` column
+  // so re-importing converts back correctly.
+  //
+  // `units` is deliberately NOT sent. It used to carry `system`, the
+  // binary metric/imperial collapse of the account's volume unit, which
+  // meant an account with mixed preferences (km with UK gallons, say)
+  // asked for a clean preset and never received its own units. Omitting
+  // the parameter tells the backend to export in the caller's resolved
+  // unit set, which CSV schema v6 spells out per column
+  // (`Odometer (km)`, `Volume (gal_uk)`).
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/odometer/csv`,
+    'odometer_records.csv',
+    t('odometerList.exportAction'),
+  )
 
   const handleImportClick = () => {
     fileInputRef.current?.click()

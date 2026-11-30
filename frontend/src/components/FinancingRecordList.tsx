@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
-import { downloadExport } from '../utils/downloadExport'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { FinancingRecord } from '../types/financing'
 import { FINANCING_CATEGORIES } from '../schemas/financing'
@@ -32,7 +32,6 @@ export default function FinancingRecordList({ vin }: FinancingRecordListProps) {
   const confirm = useConfirm()
   const [showForm, setShowForm] = useState(false)
   const [editingRecord, setEditingRecord] = useState<FinancingRecord | undefined>()
-  const [exporting, setExporting] = useState(false)
 
   const records = data?.financing_records ?? []
 
@@ -58,16 +57,11 @@ export default function FinancingRecordList({ vin }: FinancingRecordListProps) {
     })
   }
 
-  const handleExportCSV = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      await downloadExport(`/export/vehicles/${vin}/financing/csv`, 'financing_records.csv')
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('financingList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/financing/csv`,
+    'financing_records.csv',
+    t('financingList.exportAction'),
+  )
 
   const handleSuccess = () => {
     queryClient.invalidateQueries({ queryKey: ['financingRecords', vin] })

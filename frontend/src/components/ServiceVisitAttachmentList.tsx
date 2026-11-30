@@ -5,6 +5,7 @@ import { formatAPITimestamp } from '../utils/parseAPITimestamp'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { toast } from 'sonner'
 import api from '../services/api'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { apiRelative } from '../utils/basePath'
 import type { Attachment } from '../types/attachment'
@@ -60,18 +61,8 @@ export default function ServiceVisitAttachmentList({
 
   const handleDownload = async (attachment: Attachment) => {
     try {
-      const response = await api.get(apiRelative(attachment.download_url), {
-        responseType: 'blob',
-      })
-
-      const url = window.URL.createObjectURL(response.data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = attachment.file_name
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
+      // Saved under the name it was uploaded with, whatever the server says.
+      await downloadExport(apiRelative(attachment.download_url), attachment.file_name, { ignoreServerFilename: true })
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('serviceVisitAttachments.downloadAction')))
     }

@@ -20,7 +20,7 @@ import {
 import { formatPricePerUnit } from '../utils/decimalSafe'
 import { getUsageTracking } from '../utils/usageTracking'
 import { useFuelRecords, useDeleteFuelRecord, useImportFuelCSV } from '../hooks/queries/useFuelRecords'
-import { downloadExport } from '../utils/downloadExport'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { FUEL_IMPORT_KEYS, importResultToast } from '../utils/importSummary'
 import { Button, IconButton, Card, Mono, DataTable, Badge, SearchField, EmptyState, Checkbox, Select, useConfirm } from './ui'
@@ -39,7 +39,6 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
   const [searchQuery, setSearchQuery] = useState('')
-  const [exporting, setExporting] = useState(false)
   const [includeHauling, setIncludeHauling] = useState(false)
   const [vehicleFuelType, setVehicleFuelType] = useState<string>('')
   // Task 13 — which usage dimension(s) this vehicle tracks, driving mileage
@@ -129,28 +128,23 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     )
   }, [records, searchQuery])
 
-  const handleExportCSV = async () => {
-    setExporting(true)
-    try {
-      // Export in the units the user actually reads. Storage is
-      // metric-canonical, so without this an imperial account got a
-      // metric file (#128). The backend stamps a `unit_system` column
-      // so re-importing converts back correctly.
-      //
-      // `units` is deliberately NOT sent. It used to carry `system`, the
-      // binary metric/imperial collapse of the account's volume unit, which
-      // meant an account with mixed preferences (km with UK gallons, say)
-      // asked for a clean preset and never received its own units. Omitting
-      // the parameter tells the backend to export in the caller's resolved
-      // unit set, which CSV schema v6 spells out per column
-      // (`Odometer (km)`, `Volume (gal_uk)`).
-      await downloadExport(`/export/vehicles/${vin}/fuel/csv`, 'fuel_records.csv')
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('fuelList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  // Export in the units the user actually reads. Storage is
+  // metric-canonical, so without this an imperial account got a
+  // metric file (#128). The backend stamps a `unit_system` column
+  // so re-importing converts back correctly.
+  //
+  // `units` is deliberately NOT sent. It used to carry `system`, the
+  // binary metric/imperial collapse of the account's volume unit, which
+  // meant an account with mixed preferences (km with UK gallons, say)
+  // asked for a clean preset and never received its own units. Omitting
+  // the parameter tells the backend to export in the caller's resolved
+  // unit set, which CSV schema v6 spells out per column
+  // (`Odometer (km)`, `Volume (gal_uk)`).
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/fuel/csv`,
+    'fuel_records.csv',
+    t('fuelList.exportAction'),
+  )
 
   const handleImportClick = () => {
     fileInputRef.current?.click()

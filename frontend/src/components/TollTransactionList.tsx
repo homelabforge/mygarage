@@ -9,7 +9,7 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useTollTransactions, useTollTags, useTollTransactionSummary, useDeleteTollTransaction } from '../hooks/queries/useTollRecords'
-import api from '../services/api'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { Button, IconButton, Card, Mono, EmptyState, DataTable, Select, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
@@ -26,7 +26,6 @@ export default function TollTransactionList({ vin, onAddClick, onEditClick }: To
   const queryClient = useQueryClient()
   const dateLocale = useDateLocale()
   const { currencyCode, locale } = useCurrencyPreference()
-  const [exporting, setExporting] = useState(false)
   const [selectedTagFilter, setSelectedTagFilter] = useState<number | ''>('')
 
   const { data: transactionsData, isLoading: loadingTransactions, error: transactionsError } = useTollTransactions(vin)
@@ -60,32 +59,11 @@ export default function TollTransactionList({ vin, onAddClick, onEditClick }: To
     })
   }
 
-  const handleExportCSV = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      const response = await api.get(`/vehicles/${vin}/toll-transactions/export/csv`, {
-        responseType: 'blob'
-      })
-
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'toll_transactions.csv'
-
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('tollList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/vehicles/${vin}/toll-transactions/export/csv`,
+    'toll_transactions.csv',
+    t('tollList.exportAction'),
+  )
 
   const formatDate = (dateString: string): string => {
     return formatDateForDisplay(dateString, {

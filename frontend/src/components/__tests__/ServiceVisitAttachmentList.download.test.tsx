@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 import ServiceVisitAttachmentList from '../ServiceVisitAttachmentList'
 import type { Attachment } from '../../types/attachment'
 
@@ -34,20 +35,16 @@ vi.mock('../../services/api', () => ({
   },
 }))
 
-// URL.createObjectURL is not implemented in jsdom
+const dl = installDownloadStubs()
+
 beforeEach(() => {
   apiGet.mockReset()
   apiGet.mockImplementation((url: string) => {
     if (url.endsWith('/attachments')) {
       return Promise.resolve({ data: { attachments: [attachment] } })
     }
-    return Promise.resolve({ data: new Blob() })
+    return Promise.resolve({ data: new Blob(), headers: { 'content-disposition': 'attachment; filename="stored_1.pdf"' } })
   })
-  window.URL.createObjectURL = vi.fn(() => 'blob:mock')
-  window.URL.revokeObjectURL = vi.fn()
-  // jsdom cannot navigate to the blob: URL a download anchor points at, and
-  // logs "Not implemented: navigation to another Document" on every click.
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 })
 
 describe('ServiceVisitAttachmentList download (baseURL-relative axios arg)', () => {
@@ -65,6 +62,8 @@ describe('ServiceVisitAttachmentList download (baseURL-relative axios arg)', () 
         expect.objectContaining({ responseType: 'blob' }),
       )
     })
+    // Saved under its uploaded name, not the server's.
+    await waitFor(() => expect(dl.downloads).toEqual(['receipt.pdf']))
   })
 })
 

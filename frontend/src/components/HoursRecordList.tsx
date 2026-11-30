@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatHours } from '../utils/hoursFormat'
@@ -6,7 +6,7 @@ import { Clock, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { HoursRecord } from '../types/hours'
 import { useHoursRecords, useDeleteHoursRecord, useImportHoursCSV } from '../hooks/queries/useHoursRecords'
-import { downloadExport } from '../utils/downloadExport'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { HOURS_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
@@ -29,7 +29,6 @@ interface HoursRecordListProps {
 export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursRecordListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
-  const [exporting, setExporting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { data, isLoading, error } = useHoursRecords(vin)
@@ -42,16 +41,11 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
     : null
 
   // Hours have no unit, so unlike the odometer CSV the file reads the same for everyone.
-  const handleExportCSV = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      await downloadExport(`/export/vehicles/${vin}/hours/csv`, 'hours_records.csv')
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('hoursList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/hours/csv`,
+    'hours_records.csv',
+    t('hoursList.exportAction'),
+  )
 
   const handleImportClick = (): void => {
     fileInputRef.current?.click()

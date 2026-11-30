@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 import type { ReactNode } from 'react'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -404,10 +405,9 @@ describe('GarageAnalytics: fixed 12-month trend window', () => {
 })
 
 describe('GarageAnalytics PDF export', () => {
+  const dl = installDownloadStubs()
+
   it('asks for the date order the page shows (#278)', async () => {
-    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     setActiveDateFormat('dmy')
     try {
       render(<GarageAnalytics />)
@@ -418,6 +418,9 @@ describe('GarageAnalytics PDF export', () => {
           params: { currency_code: 'USD', locale: 'en-US', date_format: 'dmy' },
         })
       )
+      // Saved under the page's own name, whatever the server calls it.
+      await waitFor(() => expect(dl.downloads).toHaveLength(1))
+      expect(dl.downloads[0]).toMatch(/^garage-analytics-\d+\.pdf$/)
     } finally {
       setActiveDateFormat('mdy')
     }

@@ -133,12 +133,16 @@ export type CsvImportToast = {
   duration: number | undefined
 }
 
-/** "Import completed: 3 imported, 1 skipped": skipped and errored only when there are some. */
+/**
+ * "Import completed: 3 imported, 1 skipped": skipped and errored only when there
+ * are some. The comma between clauses is the bundle's, so a language can swap it.
+ */
 export function importCountSummary(result: CsvImportResult, t: TFunction, keys: CsvImportCountKeys): string {
   const parts = [t(keys.imported, { count: result.success_count })]
   if (result.skipped_count > 0) parts.push(t(keys.skipped, { count: result.skipped_count }))
   if (result.error_count > 0) parts.push(t(keys.errored, { count: result.error_count }))
-  return t(keys.completed, { summary: parts.join(', ') })
+  // Qualified: the lists bind t to vehicles, but this mustn't depend on it.
+  return t(keys.completed, { summary: parts.join(t('vehicles:detail.misc.importClauseSeparator')) })
 }
 
 /**

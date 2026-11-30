@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
-import { downloadExport } from '../utils/downloadExport'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { TaxRecord } from '../types/tax'
 import { taxTypeLabel } from '../schemas/tax'
@@ -28,7 +28,6 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
   const confirm = useConfirm()
   const [showForm, setShowForm] = useState(false)
   const [editingRecord, setEditingRecord] = useState<TaxRecord | undefined>()
-  const [exporting, setExporting] = useState(false)
 
   const records = data?.records ?? []
 
@@ -54,16 +53,11 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
     })
   }
 
-  const handleExportCSV = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      await downloadExport(`/export/vehicles/${vin}/tax/csv`, 'tax_records.csv')
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('taxList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/tax/csv`,
+    'tax_records.csv',
+    t('taxList.exportAction'),
+  )
 
   const handleSuccess = () => {
     queryClient.invalidateQueries({ queryKey: ['taxRecords', vin] })

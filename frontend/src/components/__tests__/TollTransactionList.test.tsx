@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // QueryClient+Router providers that test-utils supplies (setup.ts does NOT mock @tanstack/react-query, and
 // bare @testing-library/react render would throw "No QueryClient set"). test-utils re-exports screen/within/
 // fireEvent, so nothing else changes. (T6 already uses test-utils for the same reason.)
-import { render, screen, within, fireEvent } from '../../__tests__/test-utils'
+import { render, screen, within, fireEvent, waitFor } from '../../__tests__/test-utils'
 import { formatCurrency } from '../../utils/formatUtils'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import type { TollTransaction } from '../../types/toll'
@@ -20,11 +20,14 @@ vi.mock('../../hooks/queries/useTollRecords', () => ({
 }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
 vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => undefined }))
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }))
+const apiGet = vi.hoisted(() => vi.fn())
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import TollTransactionList from '../TollTransactionList'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
+import { toast } from 'sonner'
 
 const txn = { id: 1, date: '2026-02-10', amount: 3.75, location: 'Beltway Plaza', toll_tag_id: null, notes: 'trip' } as unknown as TollTransaction
 const summary = {
@@ -128,5 +131,30 @@ describe('TollTransactionList — empty state', () => {
     expect(screen.getByText('tollList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'tollList.addFirstTransaction' }))
     expect(onAddClick).toHaveBeenCalled()
+  })
+})
+
+describe('TollTransactionList: CSV export', () => {
+  const dl = installDownloadStubs()
+
+  it('fetches the toll CSV as a blob and saves it', async () => {
+    // The toll route doesn't quote its filename, so the list's own name wins.
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date\n']),
+      headers: { 'content-disposition': 'attachment; filename=toll_transactions_V1_2026-11-30.csv' },
+    })
+    render(<TollTransactionList {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: 'tollList.export' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['toll_transactions.csv']))
+    expect(apiGet).toHaveBeenCalledWith('/vehicles/V1/toll-transactions/export/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<TollTransactionList {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: 'tollList.export' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('tollList.exportAction')
+    expect(dl.downloads).toEqual([])
   })
 })

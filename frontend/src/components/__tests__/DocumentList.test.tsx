@@ -19,6 +19,7 @@ const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
 
 import DocumentList from '../DocumentList'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const doc = {
   id: 5, title: 'Insurance Policy', document_type: 'Insurance', description: 'Full coverage',
@@ -27,14 +28,10 @@ const doc = {
 
 const onAddClick = vi.fn()
 const PROPS = { vin: 'V1', onAddClick }
+const dl = installDownloadStubs()
 
 beforeEach(() => {
   vi.clearAllMocks()
-  Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-  Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-  // jsdom cannot navigate to the blob: URL a download anchor points at, and
-  // logs "Not implemented: navigation to another Document" on every click.
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   useDocumentsMock.mockReturnValue({ data: { documents: [doc] }, isLoading: false, error: null })
 })
 
@@ -47,13 +44,12 @@ describe('DocumentList — rendering + row actions', () => {
     expect(screen.getByText('1.5 KB')).toBeInTheDocument()         // formatFileSize(1536) — NOT '1536'
   })
 
-  it('clicking Download calls api.get with the download URL + blob responseType (fails if download is unwired or the URL changes)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']) })
+  it('clicking Download fetches the file as a blob and saves it under its uploaded name, not the server\'s', async () => {
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: { 'content-disposition': 'attachment; filename="stored_5.pdf"' } })
     render(<DocumentList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: 'documentList.download' }))
-    await waitFor(() =>
-      expect(apiGet).toHaveBeenCalledWith('/vehicles/V1/documents/5/download', { responseType: 'blob' }),
-    )
+    await waitFor(() => expect(dl.downloads).toEqual(['policy.pdf']))
+    expect(apiGet).toHaveBeenCalledWith('/vehicles/V1/documents/5/download', { responseType: 'blob' })
   })
 
   it('clicking Delete (confirm accepted) calls the delete mutation with the document id (fails if delete is unwired or the confirm gate is dropped)', async () => {

@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next'
 import { useForm } from 'react-hook-form'
 import { AlertTriangle, Download, FileX, History, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import api from '@/services/api'
 import {
   useSupplyHistory,
   useAddPurchase,
@@ -17,6 +16,7 @@ import {
 import { useAddressBookEntries } from '@/hooks/queries/useAddressBook'
 import { useUnitPreference } from '@/hooks/useUnitPreference'
 import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
+import { useDownloadExport } from '@/hooks/useDownloadExport'
 import {
   costDecimals,
   formatSupplyAmount,
@@ -184,31 +184,17 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
   const deleteReceipt = useDeleteReceipt(supply.id)
   const uploadReceipt = useUploadReceipt(supply.id)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [downloading, setDownloading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inputId = `receipt-upload-${entry.id}`
 
-  const handleDownload = async () => {
-    setDownloading(true)
-    try {
-      const response = await api.get(`/supplies/${supply.id}/purchases/${entry.id}/receipt`, {
-        responseType: 'blob',
-      })
-      const url = window.URL.createObjectURL(response.data)
-      const a = document.createElement('a')
-      a.href = url
-      const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
-      a.download = `receipt-${entry.id}.${ext}`
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('supplies.history.downloadAction')))
-    } finally {
-      setDownloading(false)
-    }
-  }
+  // The receipt's name comes from its purchase, never from the server.
+  const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
+  const { exporting: downloading, run: handleDownload } = useDownloadExport(
+    `/supplies/${supply.id}/purchases/${entry.id}/receipt`,
+    `receipt-${entry.id}.${ext}`,
+    t('supplies.history.downloadAction'),
+    { ignoreServerFilename: true },
+  )
 
   const handleDeletePurchase = async (): Promise<void> => {
     if (!(await confirm({ message: t('supplies.history.confirmDeletePurchase'), confirmLabel: t('common:delete') }))) return

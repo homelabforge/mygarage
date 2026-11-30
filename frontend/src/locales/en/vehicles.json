@@ -368,6 +368,7 @@
       "importBrakeAxles": "Brake Axles",
       "importBrakeJobs": "Brake Jobs",
       "importBrakeMeasurements": "Brake Measurements",
+      "importClauseSeparator": ", ",
       "importDtcs": "Diagnostic Trouble Codes",
       "importErrorsHeading": "Errors:",
       "importFuelRecords": "Fuel Records",

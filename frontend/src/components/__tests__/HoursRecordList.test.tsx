@@ -17,8 +17,11 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 // A t that shows the import keys' values, so the toast's counts and lists are
 // visible. Hoisted so t keeps one identity across renders, like the global mock.
 const i18n = vi.hoisted(() => ({
-  t: (key: string, params?: Record<string, unknown>): string =>
-    params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key,
+  t: (key: string, params?: Record<string, unknown>): string => {
+    // The clause separator reads as the English it ships as.
+    if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
+    return params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key
+  },
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
@@ -29,6 +32,7 @@ import { toast } from 'sonner'
 
 import HoursRecordList from '../HoursRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const record = {
   id: 1, vin: 'V1', date: '2026-03-01', engine_hours: '812.4', notes: 'oil change',
@@ -45,10 +49,6 @@ const onEditClick = vi.fn()
 const PROPS = { vin: 'V1', onAddClick, onEditClick }
 const table = () => screen.getByRole('table', { name: 'hoursList.tableCaption' })
 
-// jsdom has no object URLs, so the export tests define them; put back whatever was there.
-const urlProps = ['createObjectURL', 'revokeObjectURL'] as const
-const savedUrl = urlProps.map((name) => Object.getOwnPropertyDescriptor(window.URL, name))
-
 beforeEach(() => {
   // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
   vi.resetAllMocks()
@@ -59,11 +59,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  urlProps.forEach((name, i) => {
-    const saved = savedUrl[i]
-    if (saved) Object.defineProperty(window.URL, name, saved)
-    else delete (window.URL as unknown as Record<string, unknown>)[name]
-  })
 })
 
 describe('HoursRecordList — DataTable rows scoped to the named table', () => {
@@ -143,16 +138,7 @@ describe('HoursRecordList: rows a tire published (#217)', () => {
 })
 
 describe('HoursRecordList: CSV export', () => {
-  const downloads: string[] = []
-
-  beforeEach(() => {
-    downloads.length = 0
-    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      downloads.push(this.download)
-    })
-  })
+  const dl = installDownloadStubs()
 
   it('fetches the hours CSV as a blob and saves it under the server\'s filename', async () => {
     apiGet.mockResolvedValue({
@@ -162,7 +148,7 @@ describe('HoursRecordList: CSV export', () => {
     render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     // main: no export button at all
     fireEvent.click(screen.getByRole('button', { name: 'hoursList.exportCSV' }))
-    await waitFor(() => expect(downloads).toEqual(['atv_hours_records_20261130.csv']))
+    await waitFor(() => expect(dl.downloads).toEqual(['atv_hours_records_20261130.csv']))
     expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/hours/csv', { responseType: 'blob' })
   })
 
@@ -172,7 +158,7 @@ describe('HoursRecordList: CSV export', () => {
     fireEvent.click(screen.getByRole('button', { name: 'hoursList.exportCSV' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
     expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('hoursList.exportAction')
-    expect(downloads).toEqual([])
+    expect(dl.downloads).toEqual([])
   })
 
   it('hides export with nothing to export, but still offers import', () => {

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { downloadExport } from '../utils/downloadExport'
 import { Car, Wrench, Fuel, Shield, FileText, HelpCircle, Droplets, Landmark } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -125,20 +126,10 @@ export default function GarageAnalytics() {
 
   const exportToPDF = async () => {
     try {
-      const response = await api.get('/analytics/garage/export', {
-        responseType: 'blob',
+      await downloadExport('/analytics/garage/export', `garage-analytics-${Date.now()}.pdf`, {
         params: { currency_code: currencyCode, locale, date_format: getActiveDateOrder() },
+        ignoreServerFilename: true,
       })
-
-      const blob = new Blob([response.data], { type: 'application/pdf' })
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', `garage-analytics-${Date.now()}.pdf`)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
     } catch (err) {
       console.error('PDF export failed:', err)
       toast.error(t('garage.exportPdfFailed'))
