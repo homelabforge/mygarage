@@ -78,6 +78,10 @@ beforeEach(() => {
   useOdometerRecordsMock.mockReturnValue({ data: { records: [record], latest_odometer_km: '80500' }, isLoading: false, error: null })
 })
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('OdometerRecordList — DataTable rows scoped to the named table', () => {
   it('renders the mileage cell INSIDE the named table and the unit-aware header (fails if the DataTable/caption is dropped or the mileage column vanishes; scoping stops the hero tile from satisfying it)', () => {
     render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
@@ -141,10 +145,6 @@ describe('OdometerRecordList — row actions + empty state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'odometerList.addFirstReading' }))
     expect(onAddClick).toHaveBeenCalled()
   })
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
 })
 
 describe('OdometerRecordList: CSV export', () => {
