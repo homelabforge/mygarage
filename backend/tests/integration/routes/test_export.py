@@ -630,3 +630,75 @@ class TestExportFilenameDate:
         assert response.headers["content-disposition"] == (
             f'attachment; filename="2015_Honda_Fit_{stem}_20260916.{ext}"'
         )
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (
+                "/api/vehicles/{vin}/reports/service-history-pdf",
+                "attachment; filename=service_history_{tag}_20260916.pdf",
+            ),
+            (
+                "/api/vehicles/{vin}/reports/sale-history-pdf",
+                "attachment; filename=sale_history_{fragment}_20260916.pdf",
+            ),
+            (
+                "/api/vehicles/{vin}/reports/service-history-csv",
+                "attachment; filename=service_history_{tag}_20260916.csv",
+            ),
+            (
+                "/api/vehicles/{vin}/reports/all-records-csv",
+                "attachment; filename=all_records_{tag}_20260916.csv",
+            ),
+            (
+                "/api/analytics/vehicles/{vin}/export",
+                "attachment; filename=mygarage-analytics-{tag}-20260916.pdf",
+            ),
+            # The garage PDF stamps the household's wall clock too: 21:00 on the 16th.
+            (
+                "/api/analytics/garage/export",
+                "attachment; filename=garage-analytics-20260916-210000.pdf",
+            ),
+            # Quoted, or the list's download falls back to its own name.
+            (
+                "/api/vehicles/{vin}/toll-transactions/export/csv",
+                'attachment; filename="toll_transactions_{tag}_2026-09-16.csv"',
+            ),
+        ],
+    )
+    async def test_report_and_analytics_filenames_carry_the_household_date(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle,
+        db_session,
+        keep_rows,
+        monkeypatch,
+        url: str,
+        expected: str,
+    ):
+        from sqlalchemy import delete
+
+        from app.models.settings import Setting
+        from app.utils import household_time
+        from app.utils.vehicle_key import download_tag, filename_fragment
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: D102 - datetime API
+                return _FROZEN_UTC.astimezone(tz) if tz else _FROZEN_UTC.replace(tzinfo=None)
+
+        await keep_rows("timezone")
+        await db_session.execute(delete(Setting).where(Setting.key == "timezone"))
+        db_session.add(Setting(key="timezone", value="America/Chicago"))
+        await db_session.commit()
+        monkeypatch.setattr(household_time, "datetime", _Frozen)
+        tag = download_tag(own_vehicle, own_vehicle.nickname)
+        fragment = filename_fragment(own_vehicle)
+
+        response = await client.get(url.format(vin=own_vehicle.vin), headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.headers["content-disposition"] == expected.format(
+            tag=tag, fragment=fragment
+        )

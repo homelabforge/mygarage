@@ -100,6 +100,11 @@ def household_today() -> date:
     return datetime.now(household_zone()).date()
 
 
+def household_now() -> datetime:
+    """The household's wall clock right now, zone attached. For stamps a person reads."""
+    return datetime.now(household_zone())
+
+
 # Liveness endpoints stay database-free: the Docker HEALTHCHECK hits
 # /health, and a locked SQLite file or an exhausted PostgreSQL pool must
 # not report a live HTTP process dead. None of them uses a calendar date.

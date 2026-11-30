@@ -36,9 +36,9 @@ from app.models.service_visit import ServiceVisit
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
-from app.routes import reports as reports_route
 from app.services import report_service
 from app.services.auth import create_access_token
+from app.utils import household_time
 from app.utils.pdf_generator import PDFReportGenerator
 from app.utils.render_context import RenderContext
 
@@ -82,7 +82,7 @@ class _FrozenDatetime(datetime):
 
 @pytest.fixture
 def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(reports_route, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(household_time, "datetime", _FrozenDatetime)
 
 
 _SPIED = (

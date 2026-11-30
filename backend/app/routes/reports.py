@@ -1,6 +1,6 @@
 """API routes for report generation and export."""
 
-from datetime import date, datetime
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -13,6 +13,7 @@ from app.models.user import User
 from app.services import report_service
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.utils.date_order import DATE_ORDER_PATTERN, resolve_date_order
+from app.utils.household_time import household_today
 from app.utils.pdf_generator import PDFReportGenerator
 from app.utils.render_context import render_context_for_request
 from app.utils.vehicle_key import download_tag, filename_fragment
@@ -62,7 +63,7 @@ async def download_service_history_pdf(
     )
 
     # Return as downloadable file
-    filename = f"service_history_{download_tag(vehicle, vehicle.nickname)}_{datetime.now().strftime('%Y%m%d')}.pdf"
+    filename = f"service_history_{download_tag(vehicle, vehicle.nickname)}_{household_today().strftime('%Y%m%d')}.pdf"
     return StreamingResponse(
         pdf_buffer,
         media_type="application/pdf",
@@ -87,7 +88,9 @@ async def download_sale_history_pdf(
         date_order=resolve_date_order(date_format, current_user),
     )
     pdf_buffer = await report_service.sale_history_pdf(db, vehicle, pdf_gen)
-    filename = f"sale_history_{filename_fragment(vehicle)}_{datetime.now().strftime('%Y%m%d')}.pdf"
+    filename = (
+        f"sale_history_{filename_fragment(vehicle)}_{household_today().strftime('%Y%m%d')}.pdf"
+    )
     return StreamingResponse(
         pdf_buffer,
         media_type="application/pdf",
@@ -197,7 +200,7 @@ async def download_service_history_csv(
     body = await report_service.service_history_csv(db, vehicle, context, start_date, end_date)
 
     # Return as downloadable file
-    filename = f"service_history_{download_tag(vehicle, vehicle.nickname)}_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"service_history_{download_tag(vehicle, vehicle.nickname)}_{household_today().strftime('%Y%m%d')}.csv"
     return StreamingResponse(
         iter([body]),
         media_type="text/csv",
@@ -224,7 +227,7 @@ async def download_all_records_csv(
     body = await report_service.all_records_csv(db, vehicle, context, year)
 
     # Return as downloadable file
-    filename = f"all_records_{download_tag(vehicle, vehicle.nickname)}_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"all_records_{download_tag(vehicle, vehicle.nickname)}_{household_today().strftime('%Y%m%d')}.csv"
     return StreamingResponse(
         iter([body]),
         media_type="text/csv",

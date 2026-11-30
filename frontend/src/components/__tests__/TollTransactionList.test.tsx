@@ -137,15 +137,14 @@ describe('TollTransactionList — empty state', () => {
 describe('TollTransactionList: CSV export', () => {
   const dl = installDownloadStubs()
 
-  it('fetches the toll CSV as a blob and saves it', async () => {
-    // The toll route doesn't quote its filename, so the list's own name wins.
+  it('fetches the toll CSV as a blob and saves it under the server\'s filename', async () => {
     apiGet.mockResolvedValue({
       data: new Blob(['Date\n']),
-      headers: { 'content-disposition': 'attachment; filename=toll_transactions_V1_2026-11-30.csv' },
+      headers: { 'content-disposition': 'attachment; filename="toll_transactions_V1_2026-11-30.csv"' },
     })
     render(<TollTransactionList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: 'tollList.export' }))
-    await waitFor(() => expect(dl.downloads).toEqual(['toll_transactions.csv']))
+    await waitFor(() => expect(dl.downloads).toEqual(['toll_transactions_V1_2026-11-30.csv']))
     expect(apiGet).toHaveBeenCalledWith('/vehicles/V1/toll-transactions/export/csv', { responseType: 'blob' })
   })
 
