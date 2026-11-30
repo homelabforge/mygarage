@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.insurance import InsuranceCoverage, InsurancePolicy
 from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.models.vehicle_share import VehicleShare
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
 from tests._policy_scope import PolicyScope
@@ -1477,7 +1478,7 @@ class TestHouseholdExport:
             ("HH-OWN", "Second", "300.00"),
         ]
 
-    async def test_a_policy_with_no_visible_vehicle_is_one_row_with_the_vehicle_columns_blank(
+    async def test_a_policy_with_no_vehicles_is_one_row_carrying_the_whole_premium(
         self, client, owner_headers, owned_vehicle
     ):
         await _create(client, owner_headers, policy_number="HH-BARE", provider="Umbrella Co")
@@ -1492,8 +1493,34 @@ class TestHouseholdExport:
         assert row["Provider"] == "Umbrella Co"
         assert row["Premium Frequency"] == "Semi-Annual"
         assert row["Start Date"] and row["End Date"]
-        link_columns = ("Vehicle", "Type", "Premium", "Deductible", "No-Claims Class")
-        assert [row[name] for name in (*link_columns, "Coverage Limits", "Notes")] == [""] * 7
+        # Nothing else to split it with, so the umbrella keeps its premium.
+        assert row["Premium"] == "600.00"
+        link_columns = ("Vehicle", "Type", "Deductible", "No-Claims Class")
+        assert [row[name] for name in (*link_columns, "Coverage Limits", "Notes")] == [""] * 6
+
+    async def test_a_creator_who_can_see_none_of_the_vehicles_gets_no_premium(
+        self, client, db_session, writer_headers, writer_user, owned_vehicle
+    ):
+        await _create(client, writer_headers, [_on(owned_vehicle.vin)], policy_number="HH-GONE")
+        # The share goes; the policy stays readable because the writer made it.
+        await db_session.execute(
+            delete(VehicleShare).where(
+                VehicleShare.vehicle_vin == owned_vehicle.vin,
+                VehicleShare.user_id == writer_user.id,
+            )
+        )
+        await db_session.commit()
+
+        response = await client.get(HOUSEHOLD_EXPORT, headers=writer_headers)
+
+        (row,) = [
+            row
+            for row in csv.DictReader(io.StringIO(response.text))
+            if row["Policy Number"] == "HH-GONE"
+        ]
+        # A hidden vehicle's cost stays out, or a spreadsheet total would count it.
+        assert row["Provider"] == "Progressive"
+        assert [row[name] for name in ("Vehicle", "Type", "Premium")] == ["", "", ""]
 
     async def test_every_status_newest_start_first_then_by_vehicle(
         self, client, owner_headers, owned_vehicle, second_vehicle

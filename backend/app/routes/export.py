@@ -1082,8 +1082,9 @@ def _insurance_cells(
 ) -> list[str]:
     """One insurance CSV row, Provider through Notes, for both insurance exports.
 
-    `share` is the vehicle's effective share of the premium. With no link the
-    vehicle's own columns come out blank.
+    `share` is what goes in Premium: the vehicle's effective share, or a
+    vehicle-less policy's whole premium. With no link the vehicle's own columns
+    come out blank.
     """
     return [
         policy.provider or "",
@@ -1194,7 +1195,10 @@ async def export_household_insurance_csv(
     entries: list[tuple[date, str, list[str]]] = []
     for policy in policies:
         if not policy.vehicles:
-            entries.append((policy.start_date, "", ["", *_insurance_cells(policy, None, None)]))
+            # An umbrella with no vehicles keeps its premium. One whose vehicles
+            # are all hidden from you doesn't, or a total would count them.
+            share = policy.premium_amount if policy.other_vehicle_count == 0 else None
+            entries.append((policy.start_date, "", ["", *_insurance_cells(policy, None, share)]))
         for link in policy.vehicles:
             cells = [link.vehicle_name, *_insurance_cells(policy, link, link.effective_share)]
             entries.append((policy.start_date, link.vehicle_name, cells))
