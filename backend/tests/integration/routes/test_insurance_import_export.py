@@ -111,6 +111,36 @@ async def test_two_vehicles_files_rebuild_one_household_policy(client, db_sessio
     )
 
 
+async def test_the_household_file_is_refused_by_a_vehicles_import(client, db_session, auth_headers):
+    await _import_csv(
+        client,
+        auth_headers,
+        RAM,
+        ROW.format(type="Full Coverage", premium="320.00", deductible="500.00", notes=""),
+    )
+    await _import_csv(
+        client,
+        auth_headers,
+        MIRAGE,
+        ROW.format(type="Liability", premium="280.00", deductible="", notes=""),
+    )
+    household = await client.get("/api/export/insurance/csv", headers=auth_headers)
+    assert household.status_code == 200, household.text
+    await scope.drop(db_session)
+    await db_session.commit()
+
+    # Imported here it would hang every policy in the house on this one vehicle.
+    response = await client.post(
+        f"/api/import/vehicles/{MIRAGE}/insurance/csv",
+        files={"file": ("insurance.csv", household.text, "text/csv")},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "This is a household export; import per vehicle"
+    assert await _policies(db_session) == []
+
+
 async def test_the_export_round_trips_each_vehicles_own_numbers(client, db_session, auth_headers):
     await _import_csv(
         client,

@@ -63,6 +63,8 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     "export_hours_records_csv": 4,
     "export_warranties_csv": 8,
     "export_insurance_csv": 11,
+    # The household insurance file: the vehicle file's columns with Vehicle in front.
+    "export_household_insurance_csv": 12,
     "export_tax_records_csv": 5,
     "export_financing_records_csv": 5,
     "export_notes_csv": 3,
@@ -122,6 +124,8 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Provider",
         "Policy Number",
         "Type",
+        # The household insurance file's vehicle name.
+        "Vehicle",
         # v3.3.0 renamed `Coverage` to `Coverage Details`, the actual model
         # attribute, and dropped `Terms` and `Max Claims`, which had no model
         # field at all and made the warranty export 500 on every row.

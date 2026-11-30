@@ -5,7 +5,7 @@
 import logging
 from typing import Any
 
-from fastapi import Depends, File, Form, Request, UploadFile
+from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -1015,7 +1015,13 @@ async def import_insurance_csv(
 
     # Validate and parse CSV
     csv_data = await validate_csv_upload(file)
-    csv_reader, _fields = _read_mygarage_csv(csv_data)
+    csv_reader, fields = _read_mygarage_csv(csv_data)
+    # The household file lists every policy in the house. Imported here it'd
+    # put all of them on this one vehicle.
+    if fields and "Vehicle" in fields:
+        raise HTTPException(
+            status_code=400, detail="This is a household export; import per vehicle"
+        )
 
     await lock_vehicle_for_write(db, vin)
 

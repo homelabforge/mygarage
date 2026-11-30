@@ -6,6 +6,8 @@ who may do what, plus the allocation invariant that keeps a policy's premium
 and its vehicles' shares from drifting apart.
 """
 
+import csv
+import io
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -1347,3 +1349,196 @@ class TestEuropeanPolicies:
             )
         assert response.status_code == 200, response.text
         assert response.json()["data"]["provider"] == "AXA"
+
+
+HOUSEHOLD_EXPORT = "/api/export/insurance/csv"
+
+
+def _household_rows(text: str, *numbers: str) -> list[tuple[str, ...]]:
+    """The export's rows for these policy numbers, in file order. Other tests'
+    leftovers can sit in the shared database, so each test reads only its own."""
+    return [
+        (row["Policy Number"], row["Vehicle"], row["Premium"])
+        for row in csv.DictReader(io.StringIO(text))
+        if row["Policy Number"] in numbers
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestHouseholdExport:
+    async def test_a_row_per_covered_vehicle_carrying_its_share(
+        self, client, owner_headers, owned_vehicle, second_vehicle
+    ):
+        await _create(
+            client,
+            owner_headers,
+            [
+                _on(owned_vehicle.vin, deductible="500.00", notes="daily"),
+                _on(SECOND_VIN, policy_type="Liability"),
+            ],
+            policy_number="HH-SPLIT",
+            premium_amount="600.01",
+        )
+
+        response = await client.get(HOUSEHOLD_EXPORT, headers=owner_headers)
+
+        assert response.status_code == 200, response.text
+        rows = [
+            row
+            for row in csv.DictReader(io.StringIO(response.text))
+            if row["Policy Number"] == "HH-SPLIT"
+        ]
+        assert [
+            (r["Vehicle"], r["Type"], r["Premium"], r["Deductible"], r["Notes"]) for r in rows
+        ] == [
+            ("Authz Test Vehicle", "Full Coverage", "300.01", "500.00", "daily"),
+            ("Second", "Liability", "300.00", "", ""),
+        ]
+        assert sum(Decimal(r["Premium"]) for r in rows) == Decimal("600.01")
+
+    async def test_the_columns_are_the_vehicle_files_with_vehicle_in_front(
+        self, client, owner_headers, owned_vehicle, second_vehicle
+    ):
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin), _on(SECOND_VIN, deductible="250.00", notes="weekend")],
+            policy_number="HH-COLS",
+        )
+
+        household = list(
+            csv.reader(
+                io.StringIO((await client.get(HOUSEHOLD_EXPORT, headers=owner_headers)).text)
+            )
+        )
+        per_vehicle = list(
+            csv.reader(
+                io.StringIO(
+                    (
+                        await client.get(
+                            f"/api/export/vehicles/{SECOND_VIN}/insurance/csv",
+                            headers=owner_headers,
+                        )
+                    ).text
+                )
+            )
+        )
+
+        assert household[0] == [*per_vehicle[0][:2], "Vehicle", *per_vehicle[0][2:]]
+        (vehicle_row,) = [row for row in per_vehicle[1:] if row[3] == "HH-COLS"]
+        (household_row,) = [
+            row for row in household[1:] if row[4] == "HH-COLS" and row[2] == "Second"
+        ]
+        assert household_row == [*vehicle_row[:2], "Second", *vehicle_row[2:]]
+
+    async def test_a_family_member_gets_only_the_vehicles_they_can_see_at_their_share(
+        self, client, owner_headers, reader_headers, owned_vehicle, second_vehicle
+    ):
+        # The reader has a read share on `owned_vehicle` and nothing on the second.
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin), _on(SECOND_VIN)],
+            policy_number="HH-SHARED",
+        )
+        await _create(client, owner_headers, [_on(SECOND_VIN)], policy_number="HH-HIDDEN")
+
+        response = await client.get(HOUSEHOLD_EXPORT, headers=reader_headers)
+
+        assert response.status_code == 200, response.text
+        # 300.00, the vehicle's share: splitting over what the reader can see would say 600.00.
+        assert _household_rows(response.text, "HH-SHARED", "HH-HIDDEN") == [
+            ("HH-SHARED", "Authz Test Vehicle", "300.00")
+        ]
+
+    async def test_auth_off_exports_every_policy(
+        self,
+        client,
+        owner_headers,
+        unrelated_headers,
+        owned_vehicle,
+        second_vehicle,
+        foreign_vehicle,
+        set_auth_mode,
+    ):
+        await _create(
+            client, owner_headers, [_on(owned_vehicle.vin), _on(SECOND_VIN)], policy_number="HH-OWN"
+        )
+        await _create(client, unrelated_headers, [_on(FOREIGN_VIN)], policy_number="HH-FOREIGN")
+        await set_auth_mode("none")
+
+        response = await client.get(HOUSEHOLD_EXPORT)
+
+        assert response.status_code == 200, response.text
+        assert sorted(_household_rows(response.text, "HH-OWN", "HH-FOREIGN")) == [
+            ("HH-FOREIGN", "Foreign", "600.00"),
+            ("HH-OWN", "Authz Test Vehicle", "300.00"),
+            ("HH-OWN", "Second", "300.00"),
+        ]
+
+    async def test_a_policy_with_no_visible_vehicle_is_one_row_with_the_vehicle_columns_blank(
+        self, client, owner_headers, owned_vehicle
+    ):
+        await _create(client, owner_headers, policy_number="HH-BARE", provider="Umbrella Co")
+
+        response = await client.get(HOUSEHOLD_EXPORT, headers=owner_headers)
+
+        (row,) = [
+            row
+            for row in csv.DictReader(io.StringIO(response.text))
+            if row["Policy Number"] == "HH-BARE"
+        ]
+        assert row["Provider"] == "Umbrella Co"
+        assert row["Premium Frequency"] == "Semi-Annual"
+        assert row["Start Date"] and row["End Date"]
+        link_columns = ("Vehicle", "Type", "Premium", "Deductible", "No-Claims Class")
+        assert [row[name] for name in (*link_columns, "Coverage Limits", "Notes")] == [""] * 7
+
+    async def test_every_status_newest_start_first_then_by_vehicle(
+        self, client, owner_headers, owned_vehicle, second_vehicle
+    ):
+        today = household_today()
+
+        def span(start: int, end: int) -> dict:
+            return {
+                "start_date": (today + timedelta(days=start)).isoformat(),
+                "end_date": (today + timedelta(days=end)).isoformat(),
+            }
+
+        # Listed by end date the long term comes first; by start date it's second.
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            policy_number="HH-LONG",
+            **span(-300, 400),
+        )
+        # The second vehicle's link comes first, so only a sort puts it after the first.
+        await _create(
+            client,
+            owner_headers,
+            [_on(SECOND_VIN), _on(owned_vehicle.vin)],
+            policy_number="HH-SHORT",
+            **span(-30, 150),
+        )
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            policy_number="HH-OLD",
+            **span(-700, -400),
+        )
+
+        response = await client.get(HOUSEHOLD_EXPORT, headers=owner_headers)
+
+        numbers = ("HH-LONG", "HH-SHORT", "HH-OLD")
+        assert [row[:2] for row in _household_rows(response.text, *numbers)] == [
+            ("HH-SHORT", "Authz Test Vehicle"),
+            ("HH-SHORT", "Second"),
+            ("HH-LONG", "Authz Test Vehicle"),
+            ("HH-OLD", "Authz Test Vehicle"),
+        ]
+
+    async def test_requires_authentication(self, client):
+        assert (await client.get(HOUSEHOLD_EXPORT)).status_code == 401

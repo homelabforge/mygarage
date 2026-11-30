@@ -664,6 +664,10 @@ class TestExportFilenameDate:
                 "/api/vehicles/{vin}/toll-transactions/export/csv",
                 'attachment; filename="toll_transactions_{tag}_2026-09-16.csv"',
             ),
+            (
+                "/api/export/insurance/csv",
+                'attachment; filename="mygarage_insurance_20260916.csv"',
+            ),
         ],
     )
     async def test_report_and_analytics_filenames_carry_the_household_date(

@@ -45,8 +45,10 @@ from app.models.tire import Tire, TireMountPeriod, TireReading, TireSet
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_dtc import VehicleDTC
+from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
 from app.services.fuel_service import resolve_station_names
+from app.services.insurance_service import InsuranceService
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
 from app.utils.csv_safe import sanitize_csv_row
 from app.utils.household_time import household_today
@@ -1073,6 +1075,31 @@ def _insurance_share(link: InsurancePolicyVehicle) -> float | None:
     return float(share) if share is not None else None
 
 
+def _insurance_cells(
+    policy: InsurancePolicy | InsurancePolicyResponse,
+    link: InsurancePolicyVehicle | PolicyVehicleResponse | None,
+    share: Decimal | None,
+) -> list[str]:
+    """One insurance CSV row, Provider through Notes, for both insurance exports.
+
+    `share` is the vehicle's effective share of the premium. With no link the
+    vehicle's own columns come out blank.
+    """
+    return [
+        policy.provider or "",
+        policy.policy_number or "",
+        (link.policy_type or "") if link else "",
+        policy.start_date.isoformat() if policy.start_date else "",
+        policy.end_date.isoformat() if policy.end_date else "",
+        _money_cell(share),
+        policy.premium_frequency or "",
+        _money_cell(link.deductible) if link else "",
+        (link.no_claims_class or "") if link else "",
+        coverage_text(link.coverages) if link else "",
+        (link.notes or "") if link else "",
+    ]
+
+
 @router.get("/vehicles/{vin}/insurance/csv")
 @limiter.limit(settings.rate_limit_exports)
 async def export_insurance_csv(
@@ -1113,32 +1140,70 @@ async def export_insurance_csv(
         "Notes",
     ]
 
-    rows = []
+    rows: list[list[str]] = []
     for link in links:
         policy = link.policy
         share = effective_shares(
             policy.premium_amount, [(item.id, item.premium_share) for item in policy.vehicle_links]
         ).get(link.id)
-        rows.append(
-            [
-                policy.provider or "",
-                policy.policy_number or "",
-                link.policy_type or "",
-                policy.start_date.isoformat() if policy.start_date else "",
-                policy.end_date.isoformat() if policy.end_date else "",
-                f"{share:.2f}" if share is not None else "",
-                policy.premium_frequency or "",
-                f"{link.deductible:.2f}" if link.deductible is not None else "",
-                link.no_claims_class or "",
-                coverage_text(link.coverages),
-                link.notes or "",
-            ]
-        )
+        rows.append(_insurance_cells(policy, link, share))
 
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
     filename = f"{export_basename(vehicle)}_insurance_{household_today().strftime('%Y%m%d')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/insurance/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_household_insurance_csv(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Every policy the caller can read, past ones too, one row per vehicle they can see.
+
+    Export only: the per-vehicle import refuses this file.
+    """
+    # The service already drops the vehicles this caller can't see and works out
+    # each link's share against the whole policy, so a family member's row
+    # never picks up the premium of a vehicle they can't see.
+    policies = await InsuranceService(db).list_policies(current_user, status="all")
+
+    headers = [
+        "Vehicle",
+        "Provider",
+        "Policy Number",
+        "Type",
+        "Start Date",
+        "End Date",
+        "Premium",
+        "Premium Frequency",
+        "Deductible",
+        "No-Claims Class",
+        "Coverage Limits",
+        "Notes",
+    ]
+
+    entries: list[tuple[date, str, list[str]]] = []
+    for policy in policies:
+        if not policy.vehicles:
+            entries.append((policy.start_date, "", ["", *_insurance_cells(policy, None, None)]))
+        for link in policy.vehicles:
+            cells = [link.vehicle_name, *_insurance_cells(policy, link, link.effective_share)]
+            entries.append((policy.start_date, link.vehicle_name, cells))
+    # Newest start first, then by vehicle. Both sorts are stable.
+    entries.sort(key=lambda entry: entry[1].casefold())
+    entries.sort(key=lambda entry: entry[0], reverse=True)
+
+    output = generate_csv_stream(headers, [cells for _, _, cells in entries])
+    filename = f"mygarage_insurance_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),

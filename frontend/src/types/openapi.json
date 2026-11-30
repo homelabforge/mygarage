@@ -39726,6 +39726,31 @@
         ]
       }
     },
+    "/api/export/insurance/csv": {
+      "get": {
+        "description": "Every policy the caller can read, past ones too, one row per vehicle they can see.\n\nExport only: the per-vehicle import refuses this file.",
+        "operationId": "export_household_insurance_csv_api_export_insurance_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Household Insurance Csv",
+        "tags": [
+          "export"
+        ]
+      }
+    },
     "/api/export/vehicles/{vin}/def/csv": {
       "get": {
         "description": "Export DEF records as CSV.",

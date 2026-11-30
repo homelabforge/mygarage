@@ -2234,7 +2234,11 @@
     "showHistory": "Show past policies",
     "hideHistory": "Hide past policies",
     "addToExisting": "Add to existing policy",
-    "noClaimsClass": "No-claims class"
+    "noClaimsClass": "No-claims class",
+    "exportAction": "export insurance policies",
+    "exportCSV": "Export CSV",
+    "exportToCSV": "Export every policy you can see to CSV, past ones included",
+    "exporting": "Exporting..."
   },
   "savePack": {
     "title": "Save as pack",
