@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+from app.services.document_images import PdfBusyError
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -327,6 +328,23 @@ async def handle_settings_key_unavailable(
     )
 
 
+async def handle_pdf_busy(request: Request, exc: PdfBusyError) -> JSONResponse:
+    """Another upload held the PDF reader past its wait: 503, try again shortly.
+
+    Raised from the document readers so it can't be mistaken for a file with no text.
+    """
+    logger.warning(
+        "Gave up waiting for the PDF reader on %s %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": str(exc)},
+        headers={"Retry-After": "30"},
+    )
+
+
 async def handle_setting_ciphertext_value(
     request: Request, exc: SettingCiphertextValue
 ) -> JSONResponse:
@@ -417,6 +435,7 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     register_exception_handler(app, SettingCiphertextValue, handle_setting_ciphertext_value)
     register_exception_handler(app, SettingValueNotText, handle_setting_value_not_text)
     register_exception_handler(app, PlaintextSecretsRemain, handle_plaintext_secrets_remain)
+    register_exception_handler(app, PdfBusyError, handle_pdf_busy)
 
 
 def safe_error_detail(exc: Exception, development_mode: bool = False) -> str:

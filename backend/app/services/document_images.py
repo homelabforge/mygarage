@@ -15,6 +15,8 @@ import io
 import logging
 import math
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 
 from PIL import Image, ImageOps
 
@@ -43,6 +45,29 @@ MIN_RENDER_ZOOM = 0.1
 #: PyMuPDF isn't thread-safe and its calls run in worker threads, so every use
 #: of it takes this. Two uploads at once wait their turn.
 PYMUPDF_LOCK = threading.Lock()
+#: How long a read waits for that turn. A worst-case 5-page render at the pixel
+#: budget is well under a minute; past this, something is stuck.
+PYMUPDF_LOCK_TIMEOUT_SECONDS = 120.0
+#: Text-layer reads stop here. Policies and stickers say what matters up front,
+#: and a crafted file with thousands of pages would hold the lock for all of them.
+MAX_TEXT_PDF_PAGES = 20
+MAX_TEXT_PDF_CHARS = 200_000
+
+
+class PdfBusyError(RuntimeError):
+    """Another upload held PyMuPDF past ``PYMUPDF_LOCK_TIMEOUT_SECONDS``. The app
+    answers it with a 503; nothing in between should swallow it."""
+
+
+@contextmanager
+def _pymupdf_turn() -> Generator[None]:
+    """Hold ``PYMUPDF_LOCK``, or give up after the timeout instead of hanging."""
+    if not PYMUPDF_LOCK.acquire(timeout=PYMUPDF_LOCK_TIMEOUT_SECONDS):
+        raise PdfBusyError("Another document is still being read. Try again in a moment.")
+    try:
+        yield
+    finally:
+        PYMUPDF_LOCK.release()
 
 
 def is_pdf(filename: str | None, content_type: str | None) -> bool:
@@ -56,8 +81,10 @@ def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool
         import pymupdf
 
         total = 0
-        with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-            for page in doc:
+        with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            for index, page in enumerate(doc.pages()):
+                if index >= MAX_TEXT_PDF_PAGES:
+                    break
                 text = page.get_text()
                 # Plain get_text() is always a str; its stub says str | list | dict.
                 if isinstance(text, str):
@@ -65,6 +92,8 @@ def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool
                 if total >= min_chars:
                     return True
         return False
+    except PdfBusyError:
+        raise
     except Exception as exc:  # noqa: BLE001 - an unreadable file is "no text"
         logger.info("PDF text layer check failed: %s", exc)
         return False
@@ -112,25 +141,51 @@ def open_upright(image_bytes: bytes) -> Image.Image:
 
 
 def pdf_text(pdf_bytes: bytes) -> str:
-    """Every page's text layer, joined. Blocking; run it in a thread."""
+    """The text layer of the first ``MAX_TEXT_PDF_PAGES`` pages, joined and cut at
+    ``MAX_TEXT_PDF_CHARS``. Blocking; run it in a thread."""
     import pymupdf
 
-    with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        texts = [page.get_text() for page in doc]
-    # Plain get_text() is always a str; its stub says str | list | dict.
-    return "\n".join(text for text in texts if isinstance(text, str))
+    texts: list[str] = []
+    length = 0
+    with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        total = doc.page_count
+        for index, page in enumerate(doc.pages()):
+            if index >= MAX_TEXT_PDF_PAGES or length >= MAX_TEXT_PDF_CHARS:
+                break
+            text = page.get_text()
+            # Plain get_text() is always a str; its stub says str | list | dict.
+            if isinstance(text, str):
+                texts.append(text)
+                length += len(text) + 1
+    if total > MAX_TEXT_PDF_PAGES:
+        logger.info(
+            "Read the text of the first %d of %d PDF pages, %d skipped",
+            MAX_TEXT_PDF_PAGES,
+            total,
+            total - MAX_TEXT_PDF_PAGES,
+        )
+    joined = "\n".join(texts)
+    if len(joined) > MAX_TEXT_PDF_CHARS:
+        logger.info("Cut a PDF's text at %d characters", MAX_TEXT_PDF_CHARS)
+        joined = joined[:MAX_TEXT_PDF_CHARS]
+    return joined
+
+
+def _render_pixels(width: float, height: float, zoom: float) -> int:
+    """The most pixels a page renders to at ``zoom``: MuPDF rounds each side out."""
+    return (math.floor(width * zoom) + 1) * (math.floor(height * zoom) + 1)
 
 
 def _fitted_zoom(width: float, height: float, zoom: float) -> float | None:
     """``zoom``, or less if that would render over ``MAX_OCR_PIXELS``. None when
     the page only fits below ``MIN_RENDER_ZOOM``."""
-    area = width * height
-    if area <= 0:
+    if width <= 0 or height <= 0:
         return None
-    if area * zoom * zoom <= MAX_OCR_PIXELS:
-        return zoom
-    # A hair under, since the pixmap rounds its sides up.
-    fitted = math.sqrt(MAX_OCR_PIXELS / area) * 0.99
+    fitted = min(zoom, math.sqrt(MAX_OCR_PIXELS / (width * height)))
+    # Counted with the rounding, so a page just under the budget on paper
+    # can't come out a row of pixels over it.
+    while fitted >= MIN_RENDER_ZOOM and _render_pixels(width, height, fitted) > MAX_OCR_PIXELS:
+        fitted *= 0.99
     return fitted if fitted >= MIN_RENDER_ZOOM else None
 
 
@@ -140,7 +195,7 @@ def render_pdf_pages(pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOO
     import pymupdf
 
     pages: list[bytes] = []
-    with PYMUPDF_LOCK, pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+    with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         total = doc.page_count
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
@@ -190,6 +245,8 @@ def to_images(
             sources = _pdf_pages(file_bytes, max_pages)
         else:
             sources = [Image.open(io.BytesIO(file_bytes))]
+    except PdfBusyError:
+        raise
     except Exception as exc:  # noqa: BLE001 - both libraries raise broadly
         raise ValueError("The file is not a readable PDF or image") from exc
     if not sources:

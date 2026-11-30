@@ -26,6 +26,7 @@ from app.models.insurance import InsuranceCoverage, InsurancePolicy
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
+from app.services import document_images
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
 from tests._policy_scope import PolicyScope
@@ -1482,6 +1483,21 @@ class TestPolicyPhotosWithoutAi:
         assert response.json()["source"] == "llm"
         reader.assert_awaited_once()
         ocr.assert_not_called()
+
+    async def test_a_busy_pdf_reader_is_a_clean_503(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Another upload holds the PDF lock past the wait: a clear answer, not a hang.
+        monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
+        assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
+        try:
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        finally:
+            document_images.PYMUPDF_LOCK.release()
+        assert response.status_code == 503, response.text
+        assert "Try again" in response.json()["detail"]
 
     @pytest.mark.skipif(not _HAS_TESSERACT, reason="no tesseract binary on this runner")
     async def test_real_tesseract_reads_a_rendered_policy(self, client: AsyncClient, auth_headers):

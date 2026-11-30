@@ -15,7 +15,7 @@ import pytesseract
 
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
-from app.services.document_images import open_upright, pdf_text, render_pdf_pages
+from app.services.document_images import PdfBusyError, open_upright, pdf_text, render_pdf_pages
 from app.services.document_parsers import (
     DocumentParserRegistry,
     DocumentType,
@@ -238,6 +238,9 @@ class DocumentOCRService:
 
             return full_text
 
+        except PdfBusyError:
+            # Not "no text": the next step would only wait on the lock again.
+            raise
         except ImportError:
             logger.error("PyMuPDF not installed - cannot extract text from PDF")
             return ""
@@ -258,34 +261,21 @@ class DocumentOCRService:
                     text_content.append(text)
 
             return "\n".join(text_content)
+        except PdfBusyError:
+            raise
         except Exception as e:
             logger.error("Error OCR-ing PDF bytes: %s", e)
             return ""
 
     async def _extract_text_from_image(self, file_path: str) -> str:
         """Extract text from an image file using OCR."""
-        if PADDLEOCR_ENABLED:
-            try:
-                text = await self._paddleocr_extract(file_path)
-                if text:
-                    return text
-            except Exception as e:
-                logger.warning("PaddleOCR failed, falling back to Tesseract: %s", e)
-
-        # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
+        # Same road as an upload: turned upright, inside the pixel budget, timed.
         try:
-            import pytesseract
-            from PIL import Image
-
-            image = await asyncio.to_thread(Image.open, file_path)
-            text = await asyncio.to_thread(pytesseract.image_to_string, image)
-            return str(text)
-        except ImportError:
-            logger.warning("PIL or pytesseract not installed")
-            return ""
-        except Exception as e:
+            img_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+        except OSError as e:
             logger.error("Error extracting text from image: %s", e)
             return ""
+        return await self._ocr_image_bytes(img_bytes)
 
     async def _ocr_image_bytes(self, img_bytes: bytes) -> str:
         """OCR image from bytes."""
@@ -311,33 +301,6 @@ class DocumentOCRService:
             return ""
         except Exception as e:
             logger.error("Error OCR-ing image bytes: %s", e)
-            return ""
-
-    async def _paddleocr_extract(self, file_path: str) -> str:
-        """Extract text using PaddleOCR."""
-        try:
-            if self._paddleocr is None:
-                from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
-
-                self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
-
-            result = self._paddleocr.ocr(file_path, cls=True)
-
-            lines = []
-            for line in result:
-                if line:
-                    for word_info in line:
-                        if word_info and len(word_info) > 1:
-                            text = word_info[1][0]
-                            lines.append(text)
-
-            return "\n".join(lines)
-
-        except ImportError:
-            logger.warning("PaddleOCR not installed")
-            return ""
-        except Exception as e:
-            logger.error("PaddleOCR extraction failed: %s", e)
             return ""
 
     async def _paddleocr_extract_bytes(self, img_bytes: bytes) -> str:

@@ -409,3 +409,128 @@ async def test_text_layer_reads_hold_the_pymupdf_lock(read: Any, tmp_path: Path)
         await read(_text_pdf(), tmp_path)
     assert held
     assert all(held)
+
+
+def _numbered_pdf(pages: int) -> bytes:
+    doc = pymupdf.open()
+    for n in range(1, pages + 1):
+        doc.new_page(width=300, height=300).insert_text((20, 40), f"marker page {n} end")
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _count_get_text() -> tuple[list[int], Any]:
+    calls: list[int] = []
+    real = pymupdf.Page.get_text
+
+    def _spy(page: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append(page.number)
+        return real(page, *args, **kwargs)
+
+    return calls, _spy
+
+
+def test_a_text_read_stops_at_the_page_cap(
+    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+):
+    """Thousands of pages under the global lock would stall every other upload."""
+    calls, spy = _count_get_text()
+    with (
+        caplog_only(document_images.__name__),
+        caplog.at_level(logging.INFO, logger=document_images.__name__),
+        patch.object(pymupdf.Page, "get_text", new=spy),
+    ):
+        text = document_images.pdf_text(_numbered_pdf(25))
+    assert len(calls) == 20
+    assert "marker page 20 end" in text
+    assert "marker page 21 end" not in text
+    assert any("first 20 of 25" in r.getMessage() for r in caplog.records)
+
+
+def test_a_text_read_stops_at_the_character_cap(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+):
+    monkeypatch.setattr(document_images, "MAX_TEXT_PDF_CHARS", 30)
+    with (
+        caplog_only(document_images.__name__),
+        caplog.at_level(logging.INFO, logger=document_images.__name__),
+    ):
+        text = document_images.pdf_text(_numbered_pdf(5))
+    assert len(text) == 30
+    assert any("30 characters" in r.getMessage() for r in caplog.records)
+
+
+def test_the_text_layer_check_stops_at_the_page_cap():
+    calls, spy = _count_get_text()
+    with patch.object(pymupdf.Page, "get_text", new=spy):
+        assert document_images.has_text_layer(_blank_pdf(25)) is False
+    assert len(calls) == 20
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(lambda pdf: document_images.pdf_text(pdf), id="pdf_text"),
+        pytest.param(lambda pdf: document_images.render_pdf_pages(pdf, max_pages=1), id="render"),
+        pytest.param(lambda pdf: document_images.has_text_layer(pdf), id="has_text_layer"),
+        pytest.param(lambda pdf: to_images(pdf, "scan.pdf", "application/pdf"), id="vision"),
+    ],
+)
+def test_a_held_lock_fails_the_read_instead_of_hanging(read: Any, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
+    assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
+    try:
+        with pytest.raises(document_images.PdfBusyError):
+            read(_blank_pdf(1))
+    finally:
+        document_images.PYMUPDF_LOCK.release()
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(
+            lambda pdf, _tmp: DocumentOCRService().extract_text_from_bytes(pdf, is_pdf=True),
+            id="document",
+        ),
+        pytest.param(
+            lambda pdf, _tmp: DocumentOCRService()._ocr_pdf_bytes(pdf),
+            id="document_scan",
+        ),
+    ],
+)
+async def test_the_busy_error_gets_past_the_ocr_service(
+    read: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The service's catch-alls would turn it into "no text", and the next step
+    would wait on the lock all over again."""
+    monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
+    assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
+    try:
+        with pytest.raises(document_images.PdfBusyError):
+            await read(_blank_pdf(1), tmp_path)
+    finally:
+        document_images.PYMUPDF_LOCK.release()
+
+
+def test_a_page_just_under_the_budget_still_renders_under_it():
+    """A 3605.55 pt square at 2x is 51,999,963 px on paper, but MuPDF rounds
+    each side up to 7212, which is 52,012,944."""
+    spy = _PixmapSpy()
+    pdf = _one_page_pdf(3605.55)
+    with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
+        document_images.render_pdf_pages(pdf, max_pages=1)
+    ((zoom, width, height, _),) = spy.calls
+    rendered = (pymupdf.Rect(0, 0, width, height) * pymupdf.Matrix(zoom, zoom)).irect
+    assert rendered.width * rendered.height <= document_images.MAX_OCR_PIXELS
+
+
+async def test_a_huge_photo_on_the_file_path_is_refused(tmp_path: Path):
+    buffer = io.BytesIO()
+    Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
+    photo = tmp_path / "policy.png"
+    photo.write_bytes(buffer.getvalue())
+    with patch("pytesseract.image_to_string", return_value="text") as ocr:
+        assert await DocumentOCRService()._extract_text_from_image(str(photo)) == ""
+    ocr.assert_not_called()
