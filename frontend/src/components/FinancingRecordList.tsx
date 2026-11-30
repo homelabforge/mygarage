@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Edit, Trash2, Plus, AlertCircle, Landmark } from 'lucide-react'
+import { Edit, Trash2, Plus, AlertCircle, Landmark, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { FinancingRecord } from '../types/financing'
 import { FINANCING_CATEGORIES } from '../schemas/financing'
@@ -31,6 +32,7 @@ export default function FinancingRecordList({ vin }: FinancingRecordListProps) {
   const confirm = useConfirm()
   const [showForm, setShowForm] = useState(false)
   const [editingRecord, setEditingRecord] = useState<FinancingRecord | undefined>()
+  const [exporting, setExporting] = useState(false)
 
   const records = data?.financing_records ?? []
 
@@ -54,6 +56,17 @@ export default function FinancingRecordList({ vin }: FinancingRecordListProps) {
         toast.error(getActionErrorMessage(err, t('financingList.deleteAction')))
       },
     })
+  }
+
+  const handleExportCSV = async (): Promise<void> => {
+    setExporting(true)
+    try {
+      await downloadExport(`/export/vehicles/${vin}/financing/csv`, 'financing_records.csv')
+    } catch (err) {
+      toast.error(getActionErrorMessage(err, t('financingList.exportAction')))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const handleSuccess = () => {
@@ -130,7 +143,14 @@ export default function FinancingRecordList({ vin }: FinancingRecordListProps) {
             </p>
           )}
         </div>
-        <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('financingList.addRecord')}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {records.length > 0 && (
+            <Button variant="secondary" icon={Download} onClick={() => void handleExportCSV()} loading={exporting} title={t('financingList.exportToCSV')}>
+              {exporting ? t('financingList.exporting') : t('financingList.exportCSV')}
+            </Button>
+          )}
+          <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('financingList.addRecord')}</Button>
+        </div>
       </div>
 
       {error && (

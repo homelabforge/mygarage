@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, fireEvent } from '../../__tests__/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within, fireEvent, waitFor } from '../../__tests__/test-utils'
 import { formatCurrency } from '../../utils/formatUtils'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import type { FinancingRecord } from '../../types/financing'
@@ -12,12 +12,15 @@ vi.mock('../../hooks/queries/useFinancingRecords', () => ({
 }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const apiGet = vi.hoisted(() => vi.fn())
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 // Stub the form so the list's Add/Edit routing can be asserted.
 vi.mock('../FinancingRecordForm', () => ({
   default: ({ record }: { record?: { id: number } }) => <div data-testid="financing-form">{record ? `editing:${record.id}` : 'creating'}</div>,
 }))
 
 import FinancingRecordList from '../FinancingRecordList'
+import { toast } from 'sonner'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
 
 const recA = {
@@ -28,9 +31,23 @@ const recB = { id: 2, date: '2026-04-01', category: 'upfront_fee', amount: '1200
 const money = (v: number | string) => formatCurrency(v, { currencyCode: 'USD', locale: 'en-US' })
 const table = () => screen.getByRole('table', { name: 'financingList.tableCaption' })
 
+// jsdom has no object URLs, so the export tests define them; put back whatever was there.
+const urlProps = ['createObjectURL', 'revokeObjectURL'] as const
+const savedUrl = urlProps.map((name) => Object.getOwnPropertyDescriptor(window.URL, name))
+
 beforeEach(() => {
-  vi.clearAllMocks()
+  // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
+  vi.resetAllMocks()
   useFinancingRecordsMock.mockReturnValue({ data: { financing_records: [recA, recB] }, isLoading: false, error: null })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  urlProps.forEach((name, i) => {
+    const saved = savedUrl[i]
+    if (saved) Object.defineProperty(window.URL, name, saved)
+    else delete (window.URL as unknown as Record<string, unknown>)[name]
+  })
 })
 
 describe('FinancingRecordList — DataTable cells scoped to the named table', () => {
@@ -130,5 +147,46 @@ describe('FinancingRecordList — empty state', () => {
     expect(screen.getByText('financingList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'financingList.addFirstRecord' }))
     expect(screen.getByTestId('financing-form')).toHaveTextContent('creating')
+  })
+})
+
+describe('FinancingRecordList: CSV export', () => {
+  const downloads: string[] = []
+
+  beforeEach(() => {
+    downloads.length = 0
+    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
+    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+  })
+
+  it('fetches the financing CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date\n']),
+      headers: { 'content-disposition': 'attachment; filename="2018_Honda_Accord_financing_records_20261130.csv"' },
+    })
+    render(<FinancingRecordList vin="V1" />)
+    // main: no export button at all
+    fireEvent.click(screen.getByRole('button', { name: 'financingList.exportCSV' }))
+    await waitFor(() => expect(downloads).toEqual(['2018_Honda_Accord_financing_records_20261130.csv']))
+    expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/financing/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<FinancingRecordList vin="V1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'financingList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('financingList.exportAction')
+    expect(downloads).toEqual([])
+  })
+
+  it('hides export with nothing to export', () => {
+    useFinancingRecordsMock.mockReturnValue({ data: { financing_records: [] }, isLoading: false, error: null })
+    render(<FinancingRecordList vin="V1" />)
+    expect(screen.getByText('financingList.noRecords')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'financingList.exportCSV' })).toBeNull()
   })
 })

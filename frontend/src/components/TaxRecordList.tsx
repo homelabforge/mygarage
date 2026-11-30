@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Edit, Trash2, Plus, AlertCircle, FileText } from 'lucide-react'
+import { Edit, Trash2, Plus, AlertCircle, FileText, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { TaxRecord } from '../types/tax'
 import { taxTypeLabel } from '../schemas/tax'
@@ -27,6 +28,7 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
   const confirm = useConfirm()
   const [showForm, setShowForm] = useState(false)
   const [editingRecord, setEditingRecord] = useState<TaxRecord | undefined>()
+  const [exporting, setExporting] = useState(false)
 
   const records = data?.records ?? []
 
@@ -50,6 +52,17 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
         toast.error(getActionErrorMessage(err, t('taxList.deleteAction')))
       },
     })
+  }
+
+  const handleExportCSV = async (): Promise<void> => {
+    setExporting(true)
+    try {
+      await downloadExport(`/export/vehicles/${vin}/tax/csv`, 'tax_records.csv')
+    } catch (err) {
+      toast.error(getActionErrorMessage(err, t('taxList.exportAction')))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const handleSuccess = () => {
@@ -119,7 +132,14 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
             </p>
           )}
         </div>
-        <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('taxList.addRecord')}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {records.length > 0 && (
+            <Button variant="secondary" icon={Download} onClick={() => void handleExportCSV()} loading={exporting} title={t('taxList.exportToCSV')}>
+              {exporting ? t('taxList.exporting') : t('taxList.exportCSV')}
+            </Button>
+          )}
+          <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('taxList.addRecord')}</Button>
+        </div>
       </div>
 
       {error && (

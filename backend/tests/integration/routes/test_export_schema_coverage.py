@@ -46,6 +46,7 @@ from httpx import AsyncClient
 from sqlalchemy import inspect
 
 from app.models.def_record import DEFRecord
+from app.models.financing import FinancingRecord
 from app.models.fuel import FuelRecord
 from app.models.hours import HoursRecord
 from app.models.note import Note
@@ -297,6 +298,20 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Notes": "notes",
         },
         exclude={"id", "vin", "created_at"},
+    ),
+    ExportCoverageSpec(
+        name="financing",
+        model=FinancingRecord,
+        url_pattern="/api/export/vehicles/{vin}/financing/csv",
+        header_to_attr={
+            "Date": "date",
+            "Category": "category",
+            "Amount": "amount",
+            # Written as the vendor's name, not the id.
+            "Vendor": "vendor_id",
+            "Notes": "notes",
+        },
+        exclude={"id", "vin", "created_at", "updated_at"},
     ),
     ExportCoverageSpec(
         name="notes",

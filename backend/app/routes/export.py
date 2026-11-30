@@ -1193,6 +1193,53 @@ async def export_tax_records_csv(
     )
 
 
+@router.get("/vehicles/{vin}/financing/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_financing_records_csv(
+    request: Request,
+    vin: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Export financing records as CSV, newest first."""
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    # Vendors come in with the records so the name column doesn't lazy load per row.
+    result = await db.execute(
+        select(FinancingRecord)
+        .where(FinancingRecord.vin == vin)
+        .options(selectinload(FinancingRecord.vendor))
+        .order_by(FinancingRecord.date.desc(), FinancingRecord.id.desc())
+    )
+    records = result.scalars().all()
+
+    headers = ["Date", "Category", "Amount", "Vendor", "Notes"]
+
+    # Category is the stored code, so the file reads the same in any language.
+    rows = [
+        [
+            record.date.isoformat(),
+            record.category,
+            _money_cell(record.amount),
+            record.vendor.name if record.vendor else "",
+            record.notes or "",
+        ]
+        for record in records
+    ]
+
+    output = generate_csv_stream(headers, rows)
+
+    filename = (
+        f"{export_basename(vehicle)}_financing_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    )
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/vehicles/{vin}/notes/csv")
 @limiter.limit(settings.rate_limit_exports)
 async def export_notes_csv(

@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // TaxRecordList calls useQueryClient() (TaxRecordList.tsx:18), so it MUST render inside the QueryClient+Router
 // providers test-utils supplies (setup.ts does NOT mock @tanstack/react-query; bare @testing-library/react
 // render would throw "No QueryClient set"). test-utils re-exports screen/within/fireEvent — nothing else changes.
-import { render, screen, within, fireEvent } from '../../__tests__/test-utils'
+import { render, screen, within, fireEvent, waitFor } from '../../__tests__/test-utils'
 import { formatCurrency } from '../../utils/formatUtils'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import type { TaxRecord } from '../../types/tax'
@@ -15,6 +15,8 @@ vi.mock('../../hooks/queries/useTaxRecords', () => ({
 }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const apiGet = vi.hoisted(() => vi.fn())
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 // The list mounts TaxRecordForm itself; stub it so the internal Add/Edit routing is assertable
 // (it echoes whether it is creating or editing which record) without rendering the real form.
 vi.mock('../TaxRecordForm', () => ({
@@ -22,6 +24,7 @@ vi.mock('../TaxRecordForm', () => ({
 }))
 
 import TaxRecordList from '../TaxRecordList'
+import { toast } from 'sonner'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
 
 const recA = { id: 1, date: '2026-03-01', tax_type: 'registration', amount: '85.50', renewal_date: '2027-03-01', notes: 'annual' } as unknown as TaxRecord
@@ -36,9 +39,23 @@ const table = () => screen.getByRole('table', { name: 'taxList.tableCaption' })
 // yet (R2-M1).
 const anyTable = () => screen.getByRole('table')
 
+// jsdom has no object URLs, so the export tests define them; put back whatever was there.
+const urlProps = ['createObjectURL', 'revokeObjectURL'] as const
+const savedUrl = urlProps.map((name) => Object.getOwnPropertyDescriptor(window.URL, name))
+
 beforeEach(() => {
-  vi.clearAllMocks()
+  // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
+  vi.resetAllMocks()
   useTaxRecordsMock.mockReturnValue({ data: { records: [recA, recB] }, isLoading: false, error: null })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  urlProps.forEach((name, i) => {
+    const saved = savedUrl[i]
+    if (saved) Object.defineProperty(window.URL, name, saved)
+    else delete (window.URL as unknown as Record<string, unknown>)[name]
+  })
 })
 
 describe('TaxRecordList — DataTable cells scoped to the named table', () => {
@@ -123,5 +140,46 @@ describe('TaxRecordList — empty state', () => {
     expect(screen.getByText('taxList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'taxList.addFirstRecord' }))
     expect(screen.getByTestId('tax-form')).toHaveTextContent('creating')
+  })
+})
+
+describe('TaxRecordList: CSV export', () => {
+  const downloads: string[] = []
+
+  beforeEach(() => {
+    downloads.length = 0
+    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
+    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+  })
+
+  it('fetches the tax CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date\n']),
+      headers: { 'content-disposition': 'attachment; filename="2018_Honda_Accord_tax_records_20261130.csv"' },
+    })
+    render(<TaxRecordList vin="V1" />)
+    // main: no export button at all
+    fireEvent.click(screen.getByRole('button', { name: 'taxList.exportCSV' }))
+    await waitFor(() => expect(downloads).toEqual(['2018_Honda_Accord_tax_records_20261130.csv']))
+    expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/tax/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<TaxRecordList vin="V1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'taxList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('taxList.exportAction')
+    expect(downloads).toEqual([])
+  })
+
+  it('hides export with nothing to export', () => {
+    useTaxRecordsMock.mockReturnValue({ data: { records: [] }, isLoading: false, error: null })
+    render(<TaxRecordList vin="V1" />)
+    expect(screen.getByText('taxList.noRecords')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'taxList.exportCSV' })).toBeNull()
   })
 })

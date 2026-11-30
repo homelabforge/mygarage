@@ -377,6 +377,102 @@ class TestHoursCSVExport:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+class TestFinancingCSVExport:
+    """Financing gets its own CSV, built the way the tax one is."""
+
+    async def test_export_financing_csv(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
+    ):
+        import csv
+        import io
+        import re
+        import uuid
+        from datetime import date
+        from decimal import Decimal
+
+        from sqlalchemy import delete
+
+        from app.models.financing import FinancingRecord
+        from app.models.vendor import Vendor
+
+        vendor = Vendor(name=f"Ally Auto {uuid.uuid4().hex[:8]}")
+        db_session.add(vendor)
+        await db_session.flush()
+        vendor_id, vendor_name = vendor.id, vendor.name
+        db_session.add_all(
+            [
+                FinancingRecord(
+                    vin=own_vehicle.vin,
+                    date=date(2026, 3, 1),
+                    amount=Decimal("0"),
+                    category="loan_payment",
+                    notes="skip month",
+                ),
+                FinancingRecord(
+                    vin=own_vehicle.vin,
+                    vendor_id=vendor_id,
+                    date=date(2026, 4, 1),
+                    amount=Decimal("412.37"),
+                    category="lease_payment",
+                ),
+            ]
+        )
+        await db_session.commit()
+        # Empty the identity map so the vendor has to come from the route's own
+        # query; a lazy load there blows up under async instead of hiding.
+        db_session.expunge_all()
+
+        try:
+            response = await client.get(
+                f"/api/export/vehicles/{own_vehicle.vin}/financing/csv", headers=auth_headers
+            )
+            assert response.status_code == 200, response.text
+            assert "text/csv" in response.headers.get("content-type", "")
+            assert re.fullmatch(
+                r'attachment; filename="2015_Honda_Fit_financing_records_\d{8}\.csv"',
+                response.headers["content-disposition"],
+            )
+
+            reader = csv.DictReader(io.StringIO(response.text))
+            assert reader.fieldnames == [
+                "units_version",
+                "unit_system",
+                "Date",
+                "Category",
+                "Amount",
+                "Vendor",
+                "Notes",
+            ]
+            rows = [
+                [r["Date"], r["Category"], r["Amount"], r["Vendor"], r["Notes"]] for r in reader
+            ]
+            # Newest first; the zero payment keeps its 0.00 and has no vendor.
+            assert rows == [
+                ["2026-04-01", "lease_payment", "412.37", vendor_name, ""],
+                ["2026-03-01", "loan_payment", "0.00", "", "skip month"],
+            ]
+        finally:
+            await db_session.rollback()
+            stored = await db_session.get(Vendor, vendor_id)
+            if stored is not None:
+                await db_session.execute(
+                    delete(FinancingRecord).where(FinancingRecord.vendor_id == vendor_id)
+                )
+                await db_session.delete(stored)
+                await db_session.commit()
+
+    async def test_export_financing_csv_forbidden_without_a_share(
+        self, client: AsyncClient, non_admin_headers, test_vehicle
+    ):
+        response = await client.get(
+            f"/api/export/vehicles/{test_vehicle['vin']}/financing/csv",
+            headers=non_admin_headers,
+        )
+        assert response.status_code == 403
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 class TestFullVehicleJSONExportHours:
     """Phase 9: full-vehicle JSON export gains an hours_records array."""
 

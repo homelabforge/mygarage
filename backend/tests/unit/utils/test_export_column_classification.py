@@ -56,7 +56,7 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     "export_fuel_records_csv": 37,
     "export_def_records_csv": 9,
     "export_odometer_records_csv": 3,
-    # The five dimensionless pairs, which call `generate_csv_stream` directly
+    # The dimensionless exports, which call `generate_csv_stream` directly
     # and never reach `apply_unit_set`. Covered anyway: a unit-bearing column
     # added to one of these is a real hazard too, and a worse one, because
     # there is no conversion layer to have missed.
@@ -64,6 +64,7 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     "export_warranties_csv": 8,
     "export_insurance_csv": 11,
     "export_tax_records_csv": 5,
+    "export_financing_records_csv": 5,
     "export_notes_csv": 3,
 }
 
