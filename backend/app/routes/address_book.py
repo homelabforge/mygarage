@@ -80,27 +80,42 @@ async def _sync_to_vendor(
         # SAVEPOINT was rolled back; parent transaction (address book write) unaffected
 
 
+# The form fills fuel_type_used with the vehicle's own fuel type unless it has
+# a second one, so it often says what the car is, not what it got. These read
+# as the fuel the pump gave. A litre fill tagged electric goes generic, or it
+# would land in the kWh average.
+_PUMP_FUEL: dict[str, str] = {
+    "hybrid": "gasoline",
+    "plugin_hybrid": "gasoline",
+    "propane_lpg": "propane",
+    "electric": "liquid",
+}
+
+
 async def _station_fuel_stats(
     db: AsyncSession, entry_ids: Collection[int], current_user: User | None
 ) -> dict[int, StationFuelStats]:
     """Each station's fill-ups on the vehicles this caller can see, in one query.
 
     Archived vehicles count, it's history. A fill is electric if it has kWh,
-    else propane if it has propane litres or a tank size and count, else its
-    fuel_type_used ("liquid" when there's none). The average per kind is spend
-    over quantity, from fills with both.
+    else propane if it has propane litres or a tank size and count, else the
+    fuel that came out of the pump (see `_PUMP_FUEL`; "liquid" when there's no
+    type). The average per kind is spend over quantity, from fills with both.
     """
     electric = FuelRecord.kwh.is_not(None)
     propane = or_(
         FuelRecord.propane_liters.is_not(None),
         and_(FuelRecord.tank_size_kg.is_not(None), FuelRecord.tank_quantity.is_not(None)),
     )
-    # A litre fill tagged electric would land in the kWh average otherwise.
-    untyped = or_(FuelRecord.fuel_type_used.is_(None), FuelRecord.fuel_type_used == "electric")
+    pump_fuel = [
+        (FuelRecord.fuel_type_used == stored, literal(pumped))
+        for stored, pumped in _PUMP_FUEL.items()
+    ]
     kind = case(
         (electric, literal("electric")),
         (propane, literal("propane")),
-        (untyped, literal("liquid")),
+        *pump_fuel,
+        (FuelRecord.fuel_type_used.is_(None), literal("liquid")),
         else_=FuelRecord.fuel_type_used,
     )
     # kwh, propane_liters and liters are all scale 3.
@@ -148,10 +163,14 @@ async def _station_fuel_stats(
         # the only empty case.
         if qty is not None:
             station.kinds.append(StationFuelKind(kind=kind_name, quantity=qty, spent=spent))
-    # Biggest spend first, so the station's usual fuel leads.
     for station in stats.values():
-        station.kinds.sort(key=lambda k: k.spent, reverse=True)
+        station.kinds = _by_spend(station.kinds)
     return stats
+
+
+def _by_spend(kinds: list[StationFuelKind]) -> list[StationFuelKind]:
+    """Biggest spend first, so the station's usual fuel leads; ties go by name."""
+    return sorted(kinds, key=lambda k: (-k.spent, k.kind))
 
 
 async def _with_fuel_stats(

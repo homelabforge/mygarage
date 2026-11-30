@@ -39,6 +39,7 @@ import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { formatCurrencyZero } from '../utils/formatUtils'
 import { formatPricePerUnit } from '../utils/decimalSafe'
 import { singleVolumeUnitLabel } from '../utils/unitFormat'
+import { FUEL_TYPE_VALUES } from '../constants/fuel'
 
 // Icon per canonical category, used on both the filter chips and the card badge.
 const CATEGORY_ICONS: Record<string, IconType> = {
@@ -71,10 +72,11 @@ function StationSpend({ stats }: { stats: StationFuelStats }): React.JSX.Element
   const { units } = useUnitPreference()
   const { currencyCode, locale } = useCurrencyPreference()
 
+  // 'liquid' and any type the app doesn't know read as plain "Fuel".
   const kindLabel = (kind: string): string => {
-    if (kind === 'liquid') return t('addressBook.fuelKindLiquid')
     if (kind === 'propane') return t('forms:fuel.fuelTypes.propane_lpg')
-    return t(`forms:fuel.fuelTypes.${kind}`, { defaultValue: kind })
+    if ((FUEL_TYPE_VALUES as readonly string[]).includes(kind)) return t(`forms:fuel.fuelTypes.${kind}`)
+    return t('addressBook.fuelKindLiquid')
   }
 
   return (

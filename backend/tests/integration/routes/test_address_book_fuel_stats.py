@@ -23,6 +23,8 @@ from app.models.fuel import FuelRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
+from app.routes.address_book import _by_spend
+from app.schemas.address_book import StationFuelKind
 
 API = "/api/address-book"
 
@@ -284,6 +286,59 @@ class TestStationSpend:
             "liquid": (Decimal("40"), Decimal("60")),
         }
 
+    async def test_hybrid_fills_are_gasoline_from_the_pump(self, client, owner_headers, garage):
+        station = await garage.station()
+        await garage.fill(
+            station, liters=Decimal("40"), cost=Decimal("60"), fuel_type_used="gasoline"
+        )
+        await garage.fill(
+            station, liters=Decimal("20"), cost=Decimal("30"), fuel_type_used="hybrid"
+        )
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats is not None
+        assert _kinds(stats) == {"gasoline": (Decimal("60"), Decimal("90"))}
+
+    async def test_plugin_hybrid_fills_are_gasoline_from_the_pump(
+        self, client, owner_headers, garage
+    ):
+        station = await garage.station()
+        await garage.fill(
+            station, liters=Decimal("40"), cost=Decimal("60"), fuel_type_used="gasoline"
+        )
+        await garage.fill(
+            station, liters=Decimal("10"), cost=Decimal("16"), fuel_type_used="plugin_hybrid"
+        )
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats is not None
+        assert _kinds(stats) == {"gasoline": (Decimal("50"), Decimal("76"))}
+
+    async def test_an_lpg_litre_fill_joins_the_propane_average(self, client, owner_headers, garage):
+        station = await garage.station()
+        await garage.fill(
+            station, liters=Decimal("30"), cost=Decimal("45"), fuel_type_used="propane_lpg"
+        )
+        await garage.fill(station, propane_liters=Decimal("20"), cost=Decimal("40"))
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats is not None
+        # One propane line, litres either way: $85 over 50 L.
+        assert _kinds(stats) == {"propane": (Decimal("50"), Decimal("85"))}
+
+    async def test_zero_kwh_still_reads_as_a_charge(self, client, owner_headers, garage):
+        # Any kWh value makes it electric, as in fuel analytics. Zero kWh is no
+        # quantity, so it counts in spend but in no average.
+        station = await garage.station()
+        await garage.fill(station, kwh=Decimal("0"), liters=Decimal("40"), cost=Decimal("60"))
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats == {"fill_count": 1, "total_spent": "60.00", "kinds": []}
+
     async def test_a_station_with_no_fills_has_no_stats(self, client, owner_headers, garage):
         station = await garage.station()
 
@@ -363,6 +418,15 @@ async def test_a_saved_edit_answers_with_the_callers_stats(client, reader_header
     stats = response.json()["fuel_stats"]
     assert stats["fill_count"] == 1
     assert Decimal(stats["total_spent"]) == Decimal("60")
+
+
+def test_kinds_sort_by_spend_then_name() -> None:
+    def k(kind: str, spent: str) -> StationFuelKind:
+        return StationFuelKind(kind=kind, quantity=Decimal("10"), spent=Decimal(spent))
+
+    ordered = _by_spend([k("gasoline", "60"), k("diesel", "60"), k("electric", "90")])
+
+    assert [x.kind for x in ordered] == ["electric", "diesel", "gasoline"]
 
 
 def _statement_recorder(statements: list[str]) -> Callable[..., None]:

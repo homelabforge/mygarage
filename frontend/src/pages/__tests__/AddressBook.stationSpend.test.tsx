@@ -95,6 +95,14 @@ describe('AddressBook page: station spend', () => {
     expect(screen.getByText('Propane / LPG: $2.00/L')).toBeInTheDocument()
   })
 
+  it('reads a fuel type it does not know as plain fuel, not the stored string', async () => {
+    await showPage(
+      station({ fill_count: 1, total_spent: '30.00', kinds: [{ kind: 'kerosene', quantity: '20.000', spent: '30.00' }] }),
+    )
+
+    expect(screen.getByText('Fuel: $1.50/L')).toBeInTheDocument()
+  })
+
   it('shows free charging as $0.00, not a dash', async () => {
     await showPage(
       station({ fill_count: 1, total_spent: '0.00', kinds: [{ kind: 'electric', quantity: '20.000', spent: '0.00' }] }),
