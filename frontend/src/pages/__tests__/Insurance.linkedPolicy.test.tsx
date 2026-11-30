@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
+import { render, screen, fireEvent, waitFor, act } from '../../__tests__/test-utils'
 import type { InsurancePolicy } from '../../types/insurance'
 
 // A ?policy= link (a search hit, a calendar renewal) has to land on its card,
@@ -14,9 +15,21 @@ vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => undefined }))
 vi.mock('../../hooks/useInsuranceProfile', () => ({
   useInsuranceProfile: () => ({ country: null, policyTypes: [], coverageKeys: [], noClaims: null }),
 }))
+// Each status starts cold like a real useQuery: loading with no data, the
+// answer a tick later, and cached after that.
 const useInsurancePoliciesMock = vi.fn()
+function useFakePolicies(status: string): unknown {
+  useInsurancePoliciesMock(status)
+  const [landed, setLanded] = useState<string[]>([])
+  useEffect(() => {
+    const id = setTimeout(() => setLanded((done) => [...done, status]), 0)
+    return () => clearTimeout(id)
+  }, [status])
+  if (!landed.includes(status)) return { data: undefined, isLoading: true, error: null }
+  return answers[status]
+}
 vi.mock('@/hooks/queries/useInsuranceRecords', () => ({
-  useInsurancePolicies: (status: string) => useInsurancePoliciesMock(status),
+  useInsurancePolicies: (status: string) => useFakePolicies(status),
   useDeleteInsurancePolicy: () => ({ mutate: vi.fn(), isPending: false, variables: undefined }),
 }))
 
@@ -58,22 +71,23 @@ function Jump(): React.JSX.Element {
   )
 }
 
-/** The card wrapper that holds this provider's name. */
+/** The board's wrapper around this provider's card. */
 function cardOf(provider: string): HTMLElement {
-  const card = screen.getByText(provider).closest<HTMLElement>('[tabindex="-1"]')
-  if (!card) throw new Error(`no focusable card around ${provider}`)
+  const card = screen.getByText(provider).closest('article')?.parentElement
+  if (!card) throw new Error(`no card around ${provider}`)
   return card
 }
 
+type Answer = { data: InsurancePolicy[] | undefined; isLoading: boolean; error: unknown }
+let answers: Record<string, Answer> = {}
 let scrolled: Element[] = []
 
 beforeEach(() => {
   useInsurancePoliciesMock.mockReset()
-  useInsurancePoliciesMock.mockImplementation((status: string) => ({
-    data: status === 'all' ? [ACTIVE, EXPIRED, OLDER] : [ACTIVE],
-    isLoading: false,
-    error: null,
-  }))
+  answers = {
+    current: { data: [ACTIVE], isLoading: false, error: null },
+    all: { data: [ACTIVE, EXPIRED, OLDER], isLoading: false, error: null },
+  }
   scrolled = []
   // jsdom has no scrollIntoView.
   Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
@@ -127,6 +141,30 @@ describe('Insurance: a linked policy', () => {
     await waitFor(() => expect(document.activeElement).toBe(cardOf('Active Co')))
     expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
     expect(useInsurancePoliciesMock).not.toHaveBeenCalledWith('all')
+  })
+
+  it('a list that failed to load doesn\'t flip history on', async () => {
+    answers.current = { data: undefined, isLoading: false, error: new Error('boom') }
+    window.history.pushState({}, '', '/insurance?policy=9')
+    render(<Insurance />)
+
+    await screen.findByText(/insuranceList\.loadAction/)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(useInsurancePoliciesMock).not.toHaveBeenCalledWith('all')
+  })
+
+  it('only the linked card takes focus', async () => {
+    window.history.pushState({}, '', '/insurance?policy=5')
+    render(<Insurance />)
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Active Co')))
+    expect(cardOf('Active Co')).toHaveAttribute('tabindex', '-1')
+
+    fireEvent.click(historyButton())
+
+    expect(await screen.findByText('Expired Co')).toBeInTheDocument()
+    expect(cardOf('Expired Co')).not.toHaveAttribute('tabindex')
   })
 
   it('once the link is shown, turning history off keeps it off', async () => {

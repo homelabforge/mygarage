@@ -2181,8 +2181,8 @@
     {
       "path": "src/components/insurance/PolicyBoard.tsx",
       "disposition": "no unit behaviour",
-      "digest": "5bc9cacdabb4cca0fb2990cb9c5918e6d75a5b9d006f84b4ff7af705c03bd3d8",
-      "reason": "no unit behaviour: household insurance (2026-09-19, migration 107), the policy list and its dialogs. Reviewed by reading it: currency amounts, dates and text only; no distance, volume, mass, pressure, temperature or consumption value is read, converted or displayed. 2026-11-24 (ui-primitives): policy delete asks through useConfirm (the app's own alertdialog) instead of the browser confirm, and its handler is async now. Same message key, same request after a yes. No unit behaviour moved. 2026-11-30 (small-wins): the linked policy's card is outlined, marked aria-current, scrolled to and focused once per visit to the link. Layout and focus only; no unit."
+      "digest": "7009564fc1e9b08a15063eb60d5c8014118d31679873d11b62b34e4bf04535a0",
+      "reason": "no unit behaviour: household insurance (2026-09-19, migration 107), the policy list and its dialogs. Reviewed by reading it: currency amounts, dates and text only; no distance, volume, mass, pressure, temperature or consumption value is read, converted or displayed. 2026-11-24 (ui-primitives): policy delete asks through useConfirm (the app's own alertdialog) instead of the browser confirm, and its handler is async now. Same message key, same request after a yes. No unit behaviour moved. 2026-11-30 (small-wins): the linked policy's card is outlined, marked aria-current, scrolled to and focused once per visit to the link. Layout and focus only; no unit. 2026-11-30 (small-wins): only the linked card is focusable now. No unit."
     },
     {
       "path": "src/components/insurance/PolicyCard.tsx",
@@ -2702,8 +2702,8 @@
     {
       "path": "src/components/shell/NavSearch.tsx",
       "disposition": "no unit behaviour",
-      "digest": "ecc783fcde4a3b16e7a62ec290ab28da9ab25d6b643f557d2a6afe854dcee65a",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-11-30 (small-wins): a \"policy\" hit type with its own icon and label. Text only; no unit."
+      "digest": "1427165873c90082f0539b032dbec99691e293639aec7fefecfe1aca2f1db7b4",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-11-30 (small-wins): a \"policy\" hit type with its own icon and label. Text only; no unit. 2026-11-30 (small-wins): the hit type comes from the generated SearchHit schema. No unit."
     },
     {
       "path": "src/components/shell/NotificationBell.tsx",

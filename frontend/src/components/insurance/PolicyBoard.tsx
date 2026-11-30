@@ -128,9 +128,9 @@ export default function PolicyBoard({
                   if (node) cards.current.set(policy.id, node)
                   else cards.current.delete(policy.id)
                 }}
-                tabIndex={-1}
+                tabIndex={linked ? -1 : undefined}
                 aria-current={linked ? 'true' : undefined}
-                className={`rounded-card ${linked ? 'outline-2 outline-offset-4 outline-(--accent)' : 'outline-none'}`}
+                className={linked ? 'rounded-card outline-2 outline-offset-4 outline-(--accent)' : undefined}
               >
                 <PolicyCard
                   policy={policy}

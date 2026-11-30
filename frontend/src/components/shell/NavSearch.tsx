@@ -4,6 +4,7 @@ import { Bell, Car, Search, Shield, type LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Drawer, EmptyState, SearchField } from '../ui'
 import api from '../../services/api'
+import type { components } from '../../types/api.generated'
 
 interface NavSearchProps {
   /** Already-translated visible + accessible label for the trigger box. */
@@ -11,14 +12,7 @@ interface NavSearchProps {
   className?: string
 }
 
-interface SearchHit {
-  type: 'vehicle' | 'policy' | 'reminder'
-  id: string
-  title: string
-  subtitle?: string | null
-  vin?: string | null
-  href: string
-}
+type SearchHit = components['schemas']['SearchHit']
 
 const HIT_ICON: Record<SearchHit['type'], LucideIcon> = {
   vehicle: Car,

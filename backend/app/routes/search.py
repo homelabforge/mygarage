@@ -102,7 +102,6 @@ async def global_search(
     # Expired ones count too, the Insurance page opens them from the link. No
     # LIMIT here: the read rule runs in Python, so a LIMITed page of policies
     # this caller can't read would hide the one they can.
-    access = await InsuranceService(db).access_for(current_user)
     policy_result = await db.execute(
         select(InsurancePolicy)
         .where(
@@ -114,8 +113,11 @@ async def global_search(
         )
         .order_by(InsurancePolicy.end_date.desc(), InsurancePolicy.id.desc())
     )
-    for policy in policy_result.scalars().all():
-        if not access.can_read(policy):
+    policies = policy_result.scalars().all()
+    # Access costs a couple of queries, so only pay for it when something matched.
+    access = await InsuranceService(db).access_for(current_user) if policies else None
+    for policy in policies:
+        if access is None or not access.can_read(policy):
             continue
         results.append(
             SearchHit(
