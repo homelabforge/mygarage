@@ -440,13 +440,13 @@ class TestFinancingCSVExport:
                 "Date",
                 "Category",
                 "Amount",
-                "Vendor",
+                "Lender",
                 "Notes",
             ]
             rows = [
-                [r["Date"], r["Category"], r["Amount"], r["Vendor"], r["Notes"]] for r in reader
+                [r["Date"], r["Category"], r["Amount"], r["Lender"], r["Notes"]] for r in reader
             ]
-            # Newest first; the zero payment keeps its 0.00 and has no vendor.
+            # Newest first; the zero payment keeps its 0.00 and has no lender.
             assert rows == [
                 ["2026-04-01", "lease_payment", "412.37", vendor_name, ""],
                 ["2026-03-01", "loan_payment", "0.00", "", "skip month"],

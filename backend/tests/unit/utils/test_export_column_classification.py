@@ -96,6 +96,7 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Category",
         "Description",
         "Vendor",
+        "Lender",
         "Notes",
         "Fuel Type Used",
         # #164 — an octane number is a rating on a scale (AKI/RON), not a

@@ -1213,7 +1213,7 @@ async def export_financing_records_csv(
     )
     records = result.scalars().all()
 
-    headers = ["Date", "Category", "Amount", "Vendor", "Notes"]
+    headers = ["Date", "Category", "Amount", "Lender", "Notes"]
 
     # Category is the stored code, so the file reads the same in any language.
     rows = [

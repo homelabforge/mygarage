@@ -307,8 +307,8 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Date": "date",
             "Category": "category",
             "Amount": "amount",
-            # Written as the vendor's name, not the id.
-            "Vendor": "vendor_id",
+            # Written as the lender's name, not the id.
+            "Lender": "vendor_id",
             "Notes": "notes",
         },
         exclude={"id", "vin", "created_at", "updated_at"},
