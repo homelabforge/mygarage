@@ -8,7 +8,7 @@ import type { HoursRecord } from '../types/hours'
 import { useHoursRecords, useDeleteHoursRecord, useImportHoursCSV } from '../hooks/queries/useHoursRecords'
 import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { importToastDuration, listMessages } from '../utils/importSummary'
+import { HOURS_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
@@ -67,30 +67,16 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
 
     importMutation.mutate(formData, {
       onSuccess: (result) => {
-        // One key per clause so translators can inflect each count.
-        const parts = [t('hoursList.importImported', { count: result.success_count })]
-        if (result.skipped_count > 0) {
-          parts.push(t('hoursList.importSkipped', { count: result.skipped_count }))
-        }
-        if (result.error_count > 0) {
-          parts.push(t('hoursList.importErrored', { count: result.error_count }))
-        }
-        let message = t('hoursList.importCompleted', { summary: parts.join(', ') })
-        // Errors then warnings, five of each at most. Backend strings go in as-is.
-        const errors = result.errors ?? []
-        const warnings = result.warnings ?? []
-        if (errors.length > 0) {
-          message = `${message} - ${t('hoursList.importErrorsLabel')}: ${listMessages(errors, t, ', ')}`
-        }
-        if (warnings.length > 0) {
-          message = `${message} - ${t('hoursList.importWarningsLabel')}: ${listMessages(warnings, t, ', ')}`
-        }
-
-        const options = { duration: importToastDuration(errors, warnings) }
-        if (errors.length > 0) {
-          toast.error(message, options)
+        const { message, isError, duration } = importResultToast(
+          result,
+          t,
+          importCountSummary(result, t, HOURS_IMPORT_KEYS),
+          HOURS_IMPORT_KEYS,
+        )
+        if (isError) {
+          toast.error(message, { duration })
         } else {
-          toast.success(message, options)
+          toast.success(message, { duration })
         }
       },
       onError: (err) => {

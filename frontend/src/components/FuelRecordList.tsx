@@ -22,7 +22,7 @@ import { getUsageTracking } from '../utils/usageTracking'
 import { useFuelRecords, useDeleteFuelRecord, useImportFuelCSV } from '../hooks/queries/useFuelRecords'
 import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { importToastDuration, listMessages } from '../utils/importSummary'
+import { FUEL_IMPORT_KEYS, importResultToast } from '../utils/importSummary'
 import { Button, IconButton, Card, Mono, DataTable, Badge, SearchField, EmptyState, Checkbox, Select, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 import FuelImportOptionsDrawer, { type FuelImportOptions } from './FuelImportOptionsDrawer'
@@ -181,20 +181,11 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
             errors: result.error_count,
           })
           // Errors then warnings, five of each at most: a moved history warns on every row.
-          const errors = result.errors ?? []
-          const warnings = result.warnings ?? []
-          const withErrors =
-            errors.length > 0 ? t('fuelList.importErrors', { message: summary, errors: listMessages(errors, t, ', ') }) : summary
-          const message =
-            warnings.length > 0
-              ? t('fuelList.importWarnings', { message: withErrors, warnings: listMessages(warnings, t, ', ') })
-              : withErrors
-
-          const options = { duration: importToastDuration(errors, warnings) }
-          if (errors.length > 0) {
-            toast.error(message, options)
+          const { message, isError, duration } = importResultToast(result, t, summary, FUEL_IMPORT_KEYS)
+          if (isError) {
+            toast.error(message, { duration })
           } else {
-            toast.success(message, options)
+            toast.success(message, { duration })
           }
         },
         onError: (err) => {

@@ -74,6 +74,91 @@ export function listMessages(messages: readonly string[], t: TFunction, separato
   return rest > 0 ? `${shown}${separator}${t('vehicles:detail.misc.importMoreCount', { count: rest })}` : shown
 }
 
+/** What a list's own CSV import endpoint answers (odometer, hours, fuel). */
+export type CsvImportResult = {
+  success_count: number
+  skipped_count: number
+  error_count: number
+  errors?: string[]
+  warnings?: string[]
+}
+
+/**
+ * The count-line keys for a list that keeps one key per clause, so translators
+ * can inflect each count. Keys sit in `vehicles`, the namespace the lists bind t to.
+ */
+export type CsvImportCountKeys = {
+  completed: string
+  imported: string
+  skipped: string
+  errored: string
+}
+
+/** The keys that hang the errors and the warnings off the count line. */
+export type CsvImportListKeys = {
+  /** `{{message}}` plus `{{errors}}` */
+  errors: string
+  /** `{{message}}` plus `{{warnings}}` */
+  warnings: string
+}
+
+export const ODOMETER_IMPORT_KEYS: CsvImportCountKeys & CsvImportListKeys = {
+  completed: 'odometerRecordList.importCompleted',
+  imported: 'odometerRecordList.importImported',
+  skipped: 'odometerRecordList.importSkipped',
+  errored: 'odometerRecordList.importErrored',
+  errors: 'odometerRecordList.importErrors',
+  warnings: 'odometerRecordList.importWarnings',
+}
+
+export const HOURS_IMPORT_KEYS: CsvImportCountKeys & CsvImportListKeys = {
+  completed: 'hoursList.importCompleted',
+  imported: 'hoursList.importImported',
+  skipped: 'hoursList.importSkipped',
+  errored: 'hoursList.importErrored',
+  errors: 'hoursList.importErrors',
+  warnings: 'hoursList.importWarnings',
+}
+
+// Fuel's count line is one key with all three counts, so it builds its own.
+export const FUEL_IMPORT_KEYS: CsvImportListKeys = {
+  errors: 'fuelList.importErrors',
+  warnings: 'fuelList.importWarnings',
+}
+
+/** A CSV import toast: its text, whether it's the error kind, and how long it stays up. */
+export type CsvImportToast = {
+  message: string
+  isError: boolean
+  duration: number | undefined
+}
+
+/** "Import completed: 3 imported, 1 skipped": skipped and errored only when there are some. */
+export function importCountSummary(result: CsvImportResult, t: TFunction, keys: CsvImportCountKeys): string {
+  const parts = [t(keys.imported, { count: result.success_count })]
+  if (result.skipped_count > 0) parts.push(t(keys.skipped, { count: result.skipped_count }))
+  if (result.error_count > 0) parts.push(t(keys.errored, { count: result.error_count }))
+  return t(keys.completed, { summary: parts.join(', ') })
+}
+
+/**
+ * The toast for a list's CSV import: the count line, then up to five errors
+ * and five warnings, errors first. Backend strings go in as-is, never through t().
+ */
+export function importResultToast(
+  result: CsvImportResult,
+  t: TFunction,
+  summary: string,
+  keys: CsvImportListKeys,
+): CsvImportToast {
+  const errors = result.errors ?? []
+  const warnings = result.warnings ?? []
+  let message = summary
+  if (errors.length > 0) message = t(keys.errors, { message, errors: listMessages(errors, t, ', ') })
+  if (warnings.length > 0) message = t(keys.warnings, { message, warnings: listMessages(warnings, t, ', ') })
+  return { message, isError: errors.length > 0, duration: importToastDuration(errors, warnings) }
+}
+
 /**
  * The toast text for a vehicle JSON import: a heading, one line per section
  * the response carries, then the first errors and warnings (N-3, J2).

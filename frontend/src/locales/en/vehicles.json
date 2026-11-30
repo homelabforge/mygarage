@@ -607,11 +607,11 @@
     "importCSV": "Import CSV",
     "importCompleted": "Import completed: {{summary}}",
     "importErrored": "{{count}} error(s)",
-    "importErrorsLabel": "Errors",
+    "importErrors": "{{message}} - Errors: {{errors}}",
     "importFromCSV": "Import from CSV",
     "importImported": "{{count}} record(s) imported",
     "importSkipped": "{{count}} duplicate(s) skipped",
-    "importWarningsLabel": "Warnings",
+    "importWarnings": "{{message}} - Warnings: {{warnings}}",
     "importing": "Importing...",
     "latestReading": "Latest Reading",
     "loading": "Loading hours records...",
@@ -2017,10 +2017,10 @@
   "odometerRecordList": {
     "importCompleted": "Import completed: {{summary}}",
     "importErrored": "{{count}} error(s)",
-    "importErrorsLabel": "Errors",
+    "importErrors": "{{message}} - Errors: {{errors}}",
     "importImported": "{{count}} record(s) imported",
     "importSkipped": "{{count}} duplicate(s) skipped",
-    "importWarningsLabel": "Warnings",
+    "importWarnings": "{{message}} - Warnings: {{warnings}}",
     "mileageColumn": "Mileage ({{unit}})"
   },
   "tollTransactionList": {

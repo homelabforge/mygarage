@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import i18next, { type TFunction } from 'i18next'
 import vehiclesEn from '../../locales/en/vehicles.json'
-import { buildImportSummary, hasRowErrors, listMessages, SECTIONS, type ImportSectionResult } from '../importSummary'
+import {
+  buildImportSummary,
+  FUEL_IMPORT_KEYS,
+  hasRowErrors,
+  HOURS_IMPORT_KEYS,
+  importCountSummary,
+  importResultToast,
+  IMPORT_LIST_TOAST_MS,
+  listMessages,
+  ODOMETER_IMPORT_KEYS,
+  SECTIONS,
+  type CsvImportResult,
+  type ImportSectionResult,
+} from '../importSummary'
 
 // Echoes the key, plus the count when one is passed, so a count that never
 // reaches its line still fails.
@@ -244,5 +257,93 @@ describe('importSummary: the batch 3b sections (S9, B3-10)', () => {
     expect(hasRowErrors({ fuel_records: bucket(0, 0, 1), errors: [] })).toBe(false)
     expect(hasRowErrors({ warnings: ['Tires: this vehicle already has tires, so the file\'s tires weren\'t imported'] })).toBe(false)
     expect(hasRowErrors({})).toBe(false)
+  })
+})
+
+describe('importResultToast: the CSV import toast the odometer, hours and fuel lists share', () => {
+  // The lists bind t to 'vehicles', so their keys aren't namespace-qualified.
+  const vehiclesT = async (): Promise<TFunction> => {
+    const instance = i18next.createInstance()
+    await instance.init({
+      lng: 'en',
+      ns: ['common', 'vehicles'],
+      defaultNS: 'vehicles',
+      resources: { en: { common: {}, vehicles: vehiclesEn } },
+      interpolation: { escapeValue: false },
+    })
+    return instance.t
+  }
+
+  const messy: CsvImportResult = {
+    success_count: 3,
+    skipped_count: 1,
+    error_count: 1,
+    errors: ['Row 9: bad date'],
+    warnings: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'],
+  }
+  const clean: CsvImportResult = { success_count: 2, skipped_count: 0, error_count: 0, errors: [], warnings: [] }
+
+  it.each([
+    ['odometer', ODOMETER_IMPORT_KEYS],
+    ['hours', HOURS_IMPORT_KEYS],
+  ])('%s: counts per clause, then errors and warnings, in the English it always read', async (_list, keys) => {
+    const en = await vehiclesT()
+    // The same text the odometer list built by hand before the punctuation moved into the bundle.
+    expect(importResultToast(messy, en, importCountSummary(messy, en, keys), keys)).toEqual({
+      message:
+        'Import completed: 3 record(s) imported, 1 duplicate(s) skipped, 1 error(s)' +
+        ' - Errors: Row 9: bad date' +
+        ' - Warnings: w1, w2, w3, w4, w5, +2 more',
+      isError: true,
+      duration: IMPORT_LIST_TOAST_MS,
+    })
+  })
+
+  it.each([
+    ['odometer', ODOMETER_IMPORT_KEYS],
+    ['hours', HOURS_IMPORT_KEYS],
+  ])('%s: a clean import is just the count line, a success, at the default duration', async (_list, keys) => {
+    const en = await vehiclesT()
+    expect(importResultToast(clean, en, importCountSummary(clean, en, keys), keys)).toEqual({
+      message: 'Import completed: 2 record(s) imported',
+      isError: false,
+      duration: undefined,
+    })
+  })
+
+  it('fuel: hangs the lists off its own count line', async () => {
+    const en = await vehiclesT()
+    const summary = en('fuelList.importCompleted', { success: 3, skipped: 1, errors: 1 })
+    expect(importResultToast(messy, en, summary, FUEL_IMPORT_KEYS).message).toBe(
+      'Import completed: 3 imported, 1 skipped, 1 errors' +
+        ' - Errors: Row 9: bad date' +
+        ' - Warnings: w1, w2, w3, w4, w5, +2 more',
+    )
+  })
+
+  it('warnings alone stay a success, but stay up longer', async () => {
+    const en = await vehiclesT()
+    const result: CsvImportResult = { ...clean, warnings: ['Row 2: kept as text'] }
+    expect(importResultToast(result, en, 'summary', ODOMETER_IMPORT_KEYS)).toEqual({
+      message: 'summary - Warnings: Row 2: kept as text',
+      isError: false,
+      duration: IMPORT_LIST_TOAST_MS,
+    })
+  })
+
+  it('an error count with no error rows is still a success toast', async () => {
+    // The lists go by the errors list, like importToastDuration does.
+    const en = await vehiclesT()
+    const result: CsvImportResult = { ...clean, error_count: 1 }
+    expect(importResultToast(result, en, 'summary', HOURS_IMPORT_KEYS).isError).toBe(false)
+  })
+
+  it('every key in the three tables resolves in English', async () => {
+    const en = await vehiclesT()
+    for (const keys of [ODOMETER_IMPORT_KEYS, HOURS_IMPORT_KEYS, FUEL_IMPORT_KEYS]) {
+      for (const key of Object.values(keys)) {
+        expect(en(key), key).not.toBe(key)
+      }
+    }
   })
 })

@@ -25,6 +25,17 @@ vi.mock('../../hooks/useUnitPreference', () => ({
   }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// A t that shows the import keys' values, so the toast's counts and lists are
+// visible. Hoisted so t keeps one identity across renders, like the global mock.
+const i18n = vi.hoisted(() => ({
+  t: (key: string, params?: Record<string, unknown>): string =>
+    params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key,
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 import { toast } from 'sonner'
 
 import OdometerRecordList from '../OdometerRecordList'
@@ -154,7 +165,7 @@ describe('OdometerRecordList: the CSV import toast', () => {
     // main: 'odometerRecordList.importCompleted', the warning dropped
     // c304a690: no options, so sonner's 4s for a list
     expect(toast.success).toHaveBeenCalledWith(
-      'odometerRecordList.importCompleted - odometerRecordList.importWarningsLabel: Row 2: kept as text',
+      'odometerRecordList.importWarnings (odometerRecordList.importCompleted (odometerRecordList.importImported (1)) | Row 2: kept as text)',
       { duration: 10_000 },
     )
   })
@@ -174,9 +185,11 @@ describe('OdometerRecordList: the CSV import toast', () => {
     fireEvent.change(input, { target: { files: [new File(['Date\n'], 'odometer.csv')] } })
     // Before: warnings first, and all seven of them.
     expect(toast.error).toHaveBeenCalledWith(
-      'odometerRecordList.importCompleted' +
-        ' - odometerRecordList.importErrorsLabel: Row 9: bad date' +
-        ' - odometerRecordList.importWarningsLabel: w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount',
+      'odometerRecordList.importWarnings (' +
+        'odometerRecordList.importErrors (' +
+        'odometerRecordList.importCompleted (odometerRecordList.importImported (7), odometerRecordList.importErrored (1))' +
+        ' | Row 9: bad date)' +
+        ' | w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount (2))',
       { duration: 10_000 },
     )
   })

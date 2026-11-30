@@ -8,7 +8,7 @@ import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
 import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { importToastDuration, listMessages } from '../utils/importSummary'
+import { ODOMETER_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
@@ -73,32 +73,16 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
 
     importMutation.mutate(formData, {
       onSuccess: (result) => {
-        // Show results. Each clause is its own key so translators can inflect
-        // the counts independently.
-        const parts = [t('odometerRecordList.importImported', { count: result.success_count })]
-        if (result.skipped_count > 0) {
-          parts.push(t('odometerRecordList.importSkipped', { count: result.skipped_count }))
-        }
-        if (result.error_count > 0) {
-          parts.push(t('odometerRecordList.importErrored', { count: result.error_count }))
-        }
-        let message = t('odometerRecordList.importCompleted', { summary: parts.join(', ') })
-        // Errors then warnings, five of each at most. Backend strings go in
-        // verbatim, never routed through t().
-        const errors = result.errors ?? []
-        const warnings = result.warnings ?? []
-        if (errors.length > 0) {
-          message = `${message} - ${t('odometerRecordList.importErrorsLabel')}: ${listMessages(errors, t, ', ')}`
-        }
-        if (warnings.length > 0) {
-          message = `${message} - ${t('odometerRecordList.importWarningsLabel')}: ${listMessages(warnings, t, ', ')}`
-        }
-
-        const options = { duration: importToastDuration(errors, warnings) }
-        if (errors.length > 0) {
-          toast.error(message, options)
+        const { message, isError, duration } = importResultToast(
+          result,
+          t,
+          importCountSummary(result, t, ODOMETER_IMPORT_KEYS),
+          ODOMETER_IMPORT_KEYS,
+        )
+        if (isError) {
+          toast.error(message, { duration })
         } else {
-          toast.success(message, options)
+          toast.success(message, { duration })
         }
       },
       onError: (err) => {

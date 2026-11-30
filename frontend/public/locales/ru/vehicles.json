@@ -2017,10 +2017,10 @@
   "odometerRecordList": {
     "importCompleted": "Импорт завершён: {{summary}}",
     "importErrored": "Ошибок: {{count}}",
-    "importErrorsLabel": "Ошибки",
+    "importErrors": "{{message}}. Ошибки: {{errors}}",
     "importImported": "Импортировано записей: {{count}}",
     "importSkipped": "Пропущено дубликатов: {{count}}",
-    "importWarningsLabel": "Предупреждения",
+    "importWarnings": "{{message}}. Предупреждения: {{warnings}}",
     "mileageColumn": "Пробег ({{unit}})"
   },
   "tollTransactionList": {

@@ -2010,10 +2010,10 @@
   "odometerRecordList": {
     "importCompleted": "Importazione completata: {{summary}}",
     "importErrored": "{{count}} errore/i",
-    "importErrorsLabel": "Errori",
+    "importErrors": "{{message}} - Errori: {{errors}}",
     "importImported": "{{count}} record importati",
     "importSkipped": "{{count}} duplicati ignorati",
-    "importWarningsLabel": "Avvisi",
+    "importWarnings": "{{message}} - Avvisi: {{warnings}}",
     "mileageColumn": "Chilometraggio ({{unit}})"
   },
   "tollTransactionList": {

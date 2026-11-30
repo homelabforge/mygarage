@@ -2003,10 +2003,10 @@
   "odometerRecordList": {
     "importCompleted": "Import abgeschlossen: {{summary}}",
     "importErrored": "{{count}} Fehler",
-    "importErrorsLabel": "Fehler",
+    "importErrors": "{{message}} - Fehler: {{errors}}",
     "importImported": "{{count}} Eintrag/Einträge importiert",
     "importSkipped": "{{count}} Duplikat(e) übersprungen",
-    "importWarningsLabel": "Warnungen",
+    "importWarnings": "{{message}} - Warnungen: {{warnings}}",
     "mileageColumn": "Kilometerstand ({{unit}})"
   },
   "tollTransactionList": {

@@ -1996,10 +1996,10 @@
   "odometerRecordList": {
     "importCompleted": "Import selesai: {{summary}}",
     "importErrored": "{{count}} ralat",
-    "importErrorsLabel": "Ralat",
+    "importErrors": "{{message}} - Ralat: {{errors}}",
     "importImported": "{{count}} rekod diimport",
     "importSkipped": "{{count}} pendua dilangkau",
-    "importWarningsLabel": "Amaran",
+    "importWarnings": "{{message}} - Amaran: {{warnings}}",
     "mileageColumn": "Perbatuan ({{unit}})"
   },
   "tollTransactionList": {

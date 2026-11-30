@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import type { HoursRecord } from '../../types/hours'
 
@@ -14,11 +14,11 @@ vi.mock('../../hooks/queries/useHoursRecords', () => ({
 }))
 vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-// A t that shows its values, so the import toast's counts are visible. Hoisted
-// so t keeps one identity across renders, like the global mock.
+// A t that shows the import keys' values, so the toast's counts and lists are
+// visible. Hoisted so t keeps one identity across renders, like the global mock.
 const i18n = vi.hoisted(() => ({
   t: (key: string, params?: Record<string, unknown>): string =>
-    params ? `${key}|${Object.values(params).join('|')}` : key,
+    params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key,
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
@@ -45,11 +45,25 @@ const onEditClick = vi.fn()
 const PROPS = { vin: 'V1', onAddClick, onEditClick }
 const table = () => screen.getByRole('table', { name: 'hoursList.tableCaption' })
 
+// jsdom has no object URLs, so the export tests define them; put back whatever was there.
+const urlProps = ['createObjectURL', 'revokeObjectURL'] as const
+const savedUrl = urlProps.map((name) => Object.getOwnPropertyDescriptor(window.URL, name))
+
 beforeEach(() => {
-  vi.clearAllMocks()
+  // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
+  vi.resetAllMocks()
   // latest (820.0) is deliberately DISTINCT from the single row (812.4) so the
   // hero test proves the hero binds to latest_engine_hours, not to a row value.
   useHoursRecordsMock.mockReturnValue({ data: { records: [record], latest_engine_hours: '820.0' }, isLoading: false, error: null })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  urlProps.forEach((name, i) => {
+    const saved = savedUrl[i]
+    if (saved) Object.defineProperty(window.URL, name, saved)
+    else delete (window.URL as unknown as Record<string, unknown>)[name]
+  })
 })
 
 describe('HoursRecordList — DataTable rows scoped to the named table', () => {
@@ -178,6 +192,14 @@ describe('HoursRecordList: CSV import', () => {
     fireEvent.change(input, { target: { files: [file] } })
   }
 
+  it('the Import button opens the file picker', () => {
+    const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const picker = vi.spyOn(input, 'click')
+    fireEvent.click(screen.getByRole('button', { name: 'hoursList.importCSV' }))
+    expect(picker).toHaveBeenCalledTimes(1)
+  })
+
   it('posts the chosen file with skip_duplicates on', () => {
     const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     const file = new File(['Date,Engine Hours\n'], 'hours.csv')
@@ -195,7 +217,7 @@ describe('HoursRecordList: CSV import', () => {
     )
     const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     pickFile(container, new File(['x'], 'hours.csv'))
-    expect(toast.success).toHaveBeenCalledWith('hoursList.importCompleted|hoursList.importImported|2', { duration: undefined })
+    expect(toast.success).toHaveBeenCalledWith('hoursList.importCompleted (hoursList.importImported (2))', { duration: undefined })
   })
 
   it('counts imported and skipped apart, then five errors and five warnings at most', () => {
@@ -211,9 +233,11 @@ describe('HoursRecordList: CSV import', () => {
     const { container } = render(<HoursRecordList {...PROPS} />, { wrapper: withConfirm })
     pickFile(container, new File(['x'], 'hours.csv'))
     expect(toast.error).toHaveBeenCalledWith(
-      'hoursList.importCompleted|hoursList.importImported|3, hoursList.importSkipped|1, hoursList.importErrored|1' +
-        ' - hoursList.importErrorsLabel: Row 9: Engine Hours is required' +
-        ' - hoursList.importWarningsLabel: w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount|2',
+      'hoursList.importWarnings (' +
+        'hoursList.importErrors (' +
+        'hoursList.importCompleted (hoursList.importImported (3), hoursList.importSkipped (1), hoursList.importErrored (1))' +
+        ' | Row 9: Engine Hours is required)' +
+        ' | w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount (2))',
       { duration: 10_000 },
     )
     expect(toast.success).not.toHaveBeenCalled()
