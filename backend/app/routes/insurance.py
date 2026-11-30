@@ -57,13 +57,19 @@ _MIN_OFFLINE_TEXT = 30
 PHOTO_UNREADABLE = "photo_unreadable"
 
 
-def _found_nothing(parsed: dict[str, Any]) -> bool:
+def _found_nothing(parsed: dict[str, Any], text: str) -> bool:
     """No provider, policy number or date. OCR noise parses "successfully", and a
     failed parse carries none of them either."""
     provider = parsed.get("provider")
-    if provider and provider != InsuranceDocumentParser.PROVIDER_NAME:
+    # A hinted parser stamps its own name on anything, so the text has to say it.
+    if provider and provider != InsuranceDocumentParser.PROVIDER_NAME and _says(text, provider):
         return False
     return not any(parsed.get(key) for key in ("policy_number", "start_date", "end_date"))
+
+
+def _says(text: str, name: str) -> bool:
+    """Whether ``text`` names ``name``, ignoring case and OCR's spacing."""
+    return " ".join(name.casefold().split()) in " ".join(text.casefold().split())
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +295,7 @@ async def parse_insurance_pdf(
             parsed = document_ocr_service.parse_insurance_text(
                 read.raw_text, provider_hint=provider
             )
-            if offline_photo and _found_nothing(parsed):
+            if offline_photo and _found_nothing(parsed, offline_text):
                 raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
             if not parsed.get("success"):
                 raise ValueError(parsed.get("error", "Failed to extract data"))

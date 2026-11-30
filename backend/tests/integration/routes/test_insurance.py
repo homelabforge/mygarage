@@ -1440,6 +1440,20 @@ class TestPolicyPhotosWithoutAi:
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "photo_unreadable"
 
+    async def test_a_provider_hint_does_not_make_noise_readable(
+        self, client: AsyncClient, auth_headers
+    ):
+        # The hinted parser stamps its own name on anything; noise still names no insurer.
+        noise = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do"
+        with _reading(False), patch(TESSERACT, return_value=noise):
+            response = await client.post(
+                "/api/insurance/parse-pdf?provider=progressive",
+                files=_photo(),
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_unreadable"
+
     async def test_a_parse_that_fails_is_photo_unreadable(self, client: AsyncClient, auth_headers):
         failed = {"success": False, "error": "Could not extract text from document"}
         with (
