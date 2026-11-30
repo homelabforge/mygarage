@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytesseract
+
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
 from app.services.document_images import open_upright
@@ -24,6 +26,39 @@ logger = logging.getLogger(__name__)
 
 # Check if PaddleOCR is enabled
 PADDLEOCR_ENABLED = os.getenv("ENABLE_PADDLEOCR", "false").lower() == "true"
+
+#: Tesseract gets this long per image; a page it chews on longer reads as nothing.
+TESSERACT_TIMEOUT_SECONDS = 60
+#: Pages of a scanned PDF that get OCR'd. The declarations (insurer, policy
+#: number, term, a page or so per vehicle) come first; past five it's the
+#: policy wording, and each page costs Tesseract a few seconds.
+MAX_OCR_PDF_PAGES = 5
+
+_missing_tesseract_logged = False
+
+
+def _log_missing_tesseract() -> None:
+    """Say it once: without the binary every photo reads as unreadable."""
+    global _missing_tesseract_logged
+    if not _missing_tesseract_logged:
+        _missing_tesseract_logged = True
+        logger.error(
+            "Tesseract isn't installed, so photos and scanned PDFs can't be read offline. "
+            "Install tesseract-ocr, or turn on AI document reading."
+        )
+
+
+def render_pdf_pages(pdf_bytes: bytes, max_pages: int = MAX_OCR_PDF_PAGES) -> list[bytes]:
+    """The first ``max_pages`` pages as PNGs at 2x. CPU-bound; run it in a thread."""
+    import pymupdf
+
+    pages: list[bytes] = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for index, page in enumerate(doc.pages()):
+            if index >= max_pages:
+                break
+            pages.append(page.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes("png"))
+    return pages
 
 
 class DocumentOCRService:
@@ -249,35 +284,21 @@ class DocumentOCRService:
     async def _ocr_pdf(self, file_path: str) -> str:
         """OCR a PDF by converting to images first."""
         try:
-            import pymupdf
-
-            text_content = []
-            with pymupdf.open(file_path) as doc:
-                for page in doc:
-                    pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
-                    img_data = pix.tobytes("png")
-                    text = await self._ocr_image_bytes(img_data)
-                    if text:
-                        text_content.append(text)
-
-            return "\n".join(text_content)
-        except Exception as e:
+            pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+        except OSError as e:
             logger.error("Error OCR-ing PDF: %s", e)
             return ""
+        return await self._ocr_pdf_bytes(pdf_bytes)
 
     async def _ocr_pdf_bytes(self, pdf_bytes: bytes) -> str:
-        """OCR a PDF from bytes."""
+        """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages."""
         try:
-            import pymupdf
-
+            pages = await asyncio.to_thread(render_pdf_pages, pdf_bytes)
             text_content = []
-            with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-                for page in doc:
-                    pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
-                    img_data = pix.tobytes("png")
-                    text = await self._ocr_image_bytes(img_data)
-                    if text:
-                        text_content.append(text)
+            for img_data in pages:
+                text = await self._ocr_image_bytes(img_data)
+                if text:
+                    text_content.append(text)
 
             return "\n".join(text_content)
         except Exception as e:
@@ -321,11 +342,16 @@ class DocumentOCRService:
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         try:
-            import pytesseract
-
             # A phone photo is stored sideways with an EXIF turn; Tesseract reads it upright.
             image = await asyncio.to_thread(open_upright, img_bytes)
-            return str(await asyncio.to_thread(pytesseract.image_to_string, image))
+            return str(
+                await asyncio.to_thread(
+                    pytesseract.image_to_string, image, timeout=TESSERACT_TIMEOUT_SECONDS
+                )
+            )
+        except pytesseract.TesseractNotFoundError:
+            _log_missing_tesseract()
+            return ""
         except Exception as e:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""

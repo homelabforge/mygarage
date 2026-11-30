@@ -8,6 +8,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytesseract
+
+from app.services.document_images import open_upright
+from app.services.document_ocr import TESSERACT_TIMEOUT_SECONDS, render_pdf_pages
 from app.services.window_sticker_parsers import (
     ParserRegistry,
     WindowStickerData,
@@ -207,19 +211,14 @@ class WindowStickerOCRService:
     async def _ocr_pdf(self, file_path: str) -> str:
         """OCR a PDF by converting to images first."""
         try:
-            import pymupdf
-
+            pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+            # Rendered off the event loop, and only the first few pages.
+            pages = await asyncio.to_thread(render_pdf_pages, pdf_bytes)
             text_content = []
-            with pymupdf.open(file_path) as doc:
-                for page in doc:
-                    # Render page to image
-                    pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))  # 2x scale for better OCR
-                    img_data = pix.tobytes("png")
-
-                    # OCR the image
-                    text = await self._ocr_image_bytes(img_data)
-                    if text:
-                        text_content.append(text)
+            for img_data in pages:
+                text = await self._ocr_image_bytes(img_data)
+                if text:
+                    text_content.append(text)
 
             return "\n".join(text_content)
         except Exception as e:
@@ -247,17 +246,23 @@ class WindowStickerOCRService:
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         try:
-            import pytesseract
-            from PIL import Image
-
-            image = await asyncio.to_thread(Image.open, file_path)
-            text = await asyncio.to_thread(pytesseract.image_to_string, image)
-            return str(text)
-        except ImportError:
-            logger.warning("PIL or pytesseract not installed, OCR not available")
-            return ""
-        except Exception as e:
+            img_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+        except OSError as e:
             logger.error("Error extracting text from image: %s", e)
+            return ""
+        return await self._tesseract(img_bytes)
+
+    async def _tesseract(self, img_bytes: bytes) -> str:
+        """Tesseract on a photo turned upright, with a time limit."""
+        try:
+            image = await asyncio.to_thread(open_upright, img_bytes)
+            return str(
+                await asyncio.to_thread(
+                    pytesseract.image_to_string, image, timeout=TESSERACT_TIMEOUT_SECONDS
+                )
+            )
+        except Exception as e:
+            logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
     async def _ocr_image_bytes(self, img_bytes: bytes) -> str:
@@ -272,17 +277,7 @@ class WindowStickerOCRService:
                 logger.warning("PaddleOCR bytes failed: %s", e)
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
-        try:
-            import io
-
-            import pytesseract
-            from PIL import Image
-
-            image = Image.open(io.BytesIO(img_bytes))
-            return str(await asyncio.to_thread(pytesseract.image_to_string, image))
-        except Exception as e:
-            logger.error("Error OCR-ing image bytes: %s", e)
-            return ""
+        return await self._tesseract(img_bytes)
 
     async def _paddleocr_extract(self, file_path: str) -> str:
         """Extract text using PaddleOCR."""
@@ -292,7 +287,11 @@ class WindowStickerOCRService:
 
                 self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
-            result = self._paddleocr.ocr(file_path, cls=True)
+            import numpy as np
+
+            # Opened here, not by path, so a sideways phone shot is turned first.
+            image = await asyncio.to_thread(lambda: open_upright(Path(file_path).read_bytes()))
+            result = self._paddleocr.ocr(np.array(image), cls=True)
 
             # Extract text from result
             lines = []
@@ -315,19 +314,14 @@ class WindowStickerOCRService:
     async def _paddleocr_extract_bytes(self, img_bytes: bytes) -> str:
         """Extract text from image bytes using PaddleOCR."""
         try:
-            import io
-
             import numpy as np
-            from PIL import Image
 
             if self._paddleocr is None:
                 from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
 
                 self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
-            # Convert bytes to numpy array
-            image = Image.open(io.BytesIO(img_bytes))
-            img_array = np.array(image)
+            img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
             result = self._paddleocr.ocr(img_array, cls=True)
 

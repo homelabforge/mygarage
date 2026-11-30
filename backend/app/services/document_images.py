@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 
 from PIL import Image, ImageOps
 
@@ -31,6 +32,10 @@ JPEG = "image/jpeg"
 _PDF_ZOOM = 2.0
 #: The text layer a PDF needs before it counts as text (not a scan).
 MIN_TEXT_CHARS = 100
+#: The most pixels an uploaded photo may decode to for OCR. A 48 MP iPhone
+#: HEIF Max or a 50 MP Android shot fits; HEIC can't decode smaller, so the
+#: budget has to cover them whole.
+MAX_OCR_PIXELS = 50_000_000
 
 
 def is_pdf(filename: str | None, content_type: str | None) -> bool:
@@ -77,8 +82,19 @@ def open_upright(image_bytes: bytes) -> Image.Image:
     """A photo as OCR should see it: EXIF turn applied, RGB, any see-through
     bits laid on white (transparent black reads as a black page). HEIC opens
     too, since importing this module registers the codec.
+
+    Raises ValueError for one over ``MAX_OCR_PIXELS`` that can't decode
+    smaller, before anything is decoded.
     """
     opened = Image.open(io.BytesIO(image_bytes))
+    width, height = opened.size
+    if width * height > MAX_OCR_PIXELS:
+        # A JPEG decodes at 1/2, 1/4 or 1/8 for free. Asking for half the budget's
+        # side lands at or under the budget; other formats ignore it.
+        scale = math.sqrt(MAX_OCR_PIXELS / (width * height)) / 2
+        opened.draft(opened.mode, (max(1, int(width * scale)), max(1, int(height * scale))))
+        if opened.size[0] * opened.size[1] > MAX_OCR_PIXELS:
+            raise ValueError(f"The photo is too large to read ({width}x{height})")
     image = ImageOps.exif_transpose(opened) or opened
     if "A" in image.getbands() or "transparency" in image.info:
         rgba = image.convert("RGBA")
