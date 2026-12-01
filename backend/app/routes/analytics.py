@@ -1573,7 +1573,9 @@ async def export_garage_analytics_pdf(
         pdf_buffer,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename=garage-analytics-{household_now().strftime('%Y%m%d-%H%M%S')}.pdf"
+            "Content-Disposition": (
+                f'attachment; filename="garage-analytics-{household_now():%Y%m%d-%H%M%S}.pdf"'
+            )
         },
     )
 
@@ -2016,5 +2018,5 @@ async def export_analytics_pdf(
     return StreamingResponse(
         pdf_buffer,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

@@ -48,8 +48,8 @@ const SERVICE_CSV = 'Export CSV: Service History (CSV)'
 const ALL_CSV = 'Export CSV: All Records (CSV)'
 
 const dl = installDownloadStubs()
-// What the server would call the file; the panel names its own.
-const SERVER_NAME = { 'content-disposition': 'attachment; filename="server_name.pdf"' }
+// What the server calls the file, dated on the household's clock.
+const SERVER_NAME = { 'content-disposition': 'attachment; filename="service_history_Civic_20261130.pdf"' }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -71,9 +71,9 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
       '/vehicles/V1/reports/service-history-pdf?start_date=2026-01-01&currency_code=USD&locale=en-US&date_format=mdy',
       { responseType: 'blob' },
     ])
-    // Saved under the panel's own name, not the server's.
+    // Saved under the server's household-dated name.
     await waitFor(() => expect(dl.downloads).toHaveLength(1))
-    expect(dl.downloads[0]).toMatch(/^service-history_V1_\d+\.pdf$/)
+    expect(dl.downloads[0]).toBe('service_history_Civic_20261130.pdf')
   })
 
   it('the PDFs print dates in the order the page shows (#278)', async () => {
@@ -134,14 +134,15 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the all-records CSV button GETs the exact CSV URL (year = current year) as a blob (fails if export is unwired or the endpoint/year is wrong)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: SERVER_NAME })
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: {} })
     render(<ReportsPanel vin="V1" />)
     const year = new Date().getFullYear()
     fireEvent.click(screen.getByRole('button', { name: ALL_CSV }))
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(1))
     expect(apiGet.mock.calls[0]).toStrictEqual([`/vehicles/V1/reports/all-records-csv?year=${year}`, { responseType: 'blob' }])
+    // No server name, so the panel's own, dated the way the server dates it.
     await waitFor(() => expect(dl.downloads).toHaveLength(1))
-    expect(dl.downloads[0]).toMatch(/^all-records_V1_\d+\.csv$/)
+    expect(dl.downloads[0]).toMatch(/^all-records_V1_\d{8}\.csv$/)
   })
 })
 

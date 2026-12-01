@@ -18,7 +18,7 @@ import pymupdf
 import pytest
 
 from app.constants.units import METRIC_PRESET
-from app.utils import pdf_components, pdf_generator
+from app.utils import household_time, pdf_components
 from app.utils.date_order import DateOrder
 from app.utils.household_time import household_zone_var
 from app.utils.pdf_generator import PDFReportGenerator
@@ -54,7 +54,7 @@ def header_strings(
     monkeypatch: pytest.MonkeyPatch, zone: str, instant: datetime, date_order: DateOrder = "mdy"
 ) -> list[str]:
     """Draw the first-page header in `zone` at `instant`; return the right-aligned text."""
-    monkeypatch.setattr(pdf_components, "datetime", frozen_at(instant))
+    monkeypatch.setattr(household_time, "datetime", frozen_at(instant))
     household_zone_var.set(ZoneInfo(zone))
     canvas = MagicMock()
     pdf_components.draw_branded_header(canvas, SimpleNamespace(page=1), date_order=date_order)
@@ -115,7 +115,7 @@ def test_a_non_central_household_never_says_cst(monkeypatch: pytest.MonkeyPatch)
 
 def footer_strings(monkeypatch: pytest.MonkeyPatch, zone: str, instant: datetime) -> list[str]:
     """Draw the footer in `zone` at `instant`; return the right-aligned text."""
-    monkeypatch.setattr(pdf_components, "datetime", frozen_at(instant))
+    monkeypatch.setattr(household_time, "datetime", frozen_at(instant))
     household_zone_var.set(ZoneInfo(zone))
     canvas = MagicMock()
     pdf_components.draw_branded_footer(canvas, SimpleNamespace(page=1))
@@ -164,7 +164,7 @@ def test_report_generated_is_the_household_time(
 ) -> None:
     # 03:30 UTC on Jul 16 is still 10:30 PM on Jul 15 in Chicago.
     monkeypatch.setattr(
-        pdf_generator, "datetime", frozen_at(datetime(2026, 7, 16, 3, 30, tzinfo=UTC))
+        household_time, "datetime", frozen_at(datetime(2026, 7, 16, 3, 30, tzinfo=UTC))
     )
     household_zone_var.set(ZoneInfo("America/Chicago"))
     generator = PDFReportGenerator(
@@ -185,7 +185,7 @@ def test_report_dates_are_day_first_when_asked(
     monkeypatch: pytest.MonkeyPatch, build: Callable[[PDFReportGenerator], BytesIO]
 ) -> None:
     monkeypatch.setattr(
-        pdf_generator, "datetime", frozen_at(datetime(2026, 7, 16, 3, 30, tzinfo=UTC))
+        household_time, "datetime", frozen_at(datetime(2026, 7, 16, 3, 30, tzinfo=UTC))
     )
     household_zone_var.set(ZoneInfo("America/Chicago"))
     generator = PDFReportGenerator(

@@ -1,4 +1,5 @@
 import api from '../services/api'
+import { todayInHousehold } from '../constants/i18n'
 
 /** For the downloads that aren't a plain export. */
 export type DownloadOptions = {
@@ -8,9 +9,15 @@ export type DownloadOptions = {
   ignoreServerFilename?: boolean
 }
 
-/** The quoted filename in a Content-Disposition header, if there is one. */
+/** The filename in a Content-Disposition header, quoted or bare, if there is one. */
 function serverFilenameOf(contentDisposition: string | undefined): string | undefined {
-  return contentDisposition?.match(/filename="(.+)"/)?.[1]
+  const match = contentDisposition?.match(/filename=(?:"([^"]+)"|([^;\s]+))/)
+  return match?.[1] ?? match?.[2]
+}
+
+/** Today in the household's zone as YYYYMMDD, how the server dates its files. */
+export function householdDateStamp(): string {
+  return todayInHousehold().replaceAll('-', '')
 }
 
 /**

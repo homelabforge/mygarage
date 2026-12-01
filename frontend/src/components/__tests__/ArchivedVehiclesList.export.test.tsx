@@ -25,7 +25,7 @@ beforeEach(() => {
   apiGet.mockImplementation(async (url: string) =>
     url === '/vehicles/archived/list'
       ? { data: { vehicles: [{ vin: VIN, year: 2018, make: 'Honda', model: 'Accord', archived_visible: false }] } }
-      : { data: new Blob(['x'], { type: 'application/pdf' }), headers: { 'content-disposition': 'attachment; filename="server_name.pdf"' } }
+      : { data: new Blob(['x'], { type: 'application/pdf' }), headers: { 'content-disposition': 'attachment; filename="service_history_Accord_20261130.pdf"' } }
   )
   setActiveDateFormat('dmy')
 })
@@ -39,9 +39,9 @@ async function exportAs(button: string): Promise<unknown[]> {
   fireEvent.click(screen.getByRole('button', { name: /archivedVehiclesList\.deleteSelected/ }))
   fireEvent.click(screen.getByRole('button', { name: new RegExp(button) }))
   await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2))
-  // One PDF saved, under the list's own name rather than the server's.
+  // One PDF saved, under the server's household-dated name.
   await waitFor(() => expect(dl.downloads).toHaveLength(1))
-  expect(dl.downloads[0]).toMatch(new RegExp(`^${button.includes('Sale') ? 'sale' : 'service'}-history_${VIN}_\\d+\\.pdf$`))
+  expect(dl.downloads[0]).toBe('service_history_Accord_20261130.pdf')
   return apiGet.mock.calls[1]
 }
 

@@ -637,28 +637,28 @@ class TestExportFilenameDate:
         [
             (
                 "/api/vehicles/{vin}/reports/service-history-pdf",
-                "attachment; filename=service_history_{tag}_20260916.pdf",
+                'attachment; filename="service_history_{tag}_20260916.pdf"',
             ),
             (
                 "/api/vehicles/{vin}/reports/sale-history-pdf",
-                "attachment; filename=sale_history_{fragment}_20260916.pdf",
+                'attachment; filename="sale_history_{fragment}_20260916.pdf"',
             ),
             (
                 "/api/vehicles/{vin}/reports/service-history-csv",
-                "attachment; filename=service_history_{tag}_20260916.csv",
+                'attachment; filename="service_history_{tag}_20260916.csv"',
             ),
             (
                 "/api/vehicles/{vin}/reports/all-records-csv",
-                "attachment; filename=all_records_{tag}_20260916.csv",
+                'attachment; filename="all_records_{tag}_20260916.csv"',
             ),
             (
                 "/api/analytics/vehicles/{vin}/export",
-                "attachment; filename=mygarage-analytics-{tag}-20260916.pdf",
+                'attachment; filename="mygarage-analytics-{tag}-20260916.pdf"',
             ),
             # The garage PDF stamps the household's wall clock too: 21:00 on the 16th.
             (
                 "/api/analytics/garage/export",
-                "attachment; filename=garage-analytics-20260916-210000.pdf",
+                'attachment; filename="garage-analytics-20260916-210000.pdf"',
             ),
             # Quoted, or the list's download falls back to its own name.
             (

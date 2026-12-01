@@ -10,6 +10,8 @@ given caller gets is pinned against controlled accounts in
 `test_reports_csv_v6_units.py`.
 """
 
+import re
+
 import pytest
 from httpx import AsyncClient
 
@@ -234,6 +236,32 @@ class TestReportRoutes:
         assert "attachment" in content_disp
         assert "filename=" in content_disp
         assert ".csv" in content_disp
+
+    @pytest.mark.parametrize(
+        ("report", "params"),
+        [
+            ("service-history-pdf", {}),
+            ("sale-history-pdf", {}),
+            ("cost-summary-pdf", {"year": 2024}),
+            ("tax-deduction-pdf", {"year": 2024}),
+            ("service-history-csv", {}),
+            ("all-records-csv", {}),
+        ],
+    )
+    async def test_the_filename_is_quoted(
+        self, client: AsyncClient, auth_headers, test_vehicle, report: str, params: dict
+    ):
+        """Quoted like every other export, so the page saves it under this
+        household-dated name instead of making one up."""
+        response = await client.get(
+            f"/api/vehicles/{test_vehicle['vin']}/reports/{report}",
+            params=params,
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        disposition = response.headers["content-disposition"]
+        assert re.fullmatch(r'attachment; filename="[^"]+\.(pdf|csv)"', disposition), disposition
 
     async def test_csv_header_columns(self, client: AsyncClient, auth_headers, test_vehicle):
         """Both reports emit one complete, ordered, v6 header row.

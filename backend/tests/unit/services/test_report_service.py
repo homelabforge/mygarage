@@ -415,7 +415,7 @@ class TestServiceHistoryPdf:
             date_format="dmy",
         )
         assert _disposition(response) == (
-            f"attachment; filename=service_history_{_VIN}_{_STAMP}.pdf"
+            f'attachment; filename="service_history_{_VIN}_{_STAMP}.pdf"'
         )
         assert pdf_calls == [
             (
@@ -471,7 +471,7 @@ class TestSaleHistoryPdf:
         response = await _get(client, seeded, f"{_VIN}/reports/sale-history-pdf", date_format="dmy")
         # The short tail of the VIN, not the whole thing.
         assert _disposition(response) == (
-            f"attachment; filename=sale_history_{_VIN[-6:]}_{_STAMP}.pdf"
+            f'attachment; filename="sale_history_{_VIN[-6:]}_{_STAMP}.pdf"'
         )
 
         def row(when: date, odometer: str | None, service_type: str) -> dict[str, Any]:
@@ -520,7 +520,7 @@ class TestCostSummaryPdf:
             currency_code="gbp",
             locale="en-GB",
         )
-        assert _disposition(response) == f"attachment; filename=cost_summary_{_VIN}_2025.pdf"
+        assert _disposition(response) == f'attachment; filename="cost_summary_{_VIN}_2025.pdf"'
         assert pdf_calls == [
             (
                 "__init__",
@@ -558,7 +558,7 @@ class TestCostSummaryPdf:
         response = await _get(client, seeded, f"{_TRAILER_KEY}/reports/cost-summary-pdf", year=2025)
         # The serial goes in the filename, never the generated key.
         assert _disposition(response) == (
-            f"attachment; filename=cost_summary_{_TRAILER_SERIAL}_2025.pdf"
+            f'attachment; filename="cost_summary_{_TRAILER_SERIAL}_2025.pdf"'
         )
         assert pdf_calls[1] == (
             "generate_cost_summary_pdf",
@@ -594,7 +594,7 @@ class TestTaxDeductionPdf:
         response = await _get(
             client, seeded, f"{_VIN}/reports/tax-deduction-pdf", year=2025, date_format="dmy"
         )
-        assert _disposition(response) == f"attachment; filename=tax_deduction_{_VIN}_2025.pdf"
+        assert _disposition(response) == f'attachment; filename="tax_deduction_{_VIN}_2025.pdf"'
 
         def row(when: date, category: str, description: str, cost: str) -> dict[str, Any]:
             return {
@@ -661,7 +661,7 @@ class TestCsvGoldens:
     ) -> None:
         response = await _get(client, seeded, f"{_VIN}/reports/service-history-csv", **params)
         assert _disposition(response) == (
-            f"attachment; filename=service_history_{_VIN}_{_STAMP}.csv"
+            f'attachment; filename="service_history_{_VIN}_{_STAMP}.csv"'
         )
         _assert_golden(golden, response.content)
 
@@ -678,7 +678,7 @@ class TestCsvGoldens:
         params: dict[str, Any],
     ) -> None:
         response = await _get(client, seeded, f"{_VIN}/reports/all-records-csv", **params)
-        assert _disposition(response) == (f"attachment; filename=all_records_{_VIN}_{_STAMP}.csv")
+        assert _disposition(response) == (f'attachment; filename="all_records_{_VIN}_{_STAMP}.csv"')
         _assert_golden(golden, response.content)
 
 

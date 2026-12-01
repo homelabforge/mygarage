@@ -17,7 +17,7 @@ import type { Vehicle, VehicleListResponse } from '@/types/vehicle'
 import { identifierValue, keyForFilename } from '../utils/vehicleIdentifier'
 import { getActiveDateLocale, getActiveDateOrder } from '@/constants/i18n'
 import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
-import { downloadExport } from '@/utils/downloadExport'
+import { downloadExport, householdDateStamp } from '@/utils/downloadExport'
 
 export default function ArchivedVehiclesList() {
   const { t } = useTranslation('vehicles')
@@ -95,9 +95,8 @@ export default function ArchivedVehiclesList() {
       reportType === 'service-history'
         ? { currency_code: currencyCode, locale, date_format: getActiveDateOrder() }
         : { date_format: getActiveDateOrder() }
-    await downloadExport(`/vehicles/${vin}/reports/${reportType}-pdf`, `${reportType}_${keyForFilename(vin)}_${Date.now()}.pdf`, {
+    await downloadExport(`/vehicles/${vin}/reports/${reportType}-pdf`, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.pdf`, {
       params,
-      ignoreServerFilename: true,
     })
   }
 

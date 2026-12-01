@@ -31,6 +31,12 @@ describe('downloadExport', () => {
     expect(document.querySelector('a[download]')).toBeNull()
   })
 
+  it('takes a bare, unquoted server name too', async () => {
+    apiGet.mockResolvedValue({ data: blob, headers: { 'content-disposition': 'attachment; filename=service_history_x_20261130.pdf' } })
+    await downloadExport('/vehicles/V1/reports/service-history-pdf', 'fallback.pdf')
+    expect(dl.downloads).toEqual(['service_history_x_20261130.pdf'])
+  })
+
   it('falls back to the given name when the header is missing', async () => {
     apiGet.mockResolvedValue({ data: blob, headers: {} })
     await downloadExport('/export/vehicles/V1/hours/csv', 'hours_records.csv')

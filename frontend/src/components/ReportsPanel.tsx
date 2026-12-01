@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileText, Download, Calendar, FileSpreadsheet } from 'lucide-react'
 import { toast } from 'sonner'
-import { downloadExport } from '../utils/downloadExport'
+import { downloadExport, householdDateStamp } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { Button, Field, Input, Select, Card } from './ui'
@@ -47,7 +47,7 @@ export default function ReportsPanel({ vin }: ReportsPanelProps) {
         url = `/vehicles/${vin}/reports/${reportType}-pdf?${params.toString()}`
       }
 
-      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${Date.now()}.pdf`, { ignoreServerFilename: true })
+      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.pdf`)
     } catch (error) {
       console.error('PDF generation error:', error)
       toast.error(getActionErrorMessage(error, t('reports.pdfAction')))
@@ -68,7 +68,7 @@ export default function ReportsPanel({ vin }: ReportsPanelProps) {
         url += `year=${selectedYear}`
       }
 
-      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${Date.now()}.csv`, { ignoreServerFilename: true })
+      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.csv`)
     } catch (error) {
       console.error('CSV export error:', error)
       toast.error(getActionErrorMessage(error, t('reports.csvAction')))

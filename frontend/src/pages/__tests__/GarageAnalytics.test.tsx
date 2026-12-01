@@ -62,10 +62,15 @@ vi.mock('../../components/GarageAnalyticsHelpDrawer', () => ({ default: () => nu
 const auth = vi.hoisted(() => ({ value: { user: { id: 1 } as { id: number } | null, authMode: 'local' } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.value }))
 vi.mock('../../components/ExportMenu', () => ({
-  default: ({ onExportPDF }: { onExportPDF: () => void }) => (
-    <button type="button" onClick={onExportPDF}>
-      export-pdf
-    </button>
+  default: ({ onExportPDF, onExportCSV }: { onExportPDF: () => void; onExportCSV: () => void }) => (
+    <>
+      <button type="button" onClick={onExportPDF}>
+        export-pdf
+      </button>
+      <button type="button" onClick={onExportCSV}>
+        export-csv
+      </button>
+    </>
   ),
 }))
 // t() returns the key (deterministic); data values render as themselves.
@@ -86,7 +91,7 @@ vi.mock('react-i18next', () => {
 import api from '../../services/api'
 import { toast } from 'sonner'
 import GarageAnalytics from '../GarageAnalytics'
-import { setActiveDateFormat } from '../../constants/i18n'
+import { setActiveDateFormat, setHouseholdTimeZone } from '../../constants/i18n'
 
 const mockedGet = vi.mocked(api).get
 
@@ -154,6 +159,20 @@ describe('GarageAnalytics — Cost by Category donut + sidebar', () => {
     expect(screen.getByText('Insurance')).toBeInTheDocument()
     // DEF is 100/13,200 = 0.76% → rounded label "<1%" (formatPercent edge).
     expect(screen.getByText('<1%')).toBeInTheDocument()
+  })
+
+  it('fills each category bar with its chart colour, shaded by the theme, on the pale track', async () => {
+    render(<GarageAnalytics />)
+    await screen.findByText('$13,200.00')
+    const tracks = document.querySelectorAll('[class~="h-1.5"][class~="bg-garage-border/40"]')
+    expect(tracks.length).toBeGreaterThan(0)
+    for (const track of tracks) {
+      // accent-contrast.test.ts holds this mix to 3:1 on the same track.
+      const fill = track.firstElementChild as HTMLElement
+      expect(fill).toHaveClass('chart-bar-fill')
+      expect(fill.style.getPropertyValue('--bar-colour')).toMatch(/^var\(--color-chart-(\d|other)\)$/)
+      expect(track.closest('.bg-garage-surface')).not.toBeNull()
+    }
   })
 
   it('does not render the Largest or Avg/vehicle tiles (removed)', async () => {
@@ -421,6 +440,9 @@ describe('GarageAnalytics PDF export', () => {
   const dl = installDownloadStubs()
 
   it('asks for the date order the page shows (#278)', async () => {
+    mockedGet.mockImplementation((url: string) =>
+      Promise.resolve(url === '/analytics/garage/export' ? { data: new Blob(['%PDF']), headers: {} } : { data: GARAGE }),
+    )
     setActiveDateFormat('dmy')
     try {
       render(<GarageAnalytics />)
@@ -431,11 +453,39 @@ describe('GarageAnalytics PDF export', () => {
           params: { currency_code: 'USD', locale: 'en-US', date_format: 'dmy' },
         })
       )
-      // Saved under the page's own name, whatever the server calls it.
+      // No server name here, so the page's own, dated like the server dates it.
       await waitFor(() => expect(dl.downloads).toHaveLength(1))
-      expect(dl.downloads[0]).toMatch(/^garage-analytics-\d+\.pdf$/)
+      expect(dl.downloads[0]).toMatch(/^garage-analytics-\d{8}\.pdf$/)
     } finally {
       setActiveDateFormat('mdy')
+    }
+  })
+
+  it('saves the PDF under the server\'s household-clock name', async () => {
+    mockedGet.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/analytics/garage/export'
+          ? { data: new Blob(['%PDF']), headers: { 'content-disposition': 'attachment; filename="garage-analytics-20261201-0130.pdf"' } }
+          : { data: GARAGE },
+      ),
+    )
+    render(<GarageAnalytics />)
+    fireEvent.click(await screen.findByRole('button', { name: 'export-pdf' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['garage-analytics-20261201-0130.pdf']))
+  })
+
+  it('dates the CSV by the household\'s day, not the browser\'s clock', async () => {
+    // Late on the 30th in UTC is already the 1st in Kiribati.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T12:00:00Z'))
+    setHouseholdTimeZone('Pacific/Kiritimati')
+    try {
+      render(<GarageAnalytics />)
+      fireEvent.click(await screen.findByRole('button', { name: 'export-csv' }))
+      expect(dl.downloads).toEqual(['garage-analytics-20261201.csv'])
+    } finally {
+      setHouseholdTimeZone(null)
+      vi.useRealTimers()
     }
   })
 

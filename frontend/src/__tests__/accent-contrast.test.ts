@@ -258,6 +258,39 @@ describe('reminder meter fill on its track', () => {
     expect(contrastRatio(ACCENTS.amber.accent, SPEND_TRACK.light)).toBeLessThan(3)
   })
 
+  // The cost-by-category rows on garage analytics are the same pale track,
+  // filled with the chart colour shaded toward black by --chart-bar-shade.
+  const CHART_SLOTS = ['1', '2', '3', '4', '5', '6', '7', '8', 'other'] as const
+  const shadeOf = (source: string): number =>
+    Number(source.match(/--chart-bar-shade\s*:\s*([\d.]+)%/)?.[1] ?? NaN)
+  const SHADE = { dark: shadeOf(darkCss), light: shadeOf(lightBlock) }
+  const INK = hexOf(css, '--chart-bar-ink')
+  const chartColour = (theme: 'dark' | 'light', slot: string): string =>
+    hexOf(theme === 'dark' ? darkCss : lightBlock, `--color-chart-${slot}`)
+
+  it('reads the category bar shade for each theme out of index.css', () => {
+    expect(SHADE).toEqual({ dark: 0, light: 20 })
+    expect(INK).toBe('#000000')
+    // The fill the mix below stands for.
+    expect(css).toMatch(
+      /@utility chart-bar-fill \{\s*background-color: color-mix\(in oklab, var\(--bar-colour\), var\(--chart-bar-ink\) var\(--chart-bar-shade\)\);/,
+    )
+    expect(CHART_SLOTS.map((slot) => chartColour('light', slot))).not.toContain('')
+  })
+
+  it('would catch the unshaded light chart colours', () => {
+    expect(contrastRatio(chartColour('light', '4'), SPEND_TRACK.light)).toBeLessThan(3)
+  })
+
+  describe.each(CHART_SLOTS)('chart slot %s', (slot) => {
+    it.each(['dark', 'light'] as const)('clears 3:1 as a category bar on the %s track', (theme) => {
+      const fill = mixOklab(chartColour(theme, slot), INK, SHADE[theme])
+      const ratio = contrastRatio(fill, SPEND_TRACK[theme])
+      expect(ratio, `slot ${slot} ${theme}: ${fill} on ${SPEND_TRACK[theme]} = ${ratio.toFixed(2)}:1`)
+        .toBeGreaterThanOrEqual(3)
+    })
+  })
+
   describe.each(ACCENT_KEYS)('%s', (key) => {
     it.each(['dark', 'light'] as const)('clears 3:1 as a spend bar on the %s track', (theme) => {
       const meter = accentCssVars(key, theme)['--accent-meter']
