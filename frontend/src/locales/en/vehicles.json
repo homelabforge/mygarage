@@ -2373,6 +2373,7 @@
     "certificateFile": "Certificate: {{name}}",
     "importedToast": "Registration certificate imported",
     "importFailedAfterCreate": "The vehicle was created, but the certificate could not be filed; import it again from the vehicle's settings.",
+    "importTimedOutAfterCreate": "The vehicle was created, but reading the certificate took too long, so it wasn't filed. Import it again from the vehicle's settings.",
     "vehicleFields": {
       "fuel_type_secondary": "Secondary fuel"
     },

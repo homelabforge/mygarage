@@ -1,7 +1,8 @@
 """One deadline per AI document read.
 
-Behind Cloudflare a proxied request is cut at 100 s, and the user gets
-Cloudflare's error page while the backend keeps calling the model for nobody.
+Behind Cloudflare a proxied request hits its default 100 s proxy timeout, and
+the user gets Cloudflare's error page while the backend keeps calling the model
+for nobody.
 So a read (OCR, PDF work and the model call, in one request) runs under one
 budget, and the model call only gets what's left of it. Running out answers
 our own 422 ``read_timed_out``.
@@ -16,7 +17,8 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 #: The whole read, from the route entering the budget (the upload is already
-#: in). Cloudflare cuts at 100 s; the 10 s left covers the rest of the request.
+#: in). Cloudflare's default proxy timeout is 100 s; the 10 s left covers the
+#: rest of the request.
 READ_BUDGET_SECONDS: float = 90.0
 #: With less than this left, a model call isn't worth starting.
 MIN_MODEL_SECONDS: float = 15.0

@@ -3,7 +3,7 @@
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
-from typing import cast
+from typing import Any, cast
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -439,6 +439,36 @@ async def handle_read_timed_out(request: Request, exc: ReadTimedOutError) -> JSO
     )
 
 
+def document_read_422(*codes: str) -> dict[int | str, dict[str, Any]]:
+    """A document read's 422 for its route's ``responses``: FastAPI's validation
+    error, or ``{"detail": code}`` for one of the read's own ``codes``.
+
+    Declaring a 422 replaces FastAPI's own, so the validation error is named
+    here too. It's published by every route with a parameter, so the reference
+    always resolves.
+    """
+    return {
+        422: {
+            "description": "Validation error, or a read the server couldn't finish",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "anyOf": [
+                            {"$ref": "#/components/schemas/HTTPValidationError"},
+                            {
+                                "title": "DocumentReadError",
+                                "type": "object",
+                                "properties": {"detail": {"type": "string", "enum": list(codes)}},
+                                "required": ["detail"],
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+    }
+
+
 def register_exception_handler[E: Exception](
     app: FastAPI,
     exc_class: type[E],
@@ -462,10 +492,10 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     Validation stays the fence; this is the backstop for a path it missed.
 
     The secret-setting, document-reader and read-deadline mappings are
-    registered after the branch, in either mode. Starlette picks a handler by walking the exception's MRO, so their
-    order against the production ``Exception`` catch-all doesn't matter; but
-    debug registers no catch-all, and without them would answer with a
-    traceback 500 (R2-3).
+    registered after the branch, in either mode. Starlette picks a handler by
+    walking the exception's MRO, so their order against the production
+    ``Exception`` catch-all doesn't matter; but debug registers no catch-all,
+    and without them would answer with a traceback 500.
     """
     if debug:
         register_exception_handler(app, DBAPIError, handle_dbapi_error_debug)

@@ -25979,13 +25979,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error, or a read the server couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        /** @enum {string} */
+                        detail: "read_timed_out" | "photo_too_large" | "photo_unreadable";
+                    };
                 };
             };
         };
@@ -28006,13 +28009,16 @@ export interface operations {
                     "application/json": components["schemas"]["RegistrationParseResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error, or a read the server couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        /** @enum {string} */
+                        detail: "read_timed_out" | "photo_too_large";
+                    };
                 };
             };
         };
@@ -30786,13 +30792,16 @@ export interface operations {
                     "application/json": components["schemas"]["FuelReceiptParseResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error, or a read the server couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        /** @enum {string} */
+                        detail: "read_timed_out" | "photo_too_large";
+                    };
                 };
             };
         };
@@ -32729,13 +32738,16 @@ export interface operations {
                     "application/json": components["schemas"]["RegistrationImportResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error, or a read the server couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        /** @enum {string} */
+                        detail: "read_timed_out" | "photo_too_large";
+                    };
                 };
             };
         };

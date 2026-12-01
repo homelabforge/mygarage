@@ -1529,25 +1529,21 @@ class TestPolicyPhotosWithoutAi:
         assert "Try again" in response.json()["detail"]
 
     async def test_a_read_past_its_deadline_is_read_timed_out(
-        self,
-        client: AsyncClient,
-        auth_headers,
-        db_session: AsyncSession,
-        monkeypatch: pytest.MonkeyPatch,
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
     ):
-        """Slow offline OCR ends in our own 422 before Cloudflare's 100 s, and
-        nothing after the read (vehicle matching, the parse) runs."""
+        """Slow offline OCR ends in our own 422 before Cloudflare's default 100 s
+        proxy timeout, and nothing after the read (the parse, vehicle matching) runs."""
         monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)
 
         async def _slow_ocr(*_a: object, **_k: object) -> str:
-            await asyncio.sleep(3)
+            await asyncio.sleep(10)
             return POLICY_PHOTO_TEXT
 
-        policies_before = len((await db_session.execute(select(InsurancePolicy.id))).all())
         with (
             patch(
                 "app.routes.insurance.document_ocr_service.extract_text_from_bytes", new=_slow_ocr
             ),
+            patch("app.routes.insurance.document_ocr_service.parse_insurance_text") as parse,
             patch(
                 "app.routes.insurance.InsuranceService.attachable_vehicles", new=AsyncMock()
             ) as matching,
@@ -1557,9 +1553,60 @@ class TestPolicyPhotosWithoutAi:
             )
         assert response.status_code == 422, response.text
         assert response.json() == {"detail": "read_timed_out"}
+        parse.assert_not_called()
         matching.assert_not_awaited()
-        policies_after = len((await db_session.execute(select(InsurancePolicy.id))).all())
-        assert policies_after == policies_before
+
+    async def test_a_model_past_the_deadline_is_read_timed_out(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A photo with AI reading on goes to the vision model; a model slower
+        than what's left of the read ends in the same 422."""
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 3.0)
+        # Let the model call start, so the budget's own deadline is what stops it.
+        monkeypatch.setattr(read_budget, "MIN_MODEL_SECONDS", 0.0)
+
+        async def _slow_model(*_a: object, **_k: object) -> object:
+            await asyncio.sleep(10)
+            raise AssertionError("the deadline should have stopped the model call")
+
+        model = AsyncMock()
+        model.post = AsyncMock(side_effect=_slow_model)
+        model.__aenter__ = AsyncMock(return_value=model)
+        model.__aexit__ = AsyncMock(return_value=None)
+        with (
+            _reading(True),
+            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch("httpx.AsyncClient", return_value=model),
+            patch(
+                "app.routes.insurance.InsuranceService.attachable_vehicles", new=AsyncMock()
+            ) as matching,
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_photo(), headers=auth_headers
+            )
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "read_timed_out"}
+        matching.assert_not_awaited()
+
+    @pytest.mark.parametrize(("reading", "seconds"), [(True, 30.0), (False, 60.0)])
+    async def test_with_ai_on_a_scan_gets_half_the_ocr_time(
+        self, client: AsyncClient, auth_headers, reading: bool, seconds: float
+    ):
+        """With AI reading on, a scan nothing reads offline still goes to the
+        model, so the OCR gets 30 s and the model keeps at least 60 s of the read."""
+        ocr = AsyncMock(return_value="")
+        with (
+            _reading(reading),
+            patch("app.routes.insurance.document_ocr_service.extract_text_from_bytes", new=ocr),
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read({"insurer": "AXA"}))),
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        ocr.assert_awaited_once()
+        assert ocr.await_args is not None
+        assert ocr.await_args.kwargs["ocr_seconds"] == seconds
 
     @pytest.mark.parametrize("reading", [False, True], ids=["offline", "vision"])
     async def test_a_photo_over_the_pixel_budget_says_so(

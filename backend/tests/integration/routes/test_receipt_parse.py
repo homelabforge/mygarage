@@ -754,7 +754,7 @@ class TestReceiptParse:
     async def test_a_read_past_its_deadline_is_read_timed_out(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session, monkeypatch
     ):
-        """Slow OCR ends in our own 422 before Cloudflare's 100 s, and no model
+        """Slow OCR ends in our own 422 before Cloudflare's default 100 s proxy timeout, and no model
         call is started on the way out."""
         await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
         monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)

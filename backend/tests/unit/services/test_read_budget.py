@@ -1,6 +1,6 @@
 """One deadline per AI document read.
 
-Behind Cloudflare a request is cut at 100 s, so a read gets 90 s in all and
+Cloudflare's default proxy timeout is 100 s, so a read gets 90 s in all and
 answers its own 422 `read_timed_out` when that runs out. Only the budget's own
 expiry turns into that error: a timeout from inside (the PDF reader's wait,
 which answers 503) stays what it was.
@@ -67,7 +67,7 @@ async def test_remaining_is_cleared_after_a_timeout(short_budget: float) -> None
 
 
 async def test_a_nested_budget_keeps_the_outer_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 1.0)
+    monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 5.0)
     async with read_budget.read_budget():
         await asyncio.sleep(0.3)
         outer_left = read_budget.remaining()
@@ -75,7 +75,7 @@ async def test_a_nested_budget_keeps_the_outer_deadline(monkeypatch: pytest.Monk
         async with read_budget.read_budget():
             inner_left = read_budget.remaining()
             assert inner_left is not None
-            # A fresh deadline would have handed back the whole second.
+            # A fresh deadline would have handed back all five seconds.
             assert inner_left <= outer_left
         after = read_budget.remaining()
         assert after is not None

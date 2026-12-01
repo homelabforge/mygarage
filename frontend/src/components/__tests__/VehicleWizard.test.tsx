@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
 import VehicleWizard from '../VehicleWizard'
 import { FUEL_TYPE_VALUES } from '../../constants/fuel'
 import type { VINDecodeResponse } from '../../types/vin'
+import { toast } from 'sonner'
 
 // VIN decode/validate/duplicate-check network calls — mocked so the wizard's
 // VINInput child never hits the real API.
@@ -358,6 +359,62 @@ describe('VehicleWizard — registration certificate (#211)', () => {
       file,
       expect.objectContaining({ parseToken: 'tok-2', allowExternalVision: true }),
     )
+  })
+})
+
+describe('VehicleWizard: filing the certificate after the vehicle exists', () => {
+  const VIN = 'VF1RFB00X56123457'
+  const PARSE = {
+    source: 'llm',
+    country: 'FR',
+    confidence: 90,
+    fields: { vin: VIN, taxes: {} },
+    field_confidence: {},
+    vehicle_patch: { vin: VIN, make: 'RENAULT', model: 'CLIO', vehicle_type: 'Car' },
+    inspection_due_date: null,
+    suggested_tax_records: [],
+    warnings: [],
+    model: 'llava',
+    pages: 1,
+    parse_token: 'tok-3',
+  }
+
+  async function createWithImportFailing(failure: unknown): Promise<ReturnType<typeof vi.fn>> {
+    vi.mocked(registrationCertificateService.parse).mockResolvedValue(PARSE as never)
+    vi.mocked(vehicleService.create).mockResolvedValue({ vin: VIN } as never)
+    vi.mocked(registrationCertificateService.importForVehicle).mockRejectedValue(failure)
+    const onSuccess = vi.fn()
+    render(<VehicleWizard onClose={vi.fn()} onSuccess={onSuccess} />)
+
+    const file = new File(['%PDF-1.4'], 'carte-grise.pdf', { type: 'application/pdf' })
+    fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
+    await screen.findByText('registrationImport.checkFields')
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    await screen.findByLabelText('wizard.misc.uploadPhotos')
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    await screen.findByTestId('wizard-certificate-review')
+    fireEvent.click(screen.getByRole('button', { name: /wizard\.misc\.createVehicle/ }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(VIN))
+    return onSuccess
+  }
+
+  it('a re-read that ran out of time says so, and that the vehicle exists', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    await createWithImportFailing({
+      message: 'Request failed with status code 422',
+      response: { status: 422, data: { detail: 'read_timed_out' } },
+    })
+    expect(warning).toHaveBeenCalledWith('registrationImport.importTimedOutAfterCreate')
+    expect(warning).not.toHaveBeenCalledWith('registrationImport.importFailedAfterCreate')
+    warning.mockRestore()
+  })
+
+  it('any other failure keeps the plain filing warning', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    await createWithImportFailing({ message: 'Network Error' })
+    expect(warning).toHaveBeenCalledWith('registrationImport.importFailedAfterCreate')
+    warning.mockRestore()
   })
 })
 

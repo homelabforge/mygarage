@@ -82,32 +82,40 @@ async def tesseract_languages() -> str:
     return _tesseract_lang
 
 
-def scan_time_left(started: float) -> float:
-    """Seconds left of ``SCAN_OCR_SECONDS`` for a PDF read that began at ``started``."""
-    return started + SCAN_OCR_SECONDS - time.monotonic()
+def scan_time_left(started: float, seconds: float | None = None) -> float:
+    """Seconds left of ``seconds`` (``SCAN_OCR_SECONDS`` when not given) for a
+    PDF read that began at ``started``."""
+    return started + (SCAN_OCR_SECONDS if seconds is None else seconds) - time.monotonic()
 
 
 async def ocr_rendered_pdf(
-    pdf_bytes: bytes, read: Callable[[bytes, int], Awaitable[str]], started: float
+    pdf_bytes: bytes,
+    read: Callable[[bytes, int], Awaitable[str]],
+    started: float,
+    seconds: float | None = None,
 ) -> str:
-    """Render a scan's first pages and OCR them, all inside the time left."""
-    if scan_time_left(started) < 1:
+    """Render a scan's first pages and OCR them, all inside the time left of
+    ``seconds`` (``SCAN_OCR_SECONDS`` when not given) since ``started``."""
+    if scan_time_left(started, seconds) < 1:
         logger.info("Skipped OCR of a scanned PDF: its text read used up the time")
         return ""
     pages = await render_pdf_pages(
-        pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started)
+        pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started, seconds)
     )
-    return await read_scanned_pages(pages, read, started)
+    return await read_scanned_pages(pages, read, started, seconds)
 
 
 async def read_scanned_pages(
-    pages: list[bytes], read: Callable[[bytes, int], Awaitable[str]], started: float
+    pages: list[bytes],
+    read: Callable[[bytes, int], Awaitable[str]],
+    started: float,
+    seconds: float | None = None,
 ) -> str:
     """OCR rendered pages in order until the scan's time runs out. `read` gets
     each page and the seconds Tesseract may spend on it."""
     texts: list[str] = []
     for index, page in enumerate(pages):
-        left = scan_time_left(started)
+        left = scan_time_left(started, seconds)
         if left < 1:
             logger.info("Stopped OCR after %d of %d scanned pages: out of time", index, len(pages))
             break
@@ -116,6 +124,14 @@ async def read_scanned_pages(
         if text:
             texts.append(text)
     return "\n".join(texts)
+
+
+def build_paddleocr() -> Any:
+    """A PaddleOCR engine. Loading its models takes seconds, so callers run
+    this in a thread, never on the event loop."""
+    from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
+
+    return PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
 
 class DocumentOCRService:
@@ -287,11 +303,15 @@ class DocumentOCRService:
         is_pdf: bool = True,
         *,
         image_formats: tuple[str, ...] = PHOTO_FORMATS,
+        ocr_seconds: float | None = None,
     ) -> str:
         """Extract text from raw bytes. Public: the receipt parser needs it.
-        `image_formats` are the Pillow formats a non-PDF may be."""
+        `image_formats` are the Pillow formats a non-PDF may be. `ocr_seconds`
+        bounds a scanned PDF's render and OCR, counted from the start of the
+        read (``SCAN_OCR_SECONDS`` when not given); the text read keeps the
+        full clock."""
         if is_pdf:
-            return await self._extract_text_from_pdf_bytes(file_bytes)
+            return await self._extract_text_from_pdf_bytes(file_bytes, ocr_seconds)
         else:
             return await self._ocr_image_bytes(file_bytes, image_formats)
 
@@ -304,7 +324,9 @@ class DocumentOCRService:
             return ""
         return await self._extract_text_from_pdf_bytes(pdf_bytes)
 
-    async def _extract_text_from_pdf_bytes(self, pdf_bytes: bytes) -> str:
+    async def _extract_text_from_pdf_bytes(
+        self, pdf_bytes: bytes, ocr_seconds: float | None = None
+    ) -> str:
         """Extract text from PDF bytes."""
         # One clock for the text read, the render and the OCR.
         started = time.monotonic()
@@ -314,7 +336,7 @@ class DocumentOCRService:
             # If PDF has minimal text, OCR it
             if len(full_text.strip()) < 100:
                 logger.info("PDF appears to be scanned, attempting OCR")
-                return await self._ocr_pdf_bytes(pdf_bytes, started)
+                return await self._ocr_pdf_bytes(pdf_bytes, started, ocr_seconds)
 
             return full_text
 
@@ -328,14 +350,17 @@ class DocumentOCRService:
             logger.error("Error extracting text from PDF bytes: %s", e)
             return ""
 
-    async def _ocr_pdf_bytes(self, pdf_bytes: bytes, started: float | None = None) -> str:
+    async def _ocr_pdf_bytes(
+        self, pdf_bytes: bytes, started: float | None = None, ocr_seconds: float | None = None
+    ) -> str:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages, inside the
-        time left since ``started`` (now, if not given)."""
+        time left of ``ocr_seconds`` since ``started`` (now, if not given)."""
         try:
             return await ocr_rendered_pdf(
                 pdf_bytes,
                 lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds),
                 time.monotonic() if started is None else started,
+                ocr_seconds,
             )
         except PdfBusyError:
             raise
@@ -400,9 +425,7 @@ class DocumentOCRService:
             import numpy as np
 
             if self._paddleocr is None:
-                from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
-
-                self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
+                self._paddleocr = await asyncio.to_thread(build_paddleocr)
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 

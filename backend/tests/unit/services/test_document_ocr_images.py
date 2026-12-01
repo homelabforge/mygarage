@@ -145,6 +145,57 @@ async def test_window_sticker_paddleocr_by_path_runs_off_the_event_loop(tmp_path
     assert paddle.threads and paddle.threads[0] is not threading.main_thread()
 
 
+class _SlowPaddleModule:
+    """Stands in for the ``paddleocr`` package: building the engine blocks
+    for a second, as loading its models does, and is counted."""
+
+    def __init__(self) -> None:
+        self.built: list[threading.Thread] = []
+
+    def PaddleOCR(self, **_kwargs: Any) -> _Paddle:  # noqa: N802 - the package's own name
+        self.built.append(threading.current_thread())
+        time.sleep(1.0)
+        return _Paddle()
+
+
+def _call_paddle(service: Any, method: str, photo: Path) -> Any:
+    if method == "_paddleocr_extract":
+        return service._paddleocr_extract(str(photo))
+    return service._paddleocr_extract_bytes(photo.read_bytes())
+
+
+@pytest.mark.parametrize(
+    ("service_type", "method"),
+    [
+        (DocumentOCRService, "_paddleocr_extract_bytes"),
+        (WindowStickerOCRService, "_paddleocr_extract_bytes"),
+        (WindowStickerOCRService, "_paddleocr_extract"),
+    ],
+)
+async def test_building_paddleocr_doesnt_stall_the_event_loop(
+    service_type: type, method: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A read's deadline is delivered by the event loop; a second spent
+    loading models on it would hold every request, and the 422, behind it."""
+    fake = _SlowPaddleModule()
+    monkeypatch.setitem(sys.modules, "paddleocr", fake)
+    photo = tmp_path / "sticker.jpg"
+    photo.write_bytes(_sideways_jpeg())
+    service = service_type()
+    loop = asyncio.get_running_loop()
+
+    task = asyncio.create_task(_call_paddle(service, method, photo))
+    started = loop.time()
+    await asyncio.sleep(0.05)
+    assert loop.time() - started < 0.5
+    assert await task == "Progressive"
+    assert fake.built and fake.built[0] is not threading.main_thread()
+
+    # Built once and kept, as before.
+    assert await _call_paddle(service, method, photo) == "Progressive"
+    assert len(fake.built) == 1
+
+
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):
     """A fresh interpreter imports the OCR service and nothing else, so the
     codec has to be registered by the OCR path itself."""
@@ -779,6 +830,32 @@ async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
     assert text == "page 1\npage 2"
     assert timeouts == [2, 1]
     assert any("after 2 of 5 scanned pages" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_caller_can_give_the_scan_less_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
+):
+    """The policy read with AI on keeps the model's share of the budget by
+    handing the OCR a shorter clock. Scaled down: 2.5 s instead of 10 s."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 10.0)
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    timeouts: list[int] = []
+
+    def _slow(image: Any, *_a: Any, timeout: int = 0, **_k: Any) -> str:
+        timeouts.append(timeout)
+        time.sleep(1)
+        return f"page {len(timeouts)}"
+
+    with (
+        caplog_only(document_ocr.__name__),
+        patch("pytesseract.image_to_string", side_effect=_slow),
+    ):
+        text = await DocumentOCRService().extract_text_from_bytes(
+            _blank_pdf(7), is_pdf=True, ocr_seconds=2.5
+        )
+
+    assert text == "page 1\npage 2"
+    assert timeouts == [2, 1]
 
 
 async def _read_window_sticker_pdf(pdf: bytes, tmp: Path) -> str:

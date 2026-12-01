@@ -14,6 +14,7 @@ import pytesseract
 from app.services.document_images import PdfBusyError, open_upright, pdf_text
 from app.services.document_ocr import (
     TESSERACT_TIMEOUT_SECONDS,
+    build_paddleocr,
     log_missing_tesseract,
     ocr_rendered_pdf,
     scan_time_left,
@@ -295,9 +296,7 @@ class WindowStickerOCRService:
         """Extract text using PaddleOCR."""
         try:
             if self._paddleocr is None:
-                from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
-
-                self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
+                self._paddleocr = await asyncio.to_thread(build_paddleocr)
 
             import numpy as np
 
@@ -330,9 +329,7 @@ class WindowStickerOCRService:
             import numpy as np
 
             if self._paddleocr is None:
-                from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports]  # optional dep
-
-                self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
+                self._paddleocr = await asyncio.to_thread(build_paddleocr)
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 

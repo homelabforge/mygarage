@@ -36,6 +36,7 @@ from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.fuel_service import FuelRecordService, build_fuel_response
 from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
+from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.household_time import household_wall_clock_to_utc
 
 logger = logging.getLogger(__name__)
@@ -96,7 +97,11 @@ OBC_SUGGESTION_WINDOW = timedelta(hours=24)
 
 # IMPORTANT: must be declared BEFORE `/{record_id}` so FastAPI's declaration-
 # order routing doesn't try to parse path segments as an int record_id.
-@router.post("/parse-receipt", response_model=FuelReceiptParseResponse)
+@router.post(
+    "/parse-receipt",
+    response_model=FuelReceiptParseResponse,
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_fuel_receipt(
     request: Request,
@@ -142,7 +147,7 @@ async def parse_fuel_receipt(
         file_bytes = await file.read()
 
     # One 90 s deadline for OCR plus the model, so a slow read answers our own
-    # 422 instead of Cloudflare's 100 s error page.
+    # 422 before Cloudflare's default 100 s proxy timeout.
     async with read_budget():
         result = await parse_receipt_draft(
             db,

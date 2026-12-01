@@ -27,12 +27,16 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import read_budget
+from app.services.read_budget import ReadTimedOutError
 from app.services.settings_service import SecretUnreadableError, SettingsService, reenter_message
 from app.utils.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
+#: Opening the connection gets this long at most. Past it the endpoint is
+#: down or unreachable, which a longer wait won't fix.
+CONNECT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MODEL = "llama3.2"
 
 #: The settings keys the client reads (and the settings route validates).
@@ -227,13 +231,22 @@ async def _endpoint(db: AsyncSession, base_url: str | None = None) -> tuple[str,
     return base_url, headers
 
 
-def _endpoint_failed(err: httpx.HTTPError) -> HTTPException:
+def _endpoint_failed(err: Exception) -> HTTPException:
     """The 502 for a transport or HTTP failure, logged."""
-    logger.error("LLM chat completion HTTP error: %s", err)
+    logger.error("LLM chat completion HTTP error: %s", str(err) or type(err).__name__)
     return HTTPException(
         status_code=status.HTTP_502_BAD_GATEWAY,
         detail="LLM endpoint request failed",
     )
+
+
+def _out_of_time(err: Exception, *, cap: float, own_cap: float, left: float) -> ReadTimedOutError:
+    """The read's timeout for a model call that ran out of time inside a budget, logged."""
+    if left > own_cap:
+        logger.warning("LLM call took longer than its %g s cap: %s", own_cap, err)
+    else:
+        logger.warning("LLM call ran out of the read's budget after %.1f s: %s", cap, err)
+    return ReadTimedOutError("The model didn't answer inside the read's budget")
 
 
 async def _post_chat(
@@ -243,35 +256,49 @@ async def _post_chat(
 
     Every failure is a 502 with a sentence the caller can show: the endpoint
     is the operator's, and a 4xx from it (a wrong key, a model the endpoint
-    does not have) is still not the user's fault. Inside a document read's
-    budget the call gets only the time left, and running out of it is
-    ``ReadTimedOutError`` instead.
+    does not have) is still not the user's fault. ``timeout`` bounds the whole
+    request, not each read. Inside a document read's budget the call gets only
+    the time left, and running out of it is ``ReadTimedOutError`` instead;
+    a connect timeout is still the 502, since that's the endpoint being down.
     """
+    base_url, headers = await _endpoint(db, base_url)
+    # Measured after the settings read, so the time it took counts.
     left = read_budget.remaining()
+    cap = timeout
     if left is not None:
         if left < read_budget.MIN_MODEL_SECONDS:
             logger.warning("Skipped the LLM call: only %.1f s left of the read's budget", left)
-            raise read_budget.ReadTimedOutError(
+            raise ReadTimedOutError(
                 f"Only {left:.1f} s left of the read's budget for the model call"
             )
-        timeout = min(timeout, left)
-    base_url, headers = await _endpoint(db, base_url)
+        cap = min(timeout, left)
+    # httpx's timeouts are per phase, so a reply that trickles in never trips
+    # them; the asyncio timer bounds the whole thing.
+    timer = asyncio.timeout(cap)
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-            )
-            response.raise_for_status()
-            body = response.json()
+        async with timer:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(cap, connect=min(CONNECT_TIMEOUT_SECONDS, cap))
+            ) as client:
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                response.raise_for_status()
+                body = response.json()
+    except TimeoutError as err:
+        if not timer.expired():
+            raise
+        if left is None:
+            raise _endpoint_failed(err) from err
+        raise _out_of_time(err, cap=cap, own_cap=timeout, left=left) from err
+    except httpx.ConnectTimeout as err:
+        raise _endpoint_failed(err) from err
     except httpx.TimeoutException as err:
         if left is None:
             raise _endpoint_failed(err) from err
-        logger.warning("LLM call ran out of the read's budget after %.1f s: %s", timeout, err)
-        raise read_budget.ReadTimedOutError(
-            "The model didn't answer inside the read's budget"
-        ) from err
+        raise _out_of_time(err, cap=cap, own_cap=timeout, left=left) from err
     except httpx.HTTPError as err:
         raise _endpoint_failed(err) from err
 

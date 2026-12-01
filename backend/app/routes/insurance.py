@@ -33,13 +33,14 @@ from app.schemas.insurance import (
     PolicyVehicleCreate,
     PolicyVehicleUpdate,
 )
-from app.services import document_reader_service
+from app.services import document_ocr, document_reader_service
 from app.services.auth import get_current_admin_user, require_auth
 from app.services.document_images import is_pdf
 from app.services.document_ocr import document_ocr_service
 from app.services.document_parsers.insurance import InsuranceDocumentParser, from_llm_fields
 from app.services.insurance_service import InsuranceService, plate_key
 from app.services.read_budget import read_budget
+from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.logging_utils import sanitize_for_log
 
 router = APIRouter(prefix="/api/insurance", tags=["Insurance"])
@@ -54,6 +55,9 @@ _ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 #: What `parse_insurance_text` needs to read anything at all.
 _MIN_OFFLINE_TEXT = 30
+#: The OCR time a scanned PDF gets when the vision model reads it next: what
+#: the 90 s read leaves the model is at least 60 s.
+AI_SCAN_OCR_SECONDS = 30.0
 #: The 422 detail the frontend matches on: a photo Tesseract got nothing out of.
 PHOTO_UNREADABLE = "photo_unreadable"
 
@@ -232,7 +236,10 @@ async def _read_upload(file: UploadFile) -> bytes:
     return contents
 
 
-@router.post("/parse-pdf")
+@router.post(
+    "/parse-pdf",
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE, PHOTO_UNREADABLE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_insurance_pdf(
     request: Request,
@@ -275,11 +282,20 @@ async def parse_insurance_pdf(
     offline_text = ""
     offline_photo = False
     offline_pdf = is_pdf(file.filename, file.content_type)
-    # One 90 s deadline for the read, so a slow one answers our own 422 instead
-    # of Cloudflare's 100 s page. The parse and matching below stay outside it.
+    # One 90 s deadline for the read, so a slow one answers our own 422 before
+    # Cloudflare's default 100 s proxy timeout. The parse and matching stay outside it.
     async with read_budget():
         if offline_pdf:
-            offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
+            # With AI reading on, a scan nothing reads offline goes on to the
+            # model, so the OCR gets less time and the model keeps 60 s.
+            ocr_seconds = (
+                AI_SCAN_OCR_SECONDS
+                if await document_reader_service.reading_enabled(db)
+                else document_ocr.SCAN_OCR_SECONDS
+            )
+            offline_text = await document_ocr_service.extract_text_from_bytes(
+                contents, is_pdf=True, ocr_seconds=ocr_seconds
+            )
         elif not await document_reader_service.reading_enabled(db):
             # No AI reading: Tesseract reads the photo like a scanned page.
             offline_photo = True

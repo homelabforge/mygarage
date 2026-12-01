@@ -10,7 +10,7 @@ document reading, or to type the values. Both also relay its 409
 ``vision_consent_required`` (the vision model is outside the network): the
 form asks the person and retries with ``allow_external_vision=true``.
 A read that runs out of its 90 s budget is 422 ``read_timed_out`` on both,
-our own answer before Cloudflare cuts the request at 100 s.
+our own answer before Cloudflare's default 100 s proxy timeout.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from app.schemas.registration_certificate import (
 from app.services import registration_certificate_service as certificates
 from app.services.auth import get_vehicle_for_owner_or_403, require_auth
 from app.services.read_budget import read_budget
+from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.file_validation import verify_file_content_type
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
@@ -126,7 +127,11 @@ def _to_response(
     )
 
 
-@router.post("/registration-certificate/parse", response_model=RegistrationParseResponse)
+@router.post(
+    "/registration-certificate/parse",
+    response_model=RegistrationParseResponse,
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_registration_certificate(
     request: Request,
@@ -168,6 +173,7 @@ async def parse_registration_certificate(
     "/vehicles/{vin}/registration-certificate",
     response_model=RegistrationImportResponse,
     status_code=201,
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
 )
 @limiter.limit(settings.rate_limit_uploads)
 async def import_registration_certificate(
