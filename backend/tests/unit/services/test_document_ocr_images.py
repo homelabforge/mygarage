@@ -196,6 +196,33 @@ async def test_building_paddleocr_doesnt_stall_the_event_loop(
     assert len(fake.built) == 1
 
 
+@pytest.mark.parametrize(
+    ("service_type", "method"),
+    [
+        (DocumentOCRService, "_paddleocr_extract_bytes"),
+        (WindowStickerOCRService, "_paddleocr_extract_bytes"),
+        (WindowStickerOCRService, "_paddleocr_extract"),
+    ],
+)
+async def test_two_first_reads_at_once_build_one_engine(
+    service_type: type, method: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The build runs in a thread, so a second read can arrive while it's
+    loading; it waits for that engine instead of loading another."""
+    fake = _SlowPaddleModule()
+    monkeypatch.setitem(sys.modules, "paddleocr", fake)
+    photo = tmp_path / "sticker.jpg"
+    photo.write_bytes(_sideways_jpeg())
+    service = service_type()
+
+    first, second = await asyncio.gather(
+        _call_paddle(service, method, photo), _call_paddle(service, method, photo)
+    )
+
+    assert (first, second) == ("Progressive", "Progressive")
+    assert len(fake.built) == 1
+
+
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):
     """A fresh interpreter imports the OCR service and nothing else, so the
     codec has to be registered by the OCR path itself."""
@@ -726,7 +753,8 @@ async def test_a_read_that_gave_up_never_runs(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_the_wait_ends_before_cloudflare_gives_up():
-    """Cloudflare drops a request at 100 s; the 503 has to get there first."""
+    """Cloudflare's default 100 s proxy timeout drops the request; the 503 has
+    to get there first."""
     assert document_images.PDF_WAIT_SECONDS == 45
 
 
@@ -809,7 +837,7 @@ async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
     caplog_only: CaplogOnly,
 ):
     """Five pages at 60 s each would be five minutes, long past Cloudflare's
-    100 s. The scan stops when its time is up, and each page only gets what's
+    default 100 s proxy timeout. The scan stops when its time is up, and each page only gets what's
     left. Scaled down: 2.5 s for the scan, 1 s a page."""
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.5)
     monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")

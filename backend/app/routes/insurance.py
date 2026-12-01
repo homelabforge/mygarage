@@ -55,8 +55,8 @@ _ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 #: What `parse_insurance_text` needs to read anything at all.
 _MIN_OFFLINE_TEXT = 30
-#: The OCR time a scanned PDF gets when the vision model reads it next: what
-#: the 90 s read leaves the model is at least 60 s.
+#: The OCR time a scanned PDF gets when the vision model reads it next, so the
+#: model keeps about 60 s of the 90 s read (less when the PDF reader was busy).
 AI_SCAN_OCR_SECONDS = 30.0
 #: The 422 detail the frontend matches on: a photo Tesseract got nothing out of.
 PHOTO_UNREADABLE = "photo_unreadable"
@@ -287,7 +287,7 @@ async def parse_insurance_pdf(
     async with read_budget():
         if offline_pdf:
             # With AI reading on, a scan nothing reads offline goes on to the
-            # model, so the OCR gets less time and the model keeps 60 s.
+            # model, so the OCR gets less time and the model keeps about 60 s.
             ocr_seconds = (
                 AI_SCAN_OCR_SECONDS
                 if await document_reader_service.reading_enabled(db)

@@ -507,15 +507,21 @@ class TestReadBudget:
         assert loop.time() - started < 2.5
 
     async def test_a_trickling_reply_inside_a_budget_is_read_timed_out(
-        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ):
         monkeypatch.setattr(read_budget, "MIN_MODEL_SECONDS", 0.0)
         loop = asyncio.get_running_loop()
         started = loop.time()
-        with _trickling_client():
-            async with read_budget.read_budget():
-                with pytest.raises(ReadTimedOutError):
-                    await llm_client.chat_completion(
-                        llm_settings, system="s", user="u", timeout=0.5
-                    )
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _trickling_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.chat_completion(
+                            llm_settings, system="s", user="u", timeout=0.5
+                        )
         assert loop.time() - started < 2.5
+        ours = [r.getMessage() for r in caplog.records if r.name == "app.services.llm_client"]
+        assert len(ours) == 1
+        # The timer's TimeoutError has no text of its own; the line still says what happened.
+        assert not ours[0].rstrip().endswith(":")
+        assert "0.5 s" in ours[0]

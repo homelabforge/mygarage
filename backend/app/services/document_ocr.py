@@ -141,6 +141,7 @@ class DocumentOCRService:
         """Initialize the OCR service."""
         self.supported_formats = {".pdf", ".jpg", ".jpeg", ".png"}
         self._paddleocr = None
+        self._paddle_lock = asyncio.Lock()
 
     async def extract_insurance_data(
         self,
@@ -417,6 +418,14 @@ class DocumentOCRService:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
+    async def _paddle_engine(self) -> Any:
+        """The PaddleOCR engine, built once. The build runs in a thread, so the
+        lock keeps a second read from loading another one meanwhile."""
+        async with self._paddle_lock:
+            if self._paddleocr is None:
+                self._paddleocr = await asyncio.to_thread(build_paddleocr)
+        return self._paddleocr
+
     async def _paddleocr_extract_bytes(
         self, img_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS
     ) -> str:
@@ -424,13 +433,12 @@ class DocumentOCRService:
         try:
             import numpy as np
 
-            if self._paddleocr is None:
-                self._paddleocr = await asyncio.to_thread(build_paddleocr)
+            paddle = await self._paddle_engine()
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(self._paddleocr.ocr, img_array, cls=True)
+            result = await asyncio.to_thread(paddle.ocr, img_array, cls=True)
 
             lines = []
             for line in result:

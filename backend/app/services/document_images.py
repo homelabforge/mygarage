@@ -56,8 +56,8 @@ MIN_RENDER_ZOOM = 0.1
 #: backups, uploads and LLM calls that share that one.
 _PYMUPDF_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pymupdf")
 #: How long one PDF step waits for that thread, queue and work together. Under
-#: Cloudflare's 100 s, so the 503 reaches the browser instead of a tunnel
-#: timeout; uploads are rate limited, so the queue stays short anyway.
+#: Cloudflare's default 100 s proxy timeout, so the 503 reaches the browser
+#: instead of a tunnel timeout; uploads are rate limited, so the queue stays short.
 PDF_WAIT_SECONDS = 45.0
 #: Text-layer reads stop here. Policies and stickers say what matters up front,
 #: and a crafted file with thousands of pages would hold the reader for all of them.

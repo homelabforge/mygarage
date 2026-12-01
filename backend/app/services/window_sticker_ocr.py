@@ -42,6 +42,7 @@ class WindowStickerOCRService:
         """Initialize the OCR service."""
         self.supported_formats = {".pdf", ".jpg", ".jpeg", ".png"}
         self._paddleocr = None
+        self._paddle_lock = asyncio.Lock()
 
     async def extract_data_from_file(
         self,
@@ -292,18 +293,25 @@ class WindowStickerOCRService:
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         return await self._tesseract(img_bytes, timeout)
 
+    async def _paddle_engine(self) -> Any:
+        """The PaddleOCR engine, built once. The build runs in a thread, so the
+        lock keeps a second read from loading another one meanwhile."""
+        async with self._paddle_lock:
+            if self._paddleocr is None:
+                self._paddleocr = await asyncio.to_thread(build_paddleocr)
+        return self._paddleocr
+
     async def _paddleocr_extract(self, file_path: str) -> str:
         """Extract text using PaddleOCR."""
         try:
-            if self._paddleocr is None:
-                self._paddleocr = await asyncio.to_thread(build_paddleocr)
+            paddle = await self._paddle_engine()
 
             import numpy as np
 
             # Opened here, not by path, so a sideways phone shot is turned first.
             image = await asyncio.to_thread(lambda: open_upright(Path(file_path).read_bytes()))
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(self._paddleocr.ocr, np.array(image), cls=True)
+            result = await asyncio.to_thread(paddle.ocr, np.array(image), cls=True)
 
             # Extract text from result
             lines = []
@@ -328,13 +336,12 @@ class WindowStickerOCRService:
         try:
             import numpy as np
 
-            if self._paddleocr is None:
-                self._paddleocr = await asyncio.to_thread(build_paddleocr)
+            paddle = await self._paddle_engine()
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(self._paddleocr.ocr, img_array, cls=True)
+            result = await asyncio.to_thread(paddle.ocr, img_array, cls=True)
 
             lines = []
             for line in result:

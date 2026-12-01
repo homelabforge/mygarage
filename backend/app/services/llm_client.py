@@ -242,10 +242,12 @@ def _endpoint_failed(err: Exception) -> HTTPException:
 
 def _out_of_time(err: Exception, *, cap: float, own_cap: float, left: float) -> ReadTimedOutError:
     """The read's timeout for a model call that ran out of time inside a budget, logged."""
+    # The cap's own timer raises a TimeoutError with no text, so say how long it waited.
+    why = str(err) or f"no reply in {cap:g} s"
     if left > own_cap:
-        logger.warning("LLM call took longer than its %g s cap: %s", own_cap, err)
+        logger.warning("LLM call took longer than its %g s cap: %s", own_cap, why)
     else:
-        logger.warning("LLM call ran out of the read's budget after %.1f s: %s", cap, err)
+        logger.warning("LLM call ran out of the read's budget after %.1f s: %s", cap, why)
     return ReadTimedOutError("The model didn't answer inside the read's budget")
 
 
