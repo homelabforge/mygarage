@@ -19,6 +19,43 @@ from app.utils.units import UnitConverter
 logger = logging.getLogger(__name__)
 
 OCR_FAILED_DETAIL = "Could not read any text from the image. Paste the receipt text instead."
+RECEIPT_TYPE_DETAIL = (
+    "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
+)
+
+#: What a receipt file may be: its extensions, and the bytes each kind starts with.
+_RECEIPT_EXTENSIONS = frozenset(
+    {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp", ".tif", ".tiff"}
+)
+_RECEIPT_MAGIC = (
+    b"%PDF",
+    b"\xff\xd8\xff",  # JPEG
+    b"\x89PNG\r\n\x1a\n",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+    b"II*\x00",  # TIFF, little-endian
+    b"MM\x00*",  # TIFF, big-endian
+)
+#: ISO base media brands a HEIC or HEIF photo carries after `ftyp`.
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
+
+
+def _looks_like_a_receipt(head: bytes) -> bool:
+    if head.startswith(_RECEIPT_MAGIC):
+        return True
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return True
+    return head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS
+
+
+def check_receipt_file(filename: str | None, head: bytes) -> None:
+    """400 unless the upload is a PDF or an image OCR can read, by its name and
+    by its first bytes. A renamed file isn't taken on its word."""
+    suffix = "." + (filename or "").rsplit(".", 1)[-1].lower() if "." in (filename or "") else ""
+    if suffix not in _RECEIPT_EXTENSIONS or not _looks_like_a_receipt(head):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=RECEIPT_TYPE_DETAIL)
+
 
 # What we ask the LLM for: numbers and units exactly as printed. Models are bad
 # at unit math, so the server does the converting (D4).
@@ -187,7 +224,7 @@ async def parse_receipt_draft(
 
     receipt_text = (text or "").strip()
     if not receipt_text and file_bytes:
-        from app.services.document_images import PdfBusyError
+        from app.services.document_images import RECEIPT_FORMATS, PdfBusyError
         from app.services.document_ocr import DocumentOCRService
 
         ocr = DocumentOCRService()
@@ -195,7 +232,10 @@ async def parse_receipt_draft(
         is_pdf = name.endswith(".pdf") or (content_type or "").endswith("pdf")
         try:
             receipt_text = (
-                await ocr.extract_text_from_bytes(file_bytes, is_pdf=is_pdf) or ""
+                await ocr.extract_text_from_bytes(
+                    file_bytes, is_pdf=is_pdf, image_formats=RECEIPT_FORMATS
+                )
+                or ""
             ).strip()
         except PdfBusyError:
             # The 503 with Retry-After, not "OCR failed": the reader was only busy.

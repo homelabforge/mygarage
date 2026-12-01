@@ -1,5 +1,6 @@
 """Integration tests for opt-in LLM fuel receipt parse."""
 
+import io
 import json
 import math
 from decimal import Decimal
@@ -8,12 +9,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.settings import Setting
 from tests._pymupdf import pymupdf_busy
+
+#: The first bytes of a JPEG, so the upload passes the type check and OCR is what's tested.
+JPEG_HEAD = b"\xff\xd8\xff\xe0"
 
 
 async def set_settings(db_session, settings_dict: dict[str, str]) -> None:
@@ -546,7 +551,7 @@ class TestReceiptParse:
         ):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
-                files={"file": ("blurry.jpg", b"not-an-image", "image/jpeg")},
+                files={"file": ("blurry.jpg", JPEG_HEAD + b"blurry", "image/jpeg")},
                 headers=auth_headers,
             )
         assert response.status_code == 400
@@ -570,6 +575,58 @@ class TestReceiptParse:
         assert response.headers["Retry-After"] == "30"
         llm_client.assert_not_called()
 
+    async def test_a_tiff_receipt_is_read(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """A scanner's TIFF reached OCR before photo formats were narrowed, and
+        still does: first page, inside the pixel budget."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        pages = [Image.new("RGB", (300, 200), "white"), Image.new("RGB", (50, 50), "black")]
+        buffer = io.BytesIO()
+        pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
+        seen: list[tuple[int, int]] = []
+
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+            seen.append(image.size)
+            return ""
+
+        with patch("pytesseract.image_to_string", side_effect=_ocr):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("scan.tiff", buffer.getvalue(), "image/tiff")},
+                headers=auth_headers,
+            )
+        # Blank page, so nothing to read, but it reached Tesseract as the first page.
+        assert seen == [(300, 200)]
+        assert response.status_code == 400
+        assert "could not read" in response.json()["detail"].lower()
+
+    @pytest.mark.parametrize(
+        ("name", "data"),
+        [
+            pytest.param("notes.txt", b"just some text", id="text"),
+            pytest.param("receipt.jpg", b"MZ\x90\x00 not a photo", id="renamed"),
+        ],
+    )
+    async def test_a_file_that_isnt_a_receipt_is_refused_by_name(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, name: str, data: bytes
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+            new=AsyncMock(return_value="never"),
+        ) as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": (name, data, "application/octet-stream")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
+        )
+        ocr.assert_not_awaited()
+
     async def test_ocr_yielding_nothing_says_so(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
     ):
@@ -582,7 +639,7 @@ class TestReceiptParse:
         ):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
-                files={"file": ("blank.jpg", b"blank", "image/jpeg")},
+                files={"file": ("blank.jpg", JPEG_HEAD + b"blank", "image/jpeg")},
                 headers=auth_headers,
             )
         assert response.status_code == 400

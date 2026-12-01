@@ -167,7 +167,8 @@ with fitz.open() as doc:
 
 service = DocumentOCRService()
 assert service.get_ocr_status()["tesseract_available"], "tesseract not found"
-assert tesseract_languages() == "eng+fra", f"missing a language pack: {tesseract_languages()}"
+langs = asyncio.run(tesseract_languages())
+assert langs == "eng+fra", f"missing a language pack: {langs}"
 for label, data, is_pdf in (("PNG", png.getvalue(), False), ("scanned PDF", pdf, True)):
     text = asyncio.run(service.extract_text_from_bytes(data, is_pdf=is_pdf))
     assert "4815" in text, f"OCR read nothing usable from a {label}: {text!r}"

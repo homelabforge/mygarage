@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -187,10 +188,8 @@ async def test_tesseract_gets_a_time_limit(service: type):
 
 
 @pytest.fixture
-def _fresh_languages():
-    document_ocr.tesseract_languages.cache_clear()
-    yield
-    document_ocr.tesseract_languages.cache_clear()
+def _fresh_languages(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", None)
 
 
 @pytest.mark.parametrize(
@@ -215,6 +214,35 @@ async def test_no_language_list_reads_english(_fresh_languages: None):
     with patch("pytesseract.get_languages", side_effect=pytesseract.TesseractNotFoundError()):
         _, kwargs = await _handed_to_tesseract(_sideways_jpeg())
     assert kwargs.get("lang") == "eng"
+
+
+async def test_a_failed_language_list_is_asked_again(_fresh_languages: None):
+    """A hiccup on the first photo mustn't leave French off until a restart."""
+    answers = [RuntimeError("busy"), ["eng", "fra"]]
+
+    def _list(**_k: Any) -> list[str]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with patch("pytesseract.get_languages", side_effect=_list) as listing:
+        assert await document_ocr.tesseract_languages() == "eng"
+        assert await document_ocr.tesseract_languages() == "eng+fra"
+        assert await document_ocr.tesseract_languages() == "eng+fra"
+    assert listing.call_count == 2
+
+
+async def test_the_language_list_runs_off_the_event_loop(_fresh_languages: None):
+    threads: list[threading.Thread] = []
+
+    def _list(**_k: Any) -> list[str]:
+        threads.append(threading.current_thread())
+        return ["eng"]
+
+    with patch("pytesseract.get_languages", side_effect=_list):
+        await document_ocr.tesseract_languages()
+    assert threads and threads[0] is not threading.main_thread()
 
 
 @pytest.mark.skipif(
@@ -703,3 +731,51 @@ async def test_a_huge_photo_on_the_file_path_is_refused(tmp_path: Path):
         with pytest.raises(PhotoTooLargeError):
             await DocumentOCRService()._extract_text_from_image(str(photo))
     ocr.assert_not_called()
+
+
+async def _scan_document(pdf: bytes, _tmp: Path) -> str:
+    return await DocumentOCRService().extract_text_from_bytes(pdf, is_pdf=True)
+
+
+async def _scan_window_sticker(pdf: bytes, tmp: Path) -> str:
+    scan = tmp / "sticker.pdf"
+    scan.write_bytes(pdf)
+    return await WindowStickerOCRService()._ocr_pdf(str(scan))
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_scan_document, id="document"),
+        pytest.param(_scan_window_sticker, id="window_sticker"),
+    ],
+)
+async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
+    scan: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+):
+    """Five pages at 60 s each would be five minutes, long past Cloudflare's
+    100 s. The scan stops when its time is up, and each page only gets what's
+    left. Scaled down: 2.5 s for the scan, 1 s a page."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.5)
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    timeouts: list[int] = []
+
+    def _slow(image: Any, *_a: Any, timeout: int = 0, **_k: Any) -> str:
+        timeouts.append(timeout)
+        time.sleep(1)
+        return f"page {len(timeouts)}"
+
+    with (
+        caplog_only(document_ocr.__name__),
+        caplog.at_level(logging.INFO, logger=document_ocr.__name__),
+        patch("pytesseract.image_to_string", side_effect=_slow),
+    ):
+        text = await scan(_blank_pdf(7), tmp_path)
+
+    assert text == "page 1\npage 2"
+    assert timeouts == [2, 1]
+    assert any("after 2 of 5 scanned pages" in r.getMessage() for r in caplog.records)

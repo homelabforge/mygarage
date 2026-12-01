@@ -45,6 +45,9 @@ MAX_OCR_PIXELS = 52_000_000
 #: What an uploaded photo may be. Anything else (TIFF, BMP, PSD...) is refused
 #: before Pillow tries a decoder on it. JPEG covers a phone's MPO too.
 PHOTO_FORMATS = ("JPEG", "PNG", "WEBP", "HEIF")
+#: A receipt can also be a scan or a screenshot in an older format, as it
+#: always could. A multi-frame TIFF or GIF is read from its first frame.
+RECEIPT_FORMATS = (*PHOTO_FORMATS, "GIF", "BMP", "TIFF")
 #: Below this zoom (about 7 dpi) a page is too small to read, so one that only
 #: fits the budget smaller is skipped.
 MIN_RENDER_ZOOM = 0.1
@@ -133,13 +136,13 @@ def _prepare(image: Image.Image, max_side: int) -> Image.Image:
     return oriented
 
 
-def open_within_budget(image_bytes: bytes) -> Image.Image:
+def open_within_budget(image_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS) -> Image.Image:
     """An uploaded photo, opened lazily and checked against ``MAX_OCR_PIXELS``
-    before anything is decoded. Only ``PHOTO_FORMATS`` open.
+    before anything is decoded. Only ``formats`` open.
 
     Raises PhotoTooLargeError for one over the budget that can't decode smaller.
     """
-    opened = Image.open(io.BytesIO(image_bytes), formats=PHOTO_FORMATS)
+    opened = Image.open(io.BytesIO(image_bytes), formats=formats)
     width, height = opened.size
     if width * height > MAX_OCR_PIXELS:
         # A JPEG decodes at 1/2, 1/4 or 1/8 for free. Asking for half the budget's
@@ -159,7 +162,7 @@ def _to_8bit(image: Image.Image) -> Image.Image:
     return wide.point(lambda value: value * (255 / top)).convert("L")
 
 
-def open_upright(image_bytes: bytes) -> Image.Image:
+def open_upright(image_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS) -> Image.Image:
     """A photo as OCR should see it: EXIF turn applied, RGB, any see-through
     bits laid on white (transparent black reads as a black page). HEIC opens
     too, since importing this module registers the codec.
@@ -167,7 +170,7 @@ def open_upright(image_bytes: bytes) -> Image.Image:
     Raises PhotoTooLargeError for one over ``MAX_OCR_PIXELS`` that can't decode
     smaller, before anything is decoded.
     """
-    opened = open_within_budget(image_bytes)
+    opened = open_within_budget(image_bytes, formats)
     image = ImageOps.exif_transpose(opened) or opened
     if image.mode.startswith("I"):
         image = _to_8bit(image)

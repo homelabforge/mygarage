@@ -34,7 +34,7 @@ from app.schemas.fuel import (
 )
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.fuel_service import FuelRecordService, build_fuel_response
-from app.services.receipt_parse_service import parse_receipt_draft
+from app.services.receipt_parse_service import check_receipt_file, parse_receipt_draft
 from app.utils.household_time import household_wall_clock_to_utc
 
 logger = logging.getLogger(__name__)
@@ -141,6 +141,7 @@ async def parse_fuel_receipt(
         file_bytes = await file.read()
         filename = file.filename
         content_type = file.content_type
+        check_receipt_file(filename, file_bytes[:16])
 
     result = await parse_receipt_draft(
         db,

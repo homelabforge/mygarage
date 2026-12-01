@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from app.services.document_ocr import (
     MAX_OCR_PDF_PAGES,
     TESSERACT_TIMEOUT_SECONDS,
     log_missing_tesseract,
+    read_scanned_pages,
 )
 from app.services.window_sticker_parsers import (
     ParserRegistry,
@@ -217,15 +219,12 @@ class WindowStickerOCRService:
         """OCR a PDF by converting to images first."""
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+            started = time.monotonic()
             # Rendered off the event loop, and only the first few pages.
             pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
-            text_content = []
-            for img_data in pages:
-                text = await self._ocr_image_bytes(img_data)
-                if text:
-                    text_content.append(text)
-
-            return "\n".join(text_content)
+            return await read_scanned_pages(
+                pages, lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds), started
+            )
         except PdfBusyError:
             raise
         except Exception as e:
@@ -259,15 +258,11 @@ class WindowStickerOCRService:
             return ""
         return await self._tesseract(img_bytes)
 
-    async def _tesseract(self, img_bytes: bytes) -> str:
+    async def _tesseract(self, img_bytes: bytes, timeout: int = TESSERACT_TIMEOUT_SECONDS) -> str:
         """Tesseract on a photo turned upright, with a time limit."""
         try:
             image = await asyncio.to_thread(open_upright, img_bytes)
-            return str(
-                await asyncio.to_thread(
-                    pytesseract.image_to_string, image, timeout=TESSERACT_TIMEOUT_SECONDS
-                )
-            )
+            return str(await asyncio.to_thread(pytesseract.image_to_string, image, timeout=timeout))
         except pytesseract.TesseractNotFoundError:
             log_missing_tesseract()
             return ""
@@ -275,7 +270,9 @@ class WindowStickerOCRService:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
-    async def _ocr_image_bytes(self, img_bytes: bytes) -> str:
+    async def _ocr_image_bytes(
+        self, img_bytes: bytes, timeout: int = TESSERACT_TIMEOUT_SECONDS
+    ) -> str:
         """OCR image from bytes."""
         # Try PaddleOCR first if enabled
         if PADDLEOCR_ENABLED:
@@ -287,7 +284,7 @@ class WindowStickerOCRService:
                 logger.warning("PaddleOCR bytes failed: %s", e)
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
-        return await self._tesseract(img_bytes)
+        return await self._tesseract(img_bytes, timeout)
 
     async def _paddleocr_extract(self, file_path: str) -> str:
         """Extract text using PaddleOCR."""

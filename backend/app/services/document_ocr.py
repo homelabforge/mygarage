@@ -5,10 +5,11 @@ and routes to the appropriate parser based on document type.
 """
 
 import asyncio
-import functools
 import logging
 import os
 import subprocess
+import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ import pytesseract
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
 from app.services.document_images import (
+    PHOTO_FORMATS,
     PdfBusyError,
     PhotoTooLargeError,
     open_upright,
@@ -40,6 +42,10 @@ TESSERACT_TIMEOUT_SECONDS = 60
 #: number, term, a page or so per vehicle) come first; past five it's the
 #: policy wording, and each page costs Tesseract a few seconds.
 MAX_OCR_PDF_PAGES = 5
+#: How long a scanned PDF gets, from the start of its render to its last OCR'd
+#: page. With a 45 s PyMuPDF wait before it, the reply still beats Cloudflare's
+#: 100 s; pages past it are skipped and what was read is used.
+SCAN_OCR_SECONDS = 50.0
 #: The languages the policy parsers read: English and French. A pack that isn't
 #: installed is left out instead of failing every read.
 OCR_LANGUAGES = ("eng", "fra")
@@ -59,15 +65,39 @@ def log_missing_tesseract() -> None:
         )
 
 
-@functools.cache
-def tesseract_languages() -> str:
-    """The installed ``OCR_LANGUAGES`` as Tesseract's ``lang``, asked once."""
-    try:
-        installed = set(pytesseract.get_languages(config=""))
-    except Exception as e:  # noqa: BLE001 - no binary reads as English, like before
-        logger.info("Couldn't list Tesseract's languages: %s", e)
-        return "eng"
-    return "+".join(lang for lang in OCR_LANGUAGES if lang in installed) or "eng"
+_tesseract_lang: str | None = None
+
+
+async def tesseract_languages() -> str:
+    """The installed ``OCR_LANGUAGES`` as Tesseract's ``lang``. Asking runs the
+    binary, so it's done off the loop, and only a good answer is kept."""
+    global _tesseract_lang
+    if _tesseract_lang is None:
+        try:
+            installed = set(await asyncio.to_thread(pytesseract.get_languages, config=""))
+        except Exception as e:  # noqa: BLE001 - read English this time, ask again next time
+            logger.info("Couldn't list Tesseract's languages: %s", e)
+            return "eng"
+        _tesseract_lang = "+".join(lang for lang in OCR_LANGUAGES if lang in installed) or "eng"
+    return _tesseract_lang
+
+
+async def read_scanned_pages(
+    pages: list[bytes], read: Callable[[bytes, int], Awaitable[str]], started: float
+) -> str:
+    """OCR rendered pages in order until the scan's time runs out. `read` gets
+    each page and the seconds Tesseract may spend on it."""
+    texts: list[str] = []
+    for index, page in enumerate(pages):
+        left = started + SCAN_OCR_SECONDS - time.monotonic()
+        if left < 1:
+            logger.info("Stopped OCR after %d of %d scanned pages: out of time", index, len(pages))
+            break
+        # Tesseract takes whole seconds; left is at least 1 here.
+        text = await read(page, min(TESSERACT_TIMEOUT_SECONDS, int(left)))
+        if text:
+            texts.append(text)
+    return "\n".join(texts)
 
 
 class DocumentOCRService:
@@ -233,12 +263,19 @@ class DocumentOCRService:
         else:
             return await self._extract_text_from_image(file_path)
 
-    async def extract_text_from_bytes(self, file_bytes: bytes, is_pdf: bool = True) -> str:
-        """Extract text from raw bytes. Public: the receipt parser needs it."""
+    async def extract_text_from_bytes(
+        self,
+        file_bytes: bytes,
+        is_pdf: bool = True,
+        *,
+        image_formats: tuple[str, ...] = PHOTO_FORMATS,
+    ) -> str:
+        """Extract text from raw bytes. Public: the receipt parser needs it.
+        `image_formats` are the Pillow formats a non-PDF may be."""
         if is_pdf:
             return await self._extract_text_from_pdf_bytes(file_bytes)
         else:
-            return await self._ocr_image_bytes(file_bytes)
+            return await self._ocr_image_bytes(file_bytes, image_formats)
 
     async def _extract_text_from_pdf(self, file_path: str) -> str:
         """Extract text from a PDF file using PyMuPDF."""
@@ -274,14 +311,11 @@ class DocumentOCRService:
     async def _ocr_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages."""
         try:
+            started = time.monotonic()
             pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
-            text_content = []
-            for img_data in pages:
-                text = await self._ocr_image_bytes(img_data)
-                if text:
-                    text_content.append(text)
-
-            return "\n".join(text_content)
+            return await read_scanned_pages(
+                pages, lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds), started
+            )
         except PdfBusyError:
             raise
         except Exception as e:
@@ -298,11 +332,16 @@ class DocumentOCRService:
             return ""
         return await self._ocr_image_bytes(img_bytes)
 
-    async def _ocr_image_bytes(self, img_bytes: bytes) -> str:
+    async def _ocr_image_bytes(
+        self,
+        img_bytes: bytes,
+        formats: tuple[str, ...] = PHOTO_FORMATS,
+        timeout: int = TESSERACT_TIMEOUT_SECONDS,
+    ) -> str:
         """OCR image from bytes."""
         if PADDLEOCR_ENABLED:
             try:
-                text = await self._paddleocr_extract_bytes(img_bytes)
+                text = await self._paddleocr_extract_bytes(img_bytes, formats)
                 if text:
                     return text
             except PhotoTooLargeError:
@@ -313,13 +352,13 @@ class DocumentOCRService:
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         try:
             # A phone photo is stored sideways with an EXIF turn; Tesseract reads it upright.
-            image = await asyncio.to_thread(open_upright, img_bytes)
+            image = await asyncio.to_thread(open_upright, img_bytes, formats)
             return str(
                 await asyncio.to_thread(
                     pytesseract.image_to_string,
                     image,
-                    lang=tesseract_languages(),
-                    timeout=TESSERACT_TIMEOUT_SECONDS,
+                    lang=await tesseract_languages(),
+                    timeout=timeout,
                 )
             )
         except PhotoTooLargeError:
@@ -332,7 +371,9 @@ class DocumentOCRService:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
-    async def _paddleocr_extract_bytes(self, img_bytes: bytes) -> str:
+    async def _paddleocr_extract_bytes(
+        self, img_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS
+    ) -> str:
         """Extract text from image bytes using PaddleOCR."""
         try:
             import numpy as np
@@ -342,7 +383,7 @@ class DocumentOCRService:
 
                 self._paddleocr = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
-            img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
+            img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 
             # Seconds of CPU per page, so it runs off the event loop.
             result = await asyncio.to_thread(self._paddleocr.ocr, img_array, cls=True)
