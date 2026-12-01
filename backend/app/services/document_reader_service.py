@@ -107,13 +107,19 @@ async def read_document(
     filename: str | None,
     content_type: str | None,
     allow_external_vision: bool = False,
+    offline_read_done: bool = False,
 ) -> DocumentReadResult:
     """See the module docstring. Raises 409 when neither path can read the
     file, or when the vision model is outside the network and
-    ``allow_external_vision`` is not set."""
+    ``allow_external_vision`` is not set. ``offline_read_done`` says the caller
+    already read the text layer and OCR'd the scan, so it isn't asked again."""
     prompt = prompt_for(kind)
 
-    if is_pdf(filename, content_type) and await has_text_layer(file_bytes):
+    if (
+        not offline_read_done
+        and is_pdf(filename, content_type)
+        and await has_text_layer(file_bytes)
+    ):
         from app.services.document_ocr import DocumentOCRService
 
         text = await DocumentOCRService().extract_text_from_bytes(file_bytes, is_pdf=True)

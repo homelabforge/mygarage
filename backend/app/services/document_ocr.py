@@ -43,8 +43,8 @@ TESSERACT_TIMEOUT_SECONDS = 60
 #: policy wording, and each page costs Tesseract a few seconds.
 MAX_OCR_PDF_PAGES = 5
 #: How long reading a PDF that might be a scan gets, all of it: the text
-#: layer, the render and the OCR. Each PyMuPDF wait comes out of it too, so the
-#: reply beats Cloudflare's 100 s; pages past it are skipped and what was read is used.
+#: layer, the render and the OCR, PyMuPDF waits included. It bounds the OCR
+#: phase only; pages past it are skipped and what was read is used.
 SCAN_OCR_SECONDS = 60.0
 #: The languages the policy parsers read: English and French. A pack that isn't
 #: installed is left out instead of failing every read.

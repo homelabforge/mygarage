@@ -271,7 +271,8 @@ async def parse_insurance_pdf(
     # photo with reading on, goes to the document reader (the vision model, or 409).
     offline_text = ""
     offline_photo = False
-    if is_pdf(file.filename, file.content_type):
+    offline_pdf = is_pdf(file.filename, file.content_type)
+    if offline_pdf:
         offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
     elif not await document_reader_service.reading_enabled(db):
         # No AI reading: Tesseract reads the photo like a scanned page.
@@ -291,6 +292,8 @@ async def parse_insurance_pdf(
             filename=file.filename,
             content_type=file.content_type,
             allow_external_vision=allow_external_vision,
+            # The text layer and the scan were just read, inside their own clock.
+            offline_read_done=offline_pdf,
         )
     try:
         if read.source == "text":

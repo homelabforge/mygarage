@@ -1362,6 +1362,25 @@ class TestEuropeanPolicies:
         assert response.status_code == 409
         assert response.json()["detail"] == AI_READING_NOT_CONFIGURED
 
+    async def test_a_scan_read_offline_isnt_text_checked_again(
+        self, client: AsyncClient, auth_headers
+    ):
+        """The offline read already looked at the text layer, inside its own
+        clock. Asking again would wait up to 45 s more, only to say no."""
+        with (
+            _reading(False),
+            patch(
+                "app.services.document_reader_service.has_text_layer",
+                new=AsyncMock(return_value=False),
+            ) as text_check,
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == AI_READING_NOT_CONFIGURED
+        text_check.assert_not_awaited()
+
     async def test_a_heic_photo_is_an_accepted_upload(self, client: AsyncClient, auth_headers):
         with (
             _reading(True),
