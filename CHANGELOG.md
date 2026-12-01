@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Log Reading on a tire takes notes, like editing a reading already did.
 - The odometer list shows where each reading came from, and a synced reading's edit form says which record it follows.
+- The engine hours list exports and imports its own CSV.
+- Financing records export to CSV, and the tax and financing lists both have an Export CSV button.
+- Export CSV on the Insurance page downloads every policy you can see, past ones included, one row per covered vehicle.
+- Policy photos are read without the vision model: with it off, the server reads them with OCR, upright, and says when a photo can't be read.
+- Search finds insurance policies by insurer, policy number or notes, expired ones included, and opens the Insurance page on that policy.
+- Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units.
+- Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
 
 ### Changed
 - Every language now has every string: missing ones were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md).
@@ -27,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - E2E installs no longer stall on font downloads.
 - The notification bell polls only while the tab has focus, and keeps its list when a poll fails.
 - Migration 097 no longer promises a later reminder check: a check it skipped stays off, and writes are still validated.
+- On-track reminder bars warm toward yellow once they're past half full.
+- Amber and teal progress bars are darker in light mode so they stay readable, and Garage Analytics spend bars fill with the accent colour.
+- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, and a photo too big to fit in about 52 megapixels is refused (a JPEG is read smaller instead).
+- PDF reads take turns, and an upload that waits too long is told to try again in a moment.
+- Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
@@ -60,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
 - Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
 - Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
+- Export, report and analytics file names use the household's date instead of the server's, and the toll CSV keeps its dated name.
+- A sideways window sticker photo is turned upright before it's read.
 
 ## [3.11.3] - 2026-11-23
 
