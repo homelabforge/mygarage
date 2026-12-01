@@ -16,6 +16,7 @@ from app.services.document_ocr import (
     TESSERACT_TIMEOUT_SECONDS,
     log_missing_tesseract,
     ocr_rendered_pdf,
+    run_paddleocr,
     scan_time_left,
     shared_paddleocr,
 )
@@ -301,7 +302,7 @@ class WindowStickerOCRService:
             # Opened here, not by path, so a sideways phone shot is turned first.
             image = await asyncio.to_thread(lambda: open_upright(Path(file_path).read_bytes()))
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(paddle.ocr, np.array(image), cls=True)
+            result = await run_paddleocr(paddle, np.array(image))
 
             # Extract text from result
             lines = []
@@ -331,7 +332,7 @@ class WindowStickerOCRService:
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(paddle.ocr, img_array, cls=True)
+            result = await run_paddleocr(paddle, img_array)
 
             lines = []
             for line in result:

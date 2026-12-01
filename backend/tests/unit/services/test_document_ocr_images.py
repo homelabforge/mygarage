@@ -10,6 +10,7 @@ module having registered the codec first. And nothing an upload can name
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
 import logging
 import os
@@ -291,6 +292,80 @@ async def test_a_build_that_fails_is_tried_again(monkeypatch: pytest.MonkeyPatch
         await document_ocr.shared_paddleocr()
     assert isinstance(await document_ocr.shared_paddleocr(), _Paddle)
     assert len(attempts) == 2
+
+
+class _OverlapCountingPaddle:
+    """A shared engine that notes how many ``ocr`` calls run at once."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self.running = 0
+        self.most = 0
+
+    def ocr(self, _array: Any, cls: bool = True) -> list[Any]:
+        with self._guard:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        time.sleep(0.2)
+        with self._guard:
+            self.running -= 1
+        return [[[None, ("Progressive", 0.99)]]]
+
+
+async def test_the_shared_engine_reads_one_page_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Paddle's inference isn't thread-safe, and a policy and a sticker read
+    can reach the one engine at once."""
+    engine = _OverlapCountingPaddle()
+    _engine_ready(monkeypatch, engine)
+    photo = tmp_path / "sticker.jpg"
+    photo.write_bytes(_sideways_jpeg())
+
+    texts = await asyncio.gather(
+        _call_paddle(DocumentOCRService(), "_paddleocr_extract_bytes", photo),
+        _call_paddle(WindowStickerOCRService(), "_paddleocr_extract_bytes", photo),
+        _call_paddle(WindowStickerOCRService(), "_paddleocr_extract", photo),
+    )
+
+    assert texts == ["Progressive"] * 3
+    assert engine.most == 1
+
+
+async def test_a_failed_build_nobody_waited_for_reports_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Its only reader was cancelled by a deadline before the build failed;
+    the failure mustn't surface later as an unretrieved task exception."""
+
+    class _FailingPaddleModule:
+        def PaddleOCR(self, **_kwargs: Any) -> _Paddle:  # noqa: N802 - the package's own name
+            time.sleep(0.2)
+            raise RuntimeError("model download failed")
+
+    monkeypatch.setitem(sys.modules, "paddleocr", _FailingPaddleModule())
+    monkeypatch.setattr(document_ocr, "_paddle_build", None)
+    loop = asyncio.get_running_loop()
+    reported: list[dict[str, Any]] = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        reader = asyncio.create_task(document_ocr.shared_paddleocr())
+        await asyncio.sleep(0.05)
+        reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reader
+        build = document_ocr._paddle_build
+        assert build is not None
+        await asyncio.wait({build})
+        # Straight assignment: monkeypatch would hold on to the task for its undo.
+        document_ocr._paddle_build = None
+        del build, reader
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous)
+    assert reported == []
 
 
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):

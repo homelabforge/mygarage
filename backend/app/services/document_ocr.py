@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -159,6 +160,21 @@ async def shared_paddleocr() -> Any:
         build.add_done_callback(_note_build_failure)
         _paddle_build = build
     return await asyncio.shield(build)
+
+
+#: Paddle's inference isn't thread-safe, and every read shares the one engine.
+_paddle_ocr_lock = threading.Lock()
+
+
+def _ocr_one_at_a_time(engine: Any, image: Any) -> Any:
+    with _paddle_ocr_lock:
+        return engine.ocr(image, cls=True)
+
+
+async def run_paddleocr(engine: Any, image: Any) -> Any:
+    """``engine.ocr`` on a worker thread, one call at a time. The lock is
+    taken in that thread, so a read waiting its turn never blocks the loop."""
+    return await asyncio.to_thread(_ocr_one_at_a_time, engine, image)
 
 
 class DocumentOCRService:
@@ -455,7 +471,7 @@ class DocumentOCRService:
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await asyncio.to_thread(paddle.ocr, img_array, cls=True)
+            result = await run_paddleocr(paddle, img_array)
 
             lines = []
             for line in result:
