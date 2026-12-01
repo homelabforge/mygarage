@@ -1,11 +1,13 @@
-"""The nine native CSV import routes."""
+"""The ten native CSV import routes."""
 
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
+from sqlalchemy import null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -27,6 +29,7 @@ from app.models import (
     TaxRecord,
     WarrantyRecord,
 )
+from app.models.tire import Tire, TireSet
 from app.models.user import User
 from app.routes.import_data._common import (
     ImportResult,
@@ -39,6 +42,7 @@ from app.routes.import_data._common import (
     _RowError,
     _unexpected_reason,
     _within_api_bounds,
+    _within_length,
     limiter,
     parse_bool,
     parse_date,
@@ -92,11 +96,15 @@ from app.schemas.fuel import (
 from app.schemas.hours import HoursRecordCreate
 from app.schemas.odometer import OdometerRecordCreate
 from app.schemas.tax import TaxRecordCreate
+from app.schemas.tire import TireCreate
 from app.schemas.warranty import WarrantyRecordCreate
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.insurance_service import InsuranceService
+from app.services.tire_service import add_stored_tire
+from app.services.tire_set_service import add_tire_set
 from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.wheel_layout_service import keep_wheel_tabs
 from app.utils.csv_units import (
     CONSUMPTION,
     DEF_PRICE,
@@ -110,13 +118,20 @@ from app.utils.csv_units import (
     FUEL_VOLUME,
     MASS,
     MILEAGE_LIMIT_DISTANCE,
+    MIN_TREAD,
     ODOMETER_DISTANCE,
+    PRESSURE,
     PRICE_PER_VOLUME,
     PROPANE_VOLUME,
     READING_DISTANCE,
     SPEED,
     TEMPERATURE,
+    TIRE_MIN_TREAD,
+    TIRE_PRESSURE,
+    TIRE_TREAD_DEPTH,
+    TREAD_DEPTH,
     VOLUME,
+    CsvUnitContext,
 )
 from app.utils.def_sync import ensure_def_capable
 from app.utils.file_validation import validate_csv_upload
@@ -1213,6 +1228,164 @@ async def import_notes_csv(
             logger.error("Import row %d failed: %s", row_num, sanitize_for_log(e))
             import_result.add_error(row_num, _unexpected_reason(e, "Invalid record data"))
 
+    await db.commit()
+
+    return import_result.to_dict()
+
+
+#: What a tire CSV's Status column may say.
+_TIRE_STATUSES = ("mounted", "stored", "retired")
+
+
+@dataclass(frozen=True)
+class _TireCsvRow:
+    """One tire row, checked and ready to write."""
+
+    row_num: int
+    columns: dict[str, Any]
+    set_name: str | None
+    mounted: bool
+
+
+def _tire_text(row: dict[str, Any], header: str, column: Any) -> str | None:
+    """A text cell, stripped, blank as None, no longer than its column."""
+    return _within_length((row.get(header) or "").strip() or None, header, column.type.length)
+
+
+def _tire_figure(units: CsvUnitContext, row: dict[str, Any], quantity: str, name: str) -> Any:
+    """A tread or pressure cell in mm or kPa, whatever unit its header names."""
+    try:
+        return _canonical_cell(units, row, quantity)
+    except ValueError as e:
+        raise _RowError(f"{name} is not a number") from e
+
+
+def _parse_tire_row(units: CsvUnitContext, row: dict[str, Any], row_num: int) -> _TireCsvRow:
+    """Check one tire row without touching the session. A bad cell raises a row error."""
+    status = _in_vocabulary(
+        (row.get("Status") or "").strip().lower() or None, "Status", _TIRE_STATUSES
+    )
+    try:
+        retired_on = parse_date(row.get("Retired On") or "")
+    except ValueError as e:
+        raise _RowError("Retired On is not a valid date") from e
+    if status == "retired" and retired_on is None:
+        raise _RowError("Retired On is required for a retired tire")
+    if retired_on is not None and status in ("mounted", "stored"):
+        raise _RowError(f"Retired On is set but Status is {status}")
+
+    tread = _tire_figure(units, row, TREAD_DEPTH, "Tread Depth")
+    min_tread = _tire_figure(units, row, MIN_TREAD, "Min Tread")
+    pressure = _tire_figure(units, row, PRESSURE, "Pressure")
+    _within_api_bounds(
+        TireCreate, tread_depth_mm=tread, min_tread_mm=min_tread, pressure_kpa=pressure
+    )
+
+    columns: dict[str, Any] = {
+        "brand": _tire_text(row, "Brand", Tire.brand),
+        "model_name": _tire_text(row, "Model", Tire.model_name),
+        "size": _tire_text(row, "Size", Tire.size),
+        "dot_code": _tire_text(row, "DOT", Tire.dot_code),
+        "storage_location": _tire_text(row, "Storage Location", Tire.storage_location),
+        "retired_on": retired_on,
+        "tread_depth_mm": tread,
+        "pressure_kpa": pressure,
+        "notes": (row.get("Notes") or "").strip() or None,
+    }
+    # No column takes the usual 2.0. A blank cell is no threshold, written as
+    # SQL NULL since a plain None would get the 2.0 too.
+    if units.column(MIN_TREAD) is not None:
+        columns["min_tread_mm"] = null() if min_tread is None else min_tread
+    return _TireCsvRow(
+        row_num=row_num,
+        columns=columns,
+        set_name=_tire_text(row, "Set", TireSet.name),
+        mounted=status == "mounted",
+    )
+
+
+async def _tire_set_named(db: AsyncSession, vin: str, name: str) -> TireSet:
+    """The vehicle's set called `name`, the oldest if there are several, else a new one."""
+    found = (
+        (
+            await db.execute(
+                select(TireSet)
+                .where(TireSet.vin == vin, TireSet.name == name)
+                .order_by(TireSet.id)
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return found if found is not None else await add_tire_set(db, vin, name)
+
+
+@router.post("/vehicles/{vin}/tires/csv")
+@limiter.limit(settings.rate_limit_uploads)
+async def import_tires_csv(
+    request: Request,
+    vin: str,
+    file: UploadFile = File(...),
+    skip_duplicates: bool = Form(True),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Import tires from CSV, one per row, every one into storage.
+
+    A row marked mounted comes in stored, with a warning; mount history and
+    readings aren't in the file, the JSON backup carries those. A Set cell
+    files the tire into the vehicle's oldest set of that name, made the first
+    time a row that imports needs it. Every row is checked before anything is
+    written, then the file goes in as one transaction, so a failure partway
+    leaves nothing behind.
+    """
+    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+
+    csv_data = await validate_csv_upload(file)
+    rows, units = _read_csv_with_units(csv_data, (TIRE_TREAD_DEPTH, TIRE_MIN_TREAD, TIRE_PRESSURE))
+
+    await lock_vehicle_for_write(db, vin)
+    matcher = await _DuplicateMatcher.before_import(db, Tire)
+
+    import_result = ImportResult()
+    checked: list[_TireCsvRow] = []
+    for row_num, row in enumerate(rows, start=2):
+        try:
+            checked.append(_parse_tire_row(units, row, row_num))
+        except _RowError as e:
+            import_result.add_error(row_num, e.reason)
+
+    # No savepoints and no catch: anything that fails from here escapes, the
+    # request's rollback takes every set and tire with it, and it's a 500.
+    for tire_row in checked:
+        fields = tire_row.columns
+        # One to one on what's printed on the sidewall: two stored
+        # matches soak up two of four identical rows, and the rest import.
+        if (
+            skip_duplicates
+            and await matcher.take(
+                db,
+                Tire,
+                Tire.vin == vin,
+                _text_matches(Tire.dot_code, fields["dot_code"]),
+                _text_matches(Tire.brand, fields["brand"]),
+                _text_matches(Tire.model_name, fields["model_name"]),
+                _text_matches(Tire.size, fields["size"]),
+            )
+            is not None
+        ):
+            import_result.add_skip()
+            continue
+        if tire_row.set_name is not None:
+            tire_set = await _tire_set_named(db, vin, tire_row.set_name)
+            fields = {**fields, "set_id": tire_set.id}
+        await add_stored_tire(db, vin, fields)
+        if tire_row.mounted:
+            import_result.add_warning(tire_row.row_num, "was mounted, imported into storage")
+        import_result.add_success()
+    if import_result.success_count:
+        await keep_wheel_tabs(db, vin)
     await db.commit()
 
     return import_result.to_dict()

@@ -18,8 +18,8 @@ Per-test vehicle, per the convention in
 no per-test rollback, so a shared VIN makes these tests order-dependent.
 
 `_sync` re-queries the tire with `readings` and `mount_periods` eagerly
-loaded before calling the service method directly, mirroring how
-`TireService` loads a tire before its own `_sync_low_tread_reminder` calls.
+loaded before calling the sync directly, mirroring how `TireService` loads
+a tire before its own `sync_low_tread_reminder` calls.
 Both relationships are `lazy="select"` on the model, and calling the sync
 against a tire that still only has attributes from `add`/`refresh` raises
 `MissingGreenlet` the moment `project_wear` or the response path touches
@@ -42,7 +42,7 @@ from app.models.tire import Tire, TireMountPeriod, TireReading
 from app.models.vehicle import Vehicle
 from app.schemas.reminder import ReminderCreate
 from app.services import tire_service as tire_service_module
-from app.services.tire_service import TireService
+from app.services.tire_service import sync_low_tread_reminder
 from app.utils.household_time import household_today
 
 # No `pytestmark`: pytest.ini sets `asyncio_mode = auto`.
@@ -131,7 +131,7 @@ async def _sync(db_session, tire: Tire) -> None:
     """Call the sync the way the service itself does: relationships loaded.
 
     `tire` as handed back by `add`/`commit`/`refresh` carries only column
-    attributes. `_sync_low_tread_reminder` calls `project_wear`, which reads
+    attributes. `sync_low_tread_reminder` calls `project_wear`, which reads
     `tire.readings`, and a caller that goes on to build a response also reads
     `tire.mount_periods`; both are `lazy="select"` on the ORM model, so an
     unloaded access under the async engine raises `MissingGreenlet` instead
@@ -145,7 +145,8 @@ async def _sync(db_session, tire: Tire) -> None:
         .options(selectinload(Tire.readings), selectinload(Tire.mount_periods))
     )
     loaded = result.scalar_one()
-    await TireService(db_session)._sync_low_tread_reminder(loaded)
+    if await sync_low_tread_reminder(db_session, loaded):
+        await db_session.commit()
 
 
 class TestAForeignReminderIsLeftAlone:

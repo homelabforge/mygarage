@@ -35,6 +35,7 @@ vi.mock('../../hooks/queries/useTires', () => {
     useDeleteTire: mutation,
     useDeleteTireReading: mutation,
     useCreateTireSet: mutation,
+    useImportTiresCSV: mutation,
     useUpdateTireSet: mutation,
     useDeleteTireSet: mutation,
     useMountTireSet: mutation,

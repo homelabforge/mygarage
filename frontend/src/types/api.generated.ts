@@ -1523,6 +1523,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/export/vehicles/{vin}/tires/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Tires Csv
+         * @description Export a vehicle's tires as CSV, one row per tire, retired ones included.
+         *
+         *     Mount history and readings aren't in it; the JSON backup carries those.
+         *     Tread and pressure follow the caller's units, with enough places that the
+         *     import lands on the stored figure exactly.
+         */
+        get: operations["export_tires_csv_api_export_vehicles__vin__tires_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/vehicles/{vin}/warranties/csv": {
         parameters: {
             query?: never;
@@ -2168,6 +2192,33 @@ export interface paths {
          * @description Import tax records from CSV file.
          */
         post: operations["import_tax_csv_api_import_vehicles__vin__tax_csv_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/vehicles/{vin}/tires/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Tires Csv
+         * @description Import tires from CSV, one per row, every one into storage.
+         *
+         *     A row marked mounted comes in stored, with a warning; mount history and
+         *     readings aren't in the file, the JSON backup carries those. A Set cell
+         *     files the tire into the vehicle's oldest set of that name, made the first
+         *     time a row that imports needs it. Every row is checked before anything is
+         *     written, then the file goes in as one transaction, so a failure partway
+         *     leaves nothing behind.
+         */
+        post: operations["import_tires_csv_api_import_vehicles__vin__tires_csv_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9066,6 +9117,16 @@ export interface components {
              * @default km
              */
             odometer_unit: string;
+            /**
+             * Skip Duplicates
+             * @default true
+             */
+            skip_duplicates: boolean;
+        };
+        /** Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post */
+        Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post: {
+            /** File */
+            file: string;
             /**
              * Skip Duplicates
              * @default true
@@ -24783,6 +24844,40 @@ export interface operations {
             };
         };
     };
+    export_tires_csv_api_export_vehicles__vin__tires_csv_get: {
+        parameters: {
+            query?: {
+                /** @description Unit system for the exported values. OMIT this parameter to export in the caller's own unit preferences (the instance default on an auth_mode=none instance), which is the only way to receive a mixed set such as kilometres with UK gallons. Pass `metric` or `imperial` to force that preset instead. Every unit-bearing column names its unit in the header, e.g. `Odometer (mi)`, `Volume (gal_uk)`, `Price Per Unit (gal_uk)`. */
+                units?: string | null;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_warranties_csv_api_export_vehicles__vin__warranties_csv_get: {
         parameters: {
             query?: {
@@ -25754,6 +25849,41 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_import_tax_csv_api_import_vehicles__vin__tax_csv_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_tires_csv_api_import_vehicles__vin__tires_csv_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post"];
             };
         };
         responses: {

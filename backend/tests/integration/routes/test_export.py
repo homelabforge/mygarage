@@ -591,6 +591,7 @@ class TestExportFilenameDate:
             ("tax/csv", "tax_records"),
             ("financing/csv", "financing_records"),
             ("notes/csv", "notes"),
+            ("tires/csv", "tires"),
             ("json", "complete_data"),
         ],
     )

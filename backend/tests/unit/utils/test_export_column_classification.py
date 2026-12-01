@@ -56,6 +56,7 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     "export_fuel_records_csv": 37,
     "export_def_records_csv": 9,
     "export_odometer_records_csv": 3,
+    "export_tires_csv": 13,
     # The dimensionless exports, which call `generate_csv_stream` directly
     # and never reach `apply_unit_set`. Covered anyway: a unit-bearing column
     # added to one of these is a real hazard too, and a worse one, because
@@ -165,6 +166,16 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "kWh",
         # The price's denominator, a word from PRICE_BASIS_VALUES (K9).
         "Price Basis",
+        # The tire CSV's sidewall text, its set and where it is. Tread and
+        # pressure are in EMITTED_COLUMNS.
+        "Model",
+        "Size",
+        "DOT",
+        "Set",
+        "Status",
+        "Position",
+        "Storage Location",
+        "Retired On",
     }
 )
 

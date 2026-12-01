@@ -79,8 +79,10 @@ from app.constants.units import (
     ConsumptionUnit,
     DistanceUnit,
     MassUnit,
+    PressureUnit,
     SpeedUnit,
     TemperatureUnit,
+    TreadUnit,
     VolumeUnit,
 )
 from app.utils.unit_adapters import ADAPTERS
@@ -95,6 +97,11 @@ SPEED = "speed"
 # because a file binds one column per quantity and a fuel CSV carries both.
 PROPANE_VOLUME = "propane_volume"
 MASS = "mass"
+# The tire CSV. Tread and its minimum are two quantities for the same reason
+# propane is: a file binds one column per quantity.
+TREAD_DEPTH = "tread_depth"
+MIN_TREAD = "min_tread"
+PRESSURE = "pressure"
 
 # R7: a recognised token for the WRONG quantity is an error, not a fallback.
 # `Odometer (gal_us)` and `Volume (mi)` are both real `ADAPTERS` keys and
@@ -111,6 +118,9 @@ QUANTITY_TOKENS: Mapping[str, frozenset[str]] = {
     SPEED: frozenset(get_args(SpeedUnit)),
     PROPANE_VOLUME: frozenset(get_args(VolumeUnit)),
     MASS: frozenset(get_args(MassUnit)),
+    TREAD_DEPTH: frozenset(get_args(TreadUnit)),
+    MIN_TREAD: frozenset(get_args(TreadUnit)),
+    PRESSURE: frozenset(get_args(PressureUnit)),
 }
 
 # The token a metric-canonical file's values are already in.
@@ -123,6 +133,9 @@ _CANONICAL_TOKEN: Mapping[str, str] = {
     SPEED: "kmh",
     PROPANE_VOLUME: "L",
     MASS: "kg",
+    TREAD_DEPTH: "mm",
+    MIN_TREAD: "mm",
+    PRESSURE: "kpa",
 }
 
 # The token a legacy-imperial file's values are in, as (US, UK). Only the
@@ -137,6 +150,9 @@ _IMPERIAL_TOKEN: Mapping[str, tuple[str, str]] = {
     SPEED: ("mph", "mph"),
     PROPANE_VOLUME: ("gal_us", "gal_uk"),
     MASS: ("lb", "lb"),
+    TREAD_DEPTH: ("in32", "in32"),
+    MIN_TREAD: ("in32", "in32"),
+    PRESSURE: ("psi", "psi"),
 }
 
 # R8: exactly these, and nothing else. Until this task anything starting
@@ -265,6 +281,11 @@ FUEL_SPEED = QuantitySpec(
 # the tokenised spelling is the only one.
 FUEL_PROPANE_VOLUME = QuantitySpec(PROPANE_VOLUME, ("Propane Volume",))
 FUEL_TANK_SIZE = QuantitySpec(MASS, ("Tank Size",))
+
+# The tire CSV's three unit columns. New with it, so tokenised only, like the above.
+TIRE_TREAD_DEPTH = QuantitySpec(TREAD_DEPTH, ("Tread Depth",))
+TIRE_MIN_TREAD = QuantitySpec(MIN_TREAD, ("Min Tread",))
+TIRE_PRESSURE = QuantitySpec(PRESSURE, ("Pressure",))
 
 
 def _reject(detail: str) -> NoReturn:

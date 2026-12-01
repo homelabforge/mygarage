@@ -74,7 +74,7 @@ export function listMessages(messages: readonly string[], t: TFunction, separato
   return rest > 0 ? `${shown}${separator}${t('vehicles:detail.misc.importMoreCount', { count: rest })}` : shown
 }
 
-/** What a list's own CSV import endpoint answers (odometer, hours, fuel). */
+/** What a list's own CSV import endpoint answers (odometer, hours, fuel, tires). */
 export type CsvImportResult = {
   success_count: number
   skipped_count: number
@@ -118,6 +118,15 @@ export const HOURS_IMPORT_KEYS: CsvImportCountKeys & CsvImportListKeys = {
   errored: 'hoursList.importErrored',
   errors: 'hoursList.importErrors',
   warnings: 'hoursList.importWarnings',
+}
+
+export const TIRE_IMPORT_KEYS: CsvImportCountKeys & CsvImportListKeys = {
+  completed: 'tireList.importCompleted',
+  imported: 'tireList.importImported',
+  skipped: 'tireList.importSkipped',
+  errored: 'tireList.importErrored',
+  errors: 'tireList.importErrors',
+  warnings: 'tireList.importWarnings',
 }
 
 // Fuel's count line is one key with all three counts, so it builds its own.

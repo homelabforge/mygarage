@@ -1359,6 +1359,88 @@ async def export_notes_csv(
     )
 
 
+def _tire_status(tire: Tire) -> str:
+    """Where a tire is: retired, mounted, or in storage."""
+    if tire.retired_on is not None:
+        return "retired"
+    return "mounted" if tire.position is not None else "stored"
+
+
+@router.get("/vehicles/{vin}/tires/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_tires_csv(
+    request: Request,
+    vin: str,
+    units: str | None = Query(
+        None,
+        pattern="^(metric|imperial)$",
+        description=_UNITS_QUERY_DESCRIPTION,
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Export a vehicle's tires as CSV, one row per tire, retired ones included.
+
+    Mount history and readings aren't in it; the JSON backup carries those.
+    Tread and pressure follow the caller's units, with enough places that the
+    import lands on the stored figure exactly.
+    """
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    result = await db.execute(
+        select(Tire).where(Tire.vin == vin).options(selectinload(Tire.tire_set)).order_by(Tire.id)
+    )
+    tires = result.scalars().all()
+
+    headers = [
+        "Brand",
+        "Model",
+        "Size",
+        "DOT",
+        "Set",
+        "Status",
+        "Position",
+        "Storage Location",
+        "Tread Depth (mm)",
+        "Min Tread (mm)",
+        "Pressure (kpa)",
+        "Retired On",
+        "Notes",
+    ]
+
+    rows = [
+        [
+            tire.brand or "",
+            tire.model_name or "",
+            tire.size or "",
+            tire.dot_code or "",
+            tire.tire_set.name if tire.tire_set is not None else "",
+            _tire_status(tire),
+            tire.position or "",
+            tire.storage_location or "",
+            # Decimals straight through; build_csv converts them and keeps a 0 a 0.
+            tire.tread_depth_mm,
+            tire.min_tread_mm,
+            tire.pressure_kpa,
+            tire.retired_on.isoformat() if tire.retired_on else "",
+            tire.notes or "",
+        ]
+        for tire in tires
+    ]
+
+    output = build_csv(
+        headers, rows, await resolve_export_units(units, current_user, db, vehicle=vehicle)
+    )
+
+    filename = f"{export_basename(vehicle)}_tires_{household_today().strftime('%Y%m%d')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/vehicles/{vin}/json")
 @limiter.limit(settings.rate_limit_exports)
 async def export_vehicle_json(

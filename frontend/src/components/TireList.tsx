@@ -56,6 +56,7 @@ import AddPastPeriodDrawer from './tires/AddPastPeriodDrawer'
 import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './tires/MountEventFields'
 import MountPeriodEditor from './tires/MountPeriodEditor'
 import ReadingEditor from './tires/ReadingEditor'
+import TireCsvButtons from './tires/TireCsvButtons'
 import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
 import { useWheelLayoutText } from './tires/useWheelLayoutText'
@@ -1093,6 +1094,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
             checked={showRetired}
             onChange={setShowRetired}
           />
+          <TireCsvButtons vin={vin} />
           {/* Vehicle-level, so it sits in the header rather than on a card:
               a rotation is one action on four tires, and putting it on each
               card would ask which of four identical buttons to press. */}

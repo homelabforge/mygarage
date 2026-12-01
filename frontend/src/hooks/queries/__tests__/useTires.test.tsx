@@ -17,6 +17,7 @@ import {
   useCreateMountPeriod,
   useDeleteTire,
   useDeleteTireReading,
+  useImportTiresCSV,
   useMountTire,
   useTires,
   useUpdateMountPeriod,
@@ -247,5 +248,35 @@ describe('a tire write refreshes the tire list once (#217)', () => {
       ([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(['tires', VIN])
     )
     expect(listCalls).toHaveLength(1)
+  })
+})
+
+describe('importing a tire CSV', () => {
+  it('refetches the tire sets and the list, and only this vehicle\'s', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      data: { success_count: 1, skipped_count: 0, error_count: 0, errors: [], warnings: [] },
+    })
+    const { queryClient, wrapper } = harness()
+    const OTHER = '2T1BURHE0JC000001'
+    const keys = {
+      sets: ['tire-sets', VIN],
+      tires: ['tires', VIN, false],
+      otherSets: ['tire-sets', OTHER],
+    }
+    for (const key of Object.values(keys)) queryClient.setQueryData(key, {})
+    const form = new FormData()
+
+    const { result } = renderHook(() => useImportTiresCSV(VIN), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync(form)
+    })
+
+    expect(vi.mocked(api.post)).toHaveBeenCalledWith(`/import/vehicles/${VIN}/tires/csv`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    // A Set cell can make a set, so the sets list goes stale too.
+    expect(invalidated(queryClient, keys.sets)).toBe(true)
+    expect(invalidated(queryClient, keys.tires)).toBe(true)
+    expect(invalidated(queryClient, keys.otherSets)).toBe(false)
   })
 })

@@ -18,6 +18,7 @@ from app.models import (
     OdometerRecord,
     Reminder,
     ServiceVisit,
+    Tire,
     WarrantyRecord,
 )
 from app.models._types import ScaledNumeric
@@ -26,10 +27,13 @@ from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
     MASS,
+    MIN_TREAD,
+    PRESSURE,
     PRICE_PER_VOLUME,
     PROPANE_VOLUME,
     SPEED,
     TEMPERATURE,
+    TREAD_DEPTH,
     VOLUME,
 )
 from app.utils.odometer_tolerance import KM_STEP, LITRE_STEP
@@ -52,6 +56,10 @@ _LANDS_IN: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
     # The fuel CSV's Propane Volume and Tank Size columns (batch 3b, B3-3).
     PROPANE_VOLUME: (FuelRecord.propane_liters,),
     MASS: (FuelRecord.tank_size_kg,),
+    # The tire CSV's tread, minimum tread and pressure.
+    TREAD_DEPTH: (Tire.tread_depth_mm,),
+    MIN_TREAD: (Tire.min_tread_mm,),
+    PRESSURE: (Tire.pressure_kpa,),
 }
 
 

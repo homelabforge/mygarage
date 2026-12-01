@@ -54,6 +54,7 @@ from app.models.odometer import OdometerRecord
 from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.tax import TaxRecord
+from app.models.tire import Tire
 from app.models.warranty import WarrantyRecord
 
 
@@ -312,6 +313,29 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Notes": "notes",
         },
         exclude={"id", "vin", "created_at", "updated_at"},
+    ),
+    ExportCoverageSpec(
+        name="tires",
+        model=Tire,
+        url_pattern="/api/export/vehicles/{vin}/tires/csv",
+        header_to_attr={
+            "Brand": "brand",
+            "Model": "model_name",
+            "Size": "size",
+            "DOT": "dot_code",
+            # Written as the set's name, not the id.
+            "Set": "set_id",
+            "Position": "position",
+            "Storage Location": "storage_location",
+            "Tread Depth (mm)": "tread_depth_mm",
+            "Min Tread (mm)": "min_tread_mm",
+            "Pressure (kpa)": "pressure_kpa",
+            "Retired On": "retired_on",
+            "Notes": "notes",
+        },
+        exclude={"id", "vin", "created_at", "updated_at"},
+        # Derived from position and retired_on.
+        shared_headers={"Status"},
     ),
     ExportCoverageSpec(
         name="notes",

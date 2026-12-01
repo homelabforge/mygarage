@@ -2187,6 +2187,25 @@
         "title": "Body_import_tesla_csv_api_import_vehicles__vin__fuel_tesla_post",
         "type": "object"
       },
+      "Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "skip_duplicates": {
+            "default": true,
+            "title": "Skip Duplicates",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post",
+        "type": "object"
+      },
       "Body_import_vehicle_json_api_import_vehicles__vin__json_post": {
         "properties": {
           "file": {
@@ -40349,6 +40368,71 @@
         ]
       }
     },
+    "/api/export/vehicles/{vin}/tires/csv": {
+      "get": {
+        "description": "Export a vehicle's tires as CSV, one row per tire, retired ones included.\n\nMount history and readings aren't in it; the JSON backup carries those.\nTread and pressure follow the caller's units, with enough places that the\nimport lands on the stored figure exactly.",
+        "operationId": "export_tires_csv_api_export_vehicles__vin__tires_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unit system for the exported values. OMIT this parameter to export in the caller's own unit preferences (the instance default on an auth_mode=none instance), which is the only way to receive a mixed set such as kilometres with UK gallons. Pass `metric` or `imperial` to force that preset instead. Every unit-bearing column names its unit in the header, e.g. `Odometer (mi)`, `Volume (gal_uk)`, `Price Per Unit (gal_uk)`.",
+            "in": "query",
+            "name": "units",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(metric|imperial)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unit system for the exported values. OMIT this parameter to export in the caller's own unit preferences (the instance default on an auth_mode=none instance), which is the only way to receive a mixed set such as kilometres with UK gallons. Pass `metric` or `imperial` to force that preset instead. Every unit-bearing column names its unit in the header, e.g. `Odometer (mi)`, `Volume (gal_uk)`, `Price Per Unit (gal_uk)`.",
+              "title": "Units"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Tires Csv",
+        "tags": [
+          "export"
+        ]
+      }
+    },
     "/api/export/vehicles/{vin}/warranties/csv": {
       "get": {
         "description": "Export warranties as CSV",
@@ -41944,6 +42028,62 @@
           }
         ],
         "summary": "Import Tax Csv",
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/import/vehicles/{vin}/tires/csv": {
+      "post": {
+        "description": "Import tires from CSV, one per row, every one into storage.\n\nA row marked mounted comes in stored, with a warning; mount history and\nreadings aren't in the file, the JSON backup carries those. A Set cell\nfiles the tire into the vehicle's oldest set of that name, made the first\ntime a row that imports needs it. Every row is checked before anything is\nwritten, then the file goes in as one transaction, so a failure partway\nleaves nothing behind.",
+        "operationId": "import_tires_csv_api_import_vehicles__vin__tires_csv_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_tires_csv_api_import_vehicles__vin__tires_csv_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Tires Csv",
         "tags": [
           "import"
         ]
