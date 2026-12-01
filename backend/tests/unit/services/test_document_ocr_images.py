@@ -365,7 +365,15 @@ async def test_a_failed_build_nobody_waited_for_reports_nothing(
         await asyncio.sleep(0)
     finally:
         loop.set_exception_handler(previous)
-    assert reported == []
+    # Only this test's failure counts: the gc sweep can also turn up a task
+    # some earlier test left behind on the shared loop.
+    ours = [
+        context
+        for context in reported
+        if isinstance(context.get("exception"), RuntimeError)
+        and str(context["exception"]) == "model download failed"
+    ]
+    assert ours == []
 
 
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):
