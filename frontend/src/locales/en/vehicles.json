@@ -2341,6 +2341,7 @@
     "fileTypes": "PDF, JPG, PNG or HEIC (max 25 MB)",
     "invalidFileType": "Choose a PDF, JPG, PNG or HEIC file",
     "fileTooLarge": "The file must be smaller than 25 MB",
+    "photoTooLarge": "This photo is too large to read; try a smaller one or a PDF.",
     "read": "Read the certificate",
     "import": "Import",
     "reading": "Reading…",

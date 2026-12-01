@@ -51,14 +51,14 @@ const CATEGORY_ICONS: Record<string, IconType> = {
   'Gas Station': Fuel,
 }
 
-// The category a card badge and the chip filter operate on: the manual
-// category (as its chip when it is one, in any case), else the POI type's chip.
 /** The backend's gas station rule (utils/gas_station.py): either field says so.
  *  The chip can say Service while the fill-up picker still offers the place. */
 export function isGasStation(entry: Pick<AddressBookEntry, 'category' | 'poi_category'>): boolean {
   return entry.poi_category === 'gas_station' || entry.category?.trim().toLowerCase() === 'gas station'
 }
 
+// The category a card badge and the chip filter operate on: the manual
+// category (as its chip when it is one, in any case), else the POI type's chip.
 export function displayCategory(entry: Pick<AddressBookEntry, 'category' | 'poi_category'>): string {
   const manual = entry.category?.trim() ?? ''
   // The POI Finder and the old fill-up quick add wrote lowercase 'service' for

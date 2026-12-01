@@ -339,3 +339,8 @@ export function statusDetail(error: unknown, status: number): unknown {
   const response = (error as { response?: { status?: number; data?: { detail?: unknown } } }).response
   return response?.status === status ? response.data?.detail : undefined
 }
+
+/** The 422 any document read answers for a photo with more pixels than the server reads. */
+export function isPhotoTooLarge(error: unknown): boolean {
+  return statusDetail(error, 422) === 'photo_too_large'
+}

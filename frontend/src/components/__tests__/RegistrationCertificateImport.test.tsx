@@ -157,6 +157,24 @@ describe('RegistrationCertificateImport', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('a photo over the server\'s pixel budget says so in words, not as the raw code', async () => {
+    mockedApi.get.mockResolvedValue(publicSettings(true))
+    mockedApi.post.mockRejectedValue({
+      message: 'Request failed with status code 422',
+      response: { status: 422, data: { detail: 'photo_too_large' } },
+    })
+    renderImport()
+    await screen.findByText('registrationImport.hint')
+
+    pick('IMG_0001.jpg', 'image/jpeg')
+    const read = screen.getByRole('button', { name: 'registrationImport.read' })
+    await waitFor(() => expect(read).not.toBeDisabled())
+    fireEvent.click(read)
+
+    expect(await screen.findByText('registrationImport.photoTooLarge')).toBeInTheDocument()
+    expect(screen.queryByText(/photo_too_large/)).not.toBeInTheDocument()
+  })
+
   it('asks before a photo goes to a vision model outside the network, then retries with consent', async () => {
     mockedApi.get.mockResolvedValue(publicSettings(true))
     mockedApi.post

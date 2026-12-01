@@ -1,7 +1,7 @@
 import { useState, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../services/api'
-import { getActionErrorMessage, statusDetail } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isPhotoTooLarge, statusDetail } from '../utils/httpErrorHandler'
 import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
 import type { InsurancePDFParseResponse } from '../types/insurance'
 import { CloudUpload, AlertTriangle, CheckCircle } from 'lucide-react'
@@ -32,11 +32,8 @@ const acceptable = (file: File): boolean => isPdfFile(file) || isImageFile(file)
 
 /** The 422 detail the parse answers with when Tesseract got nothing out of a photo. */
 const PHOTO_UNREADABLE = 'photo_unreadable'
-/** The 422 detail for a photo with more pixels than the server reads. */
-const PHOTO_TOO_LARGE = 'photo_too_large'
 
 const isPhotoUnreadable = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_UNREADABLE
-const isPhotoTooLarge = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_TOO_LARGE
 
 /**
  * Parsed-policy field name -> translation key.
