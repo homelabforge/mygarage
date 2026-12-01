@@ -166,7 +166,8 @@ async def import_service_csv(
     # ORM write. A bad header or a self-contradictory file is refused whole
     # rather than half-imported (see `app.utils.csv_units`).
     csv_data = await validate_csv_upload(file)
-    rows, units = _read_csv_with_units(csv_data, (ODOMETER_DISTANCE,))
+    rows, fieldnames = _read_mygarage_csv(csv_data)
+    units = build_csv_unit_context(fieldnames, rows, (ODOMETER_DISTANCE,))
 
     # The vehicle write lock, taken before the first read of stored rows and
     # before any write. On SQLite it opens the one transaction that every
@@ -181,8 +182,8 @@ async def import_service_csv(
 
     import_result = ImportResult()
     # The key compares only the columns the file has (T-16). Read off the
-    # first row, so an upload with none has none.
-    header = CsvHeaders(rows[0]) if rows else CsvHeaders()
+    # header row, not a data row: a row with extra cells carries a None key.
+    header = CsvHeaders(fieldnames or ())
     carries_vendor = "Vendor" in header or "Vendor Name" in header
     carries_description = "Description" in header
 

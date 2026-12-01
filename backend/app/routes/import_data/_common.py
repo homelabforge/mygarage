@@ -499,7 +499,14 @@ def parse_bool(value: str) -> bool:
 
 
 class CsvHeaders(tuple[str, ...]):
-    """A file's header row. `in` matches whatever the case or spacing."""
+    """A file's header row. `in` matches whatever the case or spacing.
+
+    Only text names count: a row's spare cells sit under a None key, which
+    isn't a column.
+    """
+
+    def __new__(cls, names: Iterable[object] = ()) -> CsvHeaders:
+        return super().__new__(cls, (name for name in names if isinstance(name, str)))
 
     def __contains__(self, key: object) -> bool:
         return isinstance(key, str) and fold_header(key) in {fold_header(h) for h in self}

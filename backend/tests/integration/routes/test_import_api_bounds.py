@@ -581,3 +581,28 @@ class TestSiblingCsvImportsReadAsTyped:
             )
         ).scalar_one()
         assert (record.odometer_km, record.notes) == (Decimal("4321"), "typed")
+
+    async def test_a_row_with_more_cells_than_the_header_still_imports(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ):
+        """An unquoted comma in Notes gives the row a spare cell. That used to
+        reach the header check as a None column name and 500 the upload."""
+        data = await _post_csv(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            "service",
+            "Date,Odometer (km),Description,Cost,Notes\n"
+            "2043-07-04,1000,oil change,50,new filter, drain plug\n",
+        )
+
+        assert data["success_count"] == 1, data
+
+
+def test_a_header_row_is_only_its_text_names():
+    from app.routes.import_data._common import CsvHeaders
+
+    headers = CsvHeaders(["Date", None, " notes "])
+    assert headers == ("Date", " notes ")
+    assert "NOTES" in headers
+    assert None not in headers
