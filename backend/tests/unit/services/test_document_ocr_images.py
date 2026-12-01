@@ -779,3 +779,85 @@ async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
     assert text == "page 1\npage 2"
     assert timeouts == [2, 1]
     assert any("after 2 of 5 scanned pages" in r.getMessage() for r in caplog.records)
+
+
+async def _read_window_sticker_pdf(pdf: bytes, tmp: Path) -> str:
+    sticker = tmp / "sticker.pdf"
+    sticker.write_bytes(pdf)
+    return await WindowStickerOCRService()._extract_text_from_pdf(str(sticker))
+
+
+def _png_page() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 40), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_scan_document, id="document"),
+        pytest.param(_read_window_sticker_pdf, id="window_sticker"),
+    ],
+)
+async def test_one_clock_covers_the_text_read_render_and_ocr(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The text read and the render come out of the same budget as the OCR, so a
+    slow one leaves less for Tesseract instead of adding to the total. Scaled
+    down: 3.5 s in all, each step 1 s, so one page fits."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 3.5)
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+
+    def _slow_text(_pdf: bytes) -> str:
+        time.sleep(1)
+        return ""
+
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+        time.sleep(1)
+        return [_png_page()] * max_pages
+
+    reads: list[int] = []
+
+    def _slow_ocr(_image: Any, *_a: Any, timeout: int = 0, **_k: Any) -> str:
+        reads.append(timeout)
+        time.sleep(1)
+        return "page"
+
+    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
+    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    began = time.monotonic()
+    with patch("pytesseract.image_to_string", side_effect=_slow_ocr):
+        text = await scan(_blank_pdf(1), tmp_path)
+    took = time.monotonic() - began
+
+    assert took < 3.8, took
+    assert reads == [1]
+    assert text == "page"
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_scan_document, id="document"),
+        pytest.param(_read_window_sticker_pdf, id="window_sticker"),
+    ],
+)
+async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The render's wait is cut to what's left, not a fresh 45 s."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.0)
+
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+        time.sleep(4)
+        return []
+
+    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    began = time.monotonic()
+    try:
+        with pytest.raises(document_images.PdfBusyError):
+            await scan(_blank_pdf(1), tmp_path)
+        assert time.monotonic() - began < 2.6
+    finally:
+        drain_pymupdf_thread()

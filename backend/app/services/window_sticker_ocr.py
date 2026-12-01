@@ -11,12 +11,12 @@ from typing import Any
 
 import pytesseract
 
-from app.services.document_images import PdfBusyError, open_upright, pdf_text, render_pdf_pages
+from app.services.document_images import PdfBusyError, open_upright, pdf_text
 from app.services.document_ocr import (
-    MAX_OCR_PDF_PAGES,
     TESSERACT_TIMEOUT_SECONDS,
     log_missing_tesseract,
-    read_scanned_pages,
+    ocr_rendered_pdf,
+    scan_time_left,
 )
 from app.services.window_sticker_parsers import (
     ParserRegistry,
@@ -195,14 +195,16 @@ class WindowStickerOCRService:
         Returns:
             Extracted text content
         """
+        # One clock for the text read, the render and the OCR.
+        started = time.monotonic()
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
-            full_text = await pdf_text(pdf_bytes)
+            full_text = await pdf_text(pdf_bytes, wait=scan_time_left(started))
 
             # If PDF has minimal text, it might be a scanned image
             if len(full_text.strip()) < 100:
                 logger.info("PDF appears to be scanned, attempting OCR")
-                return await self._ocr_pdf(file_path)
+                return await self._ocr_pdf(file_path, started)
 
             return full_text
 
@@ -215,15 +217,18 @@ class WindowStickerOCRService:
             logger.error("Error extracting text from PDF: %s", e)
             return ""
 
-    async def _ocr_pdf(self, file_path: str) -> str:
-        """OCR a PDF by converting to images first."""
+    async def _ocr_pdf(self, file_path: str, started: float | None = None) -> str:
+        """OCR a PDF by converting to images first, inside the time left since
+        ``started`` (now, if not given)."""
+        if started is None:
+            started = time.monotonic()
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
-            started = time.monotonic()
             # Rendered off the event loop, and only the first few pages.
-            pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
-            return await read_scanned_pages(
-                pages, lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds), started
+            return await ocr_rendered_pdf(
+                pdf_bytes,
+                lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds),
+                started,
             )
         except PdfBusyError:
             raise

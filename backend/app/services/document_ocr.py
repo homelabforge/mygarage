@@ -42,10 +42,10 @@ TESSERACT_TIMEOUT_SECONDS = 60
 #: number, term, a page or so per vehicle) come first; past five it's the
 #: policy wording, and each page costs Tesseract a few seconds.
 MAX_OCR_PDF_PAGES = 5
-#: How long a scanned PDF gets, from the start of its render to its last OCR'd
-#: page. With a 45 s PyMuPDF wait before it, the reply still beats Cloudflare's
-#: 100 s; pages past it are skipped and what was read is used.
-SCAN_OCR_SECONDS = 50.0
+#: How long reading a PDF that might be a scan gets, all of it: the text
+#: layer, the render and the OCR. Each PyMuPDF wait comes out of it too, so the
+#: reply beats Cloudflare's 100 s; pages past it are skipped and what was read is used.
+SCAN_OCR_SECONDS = 60.0
 #: The languages the policy parsers read: English and French. A pack that isn't
 #: installed is left out instead of failing every read.
 OCR_LANGUAGES = ("eng", "fra")
@@ -82,6 +82,24 @@ async def tesseract_languages() -> str:
     return _tesseract_lang
 
 
+def scan_time_left(started: float) -> float:
+    """Seconds left of ``SCAN_OCR_SECONDS`` for a PDF read that began at ``started``."""
+    return started + SCAN_OCR_SECONDS - time.monotonic()
+
+
+async def ocr_rendered_pdf(
+    pdf_bytes: bytes, read: Callable[[bytes, int], Awaitable[str]], started: float
+) -> str:
+    """Render a scan's first pages and OCR them, all inside the time left."""
+    if scan_time_left(started) < 1:
+        logger.info("Skipped OCR of a scanned PDF: its text read used up the time")
+        return ""
+    pages = await render_pdf_pages(
+        pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started)
+    )
+    return await read_scanned_pages(pages, read, started)
+
+
 async def read_scanned_pages(
     pages: list[bytes], read: Callable[[bytes, int], Awaitable[str]], started: float
 ) -> str:
@@ -89,7 +107,7 @@ async def read_scanned_pages(
     each page and the seconds Tesseract may spend on it."""
     texts: list[str] = []
     for index, page in enumerate(pages):
-        left = started + SCAN_OCR_SECONDS - time.monotonic()
+        left = scan_time_left(started)
         if left < 1:
             logger.info("Stopped OCR after %d of %d scanned pages: out of time", index, len(pages))
             break
@@ -288,13 +306,15 @@ class DocumentOCRService:
 
     async def _extract_text_from_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """Extract text from PDF bytes."""
+        # One clock for the text read, the render and the OCR.
+        started = time.monotonic()
         try:
-            full_text = await pdf_text(pdf_bytes)
+            full_text = await pdf_text(pdf_bytes, wait=scan_time_left(started))
 
             # If PDF has minimal text, OCR it
             if len(full_text.strip()) < 100:
                 logger.info("PDF appears to be scanned, attempting OCR")
-                return await self._ocr_pdf_bytes(pdf_bytes)
+                return await self._ocr_pdf_bytes(pdf_bytes, started)
 
             return full_text
 
@@ -308,13 +328,14 @@ class DocumentOCRService:
             logger.error("Error extracting text from PDF bytes: %s", e)
             return ""
 
-    async def _ocr_pdf_bytes(self, pdf_bytes: bytes) -> str:
-        """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages."""
+    async def _ocr_pdf_bytes(self, pdf_bytes: bytes, started: float | None = None) -> str:
+        """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages, inside the
+        time left since ``started`` (now, if not given)."""
         try:
-            started = time.monotonic()
-            pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
-            return await read_scanned_pages(
-                pages, lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds), started
+            return await ocr_rendered_pdf(
+                pdf_bytes,
+                lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds),
+                time.monotonic() if started is None else started,
             )
         except PdfBusyError:
             raise

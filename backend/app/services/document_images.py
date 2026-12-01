@@ -77,15 +77,17 @@ class PhotoTooLargeError(ValueError):
     still reads it as unreadable."""
 
 
-async def _on_pymupdf_thread[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
-    """Run ``fn`` on the PyMuPDF thread, or raise PdfBusyError after the wait.
+async def _on_pymupdf_thread[*Ts, T](wait: float | None, fn: Callable[[*Ts], T], *args: *Ts) -> T:
+    """Run ``fn`` on the PyMuPDF thread, or raise PdfBusyError after the wait:
+    ``PDF_WAIT_SECONDS``, or less when the caller has less time left.
 
     On a timeout the asyncio side cancels the pool future, so a job still in
     the queue never runs. One already running finishes on its own.
     """
-    job = _PYMUPDF_POOL.submit(fn, *args, **kwargs)
+    timeout = PDF_WAIT_SECONDS if wait is None else min(PDF_WAIT_SECONDS, wait)
+    job = _PYMUPDF_POOL.submit(fn, *args)
     try:
-        return await asyncio.wait_for(asyncio.wrap_future(job), PDF_WAIT_SECONDS)
+        return await asyncio.wait_for(asyncio.wrap_future(job), timeout)
     except TimeoutError as exc:
         raise PdfBusyError("Another document is still being read. Try again in a moment.") from exc
 
@@ -118,7 +120,7 @@ def _has_text_layer(pdf_bytes: bytes, min_chars: int) -> bool:
 
 async def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool:
     """Whether the PDF carries a usable text layer (it is not a scan)."""
-    return await _on_pymupdf_thread(_has_text_layer, pdf_bytes, min_chars)
+    return await _on_pymupdf_thread(None, _has_text_layer, pdf_bytes, min_chars)
 
 
 def _encode(image: Image.Image, quality: int) -> bytes:
@@ -218,10 +220,10 @@ def _pdf_text(pdf_bytes: bytes) -> str:
     return joined
 
 
-async def pdf_text(pdf_bytes: bytes) -> str:
+async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
     """The text layer of the first ``MAX_TEXT_PDF_PAGES`` pages, joined and cut at
-    ``MAX_TEXT_PDF_CHARS``."""
-    return await _on_pymupdf_thread(_pdf_text, pdf_bytes)
+    ``MAX_TEXT_PDF_CHARS``. ``wait`` caps the wait for the reader."""
+    return await _on_pymupdf_thread(wait, _pdf_text, pdf_bytes)
 
 
 def _render_pixels(width: float, height: float, zoom: float) -> int:
@@ -274,10 +276,11 @@ def _render_pdf_pages(pdf_bytes: bytes, max_pages: int, zoom: float) -> list[byt
 
 
 async def render_pdf_pages(
-    pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM
+    pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM, wait: float | None = None
 ) -> list[bytes]:
-    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``."""
-    return await _on_pymupdf_thread(_render_pdf_pages, pdf_bytes, max_pages, zoom)
+    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``.
+    ``wait`` caps the wait for the reader."""
+    return await _on_pymupdf_thread(wait, _render_pdf_pages, pdf_bytes, max_pages, zoom)
 
 
 def _jpegs(
