@@ -608,7 +608,7 @@ class TestReceiptParse:
             pytest.param("receipt.jpg", b"MZ\x90\x00 not a photo", id="renamed"),
         ],
     )
-    async def test_a_file_that_isnt_a_receipt_is_refused_by_name(
+    async def test_a_file_that_isnt_a_receipt_is_refused(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session, name: str, data: bytes
     ):
         await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
@@ -626,6 +626,89 @@ class TestReceiptParse:
             "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
         )
         ocr.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("name", "data", "is_pdf"),
+        [
+            pytest.param("IMG_20261130_101500", JPEG_HEAD + b"photo", False, id="no-extension"),
+            pytest.param("receipt.jfif", JPEG_HEAD + b"photo", False, id="jfif"),
+            pytest.param("receipt.jpg", b"%PDF-1.4 a pdf", True, id="pdf-named-jpg"),
+            pytest.param("receipt.pdf", JPEG_HEAD + b"photo", False, id="jpeg-named-pdf"),
+            pytest.param(
+                "scan.pdf", b"\x00" * 600 + b"%PDF-1.7 late marker", True, id="pdf-marker-late"
+            ),
+        ],
+    )
+    async def test_the_bytes_decide_what_a_receipt_is(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session,
+        name: str,
+        data: bytes,
+        is_pdf: bool,
+    ):
+        """Phones save .jfif, .jpe or no extension, and a name can lie either way.
+        The first bytes pick PyMuPDF or Pillow."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+            new=AsyncMock(return_value=""),
+        ) as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": (name, data, "application/octet-stream")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 400, response.text
+        assert "could not read" in response.json()["detail"].lower()
+        ocr.assert_awaited_once()
+        assert ocr.await_args is not None
+        assert ocr.await_args.kwargs["is_pdf"] is is_pdf
+
+    async def test_typed_text_wins_and_the_file_is_never_checked(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.receipt_parse_service.llm_client.chat_completion",
+            new=AsyncMock(return_value="{}"),
+        ):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                data={"text": "Shell 40 L 60.00"},
+                files={"file": ("notes.txt", b"not a receipt", "text/plain")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 200, response.text
+
+    async def test_parsing_off_is_a_403_before_any_file_check(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "false"})
+        response = await client.post(
+            f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+            files={"file": ("notes.txt", b"not a receipt", "text/plain")},
+            headers=auth_headers,
+        )
+        assert response.status_code == 403
+
+    async def test_a_receipt_photo_over_the_pixel_budget_says_so(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        buffer = io.BytesIO()
+        Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
+        with patch("pytesseract.image_to_string", return_value="text") as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("huge.png", buffer.getvalue(), "image/png")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_too_large"
+        ocr.assert_not_called()
 
     async def test_ocr_yielding_nothing_says_so(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session

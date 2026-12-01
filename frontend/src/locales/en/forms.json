@@ -70,6 +70,7 @@
     "receiptUpload": "Upload image/PDF",
     "receiptNeedInput": "Paste receipt text or choose a file.",
     "receiptDisabled": "Receipt parse is disabled in Settings → Integrations.",
+    "receiptPhotoTooLarge": "This photo is too large to read; try a smaller one or a PDF.",
     "receiptParseError": "Could not parse receipt. Check the LLM settings and try again.",
     "receiptDraftAccept": "Use draft values",
     "receiptDraftDismiss": "Dismiss",

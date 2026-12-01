@@ -23,12 +23,9 @@ RECEIPT_TYPE_DETAIL = (
     "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
 )
 
-#: What a receipt file may be: its extensions, and the bytes each kind starts with.
-_RECEIPT_EXTENSIONS = frozenset(
-    {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp", ".tif", ".tiff"}
-)
-_RECEIPT_MAGIC = (
-    b"%PDF",
+#: The bytes an image a receipt may be starts with. The name and the declared
+#: type don't count: phones save .jfif, .jpe or no extension at all.
+_IMAGE_MAGIC = (
     b"\xff\xd8\xff",  # JPEG
     b"\x89PNG\r\n\x1a\n",
     b"GIF87a",
@@ -41,20 +38,20 @@ _RECEIPT_MAGIC = (
 _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
 
 
-def _looks_like_a_receipt(head: bytes) -> bool:
-    if head.startswith(_RECEIPT_MAGIC):
+def receipt_is_pdf(data: bytes) -> bool:
+    """Whether the upload is a PDF or an image OCR reads, by its bytes alone. A
+    PDF's marker may sit anywhere in its first 1024 bytes, as MuPDF allows.
+    Anything else is a 400 naming what a receipt can be."""
+    if b"%PDF" in data[:1024]:
         return True
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return True
-    return head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS
-
-
-def check_receipt_file(filename: str | None, head: bytes) -> None:
-    """400 unless the upload is a PDF or an image OCR can read, by its name and
-    by its first bytes. A renamed file isn't taken on its word."""
-    suffix = "." + (filename or "").rsplit(".", 1)[-1].lower() if "." in (filename or "") else ""
-    if suffix not in _RECEIPT_EXTENSIONS or not _looks_like_a_receipt(head):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=RECEIPT_TYPE_DETAIL)
+    head = data[:16]
+    if (
+        head.startswith(_IMAGE_MAGIC)
+        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+        or (head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS)
+    ):
+        return False
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=RECEIPT_TYPE_DETAIL)
 
 
 # What we ask the LLM for: numbers and units exactly as printed. Models are bad
@@ -212,10 +209,12 @@ async def parse_receipt_draft(
     *,
     text: str | None = None,
     file_bytes: bytes | None = None,
-    filename: str | None = None,
-    content_type: str | None = None,
 ) -> dict[str, Any]:
-    """Return ``{"draft": {...}, "source": "llm"}``. Raises 403 when disabled."""
+    """Return ``{"draft": {...}, "source": "llm"}``. Raises 403 when disabled.
+
+    Typed text wins over a file. A file is read as a PDF or an image by its
+    bytes, not its name; anything else is a 400, a photo over the pixel budget
+    a 422 ``photo_too_large``."""
     if not await SettingsService.get_bool(db, "llm_receipt_parse_enabled"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -224,12 +223,15 @@ async def parse_receipt_draft(
 
     receipt_text = (text or "").strip()
     if not receipt_text and file_bytes:
-        from app.services.document_images import RECEIPT_FORMATS, PdfBusyError
+        from app.services.document_images import (
+            RECEIPT_FORMATS,
+            PdfBusyError,
+            PhotoTooLargeError,
+        )
         from app.services.document_ocr import DocumentOCRService
 
         ocr = DocumentOCRService()
-        name = (filename or "").lower()
-        is_pdf = name.endswith(".pdf") or (content_type or "").endswith("pdf")
+        is_pdf = receipt_is_pdf(file_bytes)
         try:
             receipt_text = (
                 await ocr.extract_text_from_bytes(
@@ -237,8 +239,9 @@ async def parse_receipt_draft(
                 )
                 or ""
             ).strip()
-        except PdfBusyError:
-            # The 503 with Retry-After, not "OCR failed": the reader was only busy.
+        except PdfBusyError, PhotoTooLargeError:
+            # A busy reader is a 503 with Retry-After, a huge photo its own 422,
+            # not "OCR failed": neither is a receipt with nothing on it.
             raise
         except Exception as exc:  # noqa: BLE001 - OCR backends raise broadly
             # Deliberately NOT falling through with a placeholder. That spent a

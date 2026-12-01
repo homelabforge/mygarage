@@ -59,7 +59,7 @@ import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInp
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors } from '../utils/apiFormErrors'
-import { actionErrorMessage } from '../utils/httpErrorHandler'
+import { actionErrorMessage, isPhotoTooLarge } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveLocale } from '../constants/i18n'
 import { parseDecimalInput } from '../utils/decimalInput'
@@ -736,6 +736,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const err = e as { response?: { status?: number; data?: { detail?: string } } }
       if (err?.response?.status === 403) {
         setReceiptMessage(t('fuel.receiptDisabled'))
+      } else if (isPhotoTooLarge(e)) {
+        setReceiptMessage(t('fuel.receiptPhotoTooLarge'))
       } else {
         setReceiptMessage(err.response?.data?.detail || t('fuel.receiptParseError'))
       }
