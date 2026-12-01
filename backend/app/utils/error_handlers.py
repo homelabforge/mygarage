@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from app.services.document_images import PdfBusyError, PhotoTooLargeError
 from app.services.read_budget import ReadTimedOutError
 from app.utils.logging_utils import sanitize_for_log
+from app.utils.openapi_errors import VALIDATION_PROBLEM_REF
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
     SettingsKeyUnavailable,
@@ -440,12 +441,12 @@ async def handle_read_timed_out(request: Request, exc: ReadTimedOutError) -> JSO
 
 
 def document_read_422(*codes: str) -> dict[int | str, dict[str, Any]]:
-    """A document read's 422 for its route's ``responses``: FastAPI's validation
+    """A document read's 422 for its route's ``responses``: the app's validation
     error, or ``{"detail": code}`` for one of the read's own ``codes``.
 
     Declaring a 422 replaces FastAPI's own, so the validation error is named
-    here too. It's published by every route with a parameter, so the reference
-    always resolves.
+    here too. ``install_error_schemas`` always adds the ``ValidationProblem``
+    component, so the reference resolves.
     """
     return {
         422: {
@@ -454,7 +455,7 @@ def document_read_422(*codes: str) -> dict[int | str, dict[str, Any]]:
                 "application/json": {
                     "schema": {
                         "anyOf": [
-                            {"$ref": "#/components/schemas/HTTPValidationError"},
+                            {"$ref": VALIDATION_PROBLEM_REF},
                             {
                                 "title": "DocumentReadError",
                                 "type": "object",

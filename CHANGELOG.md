@@ -81,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A tire CSV import refuses a file with no Brand, Model, Size or DOT column, skips blank rows, and doesn't count a retired tire as a stored one's duplicate.
 - A CSV import's out-of-range number is named by the file's column and unit, and NaN or Infinity is a row error instead of failing the upload.
 - A sideways window sticker photo is turned upright before it's read.
+- The API schema now describes the 422 body the server sends: `{error, message, details}` for a validation error, `{detail}` for anything else.
 
 ## [3.11.3] - 2026-11-23
 

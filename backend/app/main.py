@@ -540,6 +540,11 @@ app.include_router(widget_v2_router)
 app.include_router(webhooks_router)
 app.include_router(search_router)
 
+# Publish the 422 bodies the error handlers really send, not FastAPI's own.
+from app.utils.openapi_errors import install_error_schemas
+
+install_error_schemas(app)
+
 
 # Serve static files (frontend build) in production
 if static_dir.exists():

@@ -10419,6 +10419,10 @@ export interface components {
             /** Recalls */
             recalls?: string[];
         };
+        /** DetailError */
+        DetailError: {
+            detail: string;
+        };
         /**
          * DeviceCommandRequest
          * @description Schema for sending a command to a WiCAN device via MQTT.
@@ -12472,11 +12476,6 @@ export interface components {
             latitude: number;
             /** Longitude */
             longitude: number;
-        };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
         };
         /**
          * HasUsersResponse
@@ -20131,18 +20130,21 @@ export interface components {
              */
             preferred: "nhtsa" | "autoref";
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Context */
-            ctx?: Record<string, never>;
-            /** Input */
-            input?: unknown;
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
+        /** ValidationProblem */
+        ValidationProblem: {
+            details: components["schemas"]["ValidationProblemItem"][];
+            error: boolean;
+            message: string;
+            request_id?: string;
+        };
+        /** ValidationProblemItem */
+        ValidationProblemItem: {
+            ctx?: string;
+            input?: string | number | boolean | null;
+            loc: string[];
             msg: string;
-            /** Error Type */
             type: string;
+            url?: string;
         };
         /**
          * VehicleAnalytics
@@ -22770,13 +22772,13 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22803,13 +22805,13 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22834,13 +22836,13 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22869,13 +22871,13 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22898,13 +22900,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22933,13 +22935,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelPricesResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -22989,13 +22991,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23027,13 +23029,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleAnalytics"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23065,13 +23067,13 @@ export interface operations {
                     "application/json": components["schemas"]["PeriodComparison"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23103,13 +23105,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23134,13 +23136,13 @@ export interface operations {
                     "application/json": components["schemas"]["SeasonalAnalyticsSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23165,13 +23167,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireAnalyticsSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23196,13 +23198,13 @@ export interface operations {
                     "application/json": components["schemas"]["VendorAnalyticsSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23225,13 +23227,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23256,13 +23258,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23287,13 +23289,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23340,13 +23342,13 @@ export interface operations {
                     "application/json": components["schemas"]["Token"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23413,13 +23415,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23444,13 +23446,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23477,13 +23479,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23530,13 +23532,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetKeyCreated"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23559,13 +23561,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23592,13 +23594,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23665,13 +23667,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23698,13 +23700,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23751,13 +23753,13 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCTestResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23784,13 +23786,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23836,13 +23838,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23869,13 +23871,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23940,13 +23942,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -23975,13 +23977,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24004,13 +24006,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24035,13 +24037,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24066,13 +24068,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24099,13 +24101,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24174,13 +24176,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24207,13 +24209,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24262,13 +24264,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24319,13 +24321,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24352,13 +24354,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24390,13 +24392,13 @@ export interface operations {
                     "application/json": components["schemas"]["CalendarResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24428,13 +24430,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24479,13 +24481,13 @@ export interface operations {
                     "application/json": components["schemas"]["CountryProfile"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24553,13 +24555,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24584,13 +24586,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24618,13 +24620,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24649,13 +24651,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24680,13 +24682,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24711,13 +24713,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24742,13 +24744,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24776,13 +24778,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24810,13 +24812,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24841,13 +24843,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24875,13 +24877,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24909,13 +24911,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24962,13 +24964,13 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -24993,13 +24995,13 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25028,13 +25030,13 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25057,13 +25059,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25132,13 +25134,13 @@ export interface operations {
                     "application/json": components["schemas"]["FamilyMemberData"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25167,13 +25169,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleShareResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25196,13 +25198,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25227,13 +25229,13 @@ export interface operations {
                     "application/json": components["schemas"]["EligibleRecipient"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25258,13 +25260,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleSharesListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25293,13 +25295,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleShareResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25328,13 +25330,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleTransferResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25359,13 +25361,13 @@ export interface operations {
                     "application/json": components["schemas"]["TransferHistoryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25394,13 +25396,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelPricesResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25449,13 +25451,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25484,13 +25486,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25519,13 +25521,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25554,13 +25556,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25589,13 +25591,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25624,13 +25626,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25659,13 +25661,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25694,13 +25696,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25729,13 +25731,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25764,13 +25766,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25799,13 +25801,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25834,13 +25836,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25869,13 +25871,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25904,13 +25906,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25939,13 +25941,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -25985,7 +25987,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                    "application/json": components["schemas"]["ValidationProblem"] | {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large" | "photo_unreadable";
                     };
@@ -26038,13 +26040,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26071,13 +26073,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26102,13 +26104,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26137,13 +26139,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26166,13 +26168,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26197,13 +26199,13 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyHistoryEntry"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26232,13 +26234,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26267,13 +26269,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26302,13 +26304,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26334,13 +26336,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26370,13 +26372,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26408,13 +26410,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26461,13 +26463,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26492,13 +26494,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26527,13 +26529,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26556,13 +26558,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26587,13 +26589,13 @@ export interface operations {
                     "application/json": components["schemas"]["BackfillResultResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26622,13 +26624,13 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceCommandResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26657,13 +26659,13 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceFirmwareStatus"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26688,13 +26690,13 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceFirmwareStatus"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26719,13 +26721,13 @@ export interface operations {
                     "application/json": string[];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26750,13 +26752,13 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceReadingsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26785,13 +26787,13 @@ export interface operations {
                     "application/json": components["schemas"]["SdConfigResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26816,13 +26818,13 @@ export interface operations {
                     "application/json": components["schemas"]["TokenInfoResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26847,13 +26849,13 @@ export interface operations {
                     "application/json": components["schemas"]["TokenGenerateResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26876,13 +26878,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26908,13 +26910,13 @@ export interface operations {
                     "application/json": components["schemas"]["DTCSearchResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26939,13 +26941,13 @@ export interface operations {
                     "application/json": components["schemas"]["DTCDefinitionResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -26971,13 +26973,13 @@ export interface operations {
                     "application/json": components["schemas"]["FirmwareInfoResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27023,13 +27025,13 @@ export interface operations {
                     "application/json": components["schemas"]["FirmwareInfoResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27116,13 +27118,13 @@ export interface operations {
                     "application/json": components["schemas"]["MQTTSettingsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27207,13 +27209,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27242,13 +27244,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27297,13 +27299,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27350,13 +27352,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkSettingsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27427,13 +27429,13 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27458,13 +27460,13 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27491,13 +27493,13 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27520,13 +27522,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27555,13 +27557,13 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27824,13 +27826,13 @@ export interface operations {
                     "application/json": components["schemas"]["GeocodeResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27853,13 +27855,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27885,13 +27887,13 @@ export interface operations {
                     "application/json": components["schemas"]["POIRecommendationsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27918,13 +27920,13 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -27951,13 +27953,13 @@ export interface operations {
                     "application/json": components["schemas"]["POISearchResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28015,7 +28017,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                    "application/json": components["schemas"]["ValidationProblem"] | {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large";
                     };
@@ -28044,13 +28046,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackSummary"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28077,13 +28079,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28112,13 +28114,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28141,13 +28143,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28176,13 +28178,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28209,13 +28211,13 @@ export interface operations {
                     "application/json": components["schemas"]["SearchResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28240,13 +28242,13 @@ export interface operations {
                     "application/json": components["schemas"]["AttachmentListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28275,13 +28277,13 @@ export interface operations {
                     "application/json": components["schemas"]["AttachmentResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28328,13 +28330,13 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28361,13 +28363,13 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28414,13 +28416,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28449,13 +28451,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28480,13 +28482,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28517,13 +28519,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28648,13 +28650,13 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28683,13 +28685,13 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28712,13 +28714,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28744,13 +28746,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28777,13 +28779,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28808,13 +28810,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28837,13 +28839,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28872,13 +28874,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28907,13 +28909,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyUsageResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28937,13 +28939,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -28968,13 +28970,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyHistoryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29003,13 +29005,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyPurchaseResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29033,13 +29035,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29065,13 +29067,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29101,13 +29103,13 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyReceiptResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29131,13 +29133,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29166,13 +29168,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29197,13 +29199,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29228,13 +29230,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29263,13 +29265,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29298,13 +29300,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29333,13 +29335,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29364,13 +29366,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29397,13 +29399,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleV2"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29428,13 +29430,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleList"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29460,13 +29462,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29493,13 +29495,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29526,13 +29528,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29558,13 +29560,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29629,13 +29631,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29664,13 +29666,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29693,13 +29695,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29728,13 +29730,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29761,13 +29763,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29796,13 +29798,13 @@ export interface operations {
                     "application/json": components["schemas"]["GarageAssistantChatResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29827,13 +29829,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29863,13 +29865,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29898,13 +29900,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29934,13 +29936,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29964,13 +29966,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -29999,13 +30001,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30035,13 +30037,13 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30065,13 +30067,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30096,13 +30098,13 @@ export interface operations {
                     "application/json": components["schemas"]["ComplianceResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30130,13 +30132,13 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30165,13 +30167,13 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30196,13 +30198,13 @@ export interface operations {
                     "application/json": components["schemas"]["DEFAnalytics"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30228,13 +30230,13 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30264,13 +30266,13 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30294,13 +30296,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30325,13 +30327,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDetailStats"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30356,13 +30358,13 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30391,13 +30393,13 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30427,13 +30429,13 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30457,13 +30459,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30489,13 +30491,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30520,13 +30522,13 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30555,13 +30557,13 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30587,13 +30589,13 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30623,13 +30625,13 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30653,13 +30655,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30688,13 +30690,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30723,13 +30725,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30757,13 +30759,13 @@ export interface operations {
                     "application/json": components["schemas"]["ObcSuggestionResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30798,7 +30800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                    "application/json": components["schemas"]["ValidationProblem"] | {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large";
                     };
@@ -30827,13 +30829,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30863,13 +30865,13 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30893,13 +30895,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30927,13 +30929,13 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30962,13 +30964,13 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -30995,13 +30997,13 @@ export interface operations {
                     "application/json": components["schemas"]["NearestHoursResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31027,13 +31029,13 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31063,13 +31065,13 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31093,13 +31095,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31124,13 +31126,13 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31161,13 +31163,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31193,13 +31195,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31229,13 +31231,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31265,13 +31267,13 @@ export interface operations {
                     "application/json": components["schemas"]["DTCClearResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31303,13 +31305,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31343,13 +31345,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31378,13 +31380,13 @@ export interface operations {
                     "application/json": components["schemas"]["LocationTrackingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31409,13 +31411,13 @@ export interface operations {
                     "application/json": components["schemas"]["LastLocationResponse"] | null;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31440,13 +31442,13 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31480,13 +31482,13 @@ export interface operations {
                     "application/json": components["schemas"]["DriveSessionListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31512,13 +31514,13 @@ export interface operations {
                     "application/json": components["schemas"]["DriveSessionDetailResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31543,13 +31545,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleLiveLinkStatus"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31583,13 +31585,13 @@ export interface operations {
                     "application/json": components["schemas"]["TelemetryQueryResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31614,13 +31616,13 @@ export interface operations {
                     "application/json": components["schemas"]["TorqueSourceListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31649,13 +31651,13 @@ export interface operations {
                     "application/json": components["schemas"]["TorqueSourceCreateResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31679,13 +31681,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31713,13 +31715,13 @@ export interface operations {
                     "application/json": components["schemas"]["TripListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31745,13 +31747,13 @@ export interface operations {
                     "application/json": components["schemas"]["TripPointsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31776,13 +31778,13 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31811,13 +31813,13 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31847,13 +31849,13 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31877,13 +31879,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31908,13 +31910,13 @@ export interface operations {
                     "application/json": components["schemas"]["NoteListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31943,13 +31945,13 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -31975,13 +31977,13 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32011,13 +32013,13 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32041,13 +32043,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32075,13 +32077,13 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32110,13 +32112,13 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32143,13 +32145,13 @@ export interface operations {
                     "application/json": components["schemas"]["NearestOdometerResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32175,13 +32177,13 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32211,13 +32213,13 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32241,13 +32243,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32272,13 +32274,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32307,13 +32309,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32340,13 +32342,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32372,13 +32374,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32404,13 +32406,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32434,13 +32436,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32470,13 +32472,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32503,13 +32505,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32538,13 +32540,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32569,13 +32571,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallCheckResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32600,13 +32602,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32632,13 +32634,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32668,13 +32670,13 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32698,13 +32700,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32744,7 +32746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                    "application/json": components["schemas"]["ValidationProblem"] | {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large";
                     };
@@ -32775,13 +32777,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32810,13 +32812,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32845,13 +32847,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32880,13 +32882,13 @@ export interface operations {
                     "application/json": components["schemas"]["ApplyPackPreview"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32911,13 +32913,13 @@ export interface operations {
                     "application/json": components["schemas"]["DuplicateGroup"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32942,13 +32944,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -32977,13 +32979,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33013,13 +33015,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33043,13 +33045,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33079,13 +33081,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderCompleteResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33111,13 +33113,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33143,13 +33145,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33179,13 +33181,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33211,13 +33213,13 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33245,13 +33247,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33285,13 +33287,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33319,13 +33321,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33355,13 +33357,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33397,13 +33399,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33437,13 +33439,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33473,13 +33475,13 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33508,13 +33510,13 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33540,13 +33542,13 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33576,13 +33578,13 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33606,13 +33608,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33642,13 +33644,13 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceLineItemResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33673,13 +33675,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33704,13 +33706,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33739,13 +33741,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33771,13 +33773,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33807,13 +33809,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33837,13 +33839,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33869,13 +33871,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33905,13 +33907,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33942,13 +33944,13 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -33973,13 +33975,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34004,13 +34006,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleSupplyUsagesResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34035,13 +34037,13 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34070,13 +34072,13 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34102,13 +34104,13 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34138,13 +34140,13 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34168,13 +34170,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34199,13 +34201,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34234,13 +34236,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34270,13 +34272,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34300,13 +34302,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34336,13 +34338,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34369,13 +34371,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34404,13 +34406,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34439,13 +34441,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34474,13 +34476,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34510,13 +34512,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34540,13 +34542,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34576,13 +34578,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34612,13 +34614,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34648,13 +34650,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34685,13 +34687,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34721,13 +34723,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34758,13 +34760,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34789,13 +34791,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34821,13 +34823,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34857,13 +34859,13 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34888,13 +34890,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34923,13 +34925,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34955,13 +34957,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -34991,13 +34993,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35021,13 +35023,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35056,13 +35058,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35091,13 +35093,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35125,13 +35127,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35156,13 +35158,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35188,13 +35190,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35224,13 +35226,13 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35254,13 +35256,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35285,13 +35287,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35316,13 +35318,13 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35351,13 +35353,13 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35386,13 +35388,13 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35417,13 +35419,13 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35448,13 +35450,13 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35483,13 +35485,13 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35515,13 +35517,13 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35551,13 +35553,13 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35581,13 +35583,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35612,13 +35614,13 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35641,13 +35643,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35676,13 +35678,13 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35707,13 +35709,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35745,13 +35747,13 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerTestResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35780,13 +35782,13 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35816,13 +35818,13 @@ export interface operations {
                     "application/json": components["schemas"]["VendorListResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35849,13 +35851,13 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35880,13 +35882,13 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35915,13 +35917,13 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35944,13 +35946,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -35977,13 +35979,13 @@ export interface operations {
                     "application/json": components["schemas"]["AutoRefTestResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36010,13 +36012,13 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36043,13 +36045,13 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36074,13 +36076,13 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36106,13 +36108,13 @@ export interface operations {
                     "application/json": components["schemas"]["VINProvidersResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36137,13 +36139,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36168,13 +36170,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36201,13 +36203,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicle"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
@@ -36232,13 +36234,13 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleList"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Validation error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
