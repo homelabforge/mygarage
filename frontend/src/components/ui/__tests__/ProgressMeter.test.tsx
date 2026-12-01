@@ -45,9 +45,55 @@ describe('ProgressMeter', () => {
     )
     const fill = (name: string): Element | null =>
       screen.getByRole('progressbar', { name }).firstElementChild
-    expect(fill('Default')).toHaveClass('bg-(--accent-solid)')
+    expect(fill('Default')).toHaveClass('bg-(--accent-meter)')
     expect(fill('Late')).toHaveClass('bg-danger')
     expect(fill('Soon')).toHaveClass('bg-warning')
     expect(fill('Quiet')).toHaveClass('bg-text-mute')
+  })
+})
+
+describe('ProgressMeter warm', () => {
+  const fill = (name: string): HTMLElement =>
+    screen.getByRole('progressbar', { name }).firstElementChild as HTMLElement
+  const mix = (caution: number): string =>
+    `color-mix(in oklab, var(--accent-meter) ${100 - caution}%, var(--caution) ${caution}%)`
+
+  it('stays the plain accent below halfway, then warms toward caution as it fills', () => {
+    render(
+      <>
+        <ProgressMeter label="49" percent={49} warm />
+        <ProgressMeter label="50" percent={50} warm />
+        <ProgressMeter label="75" percent={75} warm />
+        <ProgressMeter label="99" percent={99} warm />
+        <ProgressMeter label="100" percent={100} warm />
+        <ProgressMeter label="125" percent={125} warm />
+      </>,
+    )
+    expect(fill('49')).toHaveClass('bg-(--accent-meter)')
+    expect(fill('49').style.backgroundColor).toBe('')
+    expect(fill('50')).toHaveClass('bg-(--accent-meter)')
+    expect(fill('50').style.backgroundColor).toBe('')
+    expect(fill('75').style.backgroundColor).toBe(mix(50))
+    expect(fill('99').style.backgroundColor).toBe(mix(98))
+    expect(fill('100').style.backgroundColor).toBe(mix(100))
+    expect(fill('125').style.backgroundColor).toBe(mix(100))
+  })
+
+  it('only warms the accent tone', () => {
+    render(
+      <>
+        <ProgressMeter label="Soon" percent={90} tone="warning" warm />
+        <ProgressMeter label="Late" percent={100} tone="danger" warm />
+        <ProgressMeter label="Quiet" percent={90} tone="muted" warm />
+        <ProgressMeter label="Cold" percent={90} />
+      </>,
+    )
+    expect(fill('Soon')).toHaveClass('bg-warning')
+    expect(fill('Late')).toHaveClass('bg-danger')
+    expect(fill('Quiet')).toHaveClass('bg-text-mute')
+    expect(fill('Cold')).toHaveClass('bg-(--accent-meter)')
+    for (const name of ['Soon', 'Late', 'Quiet', 'Cold']) {
+      expect(fill(name).style.backgroundColor, name).toBe('')
+    }
   })
 })

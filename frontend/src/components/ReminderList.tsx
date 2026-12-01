@@ -86,10 +86,10 @@ type DueStatus = NonNullable<Reminder['due_status']>
  * `border-border`, and two utilities on one property resolve by stylesheet
  * order, not class order. `border-left-color` is its own property.
  */
-const STATUS_STYLE: Record<DueStatus, { tone: ProgressMeterTone; stripe?: string; labelKey?: string }> = {
+const STATUS_STYLE: Record<DueStatus, { tone: ProgressMeterTone; warm?: boolean; stripe?: string; labelKey?: string }> = {
   overdue: { tone: 'danger', stripe: 'border-l-4 border-l-danger', labelKey: 'reminderList.statusOverdue' },
   due_soon: { tone: 'warning', stripe: 'border-l-4 border-l-warning', labelKey: 'reminderList.statusDueSoon' },
-  on_track: { tone: 'accent' },
+  on_track: { tone: 'accent', warm: true },
   snoozed: { tone: 'muted' },
 }
 
@@ -479,6 +479,7 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
                             label={t('reminderList.progressLabel', { title: reminder.title })}
                             percent={reminder.progress * 100}
                             tone={style.tone}
+                            warm={style.warm}
                             valueText={remaining ?? undefined}
                           />
                           {remaining && (

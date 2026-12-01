@@ -78,6 +78,44 @@ function colourDistance(a: string, b: string): number {
   return Math.sqrt((ar - br) ** 2 + (ag - bg) ** 2 + (ab - bb) ** 2)
 }
 
+/** sRGB hex to OKLab, the space `color-mix(in oklab, ...)` interpolates in. */
+function toOklab(hex: string): [number, number, number] {
+  const [r, g, b] = parseHex(hex).map(srgbToLinear)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+
+function linearToSrgb(c: number): number {
+  const v = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
+  return Math.round(Math.min(1, Math.max(0, v)) * 255)
+}
+
+function fromOklab([L, a, b]: [number, number, number]): string {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ]
+  return '#' + rgb.map((c) => linearToSrgb(c).toString(16).padStart(2, '0')).join('')
+}
+
+/** `color-mix(in oklab, from (100 - pct)%, to pct%)`, back to an sRGB hex. */
+function mixOklab(from: string, to: string, pct: number): string {
+  const a = toOklab(from)
+  const b = toOklab(to)
+  const t = pct / 100
+  return fromOklab([0, 1, 2].map((i) => a[i] * (1 - t) + b[i] * t) as [number, number, number])
+}
+
 describe('accent roles', () => {
   it('defines exactly the six accents', () => {
     expect(ACCENT_KEYS).toEqual(['blue', 'amber', 'teal', 'red', 'violet', 'green'])
@@ -149,6 +187,67 @@ describe('accent roles', () => {
   })
 })
 
+// On-track reminder bars fill with --accent-meter and warm toward --caution
+// past halfway. A bar is a non-text indicator, so every step of that mix has
+// to clear 3:1 against the track it sits in, for every accent in both themes.
+describe('reminder meter fill on its track', () => {
+  const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8')
+  const lightBlock = css.match(/html\.light\s*\{[^}]*\}/s)?.[0] ?? ''
+  const darkCss = css.replace(lightBlock, '')
+  const hexOf = (source: string, prop: string): string =>
+    (source.match(new RegExp(`${prop}\\s*:\\s*(#[0-9a-f]{6})`, 'i'))?.[1] ?? '').toLowerCase()
+
+  const TRACK = { dark: hexOf(darkCss, '--color-surface-2'), light: hexOf(lightBlock, '--color-surface-2') }
+  const CAUTION = { dark: hexOf(darkCss, '--caution'), light: hexOf(lightBlock, '--caution') }
+  const STEPS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] as const
+
+  it('reads the track and caution for each theme out of index.css', () => {
+    expect(TRACK).toEqual({ dark: '#141922', light: '#f6f8fb' })
+    expect(CAUTION).toEqual({ dark: '#facc15', light: '#a16207' })
+  })
+
+  it('mixes the way color-mix(in oklab) does', () => {
+    // Halfway between white and black in OKLab is L 0.5, not sRGB grey 50%.
+    expect(mixOklab('#ffffff', '#000000', 50)).toBe('#636363')
+    expect(mixOklab('#2f6fe4', '#a16207', 0)).toBe('#2f6fe4')
+    expect(mixOklab('#2f6fe4', '#a16207', 100)).toBe('#a16207')
+  })
+
+  it('would catch the old light-theme amber and teal fills', () => {
+    expect(contrastRatio(ACCENTS.amber.solid, TRACK.light)).toBeLessThan(3)
+    expect(contrastRatio(ACCENTS.teal.solid, TRACK.light)).toBeLessThan(3)
+  })
+
+  it('uses the light meter role in light mode and the solid in dark', () => {
+    for (const key of ACCENT_KEYS) {
+      expect(accentCssVars(key, 'light')['--accent-meter']).toBe(ACCENTS[key].meterLight)
+      expect(accentCssVars(key, 'dark')['--accent-meter']).toBe(ACCENTS[key].solid)
+    }
+  })
+
+  it('only darkens amber and teal for light mode', () => {
+    for (const key of ACCENT_KEYS) {
+      if (key === 'amber' || key === 'teal') {
+        expect(ACCENTS[key].meterLight, key).not.toBe(ACCENTS[key].solid)
+      } else {
+        expect(ACCENTS[key].meterLight, key).toBe(ACCENTS[key].solid)
+      }
+    }
+  })
+
+  describe.each(ACCENT_KEYS)('%s', (key) => {
+    it.each(['dark', 'light'] as const)('clears 3:1 on the %s track at every warm step', (theme) => {
+      const meter = accentCssVars(key, theme)['--accent-meter']
+      for (const step of STEPS) {
+        const fill = mixOklab(meter, CAUTION[theme], step)
+        const ratio = contrastRatio(fill, TRACK[theme])
+        expect(ratio, `${key} ${theme}: ${meter} + ${step}% caution = ${fill} on ${TRACK[theme]} = ${ratio.toFixed(2)}:1`)
+          .toBeGreaterThanOrEqual(3)
+      }
+    })
+  })
+})
+
 describe('index.css accent defaults', () => {
   const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8')
   const blue = ACCENTS[DEFAULT_ACCENT]
@@ -158,9 +257,16 @@ describe('index.css accent defaults', () => {
     ['--accent-solid', blue.solid],
     ['--accent-on-solid', blue.onSolid],
     ['--accent-fg', blue.fgDark],
+    ['--accent-meter', blue.solid],
   ])('%s matches constants/accents.ts', (prop, value) => {
     expect(css, `index.css ${prop} is out of sync with DEFAULT_ACCENT`)
       .toMatch(new RegExp(`${prop}\\s*:\\s*${value}`, 'i'))
+  })
+
+  it('needs no light-mode meter override for the default accent', () => {
+    // index.css only carries the default; if blue ever gets its own light
+    // meter fill, html.light has to declare it too.
+    expect(blue.meterLight).toBe(blue.solid)
   })
 
   it('overrides --accent-fg for light mode', () => {
@@ -181,7 +287,7 @@ describe('pre-React inline script', () => {
   // merely appears somewhere else in the file (e.g. an identical `solid`
   // coincidentally matching another accent's `accent`) must not pass.
   const ROLE_ORDER: readonly (keyof AccentRoles)[] = [
-    'accent', 'solid', 'onSolid', 'fgDark', 'fgLight', 'soft', 'line',
+    'accent', 'solid', 'onSolid', 'fgDark', 'fgLight', 'soft', 'line', 'meterLight',
   ]
 
   const tableMatch = html.match(/var A = \{([\s\S]*?)\};/)
@@ -193,7 +299,7 @@ describe('pre-React inline script', () => {
   }
   const tableBody = tableMatch[1]
 
-  /** Pulls accent[key]'s 7-element row out of the parsed table body, in source order. */
+  /** Pulls accent[key]'s 8-element row out of the parsed table body, in source order. */
   function parseRow(key: string): string[] {
     const rowMatch = new RegExp(`\\b${key}:\\s*\\[([^\\]]*)\\]`).exec(tableBody)
     if (!rowMatch) {
@@ -210,7 +316,7 @@ describe('pre-React inline script', () => {
   }
 
   it.each(ACCENT_KEYS)(
-    'matches constants/accents.ts positionally for all 7 roles — %s',
+    'matches constants/accents.ts positionally for all 8 roles: %s',
     (key) => {
       const found = parseRow(key)
 

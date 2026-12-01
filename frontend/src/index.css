@@ -277,6 +277,15 @@
     --accent-fg:       #7aa8ff;
     --accent-soft:     rgba(79, 140, 255, .15);
     --accent-line:     rgba(79, 140, 255, .45);
+    /* What accent progress bars fill with. Same as the solid except in light
+       mode for the pale accents, where AccentContext swaps in a darker one. */
+    --accent-meter:    #2f6fe4;
+  }
+
+  /* On-track reminder bars warm toward this as they fill. html.light has its
+     own, since this yellow washes out on a light track. */
+  :root {
+    --caution: #facc15;
   }
 
   /* An input affix's width until useAffixWidth measures it: one symbol. Set
@@ -319,6 +328,9 @@
      * the text-on-surface role needs a darker variant for AA on white. Kept
      * in sync with DEFAULT_ACCENT.fgLight by accent-contrast.test.ts. */
     --accent-fg:         #1d4ed8;
+
+    /* Caution for the warm reminder bars, dark enough for a light track. */
+    --caution:           #a16207;
 
     /* White knob on this measures 4.8:1 — comfortably past the 3:1 a
        non-text UI boundary needs. On the dark-theme track it is 9.5:1. */

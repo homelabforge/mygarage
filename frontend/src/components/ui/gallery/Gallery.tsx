@@ -480,9 +480,10 @@ export default function Gallery() {
         </div>
       </Section>
 
-      <Section title="ProgressMeter" note="A bare bar in a status tone. The words go beside it and reach assistive tech through valueText. Clamps past 100 and below 0.">
+      <Section title="ProgressMeter" note="A bare bar in a status tone. The words go beside it and reach assistive tech through valueText. Clamps past 100 and below 0. With warm, an accent bar warms toward caution past halfway.">
         <div className="w-full max-w-md space-y-3">
           <ProgressMeter label="On track" percent={40} valueText="12 days left" />
+          <ProgressMeter label="On track, warming" percent={85} warm valueText="4 days left" />
           <ProgressMeter label="Due soon" percent={92} tone="warning" valueText="1,240 mi left" />
           <ProgressMeter label="Overdue" percent={125} tone="danger" valueText="300 mi over" />
           <ProgressMeter label="Snoozed" percent={60} tone="muted" />
