@@ -205,6 +205,9 @@ class QuantitySpec:
     quantity: str
     bases: tuple[str, ...]
     legacy: tuple[LegacyHeader, ...] = ()
+    #: A bare base name with no unit is refused rather than passed over, so a
+    #: hand-typed `Tread Depth` can't quietly import every tire without one.
+    needs_token: bool = False
 
 
 @dataclass(frozen=True)
@@ -283,9 +286,9 @@ FUEL_PROPANE_VOLUME = QuantitySpec(PROPANE_VOLUME, ("Propane Volume",))
 FUEL_TANK_SIZE = QuantitySpec(MASS, ("Tank Size",))
 
 # The tire CSV's three unit columns. New with it, so tokenised only, like the above.
-TIRE_TREAD_DEPTH = QuantitySpec(TREAD_DEPTH, ("Tread Depth",))
-TIRE_MIN_TREAD = QuantitySpec(MIN_TREAD, ("Min Tread",))
-TIRE_PRESSURE = QuantitySpec(PRESSURE, ("Pressure",))
+TIRE_TREAD_DEPTH = QuantitySpec(TREAD_DEPTH, ("Tread Depth",), needs_token=True)
+TIRE_MIN_TREAD = QuantitySpec(MIN_TREAD, ("Min Tread",), needs_token=True)
+TIRE_PRESSURE = QuantitySpec(PRESSURE, ("Pressure",), needs_token=True)
 
 
 def _reject(detail: str) -> NoReturn:
@@ -514,6 +517,11 @@ def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBi
             )
         # The name establishes nothing; the file context decides later.
         return ColumnBinding(header, spec.quantity, "")
+
+    if spec.needs_token and header in spec.bases:
+        _reject(
+            f"{header} needs a unit, like {spell_header(header, _CANONICAL_TOKEN[spec.quantity])}."
+        )
 
     split = _split_token(header, spec.bases)
     if split is None:

@@ -460,16 +460,14 @@ async def add_stored_tire(db: AsyncSession, vin: str, fields: Mapping[str, Any])
     """Add a tire to storage, flush it and run its low-tread sync. Never commits.
 
     What a hand-added tire goes through, minus the commit, so the CSV import can
-    add a whole file under one lock and commit once. `fields` are Tire columns;
-    a SQL NULL threshold comes in as `null()`, since a plain None takes the 2.0
-    default.
+    add a whole file under one lock and commit once. `fields` are Tire columns.
     """
     columns = dict(fields)
     columns["storage_location"] = normalise_storage_location(columns.get("storage_location"))
     tire = Tire(vin=vin, position=None, **columns)
     db.add(tire)
     await db.flush()
-    # Reloaded so the sync reads what was stored, a null() threshold included.
+    # Reloaded with its readings and periods, which the sync wants loaded.
     tire = (
         await db.execute(
             select(Tire)
@@ -1026,7 +1024,7 @@ def project_wear(
     # a 2.0 mm minimum reported "add an odometer" while the low-tread
     # reminder was already raised against it. C8: the tread read here is
     # `tire.tread_depth_mm`, the same scalar the card renders and
-    # `_sync_low_tread_reminder` tests, so the three cannot disagree.
+    # `sync_low_tread_reminder` tests, so the three cannot disagree.
     tread_now = tire.tread_depth_mm
     if tread_now is not None and tread_now <= min_tread:
         # Only a reading that ITSELF measured at or below the minimum may

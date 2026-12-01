@@ -1,4 +1,3 @@
-import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatHours } from '../utils/hoursFormat'
@@ -6,9 +5,10 @@ import { Clock, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { HoursRecord } from '../types/hours'
 import { useHoursRecords, useDeleteHoursRecord, useImportHoursCSV } from '../hooks/queries/useHoursRecords'
+import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
 import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { HOURS_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
+import { HOURS_IMPORT_KEYS, importCountSummary } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
@@ -29,11 +29,16 @@ interface HoursRecordListProps {
 export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursRecordListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { data, isLoading, error } = useHoursRecords(vin)
   const deleteMutation = useDeleteHoursRecord(vin)
   const importMutation = useImportHoursCSV(vin)
+  const { fileInputRef, openPicker, onFileChange } = useCsvImportHandler({
+    send: importMutation.mutate,
+    summarize: (result) => importCountSummary(result, t, HOURS_IMPORT_KEYS),
+    listKeys: HOURS_IMPORT_KEYS,
+    action: t('hoursList.importAction'),
+  })
 
   const records = data?.records ?? []
   const latestEngineHours = data?.latest_engine_hours != null
@@ -46,44 +51,6 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
     'hours_records.csv',
     t('hoursList.exportAction'),
   )
-
-  const handleImportClick = (): void => {
-    fileInputRef.current?.click()
-  }
-
-  const handleImportCSV = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('skip_duplicates', 'true')
-
-    importMutation.mutate(formData, {
-      onSuccess: (result) => {
-        const { message, isError, duration } = importResultToast(
-          result,
-          t,
-          importCountSummary(result, t, HOURS_IMPORT_KEYS),
-          HOURS_IMPORT_KEYS,
-        )
-        if (isError) {
-          toast.error(message, { duration })
-        } else {
-          toast.success(message, { duration })
-        }
-      },
-      onError: (err) => {
-        toast.error(getActionErrorMessage(err, t('hoursList.importAction')))
-      },
-      onSettled: () => {
-        // Clearing the input is what lets the same file be picked again.
-        if (fileInputRef.current) {
-          fileInputRef.current.value = ''
-        }
-      },
-    })
-  }
 
   const handleDelete = async (recordId: number): Promise<void> => {
     if (!(await confirm({ message: t('hoursList.confirmDelete'), confirmLabel: t('common:delete') }))) {
@@ -157,8 +124,8 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
           <span className="text-sm text-text-mute">({t('hoursList.recordCount', { count: records.length })})</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCSV} className="hidden" />
-          <Button variant="secondary" icon={Upload} onClick={handleImportClick} loading={importMutation.isPending} title={t('hoursList.importFromCSV')}>
+          <input ref={fileInputRef} type="file" accept=".csv" onChange={onFileChange} className="hidden" />
+          <Button variant="secondary" icon={Upload} onClick={openPicker} loading={importMutation.isPending} title={t('hoursList.importFromCSV')}>
             {importMutation.isPending ? t('hoursList.importing') : t('hoursList.importCSV')}
           </Button>
           {records.length > 0 && (

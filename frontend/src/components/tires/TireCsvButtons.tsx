@@ -1,11 +1,10 @@
-import { useRef, type ChangeEvent, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, Upload } from 'lucide-react'
-import { toast } from 'sonner'
 import { useImportTiresCSV } from '../../hooks/queries/useTires'
+import { useCsvImportHandler } from '../../hooks/useCsvImportHandler'
 import { useDownloadExport } from '../../hooks/useDownloadExport'
-import { getActionErrorMessage } from '../../utils/httpErrorHandler'
-import { TIRE_IMPORT_KEYS, importCountSummary, importResultToast } from '../../utils/importSummary'
+import { TIRE_IMPORT_KEYS, importCountSummary } from '../../utils/importSummary'
 import { Button } from '../ui'
 
 interface TireCsvButtonsProps {
@@ -18,8 +17,13 @@ interface TireCsvButtonsProps {
  */
 export default function TireCsvButtons({ vin }: TireCsvButtonsProps): ReactElement {
   const { t } = useTranslation('vehicles')
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const importMutation = useImportTiresCSV(vin)
+  const { fileInputRef, openPicker, onFileChange } = useCsvImportHandler({
+    send: importMutation.mutate,
+    summarize: (result) => importCountSummary(result, t, TIRE_IMPORT_KEYS),
+    listKeys: TIRE_IMPORT_KEYS,
+    action: t('tireList.importAction'),
+  })
 
   // No ?units, so the file follows the account's own units.
   const { exporting, run: handleExportCSV } = useDownloadExport(
@@ -28,48 +32,14 @@ export default function TireCsvButtons({ vin }: TireCsvButtonsProps): ReactEleme
     t('tireList.exportAction'),
   )
 
-  const handleImportCSV = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('skip_duplicates', 'true')
-
-    importMutation.mutate(formData, {
-      onSuccess: (result) => {
-        const { message, isError, duration } = importResultToast(
-          result,
-          t,
-          importCountSummary(result, t, TIRE_IMPORT_KEYS),
-          TIRE_IMPORT_KEYS,
-        )
-        if (isError) {
-          toast.error(message, { duration })
-        } else {
-          toast.success(message, { duration })
-        }
-      },
-      onError: (err) => {
-        toast.error(getActionErrorMessage(err, t('tireList.importAction')))
-      },
-      onSettled: () => {
-        // Clearing the input is what lets the same file be picked again.
-        if (fileInputRef.current) {
-          fileInputRef.current.value = ''
-        }
-      },
-    })
-  }
-
   return (
     <>
-      <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCSV} className="hidden" />
+      <input ref={fileInputRef} type="file" accept=".csv" onChange={onFileChange} className="hidden" />
       <Button
         variant="secondary"
         size="sm"
         icon={Upload}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={openPicker}
         loading={importMutation.isPending}
         title={t('tireList.importFromCSV')}
       >

@@ -4,11 +4,13 @@
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
-from sqlalchemy import null, select
+from sqlalchemy import String, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.config import settings
 from app.constants.fuel import (
@@ -1247,12 +1249,22 @@ class _TireCsvRow:
     mounted: bool
 
 
-def _tire_text(row: dict[str, Any], header: str, column: Any) -> str | None:
+def _text_length(column: InstrumentedAttribute[Any]) -> int:
+    """How many characters a String(n) column holds, read off the model."""
+    column_type = column.type
+    if not isinstance(column_type, String) or column_type.length is None:
+        raise TypeError(f"{column} is not a String(n) column")
+    return column_type.length
+
+
+def _tire_text(row: dict[str, Any], header: str, column: InstrumentedAttribute[Any]) -> str | None:
     """A text cell, stripped, blank as None, no longer than its column."""
-    return _within_length((row.get(header) or "").strip() or None, header, column.type.length)
+    return _within_length((row.get(header) or "").strip() or None, header, _text_length(column))
 
 
-def _tire_figure(units: CsvUnitContext, row: dict[str, Any], quantity: str, name: str) -> Any:
+def _tire_figure(
+    units: CsvUnitContext, row: dict[str, Any], quantity: str, name: str
+) -> Decimal | None:
     """A tread or pressure cell in mm or kPa, whatever unit its header names."""
     try:
         return _canonical_cell(units, row, quantity)
@@ -1292,10 +1304,10 @@ def _parse_tire_row(units: CsvUnitContext, row: dict[str, Any], row_num: int) ->
         "pressure_kpa": pressure,
         "notes": (row.get("Notes") or "").strip() or None,
     }
-    # No column takes the usual 2.0. A blank cell is no threshold, written as
-    # SQL NULL since a plain None would get the 2.0 too.
-    if units.column(MIN_TREAD) is not None:
-        columns["min_tread_mm"] = null() if min_tread is None else min_tread
+    # Blank or no column takes the 2.0 a new tire gets anywhere else, so it
+    # still raises a low-tread reminder once it's mounted.
+    if min_tread is not None:
+        columns["min_tread_mm"] = min_tread
     return _TireCsvRow(
         row_num=row_num,
         columns=columns,

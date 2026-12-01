@@ -1,4 +1,3 @@
-import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { Gauge, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
@@ -6,9 +5,10 @@ import { toast } from 'sonner'
 import type { OdometerRecord } from '../types/odometer'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
+import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
 import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { ODOMETER_IMPORT_KEYS, importCountSummary, importResultToast } from '../utils/importSummary'
+import { ODOMETER_IMPORT_KEYS, importCountSummary } from '../utils/importSummary'
 import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
@@ -23,12 +23,17 @@ interface OdometerRecordListProps {
 export default function OdometerRecordList({ vin, onAddClick, onEditClick }: OdometerRecordListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const u = useUnitFormat()
 
   const { data, isLoading, error } = useOdometerRecords(vin)
   const deleteMutation = useDeleteOdometerRecord(vin)
   const importMutation = useImportOdometerCSV(vin)
+  const { fileInputRef, openPicker, onFileChange } = useCsvImportHandler({
+    send: importMutation.mutate,
+    summarize: (result) => importCountSummary(result, t, ODOMETER_IMPORT_KEYS),
+    listKeys: ODOMETER_IMPORT_KEYS,
+    action: t('odometerList.importAction'),
+  })
 
   const records = data?.records ?? []
   const latestOdometerKm = data?.latest_odometer_km != null
@@ -52,44 +57,6 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
     'odometer_records.csv',
     t('odometerList.exportAction'),
   )
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click()
-  }
-
-  const handleImportCSV = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('skip_duplicates', 'true')
-
-    importMutation.mutate(formData, {
-      onSuccess: (result) => {
-        const { message, isError, duration } = importResultToast(
-          result,
-          t,
-          importCountSummary(result, t, ODOMETER_IMPORT_KEYS),
-          ODOMETER_IMPORT_KEYS,
-        )
-        if (isError) {
-          toast.error(message, { duration })
-        } else {
-          toast.success(message, { duration })
-        }
-      },
-      onError: (err) => {
-        toast.error(getActionErrorMessage(err, t('odometerList.importAction')))
-      },
-      onSettled: () => {
-        // Reset file input
-        if (fileInputRef.current) {
-          fileInputRef.current.value = ''
-        }
-      },
-    })
-  }
 
   const handleDelete = async (recordId: number): Promise<void> => {
     if (!(await confirm({ message: t('odometerList.confirmDelete'), confirmLabel: t('common:delete') }))) {
@@ -163,8 +130,8 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
           <span className="text-sm text-text-mute">({t('odometerList.recordCount', { count: records.length })})</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCSV} className="hidden" />
-          <Button variant="secondary" icon={Upload} onClick={handleImportClick} loading={importMutation.isPending} title={t('odometerList.importFromCSV')}>
+          <input ref={fileInputRef} type="file" accept=".csv" onChange={onFileChange} className="hidden" />
+          <Button variant="secondary" icon={Upload} onClick={openPicker} loading={importMutation.isPending} title={t('odometerList.importFromCSV')}>
             {importMutation.isPending ? t('odometerList.importing') : t('odometerList.importCSV')}
           </Button>
           {records.length > 0 && (

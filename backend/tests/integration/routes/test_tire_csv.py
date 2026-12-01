@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.constants.units import METRIC_PRESET
+from app.models.reminder import Reminder
 from app.models.tire import Tire, TireSet
 from app.models.user import User
 from app.models.vehicle_share import VehicleShare
@@ -137,6 +138,14 @@ def _portable(tire: Tire) -> tuple[Any, ...]:
         tire.retired_on,
         tire.notes,
     )
+
+
+def _expected(tire: Tire) -> tuple[Any, ...]:
+    """What an import of `tire`'s row stores: a missing threshold comes back the usual 2.00."""
+    fields = list(_portable(tire))
+    if fields[7] is None:
+        fields[7] = Decimal("2.00")
+    return tuple(fields)
 
 
 async def _seed_garage(db: AsyncSession, vin: str) -> None:
@@ -277,7 +286,7 @@ class TestRoundTrip:
         assert data["warnings"] == ["Row 2: was mounted, imported into storage"]
         imported = await _tires(db_session, target)
         assert [_portable(t) for t in imported] == [
-            _portable(t) for t in await _tires(db_session, source)
+            _expected(t) for t in await _tires(db_session, source)
         ]
         assert [t.position for t in imported] == [None, None, None, None]
         assert [t.retired_on for t in imported] == [None, None, None, date(2026, 5, 1)]
@@ -303,7 +312,7 @@ class TestRoundTrip:
 
         assert response.status_code == 200, response.text
         assert [_portable(t) for t in await _tires(db_session, target)] == [
-            _portable(t) for t in await _tires(db_session, source)
+            _expected(t) for t in await _tires(db_session, source)
         ]
 
     async def test_a_second_import_of_the_same_file_adds_nothing(
@@ -539,6 +548,43 @@ class TestBadRows:
         assert data["errors"] == [f"Row 2: {reason}"]
         assert await _tires(db_session, vin) == []
 
+    @pytest.mark.parametrize(
+        ("header", "spelled"),
+        [
+            ("Tread Depth", "Tread Depth (mm)"),
+            ("Min Tread", "Min Tread (mm)"),
+            ("Pressure", "Pressure (kpa)"),
+        ],
+    )
+    async def test_a_unit_column_with_no_unit_refuses_the_file(
+        self,
+        header: str,
+        spelled: str,
+        client: AsyncClient,
+        auth_headers,
+        db_session: AsyncSession,
+        new_vehicle,
+    ):
+        vin = await new_vehicle()
+        body = f"Brand,{header}\nNokian,7.00\n"
+
+        response = await _import(client, auth_headers, vin, body)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == f"{header} needs a unit, like {spelled}."
+        assert await _tires(db_session, vin) == []
+
+    async def test_a_blank_min_tread_takes_the_default(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        row = "8,metric,Nokian,Hakka 10,225/45R17,2324,,stored,,,7.00,,240.00,,"
+
+        data = (await _import(client, auth_headers, vin, f"{HEADER}\n{row}")).json()
+
+        assert data["success_count"] == 1
+        assert [t.min_tread_mm for t in await _tires(db_session, vin)] == [Decimal("2.00")]
+
     async def test_a_file_with_no_min_tread_column_takes_the_default(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
     ):
@@ -549,6 +595,50 @@ class TestBadRows:
 
         assert data["success_count"] == 1
         assert [t.min_tread_mm for t in await _tires(db_session, vin)] == [Decimal("2.00")]
+
+
+async def _pending_low_tread(db: AsyncSession, tire_id: int) -> int:
+    result = await db.execute(
+        select(Reminder).where(
+            Reminder.tire_id == tire_id,
+            Reminder.source == "low_tread",
+            Reminder.status == "pending",
+        )
+    )
+    return len(result.scalars().all())
+
+
+class TestLowTread:
+    async def test_an_imported_tire_raises_its_reminder_like_a_hand_added_one(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        # Below the default 2.00, entered with a blank Min Tread and by hand.
+        vin = await new_vehicle()
+        row = "8,metric,Imported,X,1,1,,stored,,,1.50,,,,"
+        assert (await _import(client, auth_headers, vin, f"{HEADER}\n{row}")).json()[
+            "success_count"
+        ] == 1
+        created = await client.post(
+            f"/api/vehicles/{vin}/tires",
+            headers=auth_headers,
+            json={"vin": vin, "brand": "Hand", "tread_depth_mm": "1.50"},
+        )
+        assert created.status_code == 201, created.text
+        imported_id, hand_id = [t.id for t in await _tires(db_session, vin)]
+
+        # In storage neither raises one.
+        assert [await _pending_low_tread(db_session, i) for i in (imported_id, hand_id)] == [0, 0]
+
+        for tire_id, corner in ((imported_id, "FL"), (hand_id, "FR")):
+            mounted = await client.post(
+                f"/api/vehicles/{vin}/tires/{tire_id}/mount",
+                headers=auth_headers,
+                json={"position": corner},
+            )
+            assert mounted.status_code == 200, mounted.text
+
+        # Mounted, both do.
+        assert [await _pending_low_tread(db_session, i) for i in (imported_id, hand_id)] == [1, 1]
 
 
 class TestAllOrNothing:
