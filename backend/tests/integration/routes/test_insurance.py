@@ -8,6 +8,7 @@ and its vehicles' shares from drifting apart.
 
 import csv
 import io
+import logging
 import os
 import shutil
 from datetime import timedelta
@@ -27,10 +28,11 @@ from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.services import document_images
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
+from tests._logged import CaplogOnly
 from tests._policy_scope import PolicyScope
+from tests._pymupdf import pymupdf_busy
 
 SECOND_VIN = "INS2NDVEH00000001"
 FOREIGN_VIN = "INSFOREIGN0000001"
@@ -1158,6 +1160,14 @@ Franchise : 300 €
 READ_DOCUMENT = "app.routes.insurance.document_reader_service.read_document"
 READING_ENABLED = "app.routes.insurance.document_reader_service.reading_enabled"
 TESSERACT = "pytesseract.image_to_string"
+VISION_CONSENT = "app.services.document_reader_service.llm_client.require_vision_consent"
+#: Where a refused photo could be logged on its way to the 422.
+_OCR_LOGGERS = (
+    "app.services.document_ocr",
+    "app.services.document_images",
+    "app.services.document_reader_service",
+    "app.utils.error_handlers",
+)
 
 
 def _reading(on: bool):
@@ -1488,17 +1498,44 @@ class TestPolicyPhotosWithoutAi:
     async def test_a_busy_pdf_reader_is_a_clean_503(
         self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
     ):
-        # Another upload holds the PDF lock past the wait: a clear answer, not a hang.
-        monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
-        assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
-        try:
+        # Another upload holds the PDF reader past the wait: a clear answer, not a hang.
+        with pymupdf_busy(monkeypatch):
             response = await client.post(
                 "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
             )
-        finally:
-            document_images.PYMUPDF_LOCK.release()
         assert response.status_code == 503, response.text
+        assert response.headers["Retry-After"] == "30"
         assert "Try again" in response.json()["detail"]
+
+    @pytest.mark.parametrize("reading", [False, True], ids=["offline", "vision"])
+    async def test_a_photo_over_the_pixel_budget_says_so(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        reading: bool,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ):
+        """Its own answer, not "try a clearer one": a clearer photo of the same
+        size is refused the same way. The user's file, so no ERROR in the log."""
+        buffer = io.BytesIO()
+        Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
+        with (
+            caplog_only(*_OCR_LOGGERS),
+            _reading(reading),
+            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch(TESSERACT) as ocr,
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf",
+                files=_photo(buffer.getvalue(), name="huge.png"),
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_too_large"
+        ocr.assert_not_called()
+        assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert any("pixel budget" in r.getMessage() for r in caplog.records)
 
     @pytest.mark.skipif(not _HAS_TESSERACT, reason="no tesseract binary on this runner")
     async def test_real_tesseract_reads_a_rendered_policy(self, client: AsyncClient, auth_headers):

@@ -29,7 +29,6 @@ document they can type from.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -38,7 +37,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import llm_client
-from app.services.document_images import has_text_layer, is_pdf, to_images
+from app.services.document_images import PhotoTooLargeError, has_text_layer, is_pdf, to_images
 from app.services.document_prompts import DocumentKind, prompt_for
 from app.services.settings_service import SettingsService
 from app.utils.logging_utils import sanitize_for_log
@@ -114,7 +113,7 @@ async def read_document(
     ``allow_external_vision`` is not set."""
     prompt = prompt_for(kind)
 
-    if is_pdf(filename, content_type) and await asyncio.to_thread(has_text_layer, file_bytes):
+    if is_pdf(filename, content_type) and await has_text_layer(file_bytes):
         from app.services.document_ocr import DocumentOCRService
 
         text = await DocumentOCRService().extract_text_from_bytes(file_bytes, is_pdf=True)
@@ -126,7 +125,10 @@ async def read_document(
     base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
 
     try:
-        images = await asyncio.to_thread(to_images, file_bytes, filename, content_type)
+        images = await to_images(file_bytes, filename, content_type)
+    except PhotoTooLargeError:
+        # Its own 422, so the page can say what's wrong instead of "unreadable".
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

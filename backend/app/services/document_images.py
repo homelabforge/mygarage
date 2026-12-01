@@ -5,18 +5,21 @@ HEIC/HEIF through pillow-heif) is opened with Pillow, its EXIF orientation
 applied, and re-encoded. Everything is bounded: at most ``max_pages`` pages,
 the longest side at most ``max_side`` pixels, and the JPEG quality lowered
 until the batch fits ``max_total_bytes``, so a 20 MB scan costs the endpoint
-a couple of megabytes at most. Pure CPU, synchronous; callers run it in a
+a couple of megabytes at most.
+
+Every PyMuPDF call runs on one dedicated thread (``_PYMUPDF_POOL``), so the
+PDF helpers here are async. Pillow work is plain sync; callers run it in a
 thread.
 """
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import math
-import threading
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageOps
 
@@ -39,35 +42,49 @@ MIN_TEXT_CHARS = 100
 #: decode smaller, so it covers a "50 MP" sensor whole: those write 8160x6144 or
 #: 8192x6144, a touch over 50 million.
 MAX_OCR_PIXELS = 52_000_000
+#: What an uploaded photo may be. Anything else (TIFF, BMP, PSD...) is refused
+#: before Pillow tries a decoder on it. JPEG covers a phone's MPO too.
+PHOTO_FORMATS = ("JPEG", "PNG", "WEBP", "HEIF")
 #: Below this zoom (about 7 dpi) a page is too small to read, so one that only
 #: fits the budget smaller is skipped.
 MIN_RENDER_ZOOM = 0.1
-#: PyMuPDF isn't thread-safe and its calls run in worker threads, so every use
-#: of it takes this. Two uploads at once wait their turn.
-PYMUPDF_LOCK = threading.Lock()
-#: How long a read waits for that turn. A worst-case 5-page render at the pixel
-#: budget is well under a minute; past this, something is stuck.
-PYMUPDF_LOCK_TIMEOUT_SECONDS = 120.0
+#: PyMuPDF isn't thread-safe, so all of it runs on this one thread. Waiting
+#: uploads queue here, not in the default executor, so they can't starve the
+#: backups, uploads and LLM calls that share that one.
+_PYMUPDF_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pymupdf")
+#: How long one PDF step waits for that thread, queue and work together. Under
+#: Cloudflare's 100 s, so the 503 reaches the browser instead of a tunnel
+#: timeout; uploads are rate limited, so the queue stays short anyway.
+PDF_WAIT_SECONDS = 45.0
 #: Text-layer reads stop here. Policies and stickers say what matters up front,
-#: and a crafted file with thousands of pages would hold the lock for all of them.
+#: and a crafted file with thousands of pages would hold the reader for all of them.
 MAX_TEXT_PDF_PAGES = 20
 MAX_TEXT_PDF_CHARS = 200_000
 
 
 class PdfBusyError(RuntimeError):
-    """Another upload held PyMuPDF past ``PYMUPDF_LOCK_TIMEOUT_SECONDS``. The app
-    answers it with a 503; nothing in between should swallow it."""
+    """The PDF reader didn't get to this file within ``PDF_WAIT_SECONDS``. The
+    app answers it with a 503 and Retry-After; nothing in between should
+    swallow it as "no text"."""
 
 
-@contextmanager
-def _pymupdf_turn() -> Generator[None]:
-    """Hold ``PYMUPDF_LOCK``, or give up after the timeout instead of hanging."""
-    if not PYMUPDF_LOCK.acquire(timeout=PYMUPDF_LOCK_TIMEOUT_SECONDS):
-        raise PdfBusyError("Another document is still being read. Try again in a moment.")
+class PhotoTooLargeError(ValueError):
+    """A photo over ``MAX_OCR_PIXELS`` that can't decode smaller. The app answers
+    it with a 422 ``photo_too_large``; a caller that only catches ValueError
+    still reads it as unreadable."""
+
+
+async def _on_pymupdf_thread[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Run ``fn`` on the PyMuPDF thread, or raise PdfBusyError after the wait.
+
+    On a timeout the asyncio side cancels the pool future, so a job still in
+    the queue never runs. One already running finishes on its own.
+    """
+    job = _PYMUPDF_POOL.submit(fn, *args, **kwargs)
     try:
-        yield
-    finally:
-        PYMUPDF_LOCK.release()
+        return await asyncio.wait_for(asyncio.wrap_future(job), PDF_WAIT_SECONDS)
+    except TimeoutError as exc:
+        raise PdfBusyError("Another document is still being read. Try again in a moment.") from exc
 
 
 def is_pdf(filename: str | None, content_type: str | None) -> bool:
@@ -75,13 +92,12 @@ def is_pdf(filename: str | None, content_type: str | None) -> bool:
     return name.endswith(".pdf") or (content_type or "").lower() == "application/pdf"
 
 
-def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool:
-    """Whether the PDF carries a usable text layer (it is not a scan)."""
+def _has_text_layer(pdf_bytes: bytes, min_chars: int) -> bool:
     try:
         import pymupdf
 
         total = 0
-        with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
             for index, page in enumerate(doc.pages()):
                 if index >= MAX_TEXT_PDF_PAGES:
                     break
@@ -92,11 +108,14 @@ def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool
                 if total >= min_chars:
                     return True
         return False
-    except PdfBusyError:
-        raise
     except Exception as exc:  # noqa: BLE001 - an unreadable file is "no text"
         logger.info("PDF text layer check failed: %s", exc)
         return False
+
+
+async def has_text_layer(pdf_bytes: bytes, *, min_chars: int = MIN_TEXT_CHARS) -> bool:
+    """Whether the PDF carries a usable text layer (it is not a scan)."""
+    return await _on_pymupdf_thread(_has_text_layer, pdf_bytes, min_chars)
 
 
 def _encode(image: Image.Image, quality: int) -> bytes:
@@ -114,15 +133,13 @@ def _prepare(image: Image.Image, max_side: int) -> Image.Image:
     return oriented
 
 
-def open_upright(image_bytes: bytes) -> Image.Image:
-    """A photo as OCR should see it: EXIF turn applied, RGB, any see-through
-    bits laid on white (transparent black reads as a black page). HEIC opens
-    too, since importing this module registers the codec.
+def open_within_budget(image_bytes: bytes) -> Image.Image:
+    """An uploaded photo, opened lazily and checked against ``MAX_OCR_PIXELS``
+    before anything is decoded. Only ``PHOTO_FORMATS`` open.
 
-    Raises ValueError for one over ``MAX_OCR_PIXELS`` that can't decode
-    smaller, before anything is decoded.
+    Raises PhotoTooLargeError for one over the budget that can't decode smaller.
     """
-    opened = Image.open(io.BytesIO(image_bytes))
+    opened = Image.open(io.BytesIO(image_bytes), formats=PHOTO_FORMATS)
     width, height = opened.size
     if width * height > MAX_OCR_PIXELS:
         # A JPEG decodes at 1/2, 1/4 or 1/8 for free. Asking for half the budget's
@@ -130,8 +147,30 @@ def open_upright(image_bytes: bytes) -> Image.Image:
         scale = math.sqrt(MAX_OCR_PIXELS / (width * height)) / 2
         opened.draft(opened.mode, (max(1, int(width * scale)), max(1, int(height * scale))))
         if opened.size[0] * opened.size[1] > MAX_OCR_PIXELS:
-            raise ValueError(f"The photo is too large to read ({width}x{height})")
+            raise PhotoTooLargeError(f"The photo is too large to read ({width}x{height})")
+    return opened
+
+
+def _to_8bit(image: Image.Image) -> Image.Image:
+    """16 and 32-bit greyscale scaled down to 0-255. A plain convert() clips
+    everything over 255 to white, ink included."""
+    wide = image.convert("I")
+    top = 65535 if image.mode.startswith("I;16") else max(wide.getextrema()[1], 255)
+    return wide.point(lambda value: value * (255 / top)).convert("L")
+
+
+def open_upright(image_bytes: bytes) -> Image.Image:
+    """A photo as OCR should see it: EXIF turn applied, RGB, any see-through
+    bits laid on white (transparent black reads as a black page). HEIC opens
+    too, since importing this module registers the codec.
+
+    Raises PhotoTooLargeError for one over ``MAX_OCR_PIXELS`` that can't decode
+    smaller, before anything is decoded.
+    """
+    opened = open_within_budget(image_bytes)
     image = ImageOps.exif_transpose(opened) or opened
+    if image.mode.startswith("I"):
+        image = _to_8bit(image)
     if "A" in image.getbands() or "transparency" in image.info:
         rgba = image.convert("RGBA")
         flat = Image.new("RGB", rgba.size, "white")
@@ -140,35 +179,46 @@ def open_upright(image_bytes: bytes) -> Image.Image:
     return image if image.mode == "RGB" else image.convert("RGB")
 
 
-def pdf_text(pdf_bytes: bytes) -> str:
-    """The text layer of the first ``MAX_TEXT_PDF_PAGES`` pages, joined and cut at
-    ``MAX_TEXT_PDF_CHARS``. Blocking; run it in a thread."""
+def _pdf_text(pdf_bytes: bytes) -> str:
     import pymupdf
 
     texts: list[str] = []
     length = 0
-    with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+    stopped_by = ""
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         total = doc.page_count
         for index, page in enumerate(doc.pages()):
-            if index >= MAX_TEXT_PDF_PAGES or length >= MAX_TEXT_PDF_CHARS:
+            if index >= MAX_TEXT_PDF_PAGES:
+                stopped_by = "page"
+                break
+            if length >= MAX_TEXT_PDF_CHARS:
+                stopped_by = "character"
                 break
             text = page.get_text()
             # Plain get_text() is always a str; its stub says str | list | dict.
             if isinstance(text, str):
                 texts.append(text)
                 length += len(text) + 1
-    if total > MAX_TEXT_PDF_PAGES:
+    if stopped_by:
+        read = len(texts)
         logger.info(
-            "Read the text of the first %d of %d PDF pages, %d skipped",
-            MAX_TEXT_PDF_PAGES,
+            "Read the text of the first %d of %d PDF pages, %d skipped (%s cap)",
+            read,
             total,
-            total - MAX_TEXT_PDF_PAGES,
+            total - read,
+            stopped_by,
         )
     joined = "\n".join(texts)
     if len(joined) > MAX_TEXT_PDF_CHARS:
         logger.info("Cut a PDF's text at %d characters", MAX_TEXT_PDF_CHARS)
         joined = joined[:MAX_TEXT_PDF_CHARS]
     return joined
+
+
+async def pdf_text(pdf_bytes: bytes) -> str:
+    """The text layer of the first ``MAX_TEXT_PDF_PAGES`` pages, joined and cut at
+    ``MAX_TEXT_PDF_CHARS``."""
+    return await _on_pymupdf_thread(_pdf_text, pdf_bytes)
 
 
 def _render_pixels(width: float, height: float, zoom: float) -> int:
@@ -189,13 +239,11 @@ def _fitted_zoom(width: float, height: float, zoom: float) -> float | None:
     return fitted if fitted >= MIN_RENDER_ZOOM else None
 
 
-def render_pdf_pages(pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM) -> list[bytes]:
-    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``.
-    Blocking; run it in a thread."""
+def _render_pdf_pages(pdf_bytes: bytes, max_pages: int, zoom: float) -> list[bytes]:
     import pymupdf
 
     pages: list[bytes] = []
-    with _pymupdf_turn(), pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         total = doc.page_count
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
@@ -222,11 +270,39 @@ def render_pdf_pages(pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOO
     return pages
 
 
-def _pdf_pages(pdf_bytes: bytes, max_pages: int) -> list[Image.Image]:
-    return [Image.open(io.BytesIO(png)) for png in render_pdf_pages(pdf_bytes, max_pages=max_pages)]
+async def render_pdf_pages(
+    pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM
+) -> list[bytes]:
+    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``."""
+    return await _on_pymupdf_thread(_render_pdf_pages, pdf_bytes, max_pages, zoom)
 
 
-def to_images(
+def _jpegs(
+    sources: list[Image.Image],
+    *,
+    max_side: int,
+    quality: int,
+    max_total_bytes: int,
+) -> list[tuple[bytes, str]]:
+    prepared = [_prepare(image, max_side) for image in sources]
+    for q in range(quality, 39, -10):
+        encoded = [_encode(image, q) for image in prepared]
+        if sum(len(e) for e in encoded) <= max_total_bytes:
+            return [(e, JPEG) for e in encoded]
+    # Still too big at the lowest quality: halve the side and try once more.
+    smaller = [_prepare(image, max_side // 2) for image in prepared]
+    encoded = [_encode(image, 40) for image in smaller]
+    return [(e, JPEG) for e in encoded]
+
+
+def _open_sources(pages: list[bytes], *, photo: bool) -> list[Image.Image]:
+    if photo:
+        # Same road as the offline read: budget, EXIF turn, transparency on white.
+        return [open_upright(pages[0])]
+    return [Image.open(io.BytesIO(png), formats=("PNG",)) for png in pages]
+
+
+async def to_images(
     file_bytes: bytes,
     filename: str | None,
     content_type: str | None,
@@ -238,26 +314,23 @@ def to_images(
 ) -> list[tuple[bytes, str]]:
     """The document as JPEG ``(bytes, mime)`` pairs, bounded as described above.
 
-    Raises ValueError for a file neither PyMuPDF nor Pillow can open.
+    Raises ValueError for a file neither PyMuPDF nor Pillow can open, and its
+    PhotoTooLargeError subclass for a photo over the pixel budget.
     """
+    photo = not is_pdf(filename, content_type)
     try:
-        if is_pdf(filename, content_type):
-            sources = _pdf_pages(file_bytes, max_pages)
-        else:
-            sources = [Image.open(io.BytesIO(file_bytes))]
-    except PdfBusyError:
+        pages = [file_bytes] if photo else await render_pdf_pages(file_bytes, max_pages=max_pages)
+        sources = await asyncio.to_thread(_open_sources, pages, photo=photo) if pages else []
+    except PdfBusyError, PhotoTooLargeError:
         raise
     except Exception as exc:  # noqa: BLE001 - both libraries raise broadly
         raise ValueError("The file is not a readable PDF or image") from exc
     if not sources:
         raise ValueError("The document has no pages")
-
-    prepared = [_prepare(image, max_side) for image in sources[:max_pages]]
-    for q in range(quality, 39, -10):
-        encoded = [_encode(image, q) for image in prepared]
-        if sum(len(e) for e in encoded) <= max_total_bytes:
-            return [(e, JPEG) for e in encoded]
-    # Still too big at the lowest quality: halve the side and try once more.
-    smaller = [_prepare(image, max_side // 2) for image in prepared]
-    encoded = [_encode(image, 40) for image in smaller]
-    return [(e, JPEG) for e in encoded]
+    return await asyncio.to_thread(
+        _jpegs,
+        sources[:max_pages],
+        max_side=max_side,
+        quality=quality,
+        max_total_bytes=max_total_bytes,
+    )

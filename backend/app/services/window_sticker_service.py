@@ -23,6 +23,7 @@ from app.schemas.window_sticker import (
     WindowStickerDataUpdate,
     WindowStickerTestResponse,
 )
+from app.services.document_images import PdfBusyError
 from app.services.window_sticker_ocr import WindowStickerOCRService
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
@@ -276,6 +277,8 @@ class WindowStickerService:
                         str(file_path), vin=vin, make=vehicle.make
                     )
                     logger.info("Extracted %d fields from window sticker", len(extracted_data))
+                except PdfBusyError:
+                    raise
                 except Exception as e:
                     logger.error("OCR extraction failed: %s", sanitize_for_log(e))
                     ocr_failed = True
@@ -308,6 +311,12 @@ class WindowStickerService:
             vehicle.window_sticker_file_path = str(file_path)
             vehicle.window_sticker_uploaded_at = utc_now()
             await self.db.commit()
+        except PdfBusyError:
+            # The reader was busy, so nothing was scanned: drop the new file and
+            # keep the sticker on record as it was. The app answers 503.
+            _unlink_quietly(file_path)
+            await self.db.rollback()
+            raise
         except Exception as e:
             # Nothing committed points at the new file, so it goes first; the old
             # one was never touched.

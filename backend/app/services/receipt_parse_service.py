@@ -187,6 +187,7 @@ async def parse_receipt_draft(
 
     receipt_text = (text or "").strip()
     if not receipt_text and file_bytes:
+        from app.services.document_images import PdfBusyError
         from app.services.document_ocr import DocumentOCRService
 
         ocr = DocumentOCRService()
@@ -196,6 +197,9 @@ async def parse_receipt_draft(
             receipt_text = (
                 await ocr.extract_text_from_bytes(file_bytes, is_pdf=is_pdf) or ""
             ).strip()
+        except PdfBusyError:
+            # The 503 with Retry-After, not "OCR failed": the reader was only busy.
+            raise
         except Exception as exc:  # noqa: BLE001 - OCR backends raise broadly
             # Deliberately NOT falling through with a placeholder. That spent a
             # 60s LLM call on text we never had, then returned an all-null draft

@@ -2034,6 +2034,7 @@
     "vehicleMatchedByPlate": "Will be added (matched by plate)",
     "confidenceRejected": "Rejected",
     "photoUnreadable": "Couldn't read this photo; try a clearer one, a PDF, or turn on AI reading.",
+    "photoTooLarge": "This photo is too large to read; try a smaller one or a PDF.",
     "scanNeedsAi": "Couldn't read any text in this scan. Turn on AI document reading (Settings → Integrations), or type the values by hand.",
     "readFromPhoto": "Read from the photo's text"
   },

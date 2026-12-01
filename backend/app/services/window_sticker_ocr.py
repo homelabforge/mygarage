@@ -10,7 +10,7 @@ from typing import Any
 
 import pytesseract
 
-from app.services.document_images import open_upright, pdf_text, render_pdf_pages
+from app.services.document_images import PdfBusyError, open_upright, pdf_text, render_pdf_pages
 from app.services.document_ocr import (
     MAX_OCR_PDF_PAGES,
     TESSERACT_TIMEOUT_SECONDS,
@@ -100,6 +100,9 @@ class WindowStickerOCRService:
             )
             return result
 
+        except PdfBusyError:
+            # A busy reader isn't an empty scan: the upload keeps the sticker on file.
+            raise
         except Exception as e:
             logger.error("Error extracting data from window sticker %s: %s", file_path, e)
             # Return empty dict on error - user can manually enter data
@@ -172,6 +175,8 @@ class WindowStickerOCRService:
             result["validation_warnings"] = sticker_data.get_validation_warnings()
             result["success"] = True
 
+        except PdfBusyError:
+            raise
         except Exception as e:
             logger.error("Test extraction failed: %s", e)
             result["error"] = str(e)
@@ -190,7 +195,7 @@ class WindowStickerOCRService:
         """
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
-            full_text = await asyncio.to_thread(pdf_text, pdf_bytes)
+            full_text = await pdf_text(pdf_bytes)
 
             # If PDF has minimal text, it might be a scanned image
             if len(full_text.strip()) < 100:
@@ -199,6 +204,8 @@ class WindowStickerOCRService:
 
             return full_text
 
+        except PdfBusyError:
+            raise
         except ImportError:
             logger.warning("PyMuPDF not installed, falling back to OCR")
             return await self._ocr_pdf(file_path)
@@ -211,9 +218,7 @@ class WindowStickerOCRService:
         try:
             pdf_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
             # Rendered off the event loop, and only the first few pages.
-            pages = await asyncio.to_thread(
-                render_pdf_pages, pdf_bytes, max_pages=MAX_OCR_PDF_PAGES
-            )
+            pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
             text_content = []
             for img_data in pages:
                 text = await self._ocr_image_bytes(img_data)
@@ -221,6 +226,8 @@ class WindowStickerOCRService:
                     text_content.append(text)
 
             return "\n".join(text_content)
+        except PdfBusyError:
+            raise
         except Exception as e:
             logger.error("Error OCR-ing PDF: %s", e)
             return ""
@@ -294,7 +301,8 @@ class WindowStickerOCRService:
 
             # Opened here, not by path, so a sideways phone shot is turned first.
             image = await asyncio.to_thread(lambda: open_upright(Path(file_path).read_bytes()))
-            result = self._paddleocr.ocr(np.array(image), cls=True)
+            # Seconds of CPU per page, so it runs off the event loop.
+            result = await asyncio.to_thread(self._paddleocr.ocr, np.array(image), cls=True)
 
             # Extract text from result
             lines = []
@@ -326,7 +334,8 @@ class WindowStickerOCRService:
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
-            result = self._paddleocr.ocr(img_array, cls=True)
+            # Seconds of CPU per page, so it runs off the event loop.
+            result = await asyncio.to_thread(self._paddleocr.ocr, img_array, cls=True)
 
             lines = []
             for line in result:

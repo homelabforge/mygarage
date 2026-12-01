@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from app.services.document_images import PdfBusyError
+from app.services.document_images import PdfBusyError, PhotoTooLargeError
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -395,6 +395,27 @@ async def handle_plaintext_secrets_remain(
     )
 
 
+#: The detail a photo over the pixel budget answers with.
+PHOTO_TOO_LARGE = "photo_too_large"
+
+
+async def handle_photo_too_large(request: Request, exc: PhotoTooLargeError) -> JSONResponse:
+    """A photo with more pixels than OCR reads: 422, with a code the page words.
+
+    The user's file, not a fault here, so it's logged at info.
+    """
+    logger.info(
+        "Refused a photo over the pixel budget on %s %s: %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+        sanitize_for_log(str(exc)),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": PHOTO_TOO_LARGE},
+    )
+
+
 def register_exception_handler[E: Exception](
     app: FastAPI,
     exc_class: type[E],
@@ -417,8 +438,8 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     in debug too: an overflow is the client's number, so it's a 422 either way.
     Validation stays the fence; this is the backstop for a path it missed.
 
-    The four secret-setting mappings are registered after the branch, in either
-    mode. Starlette picks a handler by walking the exception's MRO, so their
+    The secret-setting and document-reader mappings are registered after the
+    branch, in either mode. Starlette picks a handler by walking the exception's MRO, so their
     order against the production ``Exception`` catch-all doesn't matter; but
     debug registers no catch-all, and without them would answer with a
     traceback 500 (R2-3).
@@ -436,6 +457,7 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     register_exception_handler(app, SettingValueNotText, handle_setting_value_not_text)
     register_exception_handler(app, PlaintextSecretsRemain, handle_plaintext_secrets_remain)
     register_exception_handler(app, PdfBusyError, handle_pdf_busy)
+    register_exception_handler(app, PhotoTooLargeError, handle_photo_too_large)
 
 
 def safe_error_detail(exc: Exception, development_mode: bool = False) -> str:

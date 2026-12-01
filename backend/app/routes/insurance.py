@@ -253,7 +253,9 @@ async def parse_insurance_pdf(
     to the vision model when document reading is on (#211). With it off, a
     photo goes through Tesseract and the same parsers, and one it can't read
     is 422 `photo_unreadable`; a scan nothing reads offline is 409
-    `ai_reading_not_configured`. `source` says which path read it. A vision model
+    `ai_reading_not_configured`. A photo over the pixel budget is 422
+    `photo_too_large` on either path, and a PDF reader still busy with
+    other uploads is a 503 with Retry-After. `source` says which path read it. A vision model
     outside the household's network answers 409 `vision_consent_required`
     first, until the request carries `allow_external_vision=true`.
 

@@ -5,6 +5,7 @@ and routes to the appropriate parser based on document type.
 """
 
 import asyncio
+import functools
 import logging
 import os
 import subprocess
@@ -15,7 +16,13 @@ import pytesseract
 
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
-from app.services.document_images import PdfBusyError, open_upright, pdf_text, render_pdf_pages
+from app.services.document_images import (
+    PdfBusyError,
+    PhotoTooLargeError,
+    open_upright,
+    pdf_text,
+    render_pdf_pages,
+)
 from app.services.document_parsers import (
     DocumentParserRegistry,
     DocumentType,
@@ -33,6 +40,9 @@ TESSERACT_TIMEOUT_SECONDS = 60
 #: number, term, a page or so per vehicle) come first; past five it's the
 #: policy wording, and each page costs Tesseract a few seconds.
 MAX_OCR_PDF_PAGES = 5
+#: The languages the policy parsers read: English and French. A pack that isn't
+#: installed is left out instead of failing every read.
+OCR_LANGUAGES = ("eng", "fra")
 
 _missing_tesseract_logged = False
 
@@ -47,6 +57,17 @@ def log_missing_tesseract() -> None:
             "Tesseract isn't installed, so photos and scanned PDFs (insurance policies, "
             "window stickers) can't be read offline. Install tesseract-ocr."
         )
+
+
+@functools.cache
+def tesseract_languages() -> str:
+    """The installed ``OCR_LANGUAGES`` as Tesseract's ``lang``, asked once."""
+    try:
+        installed = set(pytesseract.get_languages(config=""))
+    except Exception as e:  # noqa: BLE001 - no binary reads as English, like before
+        logger.info("Couldn't list Tesseract's languages: %s", e)
+        return "eng"
+    return "+".join(lang for lang in OCR_LANGUAGES if lang in installed) or "eng"
 
 
 class DocumentOCRService:
@@ -189,6 +210,8 @@ class DocumentOCRService:
             result["validation_warnings"] = data.get_validation_warnings()
             result["success"] = True
 
+        except PdfBusyError:
+            raise
         except Exception as e:
             logger.error("Test extraction failed: %s", e)
             result["error"] = str(e)
@@ -229,7 +252,7 @@ class DocumentOCRService:
     async def _extract_text_from_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """Extract text from PDF bytes."""
         try:
-            full_text = await asyncio.to_thread(pdf_text, pdf_bytes)
+            full_text = await pdf_text(pdf_bytes)
 
             # If PDF has minimal text, OCR it
             if len(full_text.strip()) < 100:
@@ -251,9 +274,7 @@ class DocumentOCRService:
     async def _ocr_pdf_bytes(self, pdf_bytes: bytes) -> str:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages."""
         try:
-            pages = await asyncio.to_thread(
-                render_pdf_pages, pdf_bytes, max_pages=MAX_OCR_PDF_PAGES
-            )
+            pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES)
             text_content = []
             for img_data in pages:
                 text = await self._ocr_image_bytes(img_data)
@@ -284,6 +305,8 @@ class DocumentOCRService:
                 text = await self._paddleocr_extract_bytes(img_bytes)
                 if text:
                     return text
+            except PhotoTooLargeError:
+                raise
             except Exception as e:
                 logger.warning("PaddleOCR bytes failed: %s", e)
 
@@ -293,9 +316,15 @@ class DocumentOCRService:
             image = await asyncio.to_thread(open_upright, img_bytes)
             return str(
                 await asyncio.to_thread(
-                    pytesseract.image_to_string, image, timeout=TESSERACT_TIMEOUT_SECONDS
+                    pytesseract.image_to_string,
+                    image,
+                    lang=tesseract_languages(),
+                    timeout=TESSERACT_TIMEOUT_SECONDS,
                 )
             )
+        except PhotoTooLargeError:
+            # Not "unreadable": the route says what's wrong with it.
+            raise
         except pytesseract.TesseractNotFoundError:
             log_missing_tesseract()
             return ""
@@ -315,7 +344,8 @@ class DocumentOCRService:
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
-            result = self._paddleocr.ocr(img_array, cls=True)
+            # Seconds of CPU per page, so it runs off the event loop.
+            result = await asyncio.to_thread(self._paddleocr.ocr, img_array, cls=True)
 
             lines = []
             for line in result:
@@ -327,6 +357,8 @@ class DocumentOCRService:
 
             return "\n".join(lines)
 
+        except PhotoTooLargeError:
+            raise
         except Exception as e:
             logger.error("PaddleOCR bytes extraction failed: %s", e)
             return ""

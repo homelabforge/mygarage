@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.settings import Setting
+from tests._pymupdf import pymupdf_busy
 
 
 async def set_settings(db_session, settings_dict: dict[str, str]) -> None:
@@ -552,6 +553,21 @@ class TestReceiptParse:
         assert "could not read" in response.json()["detail"].lower()
         # A receipt we could not read must not spend a 60s LLM call that can
         # only come back all-null, then report success to the user.
+        llm_client.assert_not_called()
+
+    async def test_a_busy_pdf_reader_is_a_503_not_ocr_failed(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, monkeypatch
+    ):
+        """The reader was only busy: Retry-After, and no LLM call on no text."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with pymupdf_busy(monkeypatch), patch("httpx.AsyncClient") as llm_client:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("receipt.pdf", b"%PDF-1.4 receipt", "application/pdf")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 503, response.text
+        assert response.headers["Retry-After"] == "30"
         llm_client.assert_not_called()
 
     async def test_ocr_yielding_nothing_says_so(

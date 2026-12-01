@@ -215,7 +215,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     ...over,
   })
 
-  it('takes a photo with AI document reading off: the server reads it with Tesseract', async () => {
+  it('the picker takes a photo whatever the AI reading setting, and still refuses a text file (the server read is the backend tests\' job)', async () => {
     const user = userEvent.setup({ applyAccept: false })
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     expect(fileInput().accept).toContain('image/heic')
@@ -235,6 +235,16 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
     expect(await screen.findByText('insurancePdfUpload.photoUnreadable')).toBeInTheDocument()
     expect(screen.queryByText('insurancePdfUpload.scanNeedsAi')).not.toBeInTheDocument()
+  })
+
+  it('a photo over the server\'s pixel budget says it is too large, not unreadable', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({ response: { status: 422, data: { detail: 'photo_too_large' } } })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'huge.png', { type: 'image/png' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('insurancePdfUpload.photoTooLarge')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
   })
 
   it('a photo read on the server is labelled as read from the photo, not the PDF', async () => {
@@ -353,6 +363,25 @@ describe('InsurancePDFUpload as a dialog', () => {
 })
 
 describe('InsurancePDFUpload mid-parse', () => {
+  it('a result keeps the label of the file that was sent, even if the picker changed meanwhile', async () => {
+    let finish: (value: unknown) => void = () => {}
+    postMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const user = userEvent.setup()
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await vi.waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(fileInput(), {
+      target: { files: [new File(['%PDF-1.4'], 'policy.pdf', { type: 'application/pdf' })] },
+    })
+    finish({ data: { success: true, source: 'text', data: emptyData, confidence: {}, vehicles: [], confidence_score: 0, parser_used: 'generic', warnings: [] } })
+
+    await screen.findByText('insurancePdfUpload.parseSuccess')
+    expect(screen.getByText('insurancePdfUpload.readFromPhoto')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.readFromPdf')).not.toBeInTheDocument()
+  })
+
   it('Escape and the close X leave it open while the parse runs', async () => {
     let finish: (value: unknown) => void = () => {}
     postMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))

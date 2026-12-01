@@ -32,8 +32,11 @@ const acceptable = (file: File): boolean => isPdfFile(file) || isImageFile(file)
 
 /** The 422 detail the parse answers with when Tesseract got nothing out of a photo. */
 const PHOTO_UNREADABLE = 'photo_unreadable'
+/** The 422 detail for a photo with more pixels than the server reads. */
+const PHOTO_TOO_LARGE = 'photo_too_large'
 
 const isPhotoUnreadable = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_UNREADABLE
+const isPhotoTooLarge = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_TOO_LARGE
 
 /**
  * Parsed-policy field name -> translation key.
@@ -81,6 +84,8 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [parseResult, setParseResult] = useState<InsurancePDFParseResponse | null>(null)
+  // What the parse read, kept with its result: the picker can change mid-request.
+  const [readPhoto, setReadPhoto] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   // Set while the server waits for a yes before sending a scan to this host.
@@ -130,6 +135,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
 
   const handleUpload = async (allowExternalVision = false) => {
     if (!file) return
+    const submitted = file
 
     setUploading(true)
     setError(null)
@@ -138,7 +144,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
 
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      formData.append('file', submitted)
 
       const response = await api.post('/insurance/parse-pdf', formData, {
         headers: {
@@ -149,12 +155,15 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
       })
 
       setParseResult(response.data)
+      setReadPhoto(!isPdfFile(submitted))
     } catch (err) {
       const host = visionConsentHost(err)
       if (host !== null) {
         setConsentHost(host)
       } else if (isPhotoUnreadable(err)) {
         setError(t('insurancePdfUpload.photoUnreadable'))
+      } else if (isPhotoTooLarge(err)) {
+        setError(t('insurancePdfUpload.photoTooLarge'))
       } else if (isAiNotConfigured(err)) {
         // Only a scanned PDF gets here now: a photo is read offline or is unreadable.
         setError(t('insurancePdfUpload.scanNeedsAi'))
@@ -310,7 +319,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
                     <Chip tone={parseResult.source === 'llm' ? 'accent' : 'muted'}>
                       {parseResult.source === 'llm'
                         ? t('insurancePdfUpload.readByAi')
-                        : file && !isPdfFile(file)
+                        : readPhoto
                           ? t('insurancePdfUpload.readFromPhoto')
                           : t('insurancePdfUpload.readFromPdf')}
                     </Chip>

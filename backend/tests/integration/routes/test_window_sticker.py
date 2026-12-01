@@ -27,6 +27,7 @@ from app.services.settings_service import SettingsService
 from app.services.window_sticker_ocr import WindowStickerOCRService
 from tests._keep_rows import Keep
 from tests._logged import problems
+from tests._pymupdf import pymupdf_busy
 from tests.integration.routes._legacy_reads import read_ok
 
 # Where the sticker code logs.
@@ -1391,3 +1392,59 @@ async def test_the_patch_answers_with_the_saved_row(
     assert body["vin"] == vin
     assert await _stored(test_sessionmaker, vin, "msrp_base") == Decimal("31000.50")
     assert await _stored(test_sessionmaker, vin, "exterior_color") == "Blue"
+
+
+@pytest.mark.integration
+async def test_a_busy_pdf_reader_keeps_the_sticker_on_file(
+    client,
+    auth_headers,
+    own_vehicle,
+    sticker_on_file,
+    db_session,
+    test_sessionmaker,
+    tmp_path,
+    monkeypatch,
+):
+    """A replacement that couldn't get the PDF reader is a 503, not an empty
+    scan: the old file, its values and its scan metadata stay, and the new
+    upload doesn't linger on disk."""
+    vin = own_vehicle.vin
+    own_vehicle.window_sticker_parser_used = "toyota"
+    await db_session.commit()
+    columns = (
+        "window_sticker_file_path",
+        "window_sticker_uploaded_at",
+        "window_sticker_parser_used",
+        "msrp_base",
+    )
+    before = {c: await _stored(test_sessionmaker, vin, c) for c in columns}
+
+    with pymupdf_busy(monkeypatch):
+        response = await client.post(
+            f"/api/vehicles/{vin}/window-sticker/upload",
+            files={"file": ("sticker.pdf", NEW_BYTES, "application/pdf")},
+            data={"replace": "true"},
+            headers=auth_headers,
+        )
+
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"] == "30"
+    assert {c: await _stored(test_sessionmaker, vin, c) for c in columns} == before
+    assert sticker_on_file.read_bytes() == OLD_BYTES
+    assert _files_under(tmp_path) == [sticker_on_file]
+
+
+@pytest.mark.integration
+async def test_a_busy_pdf_reader_fails_the_test_scan_cleanly(
+    client, auth_headers, own_vehicle, sticker_on_file, tmp_path, monkeypatch
+):
+    with pymupdf_busy(monkeypatch):
+        response = await client.post(
+            f"/api/vehicles/{own_vehicle.vin}/window-sticker/test",
+            files={"file": ("sticker.pdf", NEW_BYTES, "application/pdf")},
+            headers=auth_headers,
+        )
+
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"] == "30"
+    assert _files_under(tmp_path) == [sticker_on_file]

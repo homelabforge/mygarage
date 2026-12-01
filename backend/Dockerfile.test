@@ -25,12 +25,12 @@ FROM python:3.15-slim AS test
 # libatomic1: pyright bundles its own node runtime which links against
 #   libatomic.so.1; debian:slim doesn't ship it by default. Without this,
 #   pyright exits 0 silently in local dev. CI's ubuntu-latest runner ships it.
-# tesseract-ocr + eng: the engine the production image ships, so the real-OCR
+# tesseract-ocr + eng + fra: the engine the production image ships, so the real-OCR
 #   tests read a rendered photo here instead of skipping. MYGARAGE_REQUIRE_TESSERACT
 #   makes those tests fail, not skip, if the binary ever goes missing.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends docker-cli libatomic1 libmagic1 file \
-        tesseract-ocr tesseract-ocr-eng \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra \
     && rm -rf /var/lib/apt/lists/*
 ENV MYGARAGE_REQUIRE_TESSERACT=1
 

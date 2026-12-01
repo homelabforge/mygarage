@@ -9,6 +9,7 @@ module having registered the codec first. And nothing an upload can name
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
@@ -22,13 +23,19 @@ from unittest.mock import AsyncMock, patch
 import pymupdf
 import pytesseract
 import pytest
-from PIL import Image, ImageFile
+from PIL import Image, ImageFile, UnidentifiedImageError
 
 from app.services import document_images, document_ocr
-from app.services.document_images import open_upright, to_images
+from app.services.document_images import PhotoTooLargeError, open_upright, to_images
 from app.services.document_ocr import DocumentOCRService
 from app.services.window_sticker_ocr import WindowStickerOCRService
 from tests._logged import CaplogOnly
+from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy
+
+
+def _on_pymupdf_thread() -> bool:
+    return threading.current_thread().name.startswith("pymupdf")
+
 
 #: Both OCR services read uploaded photos the same way.
 SERVICES = [
@@ -102,19 +109,39 @@ async def test_a_transparent_screenshot_is_laid_on_white():
     assert _is_light(image.getpixel((100, 50)))
 
 
+class _Paddle:
+    """Stands in for PaddleOCR: notes the array's shape and the thread it ran on."""
+
+    def __init__(self) -> None:
+        self.shapes: list[tuple[int, ...]] = []
+        self.threads: list[threading.Thread] = []
+
+    def ocr(self, array: Any, cls: bool = True) -> list[Any]:
+        self.shapes.append(array.shape)
+        self.threads.append(threading.current_thread())
+        return [[[None, ("Progressive", 0.99)]]]
+
+
 @pytest.mark.parametrize("service_type", SERVICES)
-async def test_paddleocr_gets_the_photo_upright(service_type: type):
-    shapes: list[tuple[int, ...]] = []
-
-    class _Paddle:
-        def ocr(self, array: Any, cls: bool = True) -> list[Any]:
-            shapes.append(array.shape)
-            return [[[None, ("Progressive", 0.99)]]]
-
+async def test_paddleocr_gets_the_photo_upright_off_the_event_loop(service_type: type):
+    paddle = _Paddle()
     service = service_type()
-    service._paddleocr = _Paddle()
+    service._paddleocr = paddle
     assert await service._paddleocr_extract_bytes(_sideways_jpeg()) == "Progressive"
-    assert shapes == [(400, 200, 3)]
+    assert paddle.shapes == [(400, 200, 3)]
+    # Seconds of CPU per page; on the loop it stalls every other request.
+    assert paddle.threads and paddle.threads[0] is not threading.main_thread()
+
+
+async def test_window_sticker_paddleocr_by_path_runs_off_the_event_loop(tmp_path: Path):
+    photo = tmp_path / "sticker.jpg"
+    photo.write_bytes(_sideways_jpeg())
+    paddle = _Paddle()
+    service = WindowStickerOCRService()
+    service._paddleocr = paddle
+    assert await service._paddleocr_extract(str(photo)) == "Progressive"
+    assert paddle.shapes == [(400, 200, 3)]
+    assert paddle.threads and paddle.threads[0] is not threading.main_thread()
 
 
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):
@@ -159,6 +186,44 @@ async def test_tesseract_gets_a_time_limit(service: type):
     assert kwargs.get("timeout") == 60
 
 
+@pytest.fixture
+def _fresh_languages():
+    document_ocr.tesseract_languages.cache_clear()
+    yield
+    document_ocr.tesseract_languages.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("installed", "lang"),
+    [
+        (["eng", "fra", "osd"], "eng+fra"),
+        (["eng", "osd"], "eng"),
+        (["fra"], "fra"),
+    ],
+)
+async def test_policy_photos_are_read_in_english_and_french(
+    installed: list[str], lang: str, _fresh_languages: None
+):
+    """The French parser reads what Tesseract hands it, so French needs its
+    pack. One that isn't installed is left out, not a failure on every photo."""
+    with patch("pytesseract.get_languages", return_value=installed):
+        _, kwargs = await _handed_to_tesseract(_sideways_jpeg())
+    assert kwargs.get("lang") == lang
+
+
+async def test_no_language_list_reads_english(_fresh_languages: None):
+    with patch("pytesseract.get_languages", side_effect=pytesseract.TesseractNotFoundError()):
+        _, kwargs = await _handed_to_tesseract(_sideways_jpeg())
+    assert kwargs.get("lang") == "eng"
+
+
+@pytest.mark.skipif(
+    os.environ.get("MYGARAGE_REQUIRE_TESSERACT") != "1", reason="only the test image pins packs"
+)
+def test_the_test_image_ships_the_french_pack():
+    assert {"eng", "fra"} <= set(pytesseract.get_languages(config=""))
+
+
 def test_a_huge_png_is_refused_before_it_is_decoded():
     """60 MP of one-bit PNG is a few KB on the wire. It's refused off the
     header, never decoded."""
@@ -166,9 +231,42 @@ def test_a_huge_png_is_refused_before_it_is_decoded():
     Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
     with (
         patch.object(ImageFile.ImageFile, "load", side_effect=AssertionError("decoded")),
-        pytest.raises(ValueError, match="too large"),
+        pytest.raises(PhotoTooLargeError, match="too large"),
     ):
         open_upright(buffer.getvalue())
+
+
+async def test_a_huge_photo_is_not_read_as_unreadable():
+    """The OCR service hands the refusal up instead of reading it as no text,
+    so the route can say "too large" rather than "try a clearer one"."""
+    buffer = io.BytesIO()
+    Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
+    with patch("pytesseract.image_to_string", return_value="text") as ocr:
+        with pytest.raises(PhotoTooLargeError):
+            await DocumentOCRService()._ocr_image_bytes(buffer.getvalue())
+    ocr.assert_not_called()
+
+
+def test_a_tiff_is_not_opened():
+    buffer = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(buffer, format="TIFF")
+    with pytest.raises(UnidentifiedImageError):
+        open_upright(buffer.getvalue())
+
+
+def test_sixteen_bit_greyscale_keeps_its_ink():
+    """A 16-bit greyscale scan (PNG opens it as I;16) is paper near 65535 and
+    ink near 0. Converted straight to RGB everything over 255 clips to white,
+    the ink included."""
+    page = Image.new("I", (120, 60), 60000)
+    page.paste(4000, (0, 0, 30, 30))
+    buffer = io.BytesIO()
+    page.convert("I;16").save(buffer, format="PNG")
+    assert Image.open(io.BytesIO(buffer.getvalue())).mode == "I;16"
+    image = open_upright(buffer.getvalue())
+    assert image.mode == "RGB"
+    assert _is_dark(image.getpixel((10, 10)))
+    assert _is_light(image.getpixel((100, 50)))
 
 
 def test_a_huge_jpeg_is_decoded_small():
@@ -219,21 +317,20 @@ async def test_a_scanned_pdf_is_read_up_to_five_pages():
     assert text == "\n".join(["page"] * 5)
 
 
-async def test_scanned_pages_render_off_the_event_loop():
-    threads: list[threading.Thread] = []
-    render = document_ocr.render_pdf_pages
+async def test_scanned_pages_render_on_the_pymupdf_thread():
+    threads: list[bool] = []
+    render = document_images._render_pdf_pages
 
     def _spy(*args: Any, **kwargs: Any) -> list[bytes]:
-        threads.append(threading.current_thread())
+        threads.append(_on_pymupdf_thread())
         return render(*args, **kwargs)
 
     with (
-        patch.object(document_ocr, "render_pdf_pages", side_effect=_spy),
+        patch.object(document_images, "_render_pdf_pages", side_effect=_spy),
         patch.object(DocumentOCRService, "_ocr_image_bytes", new=AsyncMock(return_value="")),
     ):
         await DocumentOCRService().extract_text_from_bytes(_blank_pdf(1), is_pdf=True)
-    assert threads
-    assert threads[0] is not threading.main_thread()
+    assert threads == [True]
 
 
 async def test_a_sideways_window_sticker_file_reaches_tesseract_upright(tmp_path: Path):
@@ -286,8 +383,8 @@ def _one_page_pdf(side: float) -> bytes:
 
 class _PixmapSpy:
     """Stands in for Page.get_pixmap: records the zoom, the page size and
-    whether PyMuPDF's lock was held, then renders a thumbnail so nothing big
-    is ever allocated."""
+    whether it ran on the PyMuPDF thread, then renders a thumbnail so nothing
+    big is ever allocated."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[float, float, float, bool]] = []
@@ -297,9 +394,7 @@ class _PixmapSpy:
         """A plain function, so it binds to the page like the real method."""
 
         def get_pixmap(page: Any, *args: Any, matrix: Any = None, **kwargs: Any) -> Any:
-            self.calls.append(
-                (matrix.a, page.rect.width, page.rect.height, document_images.PYMUPDF_LOCK.locked())
-            )
+            self.calls.append((matrix.a, page.rect.width, page.rect.height, _on_pymupdf_thread()))
             return self._real(page, matrix=pymupdf.Matrix(0.01, 0.01))
 
         return get_pixmap
@@ -318,7 +413,7 @@ async def _render_window_sticker(pdf: bytes, tmp: Path) -> None:
 
 
 async def _render_for_vision(pdf: bytes, _tmp: Path) -> None:
-    to_images(pdf, "scan.pdf", "application/pdf")
+    await to_images(pdf, "scan.pdf", "application/pdf")
 
 
 RENDERERS = [
@@ -330,17 +425,17 @@ RENDERERS = [
 
 @pytest.mark.parametrize("render", RENDERERS)
 async def test_a_huge_page_renders_within_the_pixel_budget(render: Any, tmp_path: Path):
-    """A 200-inch page at 2x is 830 MP; it renders smaller, under the lock."""
+    """A 200-inch page at 2x is 830 MP; it renders smaller, on the PyMuPDF thread."""
     spy = _PixmapSpy()
     with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
         await render(_one_page_pdf(14400), tmp_path)
-    ((zoom, width, height, locked),) = spy.calls
+    ((zoom, width, height, on_thread),) = spy.calls
     assert zoom < 2
     assert width * zoom * height * zoom <= document_images.MAX_OCR_PIXELS
-    assert locked
+    assert on_thread
 
 
-def test_a_page_too_big_to_render_readably_is_skipped(
+async def test_a_page_too_big_to_render_readably_is_skipped(
     caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
 ):
     spy = _PixmapSpy()
@@ -349,18 +444,20 @@ def test_a_page_too_big_to_render_readably_is_skipped(
         caplog.at_level(logging.INFO, logger=document_images.__name__),
         patch.object(pymupdf.Page, "get_pixmap", new=spy.method()),
     ):
-        pages = document_images.render_pdf_pages(_one_page_pdf(100000), max_pages=5)
+        pages = await document_images.render_pdf_pages(_one_page_pdf(100000), max_pages=5)
     assert pages == []
     assert spy.calls == []
     assert any("too big to render" in r.getMessage() for r in caplog.records)
 
 
-def test_pages_past_the_cap_are_logged(caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly):
+async def test_pages_past_the_cap_are_logged(
+    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+):
     with (
         caplog_only(document_images.__name__),
         caplog.at_level(logging.INFO, logger=document_images.__name__),
     ):
-        pages = document_images.render_pdf_pages(_blank_pdf(7), max_pages=5)
+        pages = await document_images.render_pdf_pages(_blank_pdf(7), max_pages=5)
     assert len(pages) == 5
     messages = [r.getMessage() for r in caplog.records]
     assert any("first 5 of 7" in m and "2 skipped" in m for m in messages), messages
@@ -385,8 +482,26 @@ async def _text_window_sticker(pdf: bytes, tmp: Path) -> None:
     await WindowStickerOCRService()._extract_text_from_pdf(str(sticker))
 
 
+async def _window_sticker_scan(pdf: bytes, tmp: Path) -> None:
+    scan = tmp / "sticker.pdf"
+    scan.write_bytes(pdf)
+    await WindowStickerOCRService()._ocr_pdf(str(scan))
+
+
+async def _window_sticker_extract(pdf: bytes, tmp: Path) -> None:
+    sticker = tmp / "sticker.pdf"
+    sticker.write_bytes(pdf)
+    await WindowStickerOCRService().extract_data_from_file(str(sticker))
+
+
+async def _window_sticker_test(pdf: bytes, tmp: Path) -> None:
+    sticker = tmp / "sticker.pdf"
+    sticker.write_bytes(pdf)
+    await WindowStickerOCRService().test_extraction(str(sticker))
+
+
 async def _text_layer_check(pdf: bytes, _tmp: Path) -> None:
-    document_images.has_text_layer(pdf)
+    await document_images.has_text_layer(pdf)
 
 
 @pytest.mark.parametrize(
@@ -397,12 +512,12 @@ async def _text_layer_check(pdf: bytes, _tmp: Path) -> None:
         pytest.param(_text_layer_check, id="has_text_layer"),
     ],
 )
-async def test_text_layer_reads_hold_the_pymupdf_lock(read: Any, tmp_path: Path):
+async def test_text_layer_reads_run_on_the_pymupdf_thread(read: Any, tmp_path: Path):
     held: list[bool] = []
     real = pymupdf.Page.get_text
 
     def _spy(page: Any, *args: Any, **kwargs: Any) -> Any:
-        held.append(document_images.PYMUPDF_LOCK.locked())
+        held.append(_on_pymupdf_thread())
         return real(page, *args, **kwargs)
 
     with patch.object(pymupdf.Page, "get_text", new=_spy):
@@ -431,24 +546,24 @@ def _count_get_text() -> tuple[list[int], Any]:
     return calls, _spy
 
 
-def test_a_text_read_stops_at_the_page_cap(
+async def test_a_text_read_stops_at_the_page_cap(
     caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
 ):
-    """Thousands of pages under the global lock would stall every other upload."""
+    """Thousands of pages on the one PyMuPDF thread would stall every other upload."""
     calls, spy = _count_get_text()
     with (
         caplog_only(document_images.__name__),
         caplog.at_level(logging.INFO, logger=document_images.__name__),
         patch.object(pymupdf.Page, "get_text", new=spy),
     ):
-        text = document_images.pdf_text(_numbered_pdf(25))
+        text = await document_images.pdf_text(_numbered_pdf(25))
     assert len(calls) == 20
     assert "marker page 20 end" in text
     assert "marker page 21 end" not in text
     assert any("first 20 of 25" in r.getMessage() for r in caplog.records)
 
 
-def test_a_text_read_stops_at_the_character_cap(
+async def test_a_text_read_stops_at_the_character_cap(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
 ):
     monkeypatch.setattr(document_images, "MAX_TEXT_PDF_CHARS", 30)
@@ -456,15 +571,31 @@ def test_a_text_read_stops_at_the_character_cap(
         caplog_only(document_images.__name__),
         caplog.at_level(logging.INFO, logger=document_images.__name__),
     ):
-        text = document_images.pdf_text(_numbered_pdf(5))
+        text = await document_images.pdf_text(_numbered_pdf(5))
     assert len(text) == 30
     assert any("30 characters" in r.getMessage() for r in caplog.records)
 
 
-def test_the_text_layer_check_stops_at_the_page_cap():
+async def test_a_read_cut_short_by_characters_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+):
+    """The character cap stopped it after two pages, so the log says two and
+    the character cap, not the page cap's twenty."""
+    monkeypatch.setattr(document_images, "MAX_TEXT_PDF_CHARS", 30)
+    with (
+        caplog_only(document_images.__name__),
+        caplog.at_level(logging.INFO, logger=document_images.__name__),
+    ):
+        await document_images.pdf_text(_numbered_pdf(25))
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("first 2 of 25" in m and "character cap" in m for m in messages), messages
+    assert not any("first 20 of" in m for m in messages), messages
+
+
+async def test_the_text_layer_check_stops_at_the_page_cap():
     calls, spy = _count_get_text()
     with patch.object(pymupdf.Page, "get_text", new=spy):
-        assert document_images.has_text_layer(_blank_pdf(25)) is False
+        assert await document_images.has_text_layer(_blank_pdf(25)) is False
     assert len(calls) == 20
 
 
@@ -477,14 +608,47 @@ def test_the_text_layer_check_stops_at_the_page_cap():
         pytest.param(lambda pdf: to_images(pdf, "scan.pdf", "application/pdf"), id="vision"),
     ],
 )
-def test_a_held_lock_fails_the_read_instead_of_hanging(read: Any, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
-    assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
-    try:
+async def test_a_busy_reader_fails_the_read_instead_of_hanging(
+    read: Any, monkeypatch: pytest.MonkeyPatch
+):
+    with pymupdf_busy(monkeypatch), pytest.raises(document_images.PdfBusyError):
+        await read(_blank_pdf(1))
+
+
+async def test_a_waiting_read_takes_no_default_executor_thread(monkeypatch: pytest.MonkeyPatch):
+    """Twenty uploads a minute each parked on a default-executor thread would
+    starve backups, uploads and LLM calls. A waiting read costs no thread."""
+    loop = asyncio.get_running_loop()
+    default_jobs: list[Any] = []
+    real = loop.run_in_executor
+
+    def _spy(executor: Any, func: Any, *args: Any) -> Any:
+        if executor is None:
+            default_jobs.append(func)
+        return real(executor, func, *args)
+
+    with pymupdf_busy(monkeypatch, wait=0.2):
+        monkeypatch.setattr(loop, "run_in_executor", _spy)
         with pytest.raises(document_images.PdfBusyError):
-            read(_blank_pdf(1))
-    finally:
-        document_images.PYMUPDF_LOCK.release()
+            await document_images.pdf_text(_numbered_pdf(1))
+        monkeypatch.undo()
+    assert default_jobs == []
+
+
+async def test_a_read_that_gave_up_never_runs(monkeypatch: pytest.MonkeyPatch):
+    """The request already got its 503, so its queued job is dropped instead
+    of reading a PDF nobody is waiting for."""
+    ran: list[bytes] = []
+    monkeypatch.setattr(document_images, "_pdf_text", lambda pdf: ran.append(pdf) or "")
+    with pymupdf_busy(monkeypatch), pytest.raises(document_images.PdfBusyError):
+        await document_images.pdf_text(b"queued")
+    drain_pymupdf_thread()
+    assert ran == []
+
+
+def test_the_wait_ends_before_cloudflare_gives_up():
+    """Cloudflare drops a request at 100 s; the 503 has to get there first."""
+    assert document_images.PDF_WAIT_SECONDS == 45
 
 
 @pytest.mark.parametrize(
@@ -498,29 +662,33 @@ def test_a_held_lock_fails_the_read_instead_of_hanging(read: Any, monkeypatch: p
             lambda pdf, _tmp: DocumentOCRService()._ocr_pdf_bytes(pdf),
             id="document_scan",
         ),
+        pytest.param(
+            lambda pdf, _tmp: DocumentOCRService().test_insurance_extraction(file_bytes=pdf),
+            id="insurance_test_parse",
+        ),
+        pytest.param(_text_window_sticker, id="window_sticker"),
+        pytest.param(_window_sticker_scan, id="window_sticker_scan"),
+        pytest.param(_window_sticker_extract, id="window_sticker_extract"),
+        pytest.param(_window_sticker_test, id="window_sticker_test"),
     ],
 )
 async def test_the_busy_error_gets_past_the_ocr_service(
     read: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    """The service's catch-alls would turn it into "no text", and the next step
-    would wait on the lock all over again."""
-    monkeypatch.setattr(document_images, "PYMUPDF_LOCK_TIMEOUT_SECONDS", 0.05)
-    assert document_images.PYMUPDF_LOCK.acquire(timeout=5)
-    try:
-        with pytest.raises(document_images.PdfBusyError):
-            await read(_blank_pdf(1), tmp_path)
-    finally:
-        document_images.PYMUPDF_LOCK.release()
+    """The services' catch-alls would turn it into "no text": a window sticker
+    replacement then cleared the sticker on file, and the next step would only
+    wait all over again."""
+    with pymupdf_busy(monkeypatch), pytest.raises(document_images.PdfBusyError):
+        await read(_blank_pdf(1), tmp_path)
 
 
-def test_a_page_just_under_the_budget_still_renders_under_it():
+async def test_a_page_just_under_the_budget_still_renders_under_it():
     """A 3605.55 pt square at 2x is 51,999,963 px on paper, but MuPDF rounds
     each side up to 7212, which is 52,012,944."""
     spy = _PixmapSpy()
     pdf = _one_page_pdf(3605.55)
     with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
-        document_images.render_pdf_pages(pdf, max_pages=1)
+        await document_images.render_pdf_pages(pdf, max_pages=1)
     ((zoom, width, height, _),) = spy.calls
     rendered = (pymupdf.Rect(0, 0, width, height) * pymupdf.Matrix(zoom, zoom)).irect
     assert rendered.width * rendered.height <= document_images.MAX_OCR_PIXELS
@@ -532,5 +700,6 @@ async def test_a_huge_photo_on_the_file_path_is_refused(tmp_path: Path):
     photo = tmp_path / "policy.png"
     photo.write_bytes(buffer.getvalue())
     with patch("pytesseract.image_to_string", return_value="text") as ocr:
-        assert await DocumentOCRService()._extract_text_from_image(str(photo)) == ""
+        with pytest.raises(PhotoTooLargeError):
+            await DocumentOCRService()._extract_text_from_image(str(photo))
     ocr.assert_not_called()
