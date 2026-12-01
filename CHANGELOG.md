@@ -13,13 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The engine hours list exports and imports its own CSV.
 - Financing records export to CSV, and the tax and financing lists both have an Export CSV button.
 - Export CSV on the Insurance page downloads every policy you can see, past ones included, one row per covered vehicle.
-- Policy photos are read without the vision model: with it off, the server reads them with OCR, upright, and says when a photo can't be read.
+- Policy photos are read without the vision model: with it off, the server reads them with OCR in English and French, upright, and says when a photo can't be read.
 - Search finds insurance policies by insurer, policy number or notes, expired ones included, and opens the Insurance page on that policy.
 - Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units.
 - Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
 
 ### Changed
-- Every language now has every string: missing ones were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md).
+- Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
 - Existing translations got a full review: placeholder text, wrong meanings, typos and mixed terms fixed in all eight languages.
 - TRANSLATIONS.md shows each language's count of unreviewed drafts, including strings a machine kept in English.
 - The translation check also blocks empty strings, changed leading or trailing spaces, and placeholders English doesn't have, like `{{user.name}}`.
@@ -35,9 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The notification bell polls only while the tab has focus, and keeps its list when a poll fails.
 - Migration 097 no longer promises a later reminder check: a check it skipped stays off, and writes are still validated.
 - On-track reminder bars warm toward yellow once they're past half full.
-- Amber and teal progress bars are darker in light mode so they stay readable, and Garage Analytics spend bars fill with the accent colour.
-- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, and a photo too big to fit in about 52 megapixels is refused (a JPEG is read smaller instead).
-- PDF reads take turns, and an upload that waits too long is told to try again in a moment.
+- Amber and teal progress bars are darker in light mode so they stay readable, Garage Analytics spend bars fill with the accent colour, and its category bars are shaded in light mode.
+- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
+- PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker that couldn't be read then keeps the one on file.
+- A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
+- CSV imports read column names in any case or spacing.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed
@@ -72,7 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
 - Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
 - Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
-- Export, report and analytics file names use the household's date instead of the server's, and the toll CSV keeps its dated name.
+- Export, report and analytics downloads, the Garage Analytics CSV included, are dated by the household's day instead of the server's or the browser's, and the toll CSV keeps its dated name.
+- Importing the household insurance CSV on one vehicle is refused, since it would put every policy on that vehicle.
+- A tire CSV import refuses a file with no Brand, Model, Size or DOT column, skips blank rows, and doesn't count a retired tire as a stored one's duplicate.
+- A CSV import's out-of-range number is named by the file's column and unit, and NaN or Infinity is a row error instead of failing the upload.
 - A sideways window sticker photo is turned upright before it's read.
 
 ## [3.11.3] - 2026-11-23
