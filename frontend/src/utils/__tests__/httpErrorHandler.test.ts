@@ -7,7 +7,9 @@ const axios422 = (detail: unknown): unknown => ({
   response: { status: 422, data: { detail } },
 })
 
-describe('parseApiError on a FastAPI 422', () => {
+// FastAPI's default 422 (and a raised HTTPException) puts it under `detail`.
+// MyGarage's handler never sends this list shape, but the parser keeps the fallback.
+describe("parseApiError on FastAPI's default 422, the `detail` fallback", () => {
   it('extracts field problems instead of stringifying the array', () => {
     const parsed = parseApiError(axios422([
       { type: 'decimal_parsing', loc: ['body', 'deductible'], msg: 'Input should be a valid decimal', input: '' },

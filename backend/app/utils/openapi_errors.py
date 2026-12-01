@@ -1,12 +1,14 @@
 """The 422 bodies the server sends, published in the OpenAPI schema.
 
-FastAPI publishes its own ``HTTPValidationError`` (``{detail: [ValidationError]}``)
-on every operation with a parameter, but this app never sends that. A failed
-request validation goes through ``handle_validation_error`` and answers
-``{error, message, details, request_id?}``; every other 422 (an
-``HTTPException(422)``, and the overflow, ciphertext, not-text, photo too large
-and read timed out handlers) is ``{detail: "<string>"}``. ``install_error_schemas`` swaps FastAPI's 422 for those
-two and drops its components, so the generated client types match the wire.
+FastAPI publishes its own ``HTTPValidationError``
+(``{detail: [ValidationError]}``) on every operation with a parameter, but this
+app never sends that. A failed request validation goes through
+``handle_validation_error`` and answers ``{error, message, details,
+request_id?}``; every other 422 (an ``HTTPException(422)``, and the overflow,
+ciphertext, not-text, photo too large and read timed out handlers) is
+``{detail: "<string>"}``. ``install_error_schemas`` swaps FastAPI's 422 for
+those two and drops its components, so the generated client types match the
+wire.
 
 Where each ``ValidationProblemItem`` key's type comes from: every key is a
 Pydantic error dict key run through ``handle_validation_error``'s conversion.
@@ -94,7 +96,7 @@ _COMPONENTS = {
 def _default_422() -> dict[str, Any]:
     """A fresh copy per operation, so nothing shares one dict."""
     return {
-        "description": "Validation error",
+        "description": "Validation error, or a request the server refused",
         "content": {
             "application/json": {
                 "schema": {"anyOf": [{"$ref": VALIDATION_PROBLEM_REF}, {"$ref": DETAIL_ERROR_REF}]}

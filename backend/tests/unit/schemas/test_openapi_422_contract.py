@@ -10,20 +10,33 @@ below. It knows only the keywords these schemas use and refuses any other, so a
 schema change can't slip a keyword past it unchecked.
 """
 
-from collections.abc import Callable, Iterator
-from typing import Any
+import ast
+import importlib
+import typing
+from collections.abc import AsyncGenerator, Callable, Iterator
+from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+from unittest.mock import AsyncMock, patch
 
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import app
+from app.models.livelink_device import LiveLinkDevice
+from app.models.livelink_topic_map import LiveLinkTopicMap
+from app.utils import openapi_errors
 from app.utils.openapi_errors import install_error_schemas, publish_error_schemas
 
 REF_PREFIX = "#/components/schemas/"
 VALIDATION_PROBLEM = {"$ref": f"{REF_PREFIX}ValidationProblem"}
 DETAIL_ERROR = {"$ref": f"{REF_PREFIX}DetailError"}
 FASTAPI_COMPONENTS = ("HTTPValidationError", "ValidationError")
+DEFAULT_422_DESCRIPTION = "Validation error, or a request the server refused"
 
 #: The keywords the checker evaluates, and the ones it reads past.
 CHECKED = frozenset({"type", "properties", "required", "items", "anyOf", "$ref", "enum"})
@@ -135,7 +148,10 @@ def test_every_published_422_offers_the_validation_problem() -> None:
         if other.get("title") == "DocumentReadError":
             continue
         assert other == DETAIL_ERROR, (path, method)
-        assert operation["responses"]["422"]["description"] == "Validation error", (path, method)
+        assert operation["responses"]["422"]["description"] == DEFAULT_422_DESCRIPTION, (
+            path,
+            method,
+        )
 
 
 def test_fastapis_validation_error_is_gone() -> None:
@@ -177,6 +193,90 @@ async def test_a_real_validation_422_matches_its_published_schema(
     assert not check(lying, published, spec)
     lying = {**body, "details": [{**error, "ctx": {"ge": 0}}]}
     assert not check(lying, published, spec)
+
+
+async def test_a_bad_path_number_422_matches_its_published_schema(
+    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+) -> None:
+    """The rejected path value comes back as `input`, a string."""
+    vin = test_vehicle["vin"]
+    response = await client.get(f"/api/vehicles/{vin}/service-visits/abc", headers=auth_headers)
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    (error,) = body["details"]
+    assert error["loc"] == ["path", "visit_id"]
+    assert error["input"] == "abc"
+    spec = app.openapi()
+    published = _published_422(spec, "/api/vehicles/{vin}/service-visits/{visit_id}", "get")
+    assert check(body, published, spec)
+
+
+async def test_a_missing_query_422_matches_its_published_schema(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """A missing parameter's `input` is null."""
+    response = await client.get("/api/search", headers=auth_headers)
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    (error,) = body["details"]
+    assert error["loc"] == ["query", "q"]
+    assert error["input"] is None
+    spec = app.openapi()
+    assert check(body, _published_422(spec, "/api/search", "get"), spec)
+
+
+TOPIC_MAP_DEVICE = "t422probe"
+
+
+@pytest_asyncio.fixture
+async def _topic_map_cleanup(db_session: AsyncSession) -> AsyncGenerator[None]:
+    """Drop the probe's map and device, before and after."""
+
+    async def wipe() -> None:
+        await db_session.execute(
+            delete(LiveLinkTopicMap).where(LiveLinkTopicMap.device_id == TOPIC_MAP_DEVICE)
+        )
+        await db_session.execute(
+            delete(LiveLinkDevice).where(LiveLinkDevice.device_id == TOPIC_MAP_DEVICE)
+        )
+        await db_session.commit()
+
+    await wipe()
+    yield
+    await wipe()
+
+
+async def test_a_topic_map_patch_422_carries_a_url_and_matches_its_published_schema(
+    client: AsyncClient, auth_headers: dict[str, str], _topic_map_cleanup: None
+) -> None:
+    """The PATCH re-raises the model's own errors, which keep Pydantic's `url`."""
+    with patch("app.routes.livelink_admin.mqtt_subscriber.reload", new=AsyncMock()):
+        created = await client.post(
+            "/api/livelink/topic-maps",
+            json={
+                "device_id": TOPIC_MAP_DEVICE,
+                "topic": "mygarage/probe/t422/level",
+                "param_key": "T422_LEVEL",
+                "unit": "%",
+            },
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+        response = await client.patch(
+            f"/api/livelink/topic-maps/{created.json()['id']}",
+            json={"param_key": None},
+            headers=auth_headers,
+        )
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    (error,) = body["details"]
+    assert isinstance(error["url"], str)
+    spec = app.openapi()
+    published = _published_422(spec, "/api/livelink/topic-maps/{map_id}", "patch")
+    assert check(body, published, spec)
 
 
 async def test_a_real_string_detail_422_matches_its_published_schema(
@@ -282,3 +382,197 @@ def test_a_failed_rewrite_is_not_cached() -> None:
     assert probe.openapi_schema is None
     with pytest.raises(RuntimeError):
         probe.openapi()
+
+
+def test_the_rewritten_schema_is_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    probe = FastAPI()
+
+    @probe.post("/x/{n}")
+    async def handler(n: int) -> None: ...
+
+    calls: list[dict[str, Any]] = []
+    real = openapi_errors.publish_error_schemas
+
+    def counting(schema: dict[str, Any]) -> None:
+        calls.append(schema)
+        real(schema)
+
+    monkeypatch.setattr(openapi_errors, "publish_error_schemas", counting)
+    install_error_schemas(probe)
+    first = probe.openapi()
+
+    assert probe.openapi() is first
+    assert probe.openapi_schema is first
+    assert len(calls) == 1
+
+
+# Every non-validation 422 is published as `DetailError`, a string `detail`. This
+# reads the source so a new 422 with a dict or list detail fails here, not in a
+# client. A bare name, a subscript or a call is resolved on its module and must
+# be a str, a dict of str, or a function that returns str.
+
+STATUS_422_NAMES = frozenset({"HTTP_422_UNPROCESSABLE_CONTENT", "HTTP_422_UNPROCESSABLE_ENTITY"})
+#: The one 422 that isn't `{detail}`: the validation envelope itself.
+ENVELOPE_SITES = frozenset({("app/utils/error_handlers.py", "validation_error")})
+
+
+def _status_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def _is_422(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value == 422
+    return _status_name(node) in STATUS_422_NAMES
+
+
+def _is_fixed_status(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int)
+    name = _status_name(node)
+    return name is not None and name.startswith("HTTP_")
+
+
+def _returns_str(value: object) -> bool:
+    if not callable(value):
+        return False
+    try:
+        return typing.get_type_hints(value).get("return") is str
+    except TypeError, NameError:
+        return False
+
+
+def _is_text(node: ast.expr, module: ModuleType | None) -> bool:
+    """Whether `node` can only ever be a str."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _is_text(node.left, module) and _is_text(node.right, module)
+    if isinstance(node, ast.Call) and not node.keywords:
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "str":
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == "join":
+            return _is_text(func.value, module)
+        if isinstance(func, ast.Name) and module is not None:
+            return _returns_str(getattr(module, func.id, None))
+        return False
+    if isinstance(node, ast.Name) and module is not None:
+        return isinstance(getattr(module, node.id, None), str)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and module:
+        table = getattr(module, node.value.id, None)
+        if not isinstance(table, dict):
+            return False
+        values = cast("dict[object, object]", table).values()
+        return bool(table) and all(isinstance(v, str) for v in values)
+    return False
+
+
+def _arg(call: ast.Call, keyword: str, position: int) -> ast.expr | None:
+    for kw in call.keywords:
+        if kw.arg == keyword:
+            return kw.value
+    return call.args[position] if len(call.args) > position else None
+
+
+class _Calls(ast.NodeVisitor):
+    """Every call, with the name of the function it sits in."""
+
+    def __init__(self) -> None:
+        self.owner = ""
+        self.found: list[tuple[str, ast.Call]] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        outer, self.owner = self.owner, node.name
+        self.generic_visit(node)
+        self.owner = outer
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self.visit_FunctionDef(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        self.found.append((self.owner, node))
+        self.generic_visit(node)
+
+
+def detail_violations(source: str, path: str, module: ModuleType | None) -> tuple[int, list[str]]:
+    """The 422 sites in `source` and the ones whose detail might not be a str.
+
+    An HTTPException whose status isn't a fixed code is checked too, since it
+    could be a 422. A JSONResponse is checked when its status is 422.
+    """
+    calls = _Calls()
+    calls.visit(ast.parse(source))
+    checked, bad = 0, []
+    for owner, node in calls.found:
+        if (path, owner) in ENVELOPE_SITES:
+            continue
+        func = ast.unparse(node.func)
+        where = f"{path}:{node.lineno}"
+        if func.endswith("HTTPException"):
+            status = _arg(node, "status_code", 0)
+            if status is None or (_is_fixed_status(status) and not _is_422(status)):
+                continue
+            checked += 1
+            detail = _arg(node, "detail", 1)
+            if detail is not None and not _is_text(detail, module):
+                bad.append(f"{where} detail={ast.unparse(detail)}")
+        elif func.endswith("JSONResponse"):
+            status = _arg(node, "status_code", 1)
+            if status is None or not _is_422(status):
+                continue
+            checked += 1
+            content = _arg(node, "content", 0)
+            if not (
+                isinstance(content, ast.Dict)
+                and [ast.unparse(k) for k in content.keys if k] == ["'detail'"]
+                and _is_text(content.values[0], module)
+            ):
+                bad.append(f"{where} content={ast.unparse(content) if content else None}")
+    return checked, bad
+
+
+def test_every_422_detail_the_app_sends_is_a_string() -> None:
+    backend = Path(__file__).resolve().parents[3]
+    checked, bad = 0, []
+    for file in sorted((backend / "app").rglob("*.py")):
+        source = file.read_text(encoding="utf-8")
+        if "422" not in source and "HTTPException" not in source:
+            continue
+        relative = file.relative_to(backend).as_posix()
+        name = relative.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+        found, problems = detail_violations(source, relative, importlib.import_module(name))
+        checked += found
+        bad += problems
+    assert bad == []
+    # Not vacuous: there are about 65 of them today.
+    assert checked > 40
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise HTTPException(422, detail={'code': 1})",
+        "raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=[1])",
+        "raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors)",
+        "raise HTTPException(status_code=code, detail={'x': 1})",
+        "raise HTTPException(422, {'code': 1})",
+        "return JSONResponse(status_code=422, content={'detail': ['x']})",
+        "return JSONResponse({'error': True}, status.HTTP_422_UNPROCESSABLE_CONTENT)",
+    ],
+)
+def test_the_detail_check_catches_a_planted_structured_detail(source: str) -> None:
+    checked, bad = detail_violations(f"def f():\n    {source}\n", "planted.py", None)
+    assert checked == 1
+    assert len(bad) == 1
+
+
+def test_the_detail_check_passes_a_string_detail() -> None:
+    source = "def f():\n    raise HTTPException(422, detail=f'no {thing}')\n"
+    assert detail_violations(source, "planted.py", None) == (1, [])

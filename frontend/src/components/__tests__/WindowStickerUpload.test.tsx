@@ -67,7 +67,7 @@ describe('WindowStickerUpload — server-side error wiring (final-review I4)', (
       response: {
         status: 422,
         data: {
-          detail: [{ type: 'greater_than_equal', loc: ['body', 'fuel_economy_city'], msg: 'Input should be >= 0' }],
+          error: true, message: 'Validation error', details: [{ type: 'greater_than_equal', loc: ['body', 'fuel_economy_city'], msg: 'Input should be >= 0' }],
         },
       },
     })
@@ -90,7 +90,7 @@ describe('WindowStickerUpload — server-side error wiring (final-review I4)', (
       response: {
         status: 422,
         data: {
-          detail: [{ type: 'greater_than_equal', loc: ['body', 'msrp_base'], msg: 'Input should be >= 0' }],
+          error: true, message: 'Validation error', details: [{ type: 'greater_than_equal', loc: ['body', 'msrp_base'], msg: 'Input should be >= 0' }],
         },
       },
     })
@@ -115,7 +115,7 @@ describe('WindowStickerUpload — server-side error wiring (final-review I4)', (
       response: {
         status: 422,
         data: {
-          detail: [
+          error: true, message: 'Validation error', details: [
             { type: 'greater_than_equal', loc: ['body', 'msrp_base'], msg: 'Input should be >= 0' },
             { type: 'greater_than_equal', loc: ['body', 'fuel_economy_city'], msg: 'Input should be >= 0' },
           ],
@@ -160,7 +160,7 @@ describe('WindowStickerUpload: errors and results are announced', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'greater_than_equal', loc: ['body', 'fuel_economy_city'], msg: 'Input should be >= 0' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'greater_than_equal', loc: ['body', 'fuel_economy_city'], msg: 'Input should be >= 0' }] },
       },
     })
     render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)

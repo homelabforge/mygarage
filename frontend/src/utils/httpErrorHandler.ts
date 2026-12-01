@@ -16,7 +16,7 @@
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
-import { parseValidationErrors, isValidationProblemArray } from './apiValidation'
+import { parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
 import type { FieldProblem } from './apiValidation'
 
 /**
@@ -162,7 +162,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // unreadable Blob, so `.detail` never resolves there) plus any non-JSON
     // error page from a proxy. Leave `detail` undefined instead so
     // `getActionErrorMessage` falls through to its translated template.
-    const detail = isValidationProblemArray(rawDetail)
+    const detail = isFieldValidationIssueArray(rawDetail)
       ? undefined
       : typeof rawDetail === 'string'
         ? rawDetail

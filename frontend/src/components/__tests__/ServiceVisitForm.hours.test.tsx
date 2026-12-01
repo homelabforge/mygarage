@@ -212,10 +212,10 @@ describe('ServiceVisitForm — engine-hours usage tracking (Task 14)', () => {
 // "every line item needs a description" guard without touching the (here
 // real, unstubbed) LineItemEditor.
 describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () => {
-  const axios422 = (detail: unknown): unknown => ({
+  const axios422 = (details: unknown): unknown => ({
     isAxiosError: true,
     message: 'Request failed with status code 422',
-    response: { status: 422, data: { detail } },
+    response: { status: 422, data: { error: true, message: 'Validation error', details } },
   })
 
   function editableVisit(): ServiceVisit {

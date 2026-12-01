@@ -39,7 +39,12 @@ from app.schemas.registration_certificate import (
 from app.services import registration_certificate_service as certificates
 from app.services.auth import get_vehicle_for_owner_or_403, require_auth
 from app.services.read_budget import read_budget
-from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
+from app.utils.error_handlers import (
+    NUMERIC_OVERFLOW_DETAIL,
+    PHOTO_TOO_LARGE,
+    READ_TIMED_OUT,
+    document_read_422,
+)
 from app.utils.file_validation import verify_file_content_type
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
@@ -173,7 +178,8 @@ async def parse_registration_certificate(
     "/vehicles/{vin}/registration-certificate",
     response_model=RegistrationImportResponse,
     status_code=201,
-    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
+    # It writes the vehicle and tax rows, so PostgreSQL's overflow 422 can answer here too.
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE, NUMERIC_OVERFLOW_DETAIL),
 )
 @limiter.limit(settings.rate_limit_uploads)
 async def import_registration_certificate(

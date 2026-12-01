@@ -22772,7 +22772,7 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22805,7 +22805,7 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22836,7 +22836,7 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22871,7 +22871,7 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22900,7 +22900,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22935,7 +22935,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelPricesResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22991,7 +22991,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23029,7 +23029,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleAnalytics"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23067,7 +23067,7 @@ export interface operations {
                     "application/json": components["schemas"]["PeriodComparison"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23105,7 +23105,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23136,7 +23136,7 @@ export interface operations {
                     "application/json": components["schemas"]["SeasonalAnalyticsSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23167,7 +23167,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireAnalyticsSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23198,7 +23198,7 @@ export interface operations {
                     "application/json": components["schemas"]["VendorAnalyticsSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23227,7 +23227,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23258,7 +23258,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23289,7 +23289,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23342,7 +23342,7 @@ export interface operations {
                     "application/json": components["schemas"]["Token"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23415,7 +23415,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23446,7 +23446,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23479,7 +23479,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23532,7 +23532,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetKeyCreated"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23561,7 +23561,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23594,7 +23594,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23667,7 +23667,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23700,7 +23700,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23753,7 +23753,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCTestResult"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23786,7 +23786,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23838,7 +23838,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23871,7 +23871,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23942,7 +23942,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23977,7 +23977,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24006,7 +24006,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24037,7 +24037,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24068,7 +24068,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24101,7 +24101,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24176,7 +24176,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24209,7 +24209,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24264,7 +24264,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24321,7 +24321,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24354,7 +24354,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24392,7 +24392,7 @@ export interface operations {
                     "application/json": components["schemas"]["CalendarResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24430,7 +24430,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24481,7 +24481,7 @@ export interface operations {
                     "application/json": components["schemas"]["CountryProfile"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24555,7 +24555,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24586,7 +24586,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24620,7 +24620,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24651,7 +24651,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24682,7 +24682,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24713,7 +24713,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24744,7 +24744,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24778,7 +24778,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24812,7 +24812,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24843,7 +24843,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24877,7 +24877,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24911,7 +24911,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24964,7 +24964,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24995,7 +24995,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25030,7 +25030,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalVehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25059,7 +25059,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25134,7 +25134,7 @@ export interface operations {
                     "application/json": components["schemas"]["FamilyMemberData"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25169,7 +25169,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleShareResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25198,7 +25198,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25229,7 +25229,7 @@ export interface operations {
                     "application/json": components["schemas"]["EligibleRecipient"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25260,7 +25260,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleSharesListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25295,7 +25295,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleShareResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25330,7 +25330,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleTransferResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25361,7 +25361,7 @@ export interface operations {
                     "application/json": components["schemas"]["TransferHistoryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25396,7 +25396,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelPricesResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25451,7 +25451,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25486,7 +25486,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25521,7 +25521,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25556,7 +25556,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25591,7 +25591,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25626,7 +25626,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25661,7 +25661,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25696,7 +25696,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25731,7 +25731,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25766,7 +25766,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25801,7 +25801,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25836,7 +25836,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25871,7 +25871,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25906,7 +25906,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25941,7 +25941,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25981,7 +25981,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error, or a read the server couldn't finish */
+            /** @description Validation error, or a document read the server refused or couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26040,7 +26040,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26073,7 +26073,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26104,7 +26104,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26139,7 +26139,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26168,7 +26168,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26199,7 +26199,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyHistoryEntry"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26234,7 +26234,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26269,7 +26269,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26304,7 +26304,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26336,7 +26336,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26372,7 +26372,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26410,7 +26410,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26463,7 +26463,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26494,7 +26494,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26529,7 +26529,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26558,7 +26558,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26589,7 +26589,7 @@ export interface operations {
                     "application/json": components["schemas"]["BackfillResultResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26624,7 +26624,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceCommandResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26659,7 +26659,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceFirmwareStatus"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26690,7 +26690,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceFirmwareStatus"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26721,7 +26721,7 @@ export interface operations {
                     "application/json": string[];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26752,7 +26752,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceReadingsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26787,7 +26787,7 @@ export interface operations {
                     "application/json": components["schemas"]["SdConfigResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26818,7 +26818,7 @@ export interface operations {
                     "application/json": components["schemas"]["TokenInfoResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26849,7 +26849,7 @@ export interface operations {
                     "application/json": components["schemas"]["TokenGenerateResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26878,7 +26878,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26910,7 +26910,7 @@ export interface operations {
                     "application/json": components["schemas"]["DTCSearchResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26941,7 +26941,7 @@ export interface operations {
                     "application/json": components["schemas"]["DTCDefinitionResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26973,7 +26973,7 @@ export interface operations {
                     "application/json": components["schemas"]["FirmwareInfoResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27025,7 +27025,7 @@ export interface operations {
                     "application/json": components["schemas"]["FirmwareInfoResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27118,7 +27118,7 @@ export interface operations {
                     "application/json": components["schemas"]["MQTTSettingsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27209,7 +27209,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27244,7 +27244,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27299,7 +27299,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkDeviceResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27352,7 +27352,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkSettingsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27429,7 +27429,7 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27460,7 +27460,7 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27493,7 +27493,7 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27522,7 +27522,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27557,7 +27557,7 @@ export interface operations {
                     "application/json": components["schemas"]["TopicMapResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27826,7 +27826,7 @@ export interface operations {
                     "application/json": components["schemas"]["GeocodeResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27855,7 +27855,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27887,7 +27887,7 @@ export interface operations {
                     "application/json": components["schemas"]["POIRecommendationsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27920,7 +27920,7 @@ export interface operations {
                     "application/json": components["schemas"]["AddressBookEntryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27953,7 +27953,7 @@ export interface operations {
                     "application/json": components["schemas"]["POISearchResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28011,7 +28011,7 @@ export interface operations {
                     "application/json": components["schemas"]["RegistrationParseResponse"];
                 };
             };
-            /** @description Validation error, or a read the server couldn't finish */
+            /** @description Validation error, or a document read the server refused or couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28046,7 +28046,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackSummary"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28079,7 +28079,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28114,7 +28114,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28143,7 +28143,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28178,7 +28178,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderPackDetail"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28211,7 +28211,7 @@ export interface operations {
                     "application/json": components["schemas"]["SearchResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28242,7 +28242,7 @@ export interface operations {
                     "application/json": components["schemas"]["AttachmentListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28277,7 +28277,7 @@ export interface operations {
                     "application/json": components["schemas"]["AttachmentResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28330,7 +28330,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28363,7 +28363,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28416,7 +28416,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28451,7 +28451,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28482,7 +28482,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28519,7 +28519,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28650,7 +28650,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28685,7 +28685,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28714,7 +28714,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28746,7 +28746,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28779,7 +28779,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28810,7 +28810,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28839,7 +28839,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28874,7 +28874,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28909,7 +28909,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyUsageResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28939,7 +28939,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28970,7 +28970,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyHistoryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29005,7 +29005,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyPurchaseResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29035,7 +29035,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29067,7 +29067,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29103,7 +29103,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupplyReceiptResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29133,7 +29133,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29168,7 +29168,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29199,7 +29199,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29230,7 +29230,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29265,7 +29265,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29300,7 +29300,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29335,7 +29335,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29366,7 +29366,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29399,7 +29399,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleV2"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29430,7 +29430,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleList"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29462,7 +29462,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29495,7 +29495,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29528,7 +29528,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29560,7 +29560,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29631,7 +29631,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29666,7 +29666,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29695,7 +29695,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29730,7 +29730,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29763,7 +29763,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29798,7 +29798,7 @@ export interface operations {
                     "application/json": components["schemas"]["GarageAssistantChatResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29829,7 +29829,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29865,7 +29865,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29900,7 +29900,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29936,7 +29936,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29966,7 +29966,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30001,7 +30001,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30037,7 +30037,7 @@ export interface operations {
                     "application/json": components["schemas"]["BrakeOverviewResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30067,7 +30067,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30098,7 +30098,7 @@ export interface operations {
                     "application/json": components["schemas"]["ComplianceResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30132,7 +30132,7 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30167,7 +30167,7 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30198,7 +30198,7 @@ export interface operations {
                     "application/json": components["schemas"]["DEFAnalytics"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30230,7 +30230,7 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30266,7 +30266,7 @@ export interface operations {
                     "application/json": components["schemas"]["DEFRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30296,7 +30296,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30327,7 +30327,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDetailStats"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30358,7 +30358,7 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30393,7 +30393,7 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30429,7 +30429,7 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30459,7 +30459,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30491,7 +30491,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30522,7 +30522,7 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30557,7 +30557,7 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30589,7 +30589,7 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30625,7 +30625,7 @@ export interface operations {
                     "application/json": components["schemas"]["FinancingRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30655,7 +30655,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30690,7 +30690,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30725,7 +30725,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30759,7 +30759,7 @@ export interface operations {
                     "application/json": components["schemas"]["ObcSuggestionResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30794,7 +30794,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelReceiptParseResponse"];
                 };
             };
-            /** @description Validation error, or a read the server couldn't finish */
+            /** @description Validation error, or a document read the server refused or couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30829,7 +30829,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30865,7 +30865,7 @@ export interface operations {
                     "application/json": components["schemas"]["FuelRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30895,7 +30895,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30929,7 +30929,7 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30964,7 +30964,7 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -30997,7 +30997,7 @@ export interface operations {
                     "application/json": components["schemas"]["NearestHoursResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31029,7 +31029,7 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31065,7 +31065,7 @@ export interface operations {
                     "application/json": components["schemas"]["HoursRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31095,7 +31095,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31126,7 +31126,7 @@ export interface operations {
                     "application/json": components["schemas"]["InsurancePolicyResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31163,7 +31163,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31195,7 +31195,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31231,7 +31231,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleDTCResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31267,7 +31267,7 @@ export interface operations {
                     "application/json": components["schemas"]["DTCClearResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31305,7 +31305,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31345,7 +31345,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31380,7 +31380,7 @@ export interface operations {
                     "application/json": components["schemas"]["LocationTrackingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31411,7 +31411,7 @@ export interface operations {
                     "application/json": components["schemas"]["LastLocationResponse"] | null;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31442,7 +31442,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveLinkParameterListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31482,7 +31482,7 @@ export interface operations {
                     "application/json": components["schemas"]["DriveSessionListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31514,7 +31514,7 @@ export interface operations {
                     "application/json": components["schemas"]["DriveSessionDetailResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31545,7 +31545,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleLiveLinkStatus"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31585,7 +31585,7 @@ export interface operations {
                     "application/json": components["schemas"]["TelemetryQueryResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31616,7 +31616,7 @@ export interface operations {
                     "application/json": components["schemas"]["TorqueSourceListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31651,7 +31651,7 @@ export interface operations {
                     "application/json": components["schemas"]["TorqueSourceCreateResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31681,7 +31681,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31715,7 +31715,7 @@ export interface operations {
                     "application/json": components["schemas"]["TripListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31747,7 +31747,7 @@ export interface operations {
                     "application/json": components["schemas"]["TripPointsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31778,7 +31778,7 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31813,7 +31813,7 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31849,7 +31849,7 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceRuleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31879,7 +31879,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31910,7 +31910,7 @@ export interface operations {
                     "application/json": components["schemas"]["NoteListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31945,7 +31945,7 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -31977,7 +31977,7 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32013,7 +32013,7 @@ export interface operations {
                     "application/json": components["schemas"]["NoteResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32043,7 +32043,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32077,7 +32077,7 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32112,7 +32112,7 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32145,7 +32145,7 @@ export interface operations {
                     "application/json": components["schemas"]["NearestOdometerResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32177,7 +32177,7 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32213,7 +32213,7 @@ export interface operations {
                     "application/json": components["schemas"]["OdometerRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32243,7 +32243,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32274,7 +32274,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32309,7 +32309,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32342,7 +32342,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32374,7 +32374,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32406,7 +32406,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32436,7 +32436,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32472,7 +32472,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32505,7 +32505,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32540,7 +32540,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32571,7 +32571,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallCheckResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32602,7 +32602,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32634,7 +32634,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32670,7 +32670,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecallResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32700,7 +32700,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32740,7 +32740,7 @@ export interface operations {
                     "application/json": components["schemas"]["RegistrationImportResponse"];
                 };
             };
-            /** @description Validation error, or a read the server couldn't finish */
+            /** @description Validation error, or a document read the server refused or couldn't finish */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32748,7 +32748,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ValidationProblem"] | {
                         /** @enum {string} */
-                        detail: "read_timed_out" | "photo_too_large";
+                        detail: "read_timed_out" | "photo_too_large" | "Number too large for storage";
                     };
                 };
             };
@@ -32777,7 +32777,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32812,7 +32812,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32847,7 +32847,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32882,7 +32882,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApplyPackPreview"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32913,7 +32913,7 @@ export interface operations {
                     "application/json": components["schemas"]["DuplicateGroup"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32944,7 +32944,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -32979,7 +32979,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33015,7 +33015,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33045,7 +33045,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33081,7 +33081,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderCompleteResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33113,7 +33113,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33145,7 +33145,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33181,7 +33181,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33213,7 +33213,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReminderResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33247,7 +33247,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33287,7 +33287,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33321,7 +33321,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33357,7 +33357,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33399,7 +33399,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33439,7 +33439,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33475,7 +33475,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33510,7 +33510,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33542,7 +33542,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33578,7 +33578,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33608,7 +33608,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33644,7 +33644,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceLineItemResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33675,7 +33675,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33706,7 +33706,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33741,7 +33741,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33773,7 +33773,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33809,7 +33809,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33839,7 +33839,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33871,7 +33871,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33907,7 +33907,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33944,7 +33944,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpotRentalBillingResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33975,7 +33975,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34006,7 +34006,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleSupplyUsagesResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34037,7 +34037,7 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34072,7 +34072,7 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34104,7 +34104,7 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34140,7 +34140,7 @@ export interface operations {
                     "application/json": components["schemas"]["TaxRecordResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34170,7 +34170,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34201,7 +34201,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34236,7 +34236,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34272,7 +34272,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireSetResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34302,7 +34302,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34338,7 +34338,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34371,7 +34371,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34406,7 +34406,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34441,7 +34441,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34476,7 +34476,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34512,7 +34512,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34542,7 +34542,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34578,7 +34578,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34614,7 +34614,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34650,7 +34650,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34687,7 +34687,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34723,7 +34723,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34760,7 +34760,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34791,7 +34791,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34823,7 +34823,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34859,7 +34859,7 @@ export interface operations {
                     "application/json": components["schemas"]["TireResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34890,7 +34890,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34925,7 +34925,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34957,7 +34957,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -34993,7 +34993,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTagResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35023,7 +35023,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35058,7 +35058,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35093,7 +35093,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35127,7 +35127,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35158,7 +35158,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35190,7 +35190,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35226,7 +35226,7 @@ export interface operations {
                     "application/json": components["schemas"]["TollTransactionResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35256,7 +35256,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35287,7 +35287,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35318,7 +35318,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35353,7 +35353,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35388,7 +35388,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrailerDetailsResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35419,7 +35419,7 @@ export interface operations {
                     "application/json": components["schemas"]["VehicleResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35450,7 +35450,7 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"][];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35485,7 +35485,7 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35517,7 +35517,7 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35553,7 +35553,7 @@ export interface operations {
                     "application/json": components["schemas"]["WarrantyRecord"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35583,7 +35583,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35614,7 +35614,7 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35643,7 +35643,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35678,7 +35678,7 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35709,7 +35709,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35747,7 +35747,7 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerTestResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35782,7 +35782,7 @@ export interface operations {
                     "application/json": components["schemas"]["WindowStickerResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35818,7 +35818,7 @@ export interface operations {
                     "application/json": components["schemas"]["VendorListResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35851,7 +35851,7 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35882,7 +35882,7 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35917,7 +35917,7 @@ export interface operations {
                     "application/json": components["schemas"]["VendorResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35946,7 +35946,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -35979,7 +35979,7 @@ export interface operations {
                     "application/json": components["schemas"]["AutoRefTestResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36012,7 +36012,7 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36045,7 +36045,7 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36076,7 +36076,7 @@ export interface operations {
                     "application/json": components["schemas"]["VINDecodeResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36108,7 +36108,7 @@ export interface operations {
                     "application/json": components["schemas"]["VINProvidersResponse"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36139,7 +36139,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36170,7 +36170,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetSummary"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36203,7 +36203,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicle"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -36234,7 +36234,7 @@ export interface operations {
                     "application/json": components["schemas"]["WidgetVehicleList"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, or a request the server refused */
             422: {
                 headers: {
                     [name: string]: unknown;

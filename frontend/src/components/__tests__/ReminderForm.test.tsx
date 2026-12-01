@@ -115,7 +115,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' }] },
       },
     })
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
@@ -152,7 +152,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       response: {
         status: 422,
         data: {
-          detail: [
+          error: true, message: 'Validation error', details: [
             { type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' },
             { type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' },
           ],
@@ -180,7 +180,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       response: {
         status: 422,
         data: {
-          detail: [{ type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' }],
+          error: true, message: 'Validation error', details: [{ type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' }],
         },
       },
     })

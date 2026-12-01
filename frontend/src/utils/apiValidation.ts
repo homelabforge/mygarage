@@ -1,14 +1,14 @@
 /**
- * FastAPI reports request validation failures as a 422 whose `detail` is an
- * ARRAY of problems, not a string:
+ * One field problem out of a 422. MyGarage's own handler sends the list as
+ * `details` inside `{ error, message, details }`; FastAPI's default sends it as
+ * a `detail` array. Either way each item looks like:
  *
- *   [{ type: 'decimal_parsing', loc: ['body','premium_amount'], msg: '…', input: '528,25' }]
+ *   { type: 'decimal_parsing', loc: ['body','premium_amount'], msg: '…', input: '528,25' }
  *
- * `httpErrorHandler` historically typed `detail` as `string`, so this shape was
- * invisible and every form reported a bare "Request failed with status code 422".
+ * Named apart from the generated `ValidationProblem`, which is the whole envelope.
  */
 
-export interface ValidationProblem {
+export interface FieldValidationIssue {
   type: string
   loc: (string | number)[]
   msg: string
@@ -26,7 +26,7 @@ export interface FieldProblem {
 const isLocSegment = (segment: unknown): segment is string | number =>
   typeof segment === 'string' || typeof segment === 'number'
 
-export function isValidationProblemArray(detail: unknown): detail is ValidationProblem[] {
+export function isFieldValidationIssueArray(detail: unknown): detail is FieldValidationIssue[] {
   // An empty list has no problem to show, so it's not one of these.
   return (
     Array.isArray(detail) &&
@@ -35,10 +35,10 @@ export function isValidationProblemArray(detail: unknown): detail is ValidationP
       p =>
         typeof p === 'object' &&
         p !== null &&
-        Array.isArray((p as ValidationProblem).loc) &&
-        (p as ValidationProblem).loc.every(isLocSegment) &&
-        typeof (p as ValidationProblem).msg === 'string' &&
-        typeof (p as ValidationProblem).type === 'string'
+        Array.isArray((p as FieldValidationIssue).loc) &&
+        (p as FieldValidationIssue).loc.every(isLocSegment) &&
+        typeof (p as FieldValidationIssue).msg === 'string' &&
+        typeof (p as FieldValidationIssue).type === 'string'
     )
   )
 }
@@ -51,7 +51,7 @@ export function isValidationProblemArray(detail: unknown): detail is ValidationP
  * mistaken for a form field, and will fall through to a toast.
  */
 export function parseValidationErrors(detail: unknown): FieldProblem[] {
-  if (!isValidationProblemArray(detail)) return []
+  if (!isFieldValidationIssueArray(detail)) return []
 
   const problems: FieldProblem[] = []
   for (const p of detail) {

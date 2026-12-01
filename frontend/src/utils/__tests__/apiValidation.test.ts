@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseValidationErrors, isValidationProblemArray } from '@/utils/apiValidation'
+import { parseValidationErrors, isFieldValidationIssueArray } from '@/utils/apiValidation'
 
 describe('parseValidationErrors', () => {
   it('maps a body field to a bare field name', () => {
@@ -36,20 +36,20 @@ describe('parseValidationErrors', () => {
   })
 })
 
-describe('isValidationProblemArray', () => {
+describe('isFieldValidationIssueArray', () => {
   it('accepts a well-formed array and rejects a string detail', () => {
-    expect(isValidationProblemArray([{ type: 'missing', loc: ['body', 'x'], msg: 'r' }])).toBe(true)
-    expect(isValidationProblemArray('Vehicle not found')).toBe(false)
+    expect(isFieldValidationIssueArray([{ type: 'missing', loc: ['body', 'x'], msg: 'r' }])).toBe(true)
+    expect(isFieldValidationIssueArray('Vehicle not found')).toBe(false)
   })
 
   it('rejects an empty array, which carries no problem to show', () => {
-    expect(isValidationProblemArray([])).toBe(false)
+    expect(isFieldValidationIssueArray([])).toBe(false)
   })
 
   it('rejects a loc holding anything but strings and numbers', () => {
-    expect(isValidationProblemArray([{ type: 'missing', loc: ['body', { x: 1 }], msg: 'r' }])).toBe(false)
-    expect(isValidationProblemArray([{ type: 'missing', loc: ['body', null], msg: 'r' }])).toBe(false)
+    expect(isFieldValidationIssueArray([{ type: 'missing', loc: ['body', { x: 1 }], msg: 'r' }])).toBe(false)
+    expect(isFieldValidationIssueArray([{ type: 'missing', loc: ['body', null], msg: 'r' }])).toBe(false)
     // Indexed paths stay legal.
-    expect(isValidationProblemArray([{ type: 'missing', loc: ['body', 'items', 0], msg: 'r' }])).toBe(true)
+    expect(isFieldValidationIssueArray([{ type: 'missing', loc: ['body', 'items', 0], msg: 'r' }])).toBe(true)
   })
 })

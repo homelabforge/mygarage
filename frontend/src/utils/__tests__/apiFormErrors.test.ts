@@ -3,10 +3,10 @@ import type { Path } from 'react-hook-form'
 import { applyServerErrors, applyControlledFieldErrors, withoutFieldError } from '@/utils/apiFormErrors'
 import { actionErrorMessage } from '@/utils/httpErrorHandler'
 
-const axios422 = (detail: unknown): unknown => ({
+const axios422 = (details: unknown): unknown => ({
   isAxiosError: true,
   message: 'Request failed with status code 422',
-  response: { status: 422, data: { detail } },
+  response: { status: 422, data: { error: true, message: 'Validation error', details } },
 })
 
 interface TestValues {

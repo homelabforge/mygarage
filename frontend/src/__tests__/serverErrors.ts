@@ -1,7 +1,7 @@
 /**
  * Helpers for the rejected-submit tests.
  *
- * `validationError` builds the axios-shaped 422 FastAPI sends, one problem per
+ * `validationError` builds the axios-shaped 422 MyGarage sends, one problem per
  * field, so a test can aim a server error at a named control.
  * `registeredFieldNames` reads the names react-hook-form put on a rendered
  * form, which is what the knownFields guards compare against.
@@ -11,12 +11,13 @@
  */
 import { fireEvent, waitFor, within } from '@testing-library/react'
 import { expect, type Mock } from 'vitest'
+import type { components } from '@/types/api.generated'
 
 /** An axios-shaped 422 whose body names each field once, under `body`. */
 export function validationError(problems: Record<string, string>): {
   isAxiosError: true
   message: string
-  response: { status: 422; data: { detail: { type: string; loc: string[]; msg: string }[] } }
+  response: { status: 422; data: components['schemas']['ValidationProblem'] }
 } {
   return {
     isAxiosError: true,
@@ -24,7 +25,9 @@ export function validationError(problems: Record<string, string>): {
     response: {
       status: 422,
       data: {
-        detail: Object.entries(problems).map(([field, msg]) => ({
+        error: true,
+        message: 'Validation error',
+        details: Object.entries(problems).map(([field, msg]) => ({
           type: 'value_error',
           loc: ['body', field],
           msg,

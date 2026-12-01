@@ -450,7 +450,9 @@ def document_read_422(*codes: str) -> dict[int | str, dict[str, Any]]:
     """
     return {
         422: {
-            "description": "Validation error, or a read the server couldn't finish",
+            "description": (
+                "Validation error, or a document read the server refused or couldn't finish"
+            ),
             "content": {
                 "application/json": {
                     "schema": {

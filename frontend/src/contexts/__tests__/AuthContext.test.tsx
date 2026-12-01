@@ -54,10 +54,9 @@ function AuthConsumer() {
       <span data-testid="admin">{String(isAdmin)}</span>
       <span data-testid="auth-mode">{authMode}</span>
       <span data-testid="username">{user?.username || 'none'}</span>
-      <span data-testid="caught-error-detail">
+      <span data-testid="caught-error-body">
         {JSON.stringify(
-          (caughtError as { response?: { data?: { detail?: unknown } } } | null)?.response?.data
-            ?.detail ?? null
+          (caughtError as { response?: { data?: unknown } } | null)?.response?.data ?? null
         )}
       </span>
       <span data-testid="caught-error-is-axios">
@@ -394,7 +393,7 @@ describe('AuthContext', () => {
   // (needed by parseApiError/applyServerErrors downstream in Login.tsx/
   // Register.tsx) was destroyed. Both must now propagate the original error
   // untouched.
-  it('register propagates the original AxiosError (array detail intact) instead of collapsing it to a string Error', async () => {
+  it('register propagates the original AxiosError (validation list intact) instead of collapsing it to a string Error', async () => {
     mockedApi.get.mockResolvedValueOnce({
       data: { settings: [{ key: 'auth_mode', value: 'none' }] },
     })
@@ -415,7 +414,7 @@ describe('AuthContext', () => {
     mockedApi.post.mockRejectedValueOnce({
       isAxiosError: true,
       message: 'Request failed with status code 422',
-      response: { status: 422, data: { detail: problemDetail } },
+      response: { status: 422, data: { error: true, message: 'Validation error', details: problemDetail } },
     })
 
     await act(async () => {
@@ -427,9 +426,9 @@ describe('AuthContext', () => {
     })
     // The array survived intact — NOT stringified via `new Error(array)`
     // (which would render as "[object Object],[object Object]"), NOT dropped.
-    const rendered = screen.getByTestId('caught-error-detail').textContent
+    const rendered = screen.getByTestId('caught-error-body').textContent
     expect(rendered).not.toContain('[object Object]')
-    expect(JSON.parse(rendered ?? 'null')).toEqual(problemDetail)
+    expect(JSON.parse(rendered ?? 'null').details).toEqual(problemDetail)
   })
 
   it('login propagates the original AxiosError instead of collapsing it to a string Error', async () => {
@@ -460,7 +459,7 @@ describe('AuthContext', () => {
     await waitFor(() => {
       expect(screen.getByTestId('caught-error-is-axios')).toHaveTextContent('true')
     })
-    expect(screen.getByTestId('caught-error-detail')).toHaveTextContent(
+    expect(screen.getByTestId('caught-error-body')).toHaveTextContent(
       'Incorrect username or password'
     )
   })
