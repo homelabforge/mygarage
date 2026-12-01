@@ -123,23 +123,34 @@ class _Paddle:
         return [[[None, ("Progressive", 0.99)]]]
 
 
+def _engine_ready(monkeypatch: pytest.MonkeyPatch, engine: Any) -> None:
+    """The shared PaddleOCR engine is already built, and it's `engine`."""
+    built: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+    built.set_result(engine)
+    monkeypatch.setattr(document_ocr, "_paddle_build", built)
+
+
 @pytest.mark.parametrize("service_type", SERVICES)
-async def test_paddleocr_gets_the_photo_upright_off_the_event_loop(service_type: type):
+async def test_paddleocr_gets_the_photo_upright_off_the_event_loop(
+    service_type: type, monkeypatch: pytest.MonkeyPatch
+):
     paddle = _Paddle()
     service = service_type()
-    service._paddleocr = paddle
+    _engine_ready(monkeypatch, paddle)
     assert await service._paddleocr_extract_bytes(_sideways_jpeg()) == "Progressive"
     assert paddle.shapes == [(400, 200, 3)]
     # Seconds of CPU per page; on the loop it stalls every other request.
     assert paddle.threads and paddle.threads[0] is not threading.main_thread()
 
 
-async def test_window_sticker_paddleocr_by_path_runs_off_the_event_loop(tmp_path: Path):
+async def test_window_sticker_paddleocr_by_path_runs_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     photo = tmp_path / "sticker.jpg"
     photo.write_bytes(_sideways_jpeg())
     paddle = _Paddle()
     service = WindowStickerOCRService()
-    service._paddleocr = paddle
+    _engine_ready(monkeypatch, paddle)
     assert await service._paddleocr_extract(str(photo)) == "Progressive"
     assert paddle.shapes == [(400, 200, 3)]
     assert paddle.threads and paddle.threads[0] is not threading.main_thread()
@@ -158,6 +169,15 @@ class _SlowPaddleModule:
         return _Paddle()
 
 
+@pytest.fixture
+def fresh_paddle(monkeypatch: pytest.MonkeyPatch) -> _SlowPaddleModule:
+    """A fake ``paddleocr`` whose build blocks for a second, and no engine built yet."""
+    fake = _SlowPaddleModule()
+    monkeypatch.setitem(sys.modules, "paddleocr", fake)
+    monkeypatch.setattr(document_ocr, "_paddle_build", None)
+    return fake
+
+
 def _call_paddle(service: Any, method: str, photo: Path) -> Any:
     if method == "_paddleocr_extract":
         return service._paddleocr_extract(str(photo))
@@ -173,12 +193,11 @@ def _call_paddle(service: Any, method: str, photo: Path) -> Any:
     ],
 )
 async def test_building_paddleocr_doesnt_stall_the_event_loop(
-    service_type: type, method: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    service_type: type, method: str, tmp_path: Path, fresh_paddle: _SlowPaddleModule
 ):
     """A read's deadline is delivered by the event loop; a second spent
     loading models on it would hold every request, and the 422, behind it."""
-    fake = _SlowPaddleModule()
-    monkeypatch.setitem(sys.modules, "paddleocr", fake)
+    fake = fresh_paddle
     photo = tmp_path / "sticker.jpg"
     photo.write_bytes(_sideways_jpeg())
     service = service_type()
@@ -205,12 +224,11 @@ async def test_building_paddleocr_doesnt_stall_the_event_loop(
     ],
 )
 async def test_two_first_reads_at_once_build_one_engine(
-    service_type: type, method: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    service_type: type, method: str, tmp_path: Path, fresh_paddle: _SlowPaddleModule
 ):
     """The build runs in a thread, so a second read can arrive while it's
     loading; it waits for that engine instead of loading another."""
-    fake = _SlowPaddleModule()
-    monkeypatch.setitem(sys.modules, "paddleocr", fake)
+    fake = fresh_paddle
     photo = tmp_path / "sticker.jpg"
     photo.write_bytes(_sideways_jpeg())
     service = service_type()
@@ -221,6 +239,58 @@ async def test_two_first_reads_at_once_build_one_engine(
 
     assert (first, second) == ("Progressive", "Progressive")
     assert len(fake.built) == 1
+
+
+async def test_a_read_cancelled_mid_build_leaves_the_engine_for_the_next(
+    fresh_paddle: _SlowPaddleModule,
+):
+    """A deadline can cancel the read that started the build; the build goes
+    on, and the next read gets that engine instead of loading another."""
+    first = asyncio.create_task(document_ocr.shared_paddleocr())
+    await asyncio.sleep(0.1)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    engine = await document_ocr.shared_paddleocr()
+
+    assert isinstance(engine, _Paddle)
+    assert len(fresh_paddle.built) == 1
+
+
+async def test_every_service_and_request_shares_one_engine(
+    tmp_path: Path, fresh_paddle: _SlowPaddleModule
+):
+    """A window sticker service is made per request; the engine outlives it,
+    and the policy and receipt OCR use the same one."""
+    photo = tmp_path / "sticker.jpg"
+    photo.write_bytes(_sideways_jpeg())
+    for service, method in (
+        (WindowStickerOCRService(), "_paddleocr_extract"),
+        (WindowStickerOCRService(), "_paddleocr_extract_bytes"),
+        (DocumentOCRService(), "_paddleocr_extract_bytes"),
+    ):
+        assert await _call_paddle(service, method, photo) == "Progressive"
+    assert len(fresh_paddle.built) == 1
+
+
+async def test_a_build_that_fails_is_tried_again(monkeypatch: pytest.MonkeyPatch):
+    """A failed build isn't kept: the next read builds afresh."""
+    attempts: list[int] = []
+
+    class _FlakyPaddleModule:
+        def PaddleOCR(self, **_kwargs: Any) -> _Paddle:  # noqa: N802 - the package's own name
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("model download failed")
+            return _Paddle()
+
+    monkeypatch.setitem(sys.modules, "paddleocr", _FlakyPaddleModule())
+    monkeypatch.setattr(document_ocr, "_paddle_build", None)
+    with pytest.raises(RuntimeError, match="model download failed"):
+        await document_ocr.shared_paddleocr()
+    assert isinstance(await document_ocr.shared_paddleocr(), _Paddle)
+    assert len(attempts) == 2
 
 
 def test_heic_opens_with_only_the_ocr_module_imported(tmp_path: Path):

@@ -134,14 +134,39 @@ def build_paddleocr() -> Any:
     return PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
 
 
+#: The one PaddleOCR build every OCR service shares, done or in flight.
+_paddle_build: asyncio.Task[Any] | None = None
+
+
+def _note_build_failure(task: asyncio.Task[Any]) -> None:
+    """Read a failed build's exception, so a build whose readers were all
+    cancelled doesn't warn about it at garbage collection."""
+    if not task.cancelled():
+        task.exception()
+
+
+async def shared_paddleocr() -> Any:
+    """The PaddleOCR engine, built once for every OCR service and request.
+
+    The build is a task of its own and readers wait on it through a shield, so
+    a read cancelled by its deadline leaves the build running for the next one.
+    A build that failed is started again.
+    """
+    global _paddle_build
+    build = _paddle_build
+    if build is None or (build.done() and (build.cancelled() or build.exception() is not None)):
+        build = asyncio.ensure_future(asyncio.to_thread(build_paddleocr))
+        build.add_done_callback(_note_build_failure)
+        _paddle_build = build
+    return await asyncio.shield(build)
+
+
 class DocumentOCRService:
     """Unified service for extracting data from documents using OCR."""
 
     def __init__(self):
         """Initialize the OCR service."""
         self.supported_formats = {".pdf", ".jpg", ".jpeg", ".png"}
-        self._paddleocr = None
-        self._paddle_lock = asyncio.Lock()
 
     async def extract_insurance_data(
         self,
@@ -418,14 +443,6 @@ class DocumentOCRService:
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
-    async def _paddle_engine(self) -> Any:
-        """The PaddleOCR engine, built once. The build runs in a thread, so the
-        lock keeps a second read from loading another one meanwhile."""
-        async with self._paddle_lock:
-            if self._paddleocr is None:
-                self._paddleocr = await asyncio.to_thread(build_paddleocr)
-        return self._paddleocr
-
     async def _paddleocr_extract_bytes(
         self, img_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS
     ) -> str:
@@ -433,7 +450,7 @@ class DocumentOCRService:
         try:
             import numpy as np
 
-            paddle = await self._paddle_engine()
+            paddle = await shared_paddleocr()
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 

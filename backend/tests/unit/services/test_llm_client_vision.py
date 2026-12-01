@@ -524,4 +524,5 @@ class TestReadBudget:
         assert len(ours) == 1
         # The timer's TimeoutError has no text of its own; the line still says what happened.
         assert not ours[0].rstrip().endswith(":")
-        assert "0.5 s" in ours[0]
+        # It names the cap once, and doesn't repeat it as the reason.
+        assert ours[0].count("0.5 s") == 1

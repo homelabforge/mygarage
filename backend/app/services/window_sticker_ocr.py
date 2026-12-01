@@ -14,10 +14,10 @@ import pytesseract
 from app.services.document_images import PdfBusyError, open_upright, pdf_text
 from app.services.document_ocr import (
     TESSERACT_TIMEOUT_SECONDS,
-    build_paddleocr,
     log_missing_tesseract,
     ocr_rendered_pdf,
     scan_time_left,
+    shared_paddleocr,
 )
 from app.services.window_sticker_parsers import (
     ParserRegistry,
@@ -41,8 +41,6 @@ class WindowStickerOCRService:
     def __init__(self):
         """Initialize the OCR service."""
         self.supported_formats = {".pdf", ".jpg", ".jpeg", ".png"}
-        self._paddleocr = None
-        self._paddle_lock = asyncio.Lock()
 
     async def extract_data_from_file(
         self,
@@ -293,18 +291,10 @@ class WindowStickerOCRService:
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         return await self._tesseract(img_bytes, timeout)
 
-    async def _paddle_engine(self) -> Any:
-        """The PaddleOCR engine, built once. The build runs in a thread, so the
-        lock keeps a second read from loading another one meanwhile."""
-        async with self._paddle_lock:
-            if self._paddleocr is None:
-                self._paddleocr = await asyncio.to_thread(build_paddleocr)
-        return self._paddleocr
-
     async def _paddleocr_extract(self, file_path: str) -> str:
         """Extract text using PaddleOCR."""
         try:
-            paddle = await self._paddle_engine()
+            paddle = await shared_paddleocr()
 
             import numpy as np
 
@@ -336,7 +326,7 @@ class WindowStickerOCRService:
         try:
             import numpy as np
 
-            paddle = await self._paddle_engine()
+            paddle = await shared_paddleocr()
 
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes))
 
