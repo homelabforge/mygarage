@@ -479,21 +479,40 @@ def spell_header(base: str, token: str) -> str:
     return f"{base} ({token})"
 
 
+def fold_header(header: str) -> str:
+    """A header the way matching compares it: spacing collapsed and the name
+    case-folded, so a hand-typed `tread depth  (mm)` still finds its column.
+    A trailing `(unit)` keeps its case: `L` (litres) and `l` are different units.
+    """
+    text = " ".join(header.split())
+    open_paren = text.rfind(" (")
+    if text.endswith(")") and open_paren > 0:
+        return f"{text[:open_paren].casefold()} ({text[open_paren + 2 : -1].strip()})"
+    return text.casefold()
+
+
+def _same_header(a: str, b: str) -> bool:
+    return fold_header(a) == fold_header(b)
+
+
 def _split_token(header: str, bases: tuple[str, ...]) -> tuple[str, str] | None:
     """`("Odometer", "mi")` for `"Odometer (mi)"`, else None.
 
-    Case-preserving throughout: the token is never lowercased, because `L`
-    (litres) and `l` are different vocabulary entries.
+    The base matches whatever its case or spacing and comes back spelled as
+    `bases` has it. The token is never lowercased, because `L` (litres) and
+    `l` are different vocabulary entries.
     """
-    if not header.endswith(")"):
+    text = " ".join(header.split())
+    if not text.endswith(")"):
         return None
-    open_paren = header.rfind(" (")
+    open_paren = text.rfind(" (")
     if open_paren <= 0:
         return None
-    base = header[:open_paren]
-    if base not in bases:
+    named = text[:open_paren].casefold()
+    base = next((b for b in bases if b.casefold() == named), None)
+    if base is None:
         return None
-    return base, header[open_paren + 2 : -1]
+    return base, text[open_paren + 2 : -1].strip()
 
 
 def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBinding | None:
@@ -504,7 +523,7 @@ def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBi
     an unrecognised token.
     """
     for entry in spec.legacy:
-        if entry.header != header:
+        if not _same_header(entry.header, header):
             continue
         if entry.declared is not None:
             return ColumnBinding(header, spec.quantity, entry.declared)
@@ -518,7 +537,7 @@ def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBi
         # The name establishes nothing; the file context decides later.
         return ColumnBinding(header, spec.quantity, "")
 
-    if spec.needs_token and header in spec.bases:
+    if spec.needs_token and any(_same_header(header, base) for base in spec.bases):
         _reject(
             f"{header} needs a unit, like {spell_header(header, _CANONICAL_TOKEN[spec.quantity])}."
         )
@@ -578,13 +597,13 @@ def _is_legacy_imperial(marker: str, version: str, bound: Mapping[str, ColumnBin
     # R9's definition, stated rather than inferred: the v2 standalone odometer
     # export was a bare `Reading` column of miles with no marker and no version.
     distance = bound.get(DISTANCE)
-    if distance is not None and distance.header == V2_ODOMETER_READING_HEADER:
+    if distance is not None and _same_header(distance.header, V2_ODOMETER_READING_HEADER):
         return True
 
     # Column shape: the imperial names present without their metric siblings.
-    headers = {binding.header for binding in bound.values()}
-    has_imperial = bool(headers & {"Mileage", "Gallons"})
-    has_metric = bool(headers & {"Odometer (km)", "Liters"})
+    headers = {fold_header(binding.header) for binding in bound.values()}
+    has_imperial = bool(headers & {"mileage", "gallons"})
+    has_metric = bool(headers & {"odometer (km)", "liters"})
     return has_imperial and not has_metric
 
 
@@ -604,7 +623,7 @@ def build_csv_unit_context(
     service-history report, and either of the two v6 report exports.
     """
     headers = list(fieldnames or [])
-    rejection = REJECTED_HEADER_TUPLES.get(tuple(headers))
+    rejection = _REJECTED_FOLDED.get(tuple(fold_header(h) for h in headers))
     if rejection is not None:
         _reject(rejection)
 
@@ -905,5 +924,13 @@ REJECTED_HEADER_TUPLES: Mapping[tuple[str, ...], str] = MappingProxyType(
             headers: _ALL_RECORDS_REPORT_DETAIL
             for headers in _report_header_variants(ALL_RECORDS_REPORT_HEADERS)
         },
+    }
+)
+# The same tuples as `fold_header` reads them, so a case or spacing change
+# can't slip a report past the guard.
+_REJECTED_FOLDED: Mapping[tuple[str, ...], str] = MappingProxyType(
+    {
+        tuple(fold_header(h) for h in headers): detail
+        for headers, detail in REJECTED_HEADER_TUPLES.items()
     }
 )

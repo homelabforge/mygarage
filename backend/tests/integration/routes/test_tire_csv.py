@@ -517,7 +517,7 @@ class TestBadRows:
         assert (data["success_count"], data["error_count"]) == (2, 2)
         assert data["errors"] == [
             "Row 3: Tread Depth is not a number",
-            "Row 4: tread_depth_mm must be at most 30, not 31.00",
+            "Row 4: Tread Depth (mm) must be at most 30, not 31.00",
         ]
         assert [t.dot_code for t in await _tires(db_session, vin)] == ["2324", "2525"]
 
@@ -725,3 +725,191 @@ class TestWheelTabs:
         await _import(client, auth_headers, vin, f"{HEADER}\n{SAME_ROW}")
 
         assert await _effective_layout(client, auth_headers, vin) == "four"
+
+
+async def _post_odometer(client: AsyncClient, headers: dict[str, str], vin: str) -> None:
+    response = await client.post(
+        f"/api/vehicles/{vin}/odometer",
+        json={"vin": vin, "date": "2026-03-01", "odometer_km": 12345, "notes": "seed"},
+        headers=headers,
+    )
+    assert response.status_code in (200, 201), response.text
+
+
+class TestNotATireFile:
+    async def test_an_odometer_export_is_refused_and_changes_nothing(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """A real odometer export, picked from the wrong drawer: no blank
+        tires, no set, and the boat's wheel tab stays off."""
+        vin = await new_vehicle(vehicle_type="Boat")
+        await _post_odometer(client, auth_headers, vin)
+        exported = await client.get(
+            f"/api/export/vehicles/{vin}/odometer/csv", headers=auth_headers
+        )
+        assert exported.status_code == 200, exported.text
+
+        response = await _import(client, auth_headers, vin, exported.text)
+
+        assert response.status_code == 400, response.text
+        assert "Brand, Model, Size or DOT" in response.json()["detail"]
+        assert await _tires(db_session, vin) == []
+        assert await _sets(db_session, vin) == []
+        assert await _effective_layout(client, auth_headers, vin) == "none"
+
+    async def test_trailing_comma_rows_are_skipped_without_a_word(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        body = "\n".join([HEADER, SAME_ROW, ",,,,,,,,,,,,,,", ",,,,", ",,,,,,,,,,,,,,,,,,,,", ""])
+
+        data = (await _import(client, auth_headers, vin, body)).json()
+
+        assert (data["success_count"], data["error_count"], data["total_processed"]) == (1, 0, 1)
+        assert [t.dot_code for t in await _tires(db_session, vin)] == ["2324"]
+
+    async def test_a_row_with_nothing_on_the_sidewall_is_a_row_error(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle(vehicle_type="Boat")
+        body = f"{HEADER}\n8,metric,,,,,,stored,,,7.00,,,,just a note"
+
+        data = (await _import(client, auth_headers, vin, body)).json()
+
+        assert data["errors"] == ["Row 2: Brand, Model, Size or DOT is required"]
+        assert await _tires(db_session, vin) == []
+        assert await _effective_layout(client, auth_headers, vin) == "none"
+
+
+class TestRetiredTiresMatchRetiredRows:
+    async def test_a_retired_tire_does_not_swallow_a_stored_one(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """Last season's retired tire and the new one share every sidewall
+        value. The stored row is a different tire and imports; the second time
+        it's the duplicate."""
+        vin = await new_vehicle()
+        db_session.add(
+            Tire(
+                vin=vin,
+                brand="Nokian",
+                model_name="Hakka 10",
+                size="225/45R17",
+                dot_code="2324",
+                retired_on=date(2025, 4, 1),
+            )
+        )
+        await db_session.commit()
+
+        first = (await _import(client, auth_headers, vin, f"{HEADER}\n{SAME_ROW}")).json()
+        again = (await _import(client, auth_headers, vin, f"{HEADER}\n{SAME_ROW}")).json()
+
+        assert (first["success_count"], first["skipped_count"]) == (1, 0)
+        assert (again["success_count"], again["skipped_count"]) == (0, 1)
+        stored = [t.retired_on for t in await _tires(db_session, vin)]
+        assert stored == [date(2025, 4, 1), None]
+
+    async def test_a_retired_row_still_matches_its_retired_tire(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        retired_row = "8,metric,Nokian,Hakka 10,225/45R17,2324,,retired,,,3.00,2.00,,2025-04-01,"
+
+        first = (await _import(client, auth_headers, vin, f"{HEADER}\n{retired_row}")).json()
+        again = (await _import(client, auth_headers, vin, f"{HEADER}\n{retired_row}")).json()
+
+        assert (first["success_count"], again["skipped_count"]) == (1, 1)
+        assert len(await _tires(db_session, vin)) == 1
+
+
+class TestMeasurementsThatAreNoNumber:
+    async def test_nan_and_infinity_are_row_errors_and_the_good_rows_import(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        body = "\n".join(
+            [
+                HEADER,
+                SAME_ROW,
+                "8,metric,A,B,1,11,,stored,,,7.00,2.00,sNaN,,",
+                "8,metric,A,B,1,12,,stored,,,Infinity,2.00,240.00,,",
+                "8,metric,A,B,1,13,,stored,,,7.00,NaN,240.00,,",
+                SAME_ROW.replace(",2324,", ",2525,"),
+            ]
+        )
+
+        response = await _import(client, auth_headers, vin, body)
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["errors"] == [
+            "Row 3: Pressure (kpa) must be a number",
+            "Row 4: Tread Depth (mm) must be a number",
+            "Row 5: Min Tread (mm) must be a number",
+        ]
+        assert [t.dot_code for t in await _tires(db_session, vin)] == ["2324", "2525"]
+
+    async def test_a_pressure_too_big_to_convert_is_a_row_error(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        header = "Brand,Model,Size,DOT,Status,Pressure (bar)"
+        body = f"{header}\nA,B,1,1,stored,1e999999\nA,B,1,2,stored,2.4"
+
+        data = (await _import(client, auth_headers, vin, body)).json()
+
+        assert data["errors"] == ["Row 2: Pressure (bar) is too large"]
+        assert [t.pressure_kpa for t in await _tires(db_session, vin)] == [Decimal("240.00")]
+
+
+class TestHeadersAsTyped:
+    async def test_case_and_spacing_dont_drop_a_column(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """A hand-made sheet: lowercase names and stray spaces still land."""
+        vin = await new_vehicle()
+        body = " brand ,MODEL,size,dot ,tread depth  (mm), Pressure (kpa)\nNokian,Hakka,225/45R17,2324,7.5,240"
+
+        data = (await _import(client, auth_headers, vin, body)).json()
+
+        assert data["success_count"] == 1, data
+        (tire,) = await _tires(db_session, vin)
+        assert (tire.brand, tire.model_name, tire.dot_code) == ("Nokian", "Hakka", "2324")
+        assert (tire.tread_depth_mm, tire.pressure_kpa) == (Decimal("7.50"), Decimal("240.00"))
+
+    async def test_a_unitless_column_in_any_case_is_refused(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """`tread depth` with no unit is the same mistake as `Tread Depth`."""
+        vin = await new_vehicle()
+        body = "Brand,Model,tread depth\nNokian,Hakka,7"
+
+        response = await _import(client, auth_headers, vin, body)
+
+        assert response.status_code == 400, response.text
+        assert "needs a unit" in response.json()["detail"]
+        assert await _tires(db_session, vin) == []
+
+    async def test_two_spellings_of_one_column_are_refused(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+        body = "Brand,brand,Model\nNokian,Other,Hakka"
+
+        response = await _import(client, auth_headers, vin, body)
+
+        assert response.status_code == 400, response.text
+        assert await _tires(db_session, vin) == []
+
+
+class TestBoundsInTheFilesTerms:
+    async def test_an_in32_file_hears_about_its_own_unit(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """30 mm is the cap; the file says 32nds, so the error does too."""
+        vin = await new_vehicle()
+        body = "Brand,Model,Size,DOT,Status,Tread Depth (in32)\nA,B,1,1,stored,40"
+
+        data = (await _import(client, auth_headers, vin, body)).json()
+
+        assert data["errors"] == ["Row 2: Tread Depth (in32) must be at most 37.7952, not 40"]

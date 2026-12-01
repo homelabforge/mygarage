@@ -461,7 +461,8 @@ class TestAnImportPastTheMoneyColumn:
                 f"2043-06-01,1000,Engine,{PAST_MAX}",
                 ServiceVisit,
                 {"date": date(2043, 6, 1)},
-                f"cost must be at most {MONEY_MAX}, not {PAST_MAX}",
+                # The file's header, not the API field.
+                f"Cost must be at most {MONEY_MAX}, not {PAST_MAX}",
                 id="service-cost",
             ),
             pytest.param(
@@ -470,7 +471,7 @@ class TestAnImportPastTheMoneyColumn:
                 f"2043-06-02,Registration,{PAST_MAX},2044-06-02,big",
                 TaxRecord,
                 {"date": date(2043, 6, 2)},
-                f"amount must be at most {MONEY_MAX}, not {PAST_MAX}",
+                f"Amount must be at most {MONEY_MAX}, not {PAST_MAX}",
                 id="tax-amount",
             ),
         ],
@@ -523,3 +524,60 @@ class TestAnImportPastTheMoneyColumn:
         assert data["service_records"]["error_count"] == 1, data
         assert f"cost must be at most {MONEY_MAX}, not {PAST_MAX}" in data["errors"][0], data
         assert await _count(db_session, ServiceVisit, vin, date=date(2043, 6, 3)) == 0
+
+
+class TestSiblingCsvImportsReadAsTyped:
+    async def test_a_signalling_nan_odometer_names_its_column(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ):
+        """sNaN raises on the first sum; it's a row error that says which cell."""
+        data = await _post_csv(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            "fuel",
+            "Date,Odometer (km),Liters,Total Cost\n2043-07-01,sNaN,40,60.00\n",
+        )
+
+        assert data["errors"] == ["Row 2: Odometer (km) must be a number"], data
+
+    async def test_a_miles_reading_past_the_cap_is_said_in_miles(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ):
+        data = await _post_csv(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            "odometer",
+            "Date,Reading (mi),Notes\n2043-07-02,70000000,far\n",
+        )
+
+        assert data["errors"] == [
+            "Row 2: Reading (mi) must be at most 62137119.2175, not 70000000"
+        ], data
+
+    async def test_lowercase_headers_still_import(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+    ):
+        vin = own_vehicle.vin
+        data = await _post_csv(
+            client,
+            auth_headers,
+            vin,
+            "odometer",
+            "date , reading (km),NOTES\n2043-07-03,4321,typed\n",
+        )
+
+        assert data["success_count"] == 1, data
+        record = (
+            await db_session.execute(
+                select(OdometerRecord).where(
+                    OdometerRecord.vin == vin, OdometerRecord.date == date(2043, 7, 3)
+                )
+            )
+        ).scalar_one()
+        assert (record.odometer_km, record.notes) == (Decimal("4321"), "typed")

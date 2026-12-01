@@ -39,6 +39,7 @@ from app.routes.import_data._matching import (
     _COLUMN_SCALE,
     _at_scale,
     _converted_value_matches,
+    _finite,
     _matches,
     _money_matches,
     _odometer_matches,
@@ -126,13 +127,16 @@ def _csv_fuel_price(
     only place it's written, so without that column the row is refused.
     """
     header = units.column(PRICE_PER_VOLUME)
-    raw = parse_decimal(row.get(header) or "") if header is not None else None
+    raw = _finite(header, parse_decimal(row.get(header) or "")) if header is not None else None
     basis = _in_vocabulary(
         _blank_to_none((row.get("Price Basis") or "").strip()), "price_basis", PRICE_BASIS_VALUES
     ) or _derive_price_basis(raw, liters=liters, propane_liters=propane_liters, kwh=kwh)
     if raw is not None and basis == "per_weight" and units.column(MASS) is None:
         raise _RowError("a per_weight price needs the Tank Size column to say what weight it's per")
-    price = units.price_to_canonical(raw, basis)
+    try:
+        price = units.price_to_canonical(raw, basis)
+    except ArithmeticError as e:  # decimal's Overflow: too big to convert
+        raise _RowError(f"{header} is too large") from e
     # R7: a converted price is rounded to the column's scale, like `_canonical_cell` does.
     if units.price_converts(basis):
         price = _at_scale(price, _COLUMN_SCALE[PRICE_PER_VOLUME])

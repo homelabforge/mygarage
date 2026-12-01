@@ -715,8 +715,9 @@ async def test_an_import_past_the_column_says_why(client, auth_headers, test_ses
     )
     assert result["success_count"] == 0 and result["error_count"] == 3, result
     premium, deductible, limit = result["errors"]
-    assert f"premium_share must be at most {MONEY_MAX}" in premium, premium
-    assert f"deductible must be at most {MONEY_MAX}" in deductible, deductible
+    # The CSV names its own columns; the JSON below keeps the API's names.
+    assert f"Premium must be at most {MONEY_MAX}" in premium, premium
+    assert f"Deductible must be at most {MONEY_MAX}" in deductible, deductible
     assert f"limit_primary must be at most {MONEY_MAX}" in limit, limit
     assert await _fresh_policies(test_sessionmaker) == []
 
