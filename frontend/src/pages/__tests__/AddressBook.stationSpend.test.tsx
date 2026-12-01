@@ -130,6 +130,19 @@ describe('AddressBook page: station spend', () => {
     expect(screen.queryByText(/^Fuel: /)).not.toBeInTheDocument()
   })
 
+  it('shows it on a station filed under Service that the fill-up picker still offers', async () => {
+    // The backend counts a gas_station POI type as a station whatever the chip says.
+    await showPage(station(TWO_FILLS, { category: 'Service', poi_category: 'gas_station' }))
+
+    expect(screen.getByText('Spent $80.00 over 2 fill-ups')).toBeInTheDocument()
+  })
+
+  it('shows it on a hand-typed category in another case', async () => {
+    await showPage(station(TWO_FILLS, { category: ' gas station ', poi_category: null }))
+
+    expect(screen.getByText('Spent $80.00 over 2 fill-ups')).toBeInTheDocument()
+  })
+
   it('shows it on a station the POI Finder saved by type alone', async () => {
     await showPage(station(TWO_FILLS, { category: null, poi_category: 'gas_station' }))
 

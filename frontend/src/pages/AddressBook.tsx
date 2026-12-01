@@ -39,7 +39,7 @@ import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { formatCurrencyZero } from '../utils/formatUtils'
 import { formatPricePerUnit } from '../utils/decimalSafe'
 import { singleVolumeUnitLabel } from '../utils/unitFormat'
-import { FUEL_TYPE_VALUES } from '../constants/fuel'
+import { isFuelType } from '../constants/fuel'
 
 // Icon per canonical category, used on both the filter chips and the card badge.
 const CATEGORY_ICONS: Record<string, IconType> = {
@@ -53,6 +53,12 @@ const CATEGORY_ICONS: Record<string, IconType> = {
 
 // The category a card badge and the chip filter operate on: the manual
 // category (as its chip when it is one, in any case), else the POI type's chip.
+/** The backend's gas station rule (utils/gas_station.py): either field says so.
+ *  The chip can say Service while the fill-up picker still offers the place. */
+export function isGasStation(entry: Pick<AddressBookEntry, 'category' | 'poi_category'>): boolean {
+  return entry.poi_category === 'gas_station' || entry.category?.trim().toLowerCase() === 'gas station'
+}
+
 export function displayCategory(entry: Pick<AddressBookEntry, 'category' | 'poi_category'>): string {
   const manual = entry.category?.trim() ?? ''
   // The POI Finder and the old fill-up quick add wrote lowercase 'service' for
@@ -75,7 +81,7 @@ function StationSpend({ stats }: { stats: StationFuelStats }): React.JSX.Element
   // 'liquid' and any type the app doesn't know read as plain "Fuel".
   const kindLabel = (kind: string): string => {
     if (kind === 'propane') return t('forms:fuel.fuelTypes.propane_lpg')
-    if ((FUEL_TYPE_VALUES as readonly string[]).includes(kind)) return t(`forms:fuel.fuelTypes.${kind}`)
+    if (isFuelType(kind)) return t(`forms:fuel.fuelTypes.${kind}`)
     return t('addressBook.fuelKindLiquid')
   }
 
@@ -251,7 +257,7 @@ export default function AddressBook() {
                     </Chip>
                   )}
 
-                  {cat === 'Gas Station' && entry.fuel_stats && <StationSpend stats={entry.fuel_stats} />}
+                  {isGasStation(entry) && entry.fuel_stats && <StationSpend stats={entry.fuel_stats} />}
 
                   {entry.email && (
                     <a
