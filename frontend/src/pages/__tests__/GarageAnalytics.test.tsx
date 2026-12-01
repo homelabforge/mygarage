@@ -176,6 +176,19 @@ describe('GarageAnalytics — Running Costs by Vehicle', () => {
     expect(screen.getAllByText('Ram')).toHaveLength(2)
   })
 
+  it('fills each spend bar with the accent meter on a border track in the card', async () => {
+    render(<GarageAnalytics />)
+    await screen.findByText('$13,200.00')
+    // The category rows share the track class but fill in chart colours.
+    const tracks = document.querySelectorAll('[class~="h-2"][class~="bg-garage-border/40"]')
+    expect(tracks).toHaveLength(3)
+    for (const track of tracks) {
+      expect(track.firstElementChild).toHaveClass('bg-(--accent-meter)')
+      expect(track.firstElementChild).not.toHaveClass('bg-primary')
+      expect(track.closest('.bg-garage-surface')).not.toBeNull()
+    }
+  })
+
   it('keeps all 9 table columns, including Inspection and Detailing', async () => {
     render(<GarageAnalytics />)
     await screen.findByText('$13,200.00')

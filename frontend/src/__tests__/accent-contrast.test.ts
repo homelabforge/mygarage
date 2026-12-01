@@ -235,7 +235,37 @@ describe('reminder meter fill on its track', () => {
     }
   })
 
+  // The spend bars on garage analytics fill with the meter too, on a
+  // bg-garage-border/40 track inside a bg-garage-surface card.
+  // GarageAnalytics.test.tsx pins those classes.
+  const rgbaOf = (source: string, prop: string): [string, number] => {
+    const m = source.match(new RegExp(`${prop}\\s*:\\s*rgba\\(\\s*(\\d+),\\s*(\\d+),\\s*(\\d+),\\s*([\\d.]+)\\s*\\)`, 'i'))
+    if (!m) return ['', 0]
+    const hex = '#' + m.slice(1, 4).map((c) => Number(c).toString(16).padStart(2, '0')).join('')
+    return [hex, Number(m[4])]
+  }
+  const spendTrack = (source: string): string => {
+    const [border, alpha] = rgbaOf(source, '--color-border')
+    return composite(border, hexOf(source, '--color-surface'), alpha * 0.4)
+  }
+  const SPEND_TRACK = { dark: spendTrack(darkCss), light: spendTrack(lightBlock) }
+
+  it('reads the spend bar track for each theme out of index.css', () => {
+    expect(SPEND_TRACK).toEqual({ dark: '#171b20', light: '#f3f4f5' })
+  })
+
+  it('would catch the old pale spend bar in light mode', () => {
+    expect(contrastRatio(ACCENTS.amber.accent, SPEND_TRACK.light)).toBeLessThan(3)
+  })
+
   describe.each(ACCENT_KEYS)('%s', (key) => {
+    it.each(['dark', 'light'] as const)('clears 3:1 as a spend bar on the %s track', (theme) => {
+      const meter = accentCssVars(key, theme)['--accent-meter']
+      const ratio = contrastRatio(meter, SPEND_TRACK[theme])
+      expect(ratio, `${key} ${theme}: ${meter} on ${SPEND_TRACK[theme]} = ${ratio.toFixed(2)}:1`)
+        .toBeGreaterThanOrEqual(3)
+    })
+
     it.each(['dark', 'light'] as const)('clears 3:1 on the %s track at every warm step', (theme) => {
       const meter = accentCssVars(key, theme)['--accent-meter']
       for (const step of STEPS) {
@@ -281,7 +311,7 @@ describe('pre-React inline script', () => {
   // The inline script cannot `import` constants/accents.ts — it runs before
   // React, ahead of the module graph — so it duplicates the accent table as
   // a plain object literal: `key: [accent, solid, onSolid, fgDark, fgLight,
-  // soft, line]` (see the `var A = {...}` block in index.html). This test
+  // soft, line, meterLight]` (see the `var A = {...}` block in index.html). This test
   // parses that literal out of index.html and compares it POSITIONALLY
   // against ACCENTS, role by role. No substring matching: a value that
   // merely appears somewhere else in the file (e.g. an identical `solid`

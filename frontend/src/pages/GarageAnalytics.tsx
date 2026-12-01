@@ -495,7 +495,7 @@ export default function GarageAnalytics() {
                     </div>
                     <div className="h-2 rounded-full bg-garage-border/40 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-(--accent-meter)"
                         style={{ width: `${maxVehicleCost > 0 ? (vehicle.totalCost / maxVehicleCost) * 100 : 0}%` }}
                       />
                     </div>
