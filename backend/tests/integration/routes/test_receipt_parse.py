@@ -17,6 +17,16 @@ from app.models.fuel import FuelRecord
 from app.models.settings import Setting
 from tests._pymupdf import pymupdf_busy
 
+
+def _bmp() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (20, 20), "white").save(buffer, format="BMP")
+    return buffer.getvalue()
+
+
+#: A real BMP, whose DIB header size at byte 14 says it is one.
+_BMP = _bmp()
+
 #: The first bytes of a JPEG, so the upload passes the type check and OCR is what's tested.
 JPEG_HEAD = b"\xff\xd8\xff\xe0"
 
@@ -606,6 +616,7 @@ class TestReceiptParse:
         [
             pytest.param("notes.txt", b"just some text", id="text"),
             pytest.param("receipt.jpg", b"MZ\x90\x00 not a photo", id="renamed"),
+            pytest.param("notes.txt", b"BMW service 40 L 60.00", id="text-starting-bm"),
         ],
     )
     async def test_a_file_that_isnt_a_receipt_is_refused(
@@ -637,6 +648,13 @@ class TestReceiptParse:
             pytest.param(
                 "scan.pdf", b"\x00" * 600 + b"%PDF-1.7 late marker", True, id="pdf-marker-late"
             ),
+            pytest.param(
+                "photo.jpg",
+                JPEG_HEAD + b"Exif comment: saved from %PDF-1.4",
+                False,
+                id="jpeg-mentioning-pdf",
+            ),
+            pytest.param("scan.bmp", _BMP, False, id="bmp"),
         ],
     )
     async def test_the_bytes_decide_what_a_receipt_is(

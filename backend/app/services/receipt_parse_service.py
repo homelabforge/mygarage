@@ -30,10 +30,11 @@ _IMAGE_MAGIC = (
     b"\x89PNG\r\n\x1a\n",
     b"GIF87a",
     b"GIF89a",
-    b"BM",
     b"II*\x00",  # TIFF, little-endian
     b"MM\x00*",  # TIFF, big-endian
 )
+#: The DIB header sizes a real BMP carries at byte 14, so "BMW service" text isn't one.
+_BMP_DIB_SIZES = frozenset({12, 40, 52, 56, 64, 108, 124})
 #: ISO base media brands a HEIC or HEIF photo carries after `ftyp`.
 _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
 
@@ -41,16 +42,18 @@ _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b
 def receipt_is_pdf(data: bytes) -> bool:
     """Whether the upload is a PDF or an image OCR reads, by its bytes alone. A
     PDF's marker may sit anywhere in its first 1024 bytes, as MuPDF allows.
-    Anything else is a 400 naming what a receipt can be."""
-    if b"%PDF" in data[:1024]:
-        return True
-    head = data[:16]
+    Image signatures are tried first, so a photo whose metadata mentions %PDF
+    is still a photo. Anything else is a 400 naming what a receipt can be."""
+    head = data[:32]
     if (
         head.startswith(_IMAGE_MAGIC)
+        or (head[:2] == b"BM" and int.from_bytes(head[14:18], "little") in _BMP_DIB_SIZES)
         or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
         or (head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS)
     ):
         return False
+    if b"%PDF" in data[:1024]:
+        return True
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=RECEIPT_TYPE_DETAIL)
 
 
