@@ -16,17 +16,26 @@ vi.mock('../../hooks/useInsuranceProfile', () => ({
   useInsuranceProfile: () => ({ country: null, policyTypes: [], coverageKeys: [], noClaims: null }),
 }))
 // Each status starts cold like a real useQuery: loading with no data, the
-// answer a tick later, and cached after that.
+// answer a tick later, and cached after that. `refetch` answers again a tick
+// later with a newer dataUpdatedAt, like the real one.
 const useInsurancePoliciesMock = vi.fn()
+const refetches: string[] = []
 function useFakePolicies(status: string): unknown {
   useInsurancePoliciesMock(status)
-  const [landed, setLanded] = useState<string[]>([])
+  const [landedAt, setLandedAt] = useState<Record<string, number>>({})
+  const land = (): void => setLandedAt((done) => ({ ...done, [status]: Date.now() }))
   useEffect(() => {
-    const id = setTimeout(() => setLanded((done) => [...done, status]), 0)
+    if (landedAt[status] !== undefined) return
+    const id = setTimeout(land, 0)
     return () => clearTimeout(id)
-  }, [status])
-  if (!landed.includes(status)) return { data: undefined, isLoading: true, error: null }
-  return answers[status]
+  }, [status]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (landedAt[status] === undefined) return { data: undefined, isLoading: true, error: null }
+  const refetch = async (): Promise<void> => {
+    refetches.push(status)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    land()
+  }
+  return { ...answers[status], dataUpdatedAt: landedAt[status], isFetching: false, refetch }
 }
 vi.mock('@/hooks/queries/useInsuranceRecords', () => ({
   useInsurancePolicies: (status: string) => useFakePolicies(status),
@@ -67,6 +76,8 @@ function Jump(): React.JSX.Element {
     <>
       <button type="button" onClick={() => navigate('/insurance?policy=11')}>jump-11</button>
       <button type="button" onClick={() => navigate('/insurance?policy=5')}>jump-5</button>
+      <button type="button" onClick={() => navigate('/insurance')}>bare</button>
+      <button type="button" onClick={() => navigate(-1)}>back</button>
     </>
   )
 }
@@ -84,6 +95,7 @@ let scrolled: Element[] = []
 
 beforeEach(() => {
   useInsurancePoliciesMock.mockReset()
+  refetches.length = 0
   answers = {
     current: { data: [ACTIVE], isLoading: false, error: null },
     all: { data: [ACTIVE, EXPIRED, OLDER], isLoading: false, error: null },
@@ -176,5 +188,42 @@ describe('Insurance: a linked policy', () => {
 
     expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByText('Expired Co')).toBeNull()
+  })
+
+  it('Back to an expired link after a bare visit opens history and lands again', async () => {
+    window.history.pushState({}, '', '/insurance?policy=9')
+    render(
+      <>
+        <Insurance />
+        <Jump />
+      </>,
+    )
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Expired Co')))
+
+    fireEvent.click(screen.getByRole('button', { name: 'bare' }))
+    fireEvent.click(historyButton())
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    fireEvent.click(screen.getByRole('button', { name: 'back' }))
+
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Expired Co')))
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
+    expect(scrolled).toHaveLength(2)
+  })
+
+  it('history that failed to load for an expired link can still be turned off', async () => {
+    answers.all = { data: undefined, isLoading: false, error: new Error('boom') }
+    window.history.pushState({}, '', '/insurance?policy=9')
+    render(<Insurance />)
+    // The toggle stays on the page while history can't load, so there's a way back.
+    await screen.findByText(/insuranceList\.loadAction/)
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(historyButton())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
   })
 })

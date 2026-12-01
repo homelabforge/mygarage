@@ -56,7 +56,12 @@ export default function PolicyBoard({
   const cards = useRef(new Map<number, HTMLElement>())
   const landedOn = useRef<string | null>(null)
   useEffect(() => {
-    if (linkedPolicyId == null || linkKey == null || landedOn.current === linkKey) return
+    if (linkedPolicyId == null) {
+      // Coming Back to the link later lands again.
+      landedOn.current = null
+      return
+    }
+    if (linkKey == null || landedOn.current === linkKey) return
     const card = cards.current.get(linkedPolicyId)
     if (!card) return
     landedOn.current = linkKey
@@ -89,9 +94,13 @@ export default function PolicyBoard({
   }
 
   if (error) {
+    // The toolbar stays, so history that failed to load can be switched back off.
     return (
-      <div className="bg-danger/10 border border-danger rounded-lg p-4">
-        <p className="text-danger">{getActionErrorMessage(error, t('insuranceList.loadAction'))}</p>
+      <div>
+        {toolbar && <div className="flex justify-end items-center gap-2 flex-wrap mb-6">{toolbar}</div>}
+        <div className="bg-danger/10 border border-danger rounded-lg p-4">
+          <p className="text-danger">{getActionErrorMessage(error, t('insuranceList.loadAction'))}</p>
+        </div>
       </div>
     )
   }

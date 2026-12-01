@@ -7,6 +7,9 @@ import { Button, PageContainer } from '@/components/ui'
 import { useInsurancePolicies } from '@/hooks/queries/useInsuranceRecords'
 import { useDownloadExport } from '@/hooks/useDownloadExport'
 
+/** One visit to a ?policy= link: when it began, and how far its look got. */
+type LinkCheck = { key: string; startedAt: number; forced: boolean; done: boolean }
+
 /** The household's insurance in one place: each policy once, with every vehicle
  *  it covers listed beneath it. */
 export default function Insurance() {
@@ -16,21 +19,37 @@ export default function Insurance() {
   // A calendar renewal or a search hit links here with ?policy=.
   const linkedPolicy = Number(searchParams.get('policy')) || null
   const [showHistory, setShowHistory] = useState(false)
-  const { data: policies = [], isLoading, error } = useInsurancePolicies(
+  const { data: policies = [], isLoading, isFetching, error, dataUpdatedAt, refetch } = useInsurancePolicies(
     showHistory ? 'all' : 'current'
   )
 
-  // Each visit to a link gets one look: if the shown list doesn't have the
-  // policy (an expired term), history comes on. After that the toggle is yours.
-  const checkedLink = useRef<string | null>(null)
+  // Each visit to a link gets one look. A list cached before the visit may
+  // predate the policy (made or renewed elsewhere), so it's asked again first.
+  // If it's not current, history comes on, once. After that the toggle is yours.
+  const linkCheck = useRef<LinkCheck | null>(null)
   useEffect(() => {
-    if (linkedPolicy == null || isLoading || error || checkedLink.current === location.key) return
-    if (showHistory || policies.some((policy) => policy.id === linkedPolicy)) {
-      checkedLink.current = location.key
+    if (linkedPolicy == null) {
+      // Back to this entry later is a new visit, not one already looked at.
+      linkCheck.current = null
       return
     }
-    setShowHistory(true)
-  }, [linkedPolicy, location.key, isLoading, error, policies, showHistory])
+    if (linkCheck.current?.key !== location.key) {
+      linkCheck.current = { key: location.key, startedAt: Date.now(), forced: false, done: false }
+    }
+    const check = linkCheck.current
+    if (check.done || isLoading || isFetching || error) return
+    if (policies.some((policy) => policy.id === linkedPolicy)) {
+      check.done = true
+    } else if (dataUpdatedAt < check.startedAt) {
+      void refetch()
+    } else if (!showHistory && !check.forced) {
+      check.forced = true
+      setShowHistory(true)
+    } else {
+      // Not even in history, or history already said no: nothing to land on.
+      check.done = true
+    }
+  }, [linkedPolicy, location.key, isLoading, isFetching, error, policies, dataUpdatedAt, refetch, showHistory])
 
   // Every policy you can read, past ones too, whatever the history toggle shows.
   const { exporting, run: handleExportCSV } = useDownloadExport(
