@@ -6,6 +6,7 @@ who may do what, plus the allocation invariant that keeps a policy's premium
 and its vehicles' shares from drifting apart.
 """
 
+import asyncio
 import csv
 import io
 import logging
@@ -28,6 +29,7 @@ from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
+from app.services import read_budget
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
 from tests._logged import CaplogOnly
@@ -1525,6 +1527,39 @@ class TestPolicyPhotosWithoutAi:
         assert response.status_code == 503, response.text
         assert response.headers["Retry-After"] == "30"
         assert "Try again" in response.json()["detail"]
+
+    async def test_a_read_past_its_deadline_is_read_timed_out(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Slow offline OCR ends in our own 422 before Cloudflare's 100 s, and
+        nothing after the read (vehicle matching, the parse) runs."""
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)
+
+        async def _slow_ocr(*_a: object, **_k: object) -> str:
+            await asyncio.sleep(3)
+            return POLICY_PHOTO_TEXT
+
+        policies_before = len((await db_session.execute(select(InsurancePolicy.id))).all())
+        with (
+            patch(
+                "app.routes.insurance.document_ocr_service.extract_text_from_bytes", new=_slow_ocr
+            ),
+            patch(
+                "app.routes.insurance.InsuranceService.attachable_vehicles", new=AsyncMock()
+            ) as matching,
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "read_timed_out"}
+        matching.assert_not_awaited()
+        policies_after = len((await db_session.execute(select(InsurancePolicy.id))).all())
+        assert policies_after == policies_before
 
     @pytest.mark.parametrize("reading", [False, True], ids=["offline", "vision"])
     async def test_a_photo_over_the_pixel_budget_says_so(

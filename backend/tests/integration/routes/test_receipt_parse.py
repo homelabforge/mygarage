@@ -1,5 +1,6 @@
 """Integration tests for opt-in LLM fuel receipt parse."""
 
+import asyncio
 import io
 import json
 import math
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.settings import Setting
+from app.services import read_budget
 from tests._pymupdf import pymupdf_busy
 
 
@@ -748,6 +750,34 @@ class TestReceiptParse:
         # Telling someone who just uploaded a photo to "provide an image" is wrong.
         assert "could not read" in detail
         assert "provide text or an image file" not in detail
+
+    async def test_a_read_past_its_deadline_is_read_timed_out(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, monkeypatch
+    ):
+        """Slow OCR ends in our own 422 before Cloudflare's 100 s, and no model
+        call is started on the way out."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)
+
+        async def _slow_ocr(*_a: Any, **_k: Any) -> str:
+            await asyncio.sleep(3)
+            return "Shell 12.4 gal $45.50"
+
+        with (
+            patch(
+                "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+                new=_slow_ocr,
+            ),
+            patch("httpx.AsyncClient") as llm_client,
+        ):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("slow.jpg", JPEG_HEAD + b"slow", "image/jpeg")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "read_timed_out"}
+        llm_client.assert_not_called()
 
     async def test_oversized_text_returns_413(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session

@@ -11,6 +11,7 @@ what it sent before the refactor.
 from __future__ import annotations
 
 import base64
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,7 +24,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
-from app.services import llm_client
+from app.services import llm_client, read_budget
+from app.services.read_budget import ReadTimedOutError
 
 LLM_KEYS = ("llm_base_url", "llm_model", "llm_api_key", "llm_vision_model")
 
@@ -306,3 +308,68 @@ class TestProbe:
             result = await llm_client.probe(llm_settings, check_vision=False)
         assert result.valid is False
         assert "empty" in result.message
+
+
+def _timing_out_client() -> Any:
+    """A patched ``httpx.AsyncClient`` whose ``post`` times out."""
+    instance = AsyncMock()
+    instance.post = AsyncMock(side_effect=httpx.ReadTimeout("slow model"))
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    return patch("httpx.AsyncClient", return_value=instance)
+
+
+@pytest.mark.asyncio
+class TestReadBudget:
+    """A document read shares one deadline; the model call draws it down.
+    Outside a read (Ask My Garage, the connection test) nothing changes."""
+
+    async def test_too_little_time_left_sends_nothing(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", read_budget.MIN_MODEL_SECONDS - 1)
+        patcher, post = _mock_client()
+        with patcher as client_cls:
+            async with read_budget.read_budget():
+                with pytest.raises(ReadTimedOutError):
+                    await llm_client.chat_completion(llm_settings, system="s", user="u")
+        client_cls.assert_not_called()
+        assert post.await_count == 0
+
+    async def test_the_call_gets_only_the_time_left(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 30.0)
+        patcher, post = _mock_client()
+        with patcher as client_cls:
+            async with read_budget.read_budget():
+                await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=60.0)
+        timeout = client_cls.call_args.kwargs["timeout"]
+        assert read_budget.MIN_MODEL_SECONDS <= timeout <= 30.0
+        assert post.await_count == 1
+
+    async def test_outside_a_budget_the_call_keeps_its_own_cap(self, llm_settings):
+        patcher, _post = _mock_client()
+        with patcher as client_cls:
+            await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=60.0)
+        assert client_cls.call_args.kwargs["timeout"] == 60.0
+
+    async def test_a_model_timeout_inside_a_budget_is_read_timed_out(
+        self, llm_settings, caplog: pytest.LogCaptureFixture
+    ):
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _timing_out_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.vision_completion(
+                            llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                        )
+        ours = [r for r in caplog.records if r.name == "app.services.llm_client"]
+        assert [r.levelno for r in ours] == [logging.WARNING]
+
+    async def test_a_model_timeout_outside_a_budget_is_still_the_502(self, llm_settings):
+        with _timing_out_client():
+            with pytest.raises(HTTPException) as exc:
+                await llm_client.chat_completion(llm_settings, system="s", user="u")
+        assert exc.value.status_code == 502
+        assert exc.value.detail == "LLM endpoint request failed"

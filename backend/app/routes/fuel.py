@@ -34,6 +34,7 @@ from app.schemas.fuel import (
 )
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.fuel_service import FuelRecordService, build_fuel_response
+from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
 from app.utils.household_time import household_wall_clock_to_utc
 
@@ -108,7 +109,9 @@ async def parse_fuel_receipt(
     """Parse a fuel receipt into a draft FuelRecord payload (does not persist).
 
     Requires ``llm_receipt_parse_enabled``. Accepts multipart image/file and/or
-    a ``text`` form field. Returns draft fields only — never writes FuelRecord.
+    a ``text`` form field. Returns draft fields only and never writes FuelRecord.
+    A read that runs out of its 90 s budget (OCR plus the model) is 422
+    ``read_timed_out``.
     """
     vin = vin.upper().strip()
     await get_vehicle_or_403(vin, current_user, db, require_write=True)
@@ -138,11 +141,14 @@ async def parse_fuel_receipt(
             )
         file_bytes = await file.read()
 
-    result = await parse_receipt_draft(
-        db,
-        text=text,
-        file_bytes=file_bytes,
-    )
+    # One 90 s deadline for OCR plus the model, so a slow read answers our own
+    # 422 instead of Cloudflare's 100 s error page.
+    async with read_budget():
+        result = await parse_receipt_draft(
+            db,
+            text=text,
+            file_bytes=file_bytes,
+        )
     return FuelReceiptParseResponse.model_validate(result)
 
 

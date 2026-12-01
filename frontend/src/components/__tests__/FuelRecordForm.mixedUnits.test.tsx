@@ -540,6 +540,24 @@ describe('FuelRecordForm — odometer and temperature follow their own tokens', 
     expect(screen.queryByText('photo_too_large')).not.toBeInTheDocument()
   })
 
+  it('a receipt read that ran out of time says so, not the raw code or the generic error', async () => {
+    receipt.draft = {}
+    mockedApiPost.mockImplementation((url: string) =>
+      url.includes('parse-receipt')
+        ? Promise.reject({ response: { status: 422, data: { detail: 'read_timed_out' } } })
+        : Promise.resolve({ data: {} })
+    )
+
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'Shell 40 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('common:errors.readTimedOut')).toBeInTheDocument()
+    expect(screen.queryByText('read_timed_out')).not.toBeInTheDocument()
+    expect(screen.queryByText('fuel.receiptParseError')).not.toBeInTheDocument()
+  })
+
   it('★ the RECEIPT PREVIEW reads in the client\'s own volume unit, not canonical litres', async () => {
     // R7, and it is the one forced-unit site in this file rather than a
     // conversion branch: the preview rendered `` `${draft.liters} L` ``. The

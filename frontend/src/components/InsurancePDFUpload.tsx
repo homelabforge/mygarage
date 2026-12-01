@@ -1,7 +1,7 @@
 import { useState, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../services/api'
-import { getActionErrorMessage, isPhotoTooLarge, statusDetail } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut, statusDetail } from '../utils/httpErrorHandler'
 import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
 import type { InsurancePDFParseResponse } from '../types/insurance'
 import { CloudUpload, AlertTriangle, CheckCircle } from 'lucide-react'
@@ -161,6 +161,8 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
         setError(t('insurancePdfUpload.photoUnreadable'))
       } else if (isPhotoTooLarge(err)) {
         setError(t('insurancePdfUpload.photoTooLarge'))
+      } else if (isReadTimedOut(err)) {
+        setError(t('common:errors.readTimedOut'))
       } else if (isAiNotConfigured(err)) {
         // Only a scanned PDF gets here now: a photo is read offline or is unreadable.
         setError(t('insurancePdfUpload.scanNeedsAi'))

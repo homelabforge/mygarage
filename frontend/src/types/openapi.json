@@ -42147,7 +42147,7 @@
     },
     "/api/insurance/parse-pdf": {
       "post": {
-        "description": "Read a policy document and return what it says, persisting nothing.\n\nA PDF with a text layer is read on the server (the North American\nparsers, the French one, the generic fallback); a photo or a scan goes\nto the vision model when document reading is on (#211). With it off, a\nphoto goes through Tesseract and the same parsers, and one it can't read\nis 422 `photo_unreadable`; a scan nothing reads offline is 409\n`ai_reading_not_configured`. A photo over the pixel budget is 422\n`photo_too_large` on either path, and a PDF reader still busy with\nother uploads is a 503 with Retry-After. `source` says which path read it. A vision model\noutside the household's network answers 409 `vision_consent_required`\nfirst, until the request carries `allow_external_vision=true`.\n\n`vehicles` lists every VIN on the document with its own premium and\ndeductible where the parser finds a per-vehicle section, and every\nregistration plate when the document names no VIN (`matched_by` is\n`vin` or `plate`). `matched` marks the ones the caller has WRITE access\nto, which is what attaching one takes.",
+        "description": "Read a policy document and return what it says, persisting nothing.\n\nA PDF with a text layer is read on the server (the North American\nparsers, the French one, the generic fallback); a photo or a scan goes\nto the vision model when document reading is on (#211). With it off, a\nphoto goes through Tesseract and the same parsers, and one it can't read\nis 422 `photo_unreadable`; a scan nothing reads offline is 409\n`ai_reading_not_configured`. A photo over the pixel budget is 422\n`photo_too_large` on either path, and a PDF reader still busy with\nother uploads is a 503 with Retry-After. A read that runs out of its\n90 s budget is 422 `read_timed_out`. `source` says which path read it.\nA vision model outside the household's network answers 409\n`vision_consent_required` first, until the request carries\n`allow_external_vision=true`.\n\n`vehicles` lists every VIN on the document with its own premium and\ndeductible where the parser finds a per-vehicle section, and every\nregistration plate when the document names no VIN (`matched_by` is\n`vin` or `plate`). `matched` marks the ones the caller has WRITE access\nto, which is what attaching one takes.",
         "operationId": "parse_insurance_pdf_api_insurance_parse_pdf_post",
         "parameters": [
           {
@@ -45285,7 +45285,7 @@
     },
     "/api/registration-certificate/parse": {
       "post": {
-        "description": "Read a certificate and return what it would fill. Writes nothing.\n\nThe read is kept for 30 minutes under ``parse_token``, so the import that\nfiles the certificate on the new vehicle does not read it a second time.",
+        "description": "Read a certificate and return what it would fill. Writes nothing.\n\nThe read is kept for 30 minutes under ``parse_token``, so the import that\nfiles the certificate on the new vehicle does not read it a second time.\nA read past its 90 s budget is 422 ``read_timed_out``.",
         "operationId": "parse_registration_certificate_api_registration_certificate_parse_post",
         "parameters": [
           {
@@ -49763,7 +49763,7 @@
     },
     "/api/vehicles/{vin}/fuel/parse-receipt": {
       "post": {
-        "description": "Parse a fuel receipt into a draft FuelRecord payload (does not persist).\n\nRequires ``llm_receipt_parse_enabled``. Accepts multipart image/file and/or\na ``text`` form field. Returns draft fields only \u2014 never writes FuelRecord.",
+        "description": "Parse a fuel receipt into a draft FuelRecord payload (does not persist).\n\nRequires ``llm_receipt_parse_enabled``. Accepts multipart image/file and/or\na ``text`` form field. Returns draft fields only and never writes FuelRecord.\nA read that runs out of its 90 s budget (OCR plus the model) is 422\n``read_timed_out``.",
         "operationId": "parse_fuel_receipt_api_vehicles__vin__fuel_parse_receipt_post",
         "parameters": [
           {
@@ -53247,7 +53247,7 @@
     },
     "/api/vehicles/{vin}/registration-certificate": {
       "post": {
-        "description": "Store the certificate as a document, fill the vehicle, keep X.1 as the\nvehicle's inspection deadline, and create the suggested tax records named\nin ``tax_codes``.\n\nOwner only: it writes the vehicle row. The file is kept under the\nvehicle's documents whatever the read found, so a certificate a model\ncould not read is still filed. With a ``parse_token`` from this user's\nparse of this same file, that read is reused; otherwise (expired, another\nfile) the file is read again, consent included.",
+        "description": "Store the certificate as a document, fill the vehicle, keep X.1 as the\nvehicle's inspection deadline, and create the suggested tax records named\nin ``tax_codes``.\n\nOwner only: it writes the vehicle row. The file is kept under the\nvehicle's documents whatever the read found, so a certificate a model\ncould not read is still filed. With a ``parse_token`` from this user's\nparse of this same file, that read is reused; otherwise (expired, another\nfile) the file is read again, consent included. A read past its 90 s\nbudget is 422 ``read_timed_out`` and files nothing.",
         "operationId": "import_registration_certificate_api_vehicles__vin__registration_certificate_post",
         "parameters": [
           {

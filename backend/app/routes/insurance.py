@@ -39,6 +39,7 @@ from app.services.document_images import is_pdf
 from app.services.document_ocr import document_ocr_service
 from app.services.document_parsers.insurance import InsuranceDocumentParser, from_llm_fields
 from app.services.insurance_service import InsuranceService, plate_key
+from app.services.read_budget import read_budget
 from app.utils.logging_utils import sanitize_for_log
 
 router = APIRouter(prefix="/api/insurance", tags=["Insurance"])
@@ -255,9 +256,11 @@ async def parse_insurance_pdf(
     is 422 `photo_unreadable`; a scan nothing reads offline is 409
     `ai_reading_not_configured`. A photo over the pixel budget is 422
     `photo_too_large` on either path, and a PDF reader still busy with
-    other uploads is a 503 with Retry-After. `source` says which path read it. A vision model
-    outside the household's network answers 409 `vision_consent_required`
-    first, until the request carries `allow_external_vision=true`.
+    other uploads is a 503 with Retry-After. A read that runs out of its
+    90 s budget is 422 `read_timed_out`. `source` says which path read it.
+    A vision model outside the household's network answers 409
+    `vision_consent_required` first, until the request carries
+    `allow_external_vision=true`.
 
     `vehicles` lists every VIN on the document with its own premium and
     deductible where the parser finds a per-vehicle section, and every
@@ -272,29 +275,34 @@ async def parse_insurance_pdf(
     offline_text = ""
     offline_photo = False
     offline_pdf = is_pdf(file.filename, file.content_type)
-    if offline_pdf:
-        offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
-    elif not await document_reader_service.reading_enabled(db):
-        # No AI reading: Tesseract reads the photo like a scanned page.
-        offline_photo = True
-        offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=False)
-    if len(offline_text.strip()) >= _MIN_OFFLINE_TEXT:
-        read = document_reader_service.DocumentReadResult(
-            kind="insurance_policy", source="text", raw_text=offline_text
-        )
-    elif offline_photo:
-        raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
-    else:
-        read = await document_reader_service.read_document(
-            db,
-            kind="insurance_policy",
-            file_bytes=contents,
-            filename=file.filename,
-            content_type=file.content_type,
-            allow_external_vision=allow_external_vision,
-            # The text layer and the scan were just read, inside their own clock.
-            offline_read_done=offline_pdf,
-        )
+    # One 90 s deadline for the read, so a slow one answers our own 422 instead
+    # of Cloudflare's 100 s page. The parse and matching below stay outside it.
+    async with read_budget():
+        if offline_pdf:
+            offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
+        elif not await document_reader_service.reading_enabled(db):
+            # No AI reading: Tesseract reads the photo like a scanned page.
+            offline_photo = True
+            offline_text = await document_ocr_service.extract_text_from_bytes(
+                contents, is_pdf=False
+            )
+        if len(offline_text.strip()) >= _MIN_OFFLINE_TEXT:
+            read = document_reader_service.DocumentReadResult(
+                kind="insurance_policy", source="text", raw_text=offline_text
+            )
+        elif offline_photo:
+            raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
+        else:
+            read = await document_reader_service.read_document(
+                db,
+                kind="insurance_policy",
+                file_bytes=contents,
+                filename=file.filename,
+                content_type=file.content_type,
+                allow_external_vision=allow_external_vision,
+                # The text layer and the scan were just read, inside their own clock.
+                offline_read_done=offline_pdf,
+            )
     try:
         if read.source == "text":
             parsed = document_ocr_service.parse_insurance_text(

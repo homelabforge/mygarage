@@ -302,7 +302,8 @@
     "forCommunity": "for the homelab community"
   },
   "errors": {
-    "generic": "Something went wrong. Please try again."
+    "generic": "Something went wrong. Please try again.",
+    "readTimedOut": "Reading this document took too long. Try a smaller file or fewer pages. If it keeps happening, the AI model may be too slow for it."
   },
   "footer": "MyGarage v{{version}} - Self-hosted vehicle maintenance tracker",
   "active": "Active",

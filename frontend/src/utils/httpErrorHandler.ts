@@ -344,3 +344,8 @@ export function statusDetail(error: unknown, status: number): unknown {
 export function isPhotoTooLarge(error: unknown): boolean {
   return statusDetail(error, 422) === 'photo_too_large'
 }
+
+/** The 422 a document read answers when it ran out of its 90 s budget (OCR plus the AI model). */
+export function isReadTimedOut(error: unknown): boolean {
+  return statusDetail(error, 422) === 'read_timed_out'
+}

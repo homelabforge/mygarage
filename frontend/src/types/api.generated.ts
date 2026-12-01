@@ -2265,9 +2265,11 @@ export interface paths {
          *     is 422 `photo_unreadable`; a scan nothing reads offline is 409
          *     `ai_reading_not_configured`. A photo over the pixel budget is 422
          *     `photo_too_large` on either path, and a PDF reader still busy with
-         *     other uploads is a 503 with Retry-After. `source` says which path read it. A vision model
-         *     outside the household's network answers 409 `vision_consent_required`
-         *     first, until the request carries `allow_external_vision=true`.
+         *     other uploads is a 503 with Retry-After. A read that runs out of its
+         *     90 s budget is 422 `read_timed_out`. `source` says which path read it.
+         *     A vision model outside the household's network answers 409
+         *     `vision_consent_required` first, until the request carries
+         *     `allow_external_vision=true`.
          *
          *     `vehicles` lists every VIN on the document with its own premium and
          *     deductible where the parser finds a per-vehicle section, and every
@@ -3699,6 +3701,7 @@ export interface paths {
          *
          *     The read is kept for 30 minutes under ``parse_token``, so the import that
          *     files the certificate on the new vehicle does not read it a second time.
+         *     A read past its 90 s budget is 422 ``read_timed_out``.
          */
         post: operations["parse_registration_certificate_api_registration_certificate_parse_post"];
         delete?: never;
@@ -5259,7 +5262,9 @@ export interface paths {
          * @description Parse a fuel receipt into a draft FuelRecord payload (does not persist).
          *
          *     Requires ``llm_receipt_parse_enabled``. Accepts multipart image/file and/or
-         *     a ``text`` form field. Returns draft fields only — never writes FuelRecord.
+         *     a ``text`` form field. Returns draft fields only and never writes FuelRecord.
+         *     A read that runs out of its 90 s budget (OCR plus the model) is 422
+         *     ``read_timed_out``.
          */
         post: operations["parse_fuel_receipt_api_vehicles__vin__fuel_parse_receipt_post"];
         delete?: never;
@@ -6454,7 +6459,8 @@ export interface paths {
          *     vehicle's documents whatever the read found, so a certificate a model
          *     could not read is still filed. With a ``parse_token`` from this user's
          *     parse of this same file, that read is reused; otherwise (expired, another
-         *     file) the file is read again, consent included.
+         *     file) the file is read again, consent included. A read past its 90 s
+         *     budget is 422 ``read_timed_out`` and files nothing.
          */
         post: operations["import_registration_certificate_api_vehicles__vin__registration_certificate_post"];
         delete?: never;

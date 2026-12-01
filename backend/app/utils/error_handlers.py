@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from app.services.document_images import PdfBusyError, PhotoTooLargeError
+from app.services.read_budget import ReadTimedOutError
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -416,6 +417,28 @@ async def handle_photo_too_large(request: Request, exc: PhotoTooLargeError) -> J
     )
 
 
+#: The detail a document read past its deadline answers with.
+READ_TIMED_OUT = "read_timed_out"
+
+
+async def handle_read_timed_out(request: Request, exc: ReadTimedOutError) -> JSONResponse:
+    """A document read ran out of its 90 s budget: 422, with a code the page words.
+
+    Not a 504: Cloudflare swaps a 502 or 504 body for its own page, and the
+    code would be lost. A slow model is worth a look, so it's a warning.
+    """
+    logger.warning(
+        "Document read ran out of time on %s %s: %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+        sanitize_for_log(str(exc)),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": READ_TIMED_OUT},
+    )
+
+
 def register_exception_handler[E: Exception](
     app: FastAPI,
     exc_class: type[E],
@@ -438,8 +461,8 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     in debug too: an overflow is the client's number, so it's a 422 either way.
     Validation stays the fence; this is the backstop for a path it missed.
 
-    The secret-setting and document-reader mappings are registered after the
-    branch, in either mode. Starlette picks a handler by walking the exception's MRO, so their
+    The secret-setting, document-reader and read-deadline mappings are
+    registered after the branch, in either mode. Starlette picks a handler by walking the exception's MRO, so their
     order against the production ``Exception`` catch-all doesn't matter; but
     debug registers no catch-all, and without them would answer with a
     traceback 500 (R2-3).
@@ -458,6 +481,7 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     register_exception_handler(app, PlaintextSecretsRemain, handle_plaintext_secrets_remain)
     register_exception_handler(app, PdfBusyError, handle_pdf_busy)
     register_exception_handler(app, PhotoTooLargeError, handle_photo_too_large)
+    register_exception_handler(app, ReadTimedOutError, handle_read_timed_out)
 
 
 def safe_error_detail(exc: Exception, development_mode: bool = False) -> str:

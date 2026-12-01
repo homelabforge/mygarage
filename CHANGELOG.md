@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
 - CSV imports read column names in any case or spacing.
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
+- A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, instead of ending on Cloudflare's timeout page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed

@@ -247,6 +247,20 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
   })
 
+  it('a read that ran out of time says so, not unreadable and not the generic error', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({
+      message: 'Request failed with status code 422',
+      response: { status: 422, data: { detail: 'read_timed_out' } },
+    })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'policy.pdf', { type: 'application/pdf' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('common:errors.readTimedOut')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
+    expect(screen.queryByText(/read_timed_out|insurancePdfUpload\.parseAction|httpError/)).not.toBeInTheDocument()
+  })
+
   it('a photo read on the server is labelled as read from the photo, not the PDF', async () => {
     const user = userEvent.setup()
     postMock.mockResolvedValue({ data: parsed() })

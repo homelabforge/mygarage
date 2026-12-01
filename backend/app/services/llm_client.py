@@ -26,6 +26,7 @@ import httpx
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import read_budget
 from app.services.settings_service import SecretUnreadableError, SettingsService, reenter_message
 from app.utils.ttl_cache import TTLCache
 
@@ -226,6 +227,15 @@ async def _endpoint(db: AsyncSession, base_url: str | None = None) -> tuple[str,
     return base_url, headers
 
 
+def _endpoint_failed(err: httpx.HTTPError) -> HTTPException:
+    """The 502 for a transport or HTTP failure, logged."""
+    logger.error("LLM chat completion HTTP error: %s", err)
+    return HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="LLM endpoint request failed",
+    )
+
+
 async def _post_chat(
     db: AsyncSession, payload: dict[str, Any], *, timeout: float, base_url: str | None = None
 ) -> str:
@@ -233,8 +243,18 @@ async def _post_chat(
 
     Every failure is a 502 with a sentence the caller can show: the endpoint
     is the operator's, and a 4xx from it (a wrong key, a model the endpoint
-    does not have) is still not the user's fault.
+    does not have) is still not the user's fault. Inside a document read's
+    budget the call gets only the time left, and running out of it is
+    ``ReadTimedOutError`` instead.
     """
+    left = read_budget.remaining()
+    if left is not None:
+        if left < read_budget.MIN_MODEL_SECONDS:
+            logger.warning("Skipped the LLM call: only %.1f s left of the read's budget", left)
+            raise read_budget.ReadTimedOutError(
+                f"Only {left:.1f} s left of the read's budget for the model call"
+            )
+        timeout = min(timeout, left)
     base_url, headers = await _endpoint(db, base_url)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -245,12 +265,15 @@ async def _post_chat(
             )
             response.raise_for_status()
             body = response.json()
-    except httpx.HTTPError as err:
-        logger.error("LLM chat completion HTTP error: %s", err)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="LLM endpoint request failed",
+    except httpx.TimeoutException as err:
+        if left is None:
+            raise _endpoint_failed(err) from err
+        logger.warning("LLM call ran out of the read's budget after %.1f s: %s", timeout, err)
+        raise read_budget.ReadTimedOutError(
+            "The model didn't answer inside the read's budget"
         ) from err
+    except httpx.HTTPError as err:
+        raise _endpoint_failed(err) from err
 
     try:
         return str(body["choices"][0]["message"]["content"])

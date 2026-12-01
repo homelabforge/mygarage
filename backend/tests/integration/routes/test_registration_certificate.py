@@ -7,13 +7,14 @@ routes do with a read (text or model), not how the file is read.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pymupdf
 import pytest
@@ -32,6 +33,7 @@ from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.tax import TaxRecord
 from app.models.vehicle import Vehicle
+from app.services import read_budget
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -675,6 +677,58 @@ class TestImport:
         assert r.status_code == 409
         documents = await client.get(f"/api/vehicles/{vin}/documents", headers=auth_headers)
         assert documents.json()["documents"] == []
+
+
+class TestReadDeadline:
+    """A slow vision model ends in our own 422 before Cloudflare's 100 s, on
+    the wizard's parse and on the import alike, and the import files nothing."""
+
+    @pytest.mark.parametrize("route", ["parse", "import"])
+    async def test_a_model_past_the_deadline_is_read_timed_out(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch, route: str
+    ):
+        vin = await _create_vehicle(client, auth_headers) if route == "import" else None
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 1.0)
+        # Let the model call start, so the budget's own deadline is what stops it.
+        monkeypatch.setattr(read_budget, "MIN_MODEL_SECONDS", 0.0)
+
+        answer = MagicMock()
+        answer.raise_for_status = MagicMock()
+        answer.json = MagicMock(return_value={"choices": [{"message": {"content": "{}"}}]})
+
+        async def _slow_model(*_a: object, **_k: object) -> MagicMock:
+            await asyncio.sleep(5)
+            return answer
+
+        model = AsyncMock()
+        model.post = AsyncMock(side_effect=_slow_model)
+        model.__aenter__ = AsyncMock(return_value=model)
+        model.__aexit__ = AsyncMock(return_value=None)
+        url = (
+            f"/api/vehicles/{vin}/registration-certificate"
+            if vin
+            else "/api/registration-certificate/parse"
+        )
+        with (
+            patch(
+                "app.services.document_reader_service.reading_enabled",
+                new=AsyncMock(return_value=True),
+            ),
+            patch(
+                "app.services.document_reader_service.llm_client.require_vision_consent",
+                new=AsyncMock(return_value="http://127.0.0.1:11434/v1"),
+            ),
+            patch("httpx.AsyncClient", return_value=model),
+        ):
+            r = await client.post(
+                url, headers=auth_headers, files=_upload(_jpeg(), "cg.jpg", "image/jpeg")
+            )
+        assert r.status_code == 422, r.text
+        assert r.json() == {"detail": "read_timed_out"}
+        model.post.assert_awaited_once()
+        if vin:
+            documents = await client.get(f"/api/vehicles/{vin}/documents", headers=auth_headers)
+            assert documents.json()["documents"] == []
 
 
 class TestParseToken:
