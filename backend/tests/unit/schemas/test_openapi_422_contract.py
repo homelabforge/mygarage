@@ -13,6 +13,7 @@ schema change can't slip a keyword past it unchecked.
 import ast
 import importlib
 import typing
+import warnings
 from collections.abc import AsyncGenerator, Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -25,6 +26,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette import status as starlette_status
 
 from app.main import app
 from app.models.livelink_device import LiveLinkDevice
@@ -409,32 +411,57 @@ def test_the_rewritten_schema_is_built_once(monkeypatch: pytest.MonkeyPatch) -> 
 # Every non-validation 422 is published as `DetailError`, a string `detail`. This
 # reads the source so a new 422 with a dict or list detail fails here, not in a
 # client. A bare name, a subscript or a call is resolved on its module and must
-# be a str, a dict of str, or a function that returns str.
+# be a str, a dict of str, or a function that returns str. Anything it can't pin
+# down (a status, a splat, a plain body) counts against it.
 
-STATUS_422_NAMES = frozenset({"HTTP_422_UNPROCESSABLE_CONTENT", "HTTP_422_UNPROCESSABLE_ENTITY"})
+#: Responses whose body is the JSON of their `content`.
+JSON_RESPONSES = frozenset({"JSONResponse", "ORJSONResponse", "UJSONResponse"})
+#: Responses that send `content` as is, so a 422 body has to be `json.dumps`'d by hand.
+PLAIN_RESPONSES = frozenset(
+    {
+        "Response",
+        "PlainTextResponse",
+        "HTMLResponse",
+        "RedirectResponse",
+        "StreamingResponse",
+        "FileResponse",
+    }
+)
 #: The one 422 that isn't `{detail}`: the validation envelope itself.
 ENVELOPE_SITES = frozenset({("app/utils/error_handlers.py", "validation_error")})
+#: Helpers that hand their caller's status to a JSONResponse. The response inside
+#: is skipped, and every call to them has to pass a status that isn't 422:
+#: name -> (the file they live in, the status keyword, its position, its default).
+STATUS_PASSTHROUGH = {
+    "generic_error": ("app/utils/error_handlers.py", "status_code", 0, 500),
+}
 
 
-def _status_name(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    if isinstance(node, ast.Name):
-        return node.id
-    return None
-
-
-def _is_422(node: ast.expr) -> bool:
+def _fixed_status(node: ast.expr) -> int | None:
+    """The status code `node` spells, or None when it can't be pinned down."""
     if isinstance(node, ast.Constant):
-        return node.value == 422
-    return _status_name(node) in STATUS_422_NAMES
+        value = node.value
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
+    if not isinstance(name, str):
+        return None
+    # Old spellings like HTTP_422_UNPROCESSABLE_ENTITY still resolve, with a warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        code = getattr(starlette_status, name, None)
+    return code if isinstance(code, int) else None
 
 
-def _is_fixed_status(node: ast.expr) -> bool:
-    if isinstance(node, ast.Constant):
-        return isinstance(node.value, int)
-    name = _status_name(node)
-    return name is not None and name.startswith("HTTP_")
+def _maybe_422(node: ast.expr | None, default: int) -> bool:
+    if node is None:
+        return default == 422
+    return _fixed_status(node) in (None, 422)
+
+
+def _has_splat(call: ast.Call) -> bool:
+    return any(kw.arg is None for kw in call.keywords) or any(
+        isinstance(arg, ast.Starred) for arg in call.args
+    )
 
 
 def _returns_str(value: object) -> bool:
@@ -501,39 +528,71 @@ class _Calls(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _is_detail_body(content: ast.expr | None, module: ModuleType | None) -> bool:
+    """`{"detail": <text>}` and nothing else, no splat."""
+    return (
+        isinstance(content, ast.Dict)
+        and len(content.keys) == 1
+        and isinstance(content.keys[0], ast.Constant)
+        and content.keys[0].value == "detail"
+        and _is_text(content.values[0], module)
+    )
+
+
+def _is_dumped_detail_body(content: ast.expr | None, module: ModuleType | None) -> bool:
+    """`json.dumps({"detail": <text>})`, for a plain response."""
+    return (
+        isinstance(content, ast.Call)
+        and ast.unparse(content.func) in ("json.dumps", "dumps")
+        and len(content.args) == 1
+        and not content.keywords
+        and _is_detail_body(content.args[0], module)
+    )
+
+
 def detail_violations(source: str, path: str, module: ModuleType | None) -> tuple[int, list[str]]:
     """The 422 sites in `source` and the ones whose detail might not be a str.
 
-    An HTTPException whose status isn't a fixed code is checked too, since it
-    could be a 422. A JSONResponse is checked when its status is 422.
+    A site is any HTTPException or response whose status is 422 or can't be
+    pinned to another code, plus every call to a status pass-through helper.
     """
     calls = _Calls()
     calls.visit(ast.parse(source))
+    passthrough_bodies = {(home, name) for name, (home, *_) in STATUS_PASSTHROUGH.items()}
     checked, bad = 0, []
     for owner, node in calls.found:
-        if (path, owner) in ENVELOPE_SITES:
+        if (path, owner) in ENVELOPE_SITES | passthrough_bodies:
             continue
         func = ast.unparse(node.func)
+        kind = func.rsplit(".", 1)[-1]
         where = f"{path}:{node.lineno}"
-        if func.endswith("HTTPException"):
-            status = _arg(node, "status_code", 0)
-            if status is None or (_is_fixed_status(status) and not _is_422(status)):
+        if kind in STATUS_PASSTHROUGH:
+            _, keyword, position, default = STATUS_PASSTHROUGH[kind]
+            checked += 1
+            if _has_splat(node) or _maybe_422(_arg(node, keyword, position), default):
+                bad.append(f"{where} {func} may pass a 422 on")
+        elif kind == "HTTPException":
+            if _has_splat(node):
+                checked += 1
+                bad.append(f"{where} {ast.unparse(node)}: a splat hides the detail")
+                continue
+            if not _maybe_422(_arg(node, "status_code", 0), 0):
                 continue
             checked += 1
             detail = _arg(node, "detail", 1)
             if detail is not None and not _is_text(detail, module):
                 bad.append(f"{where} detail={ast.unparse(detail)}")
-        elif func.endswith("JSONResponse"):
-            status = _arg(node, "status_code", 1)
-            if status is None or not _is_422(status):
+        elif kind in JSON_RESPONSES | PLAIN_RESPONSES:
+            if _has_splat(node):
+                checked += 1
+                bad.append(f"{where} {ast.unparse(node)}: a splat hides the body")
+                continue
+            if not _maybe_422(_arg(node, "status_code", 1), 200):
                 continue
             checked += 1
             content = _arg(node, "content", 0)
-            if not (
-                isinstance(content, ast.Dict)
-                and [ast.unparse(k) for k in content.keys if k] == ["'detail'"]
-                and _is_text(content.values[0], module)
-            ):
+            fits = _is_detail_body if kind in JSON_RESPONSES else _is_dumped_detail_body
+            if not fits(content, module):
                 bad.append(f"{where} content={ast.unparse(content) if content else None}")
     return checked, bad
 
@@ -543,7 +602,7 @@ def test_every_422_detail_the_app_sends_is_a_string() -> None:
     checked, bad = 0, []
     for file in sorted((backend / "app").rglob("*.py")):
         source = file.read_text(encoding="utf-8")
-        if "422" not in source and "HTTPException" not in source:
+        if not any(word in source for word in ("422", "HTTPException", "Response")):
             continue
         relative = file.relative_to(backend).as_posix()
         name = relative.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
@@ -565,6 +624,18 @@ def test_every_422_detail_the_app_sends_is_a_string() -> None:
         "raise HTTPException(422, {'code': 1})",
         "return JSONResponse(status_code=422, content={'detail': ['x']})",
         "return JSONResponse({'error': True}, status.HTTP_422_UNPROCESSABLE_CONTENT)",
+        # A status we can't pin down might be a 422.
+        "return JSONResponse(status_code=code, content={'error': True})",
+        "raise HTTPException(status_code=status.HTTP_499_MADE_UP, detail={'x': 1})",
+        "return SecureErrorResponse.generic_error(status_code=code, message='x')",
+        "return SecureErrorResponse.generic_error(422, 'x')",
+        # A splat could carry anything.
+        "return JSONResponse(status_code=422, content={'detail': 'x', **extra})",
+        "raise HTTPException(**kw)",
+        "return JSONResponse(*args)",
+        # A plain response has to spell out the JSON.
+        "return Response(status_code=422, content='nope')",
+        "return Response(content=json.dumps({'detail': ['x']}), status_code=422)",
     ],
 )
 def test_the_detail_check_catches_a_planted_structured_detail(source: str) -> None:
@@ -573,6 +644,17 @@ def test_the_detail_check_catches_a_planted_structured_detail(source: str) -> No
     assert len(bad) == 1
 
 
-def test_the_detail_check_passes_a_string_detail() -> None:
-    source = "def f():\n    raise HTTPException(422, detail=f'no {thing}')\n"
-    assert detail_violations(source, "planted.py", None) == (1, [])
+@pytest.mark.parametrize(
+    ("source", "sites"),
+    [
+        ("raise HTTPException(422, detail=f'no {thing}')", 1),
+        ("return Response(content=json.dumps({'detail': 'no'}), status_code=422)", 1),
+        ("return SecureErrorResponse.generic_error(status.HTTP_500_INTERNAL_SERVER_ERROR)", 1),
+        ("return SecureErrorResponse.generic_error(message='x')", 1),
+        ("return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={'x': 1})", 0),
+        ("return Response(status_code=204)", 0),
+        ("return JSONResponse({'ok': True})", 0),
+    ],
+)
+def test_the_detail_check_passes_a_string_detail_or_another_status(source: str, sites: int) -> None:
+    assert detail_violations(f"def f():\n    {source}\n", "planted.py", None) == (sites, [])

@@ -8,10 +8,10 @@ import { useFormSubmit } from '../useFormSubmit'
 // Error`, so the fake here must ALSO be a genuine Error instance or the old
 // buggy branch and the new one would coincidentally produce the same output
 // and the regression would go undetected.
-function fakeAxiosError(status: number, detail: unknown): Error & { isAxiosError: true; response: unknown } {
+function fakeAxiosError(status: number, data: unknown): Error & { isAxiosError: true; response: unknown } {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
     isAxiosError: true as const,
-    response: { status, data: { detail } },
+    response: { status, data },
   })
 }
 
@@ -34,9 +34,11 @@ describe('useFormSubmit error surfacing', () => {
   })
 
   it('surfaces a 422 AxiosError detail through getActionErrorMessage, not the raw axios status line', async () => {
-    const axiosError = fakeAxiosError(422, [
-      { type: 'greater_than_equal', loc: ['body', 'hours'], msg: 'Input should be >= 0' },
-    ])
+    const axiosError = fakeAxiosError(422, {
+      error: true,
+      message: 'Validation error',
+      details: [{ type: 'greater_than_equal', loc: ['body', 'hours'], msg: 'Input should be >= 0' }],
+    })
     const submitFn = vi.fn().mockRejectedValue(axiosError)
 
     const { result } = renderHook(() =>
@@ -59,7 +61,7 @@ describe('useFormSubmit error surfacing', () => {
   })
 
   it('surfaces a 404 detail string verbatim (not the axios status line)', async () => {
-    const axiosError = fakeAxiosError(404, 'Hours record not found')
+    const axiosError = fakeAxiosError(404, { detail: 'Hours record not found' })
     const submitFn = vi.fn().mockRejectedValue(axiosError)
 
     const { result } = renderHook(() =>

@@ -484,7 +484,10 @@ def register_exception_handler[E: Exception](
     class. Here the class and the handler are tied by `E` instead, and the
     mismatch is ignored once, in this one place.
     """
-    app.add_exception_handler(exc_class, handler)  # pyright: ignore[reportArgumentType]  # Starlette calls it only with exc_class
+    app.add_exception_handler(
+        exc_class,
+        handler,  # pyright: ignore[reportArgumentType]  # only ever called with exc_class
+    )
 
 
 def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
