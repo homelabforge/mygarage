@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from app.schemas.recall import RecallResponse
 from app.schemas.service_visit import (
+    LINK_NEEDS_FLAG,
     ServiceLineItemCreate,
     ServiceLineItemResponse,
     ServiceLineItemUpdate,
@@ -34,9 +35,9 @@ def test_create_refuses_a_maintenance_type_that_is_not_a_code():
     ("flag", "link"), [("is_recall", "recall_id"), ("is_warranty", "warranty_id")]
 )
 def test_create_refuses_a_link_without_its_flag(flag: str, link: str) -> None:
-    with pytest.raises(ValidationError, match=flag):
+    with pytest.raises(ValidationError, match=LINK_NEEDS_FLAG[link]):
         ServiceLineItemCreate.model_validate({"description": "x", link: 3})
-    with pytest.raises(ValidationError, match=flag):
+    with pytest.raises(ValidationError, match=LINK_NEEDS_FLAG[link]):
         ServiceLineItemCreate.model_validate({"description": "x", flag: False, link: 3})
 
 
@@ -54,7 +55,7 @@ def test_create_takes_a_flag_with_or_without_a_link(flag: str, link: str) -> Non
     ("flag", "link"), [("is_recall", "recall_id"), ("is_warranty", "warranty_id")]
 )
 def test_update_refuses_a_link_with_its_flag_sent_false(flag: str, link: str) -> None:
-    with pytest.raises(ValidationError, match=flag):
+    with pytest.raises(ValidationError, match=LINK_NEEDS_FLAG[link]):
         ServiceLineItemUpdate.model_validate({"id": 1, "description": "x", flag: False, link: 3})
 
 
@@ -73,7 +74,7 @@ def test_update_takes_a_link_with_its_flag_omitted(flag: str, link: str) -> None
 )
 def test_update_refuses_a_new_item_link_without_its_flag(flag: str, link: str) -> None:
     """A new item has no stored flag to keep, so omitted means false."""
-    with pytest.raises(ValidationError, match=flag):
+    with pytest.raises(ValidationError, match=LINK_NEEDS_FLAG[link]):
         ServiceLineItemUpdate.model_validate({"description": "x", link: 3})
 
 

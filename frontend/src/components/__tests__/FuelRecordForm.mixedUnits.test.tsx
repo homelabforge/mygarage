@@ -28,6 +28,7 @@ import { binarySystemFor, type UnitSet } from '../../types/units'
 import { UNIT_ADAPTERS } from '../../utils/unitAdapters'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 
 const mockedApiGet = vi.fn()
 const mockedApiPost = vi.fn().mockResolvedValue({ data: {} })
@@ -604,6 +605,7 @@ describe('FuelRecordForm — odometer and temperature follow their own tokens', 
     await waitFor(() => expect(field('odometer_km').value).toBe('45000'))
 
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
     expect(postedPayload().odometer_km).toBe(72420.5)
@@ -725,6 +727,7 @@ describe('FuelRecordForm — the OBC pair follows the speed and consumption toke
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.change(field('obc_avg_speed_kmh'), { target: { value: '60' } })
     fireEvent.change(field('obc_l_per_100km'), { target: { value: '30' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -820,6 +823,8 @@ describe('FuelRecordForm — the OBC pair follows the speed and consumption toke
     fireEvent.click(screen.getByRole('button', { name: 'fuel.obcSuggestionAccept' }))
     await waitFor(() => expect(field('obc_l_per_100km').value).toBe('23.5'))
     expect(field('obc_avg_speed_kmh').value).toBe('62')
+
+    fillReadingAndAmount()
 
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())

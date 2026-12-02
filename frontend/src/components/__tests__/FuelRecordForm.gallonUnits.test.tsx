@@ -23,6 +23,7 @@ import { IMPERIAL_UNITS, UK_IMPERIAL_UNITS } from '../../__tests__/factories'
 import { UnitFormatter } from '../../utils/units'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 
 const drawerForm = (): HTMLFormElement =>
   screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -141,6 +142,7 @@ describe('FuelRecordForm — the gallon comes from the user, not the instance', 
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
     enterFill('10', '6')
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -159,6 +161,7 @@ describe('FuelRecordForm — the gallon comes from the user, not the instance', 
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
     enterFill('10', '6')
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -178,6 +181,7 @@ describe('FuelRecordForm — the gallon comes from the user, not the instance', 
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
     enterFill('10', '6')
     await waitFor(() => expect(field('cost').value).toBe('60'))
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -362,6 +366,7 @@ describe('FuelRecordForm — the gallon comes from the user, not the instance', 
 
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.change(field('price_basis'), { target: { value: 'per_volume' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(postedPayload().liters).toBeDefined())
@@ -396,6 +401,7 @@ describe('FuelRecordForm — the gallon comes from the user, not the instance', 
 
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.change(field('price_basis'), { target: { value: 'per_volume' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(postedPayload().liters).toBeDefined())
@@ -497,6 +503,9 @@ describe('FuelRecordForm: the price cap is in $/L or $/kg, as the basis select s
     fireEvent.change(field('price_basis'), { target: { value: 'per_weight' } })
     // 453,592,370 $/lb is just over 1,000,000,000 $/kg.
     fireEvent.change(field('price_per_unit'), { target: { value: '453592370' } })
+    // A missed fill-up needs no amount, and any amount at this price is a cost past the cap.
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.click(field('missed_fillup'))
     fireEvent.submit(drawerForm())
 
     expect(await screen.findByText('common:validation.price.tooLarge')).toBeInTheDocument()

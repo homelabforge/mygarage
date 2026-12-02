@@ -149,8 +149,9 @@ def _is_secret_field(loc: object) -> bool:
     return any(marker in name for marker in _SECRET_FIELD_MARKERS)
 
 
-#: Bound keys whose allowed values sit below the bound, and above it.
+#: Upper bounds: the field takes values below them.
 _UPPER_BOUNDS = frozenset({"le", "lt"})
+#: Lower bounds: the field takes values above them.
 _LOWER_BOUNDS = frozenset({"ge", "gt"})
 
 

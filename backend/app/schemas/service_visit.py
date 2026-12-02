@@ -63,6 +63,12 @@ def _strip_description(value: object) -> object:
 #: Each flag and the optional link it allows. The visit writers share it.
 FLAGGED_LINKS = (("is_recall", "recall_id"), ("is_warranty", "warranty_id"))
 
+# What a link without its flag says, in words a person reads.
+LINK_NEEDS_FLAG = {
+    "recall_id": "A recall link needs the line item marked as a recall",
+    "warranty_id": "A warranty link needs the line item marked as warranty work",
+}
+
 
 def _require_link_flags(item: BaseModel, flags_sent: set[str] | None) -> None:
     """A recall or warranty link needs its flag on.
@@ -74,7 +80,7 @@ def _require_link_flags(item: BaseModel, flags_sent: set[str] | None) -> None:
         if getattr(item, link) is None or getattr(item, flag):
             continue
         if flags_sent is None or flag in flags_sent:
-            raise ValueError(f"{link} needs {flag} set to true")
+            raise ValueError(LINK_NEEDS_FLAG[link])
 
 
 class LinkedRecall(BaseModel):

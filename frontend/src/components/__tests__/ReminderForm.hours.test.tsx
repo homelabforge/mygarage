@@ -134,6 +134,19 @@ describe('ReminderForm — hours reminder type (Task 15)', () => {
     })
   })
 
+  it('refuses a negative hours interval before it reaches the server', async () => {
+    render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Hydraulic service' } })
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+    fireEvent.change(screen.getByLabelText('reminder.hoursUntilDue * (hr)'), { target: { value: '-50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    expect(await screen.findByText('reminder.hoursNegative')).toBeInTheDocument()
+    expect(createMock).not.toHaveBeenCalled()
+  })
+
   it('with a currentHours baseline, the entered value is an INTERVAL added to currentHours to produce due_hours (mirrors the mileage currentMileage + interval math, Task 15 parity fix)', async () => {
     const user = userEvent.setup()
     render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)

@@ -813,6 +813,24 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       setError(t('fuel.invalidFilledTime'))
       return
     }
+    // The server's fill-up rule, said here before a new record is sent. An edit
+    // leaves it to the server, which holds an older record to it only when the
+    // reading or amount changes.
+    if (!isEdit) {
+      const hasReading = readNumber(data.odometer_km) != null || readNumber(data.engine_hours) != null
+      const hasLiquid = readNumber(data.liters) != null || readNumber(data.kwh) != null
+      const hasPropane = readNumber(data.propane_liters) != null
+      // A bottled propane refill has no odometer to give.
+      const tankRefill = hasPropane && !hasLiquid && !data.missed_fillup
+      if (!hasReading && !tankRefill) {
+        setError(t('fuel.needsReading'))
+        return
+      }
+      if (!data.missed_fillup && !hasLiquid && !hasPropane) {
+        setError(t('fuel.needsAmount'))
+        return
+      }
+    }
     // filled_at = record date + entered time. Edit-safety (review R1-H2): if
     // neither the record date nor the time changed from the stored values,
     // resubmit the stored timestamp verbatim so an untouched record — including

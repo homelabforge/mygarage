@@ -155,7 +155,9 @@
     "pricesUseThisPrice": "Use this price",
     "pricesCurrentFuel": "This fuel",
     "pricesUnavailable": "Fuel prices could not be fetched right now.",
-    "pricesNone": "This station has not reported any price."
+    "pricesNone": "This station has not reported any price.",
+    "needsAmount": "Enter how much you filled, or mark the fill-up as missed",
+    "needsReading": "Enter a reading: the odometer, or engine hours on a vehicle tracked by hours"
   },
   "hours": {
     "createTitle": "Add Engine Hours Reading",

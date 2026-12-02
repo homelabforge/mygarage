@@ -279,10 +279,6 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
     return failed(parsed.status !== 0 && parsed.detail ? parsed.detail : parsed.message)
   }
 
-  // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
-  // beats the generic template, and login's "Incorrect username or password"
-  // (401) or "User account is inactive" (403) must not read as "session
-  // expired" on a typo.
   const checkInput = (): string =>
     tSafe('httpError.actionFailedCheckInput', 'Failed to {{action}}. Please check your input.', { action })
 
@@ -291,6 +287,10 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
     return `${parsed.detail}. ${checkInput()}`
   }
 
+  // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
+  // beats the generic template, and login's "Incorrect username or password"
+  // (401) or "User account is inactive" (403) must not read as "session
+  // expired" on a typo.
   if ([400, 401, 403, 404, 422].includes(parsed.status) && parsed.detail) {
     return parsed.detail
   }

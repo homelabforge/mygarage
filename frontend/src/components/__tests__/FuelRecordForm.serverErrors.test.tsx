@@ -9,6 +9,7 @@ import { render } from '../../__tests__/test-utils'
 import { boundReads, registeredFieldNames, validationError, whereA422Lands, type Landing, dropQueuedOnces } from '../../__tests__/serverErrors'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 
 const drawerForm = (): HTMLFormElement =>
   screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -91,6 +92,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('octane')).not.toBeNull())
     fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     expect(await screen.findByText('Failed to fuel.saveAction. Network Error')).toBeInTheDocument()
@@ -103,6 +105,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('octane')).not.toBeNull())
     fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(control('cost-error')).not.toBeNull())
@@ -116,6 +119,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('soc_start_pct')).not.toBeNull())
     fireEvent.change(control('soc_start_pct')!, { target: { value: '20' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -130,6 +134,7 @@ describe('FuelRecordForm: a rejected save', () => {
     mockedApiPost.mockRejectedValueOnce(validationError({ driver_name_freetext: 'String should have at most 100 characters' }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('driver_name_freetext')).not.toBeNull())
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -143,6 +148,7 @@ describe('FuelRecordForm: a rejected save', () => {
     mockedApiPost.mockRejectedValueOnce(validationError({ is_full_tank: 'Input should be a valid boolean' }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('is_full_tank')).not.toBeNull())
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(banner()).not.toBeNull())
@@ -193,6 +199,7 @@ describe('FuelRecordForm: every field a 422 can name shows it', () => {
       if (shape === 'dieselMultiFuel') await waitFor(() => expect(control('diesel_grade')).not.toBeNull())
       if (shape === 'gasoline') await waitFor(() => expect(control('octane')).not.toBeNull())
       if (shape === 'propane') await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+      fillReadingAndAmount()
 
       const names = [...registeredFieldNames(drawerForm(), UI_ONLY), ...CONTROLLED].filter((n) => !checked.has(n))
       for (const [i, name] of names.entries()) {
@@ -238,6 +245,7 @@ describe('FuelRecordForm: a server bound reads in the unit its field shows', () 
       await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
       await waitFor(() => expect(control('obc_trip_duration_s')).not.toBeNull())
       if (shape === 'propane') await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+      fillReadingAndAmount()
       for (const [caseShape, name, le, expected] of CASES) {
         if (caseShape !== shape) continue
         if (!(await boundReads(drawerForm(), mockedApiPost, name, le, expected))) wrong.push(name)
@@ -245,5 +253,64 @@ describe('FuelRecordForm: a server bound reads in the unit its field shows', () 
       cleanup()
     }
     expect(wrong).toEqual([])
+  })
+})
+
+// The server's fill-up rule, said before a new record is sent. Mutant: drop
+// the check in onSubmit and the save goes out (and comes back as a 422).
+describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
+  const open = async (vehicle: TestVehicle = mockVehicle()): Promise<void> => {
+    mockGets(vehicle)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+  }
+  const posted = (): boolean => mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))
+
+  it('says so when there is no reading', async () => {
+    await open()
+    fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.needsReading')).toBeInTheDocument()
+    expect(posted()).toBe(false)
+  })
+
+  it('says so when there is no amount', async () => {
+    await open()
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.needsAmount')).toBeInTheDocument()
+    expect(posted()).toBe(false)
+  })
+
+  it('lets a missed fill-up go without an amount', async () => {
+    await open()
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.click(control('missed_fillup')!)
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(posted()).toBe(true))
+  })
+
+  it('lets a propane tank refill go without a reading', async () => {
+    await open(mockVehicle({ fuel_type: 'propane_lpg' }))
+    await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+    fireEvent.change(control('propane_liters')!, { target: { value: '35.7' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(posted()).toBe(true))
+  })
+
+  it('leaves an edit to the server, which only holds an old record to it when the reading or amount changes', async () => {
+    mockGets(mockVehicle())
+    const legacy = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', notes: 'old' }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={legacy as never} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
   })
 })

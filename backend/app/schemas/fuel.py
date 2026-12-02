@@ -194,6 +194,14 @@ READING_AND_AMOUNT_FIELDS = frozenset(
 )
 
 
+# The fill-up rule's words. The form's banner shows them as is, so plain words
+# only; an update's merged record gets the same ones from fuel_service.
+FILL_UP_NEEDS_READING = (
+    "A fill-up needs an odometer reading, or engine hours on a vehicle tracked by hours"
+)
+FILL_UP_NEEDS_AMOUNT = "A fill-up needs an amount, or mark it as a missed fill-up"
+
+
 def check_reading_and_amount(
     *,
     odometer_km: object,
@@ -217,22 +225,14 @@ def check_reading_and_amount(
 
     has_reading = odometer_km is not None or engine_hours is not None
     if not has_reading and not is_tank_refill:
-        raise ValueError(
-            "odometer_km is required, or engine_hours for a vehicle tracked "
-            "by hours (set missed_fillup=True only if you also can't supply "
-            "a fuel amount)"
-        )
+        raise ValueError(FILL_UP_NEEDS_READING)
 
     if missed_fillup:
         return
 
     has_amount = liters is not None or kwh is not None or has_propane_amount
     if not has_amount:
-        raise ValueError(
-            "fuel record must include at least one of: liters, "
-            "propane_liters, kwh, or both tank_size_kg + tank_quantity. "
-            "Set missed_fillup=True if the actual amount is unavailable."
-        )
+        raise ValueError(FILL_UP_NEEDS_AMOUNT)
 
 
 class FuelRecordBase(BaseModel):
