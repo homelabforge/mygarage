@@ -199,7 +199,7 @@ READING_AND_AMOUNT_FIELDS = frozenset(
 FILL_UP_NEEDS_READING = (
     "A fill-up needs an odometer reading, or engine hours on a vehicle tracked by hours"
 )
-FILL_UP_NEEDS_AMOUNT = "A fill-up needs an amount, or mark it as a missed fill-up"
+FILL_UP_NEEDS_AMOUNT = "A fill-up needs an amount, unless it's marked as missed"
 
 
 def check_reading_and_amount(
