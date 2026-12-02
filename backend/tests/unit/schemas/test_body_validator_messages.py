@@ -6,9 +6,11 @@ a field the way code does (`due_mileage_km`, `end_date`): the user never sees
 those names. This reads every model validator on every JSON request body the
 API publishes, wherever the model lives, and checks the message of every
 exception each one raises or builds (an error factory too), following the
-app code it calls, plus every assert's message. The probes at the bottom list
-each shape it reads through and each one it refuses, which fails the test.
-`_called` lists the call shapes it skips.
+app code it calls, plus every assert's message. For an app exception with its
+own `__init__`, it also reads the message that `__init__` writes (see
+`_init_texts`). The probes at the bottom list each shape it reads through and
+each one it refuses, which fails the test. `_called` lists the call shapes it
+skips.
 """
 
 import ast
@@ -147,14 +149,15 @@ def _called(
 ) -> Callable[..., Any] | str | None:
     """What a call reaches: a function to read through, a reason it can't be read, or None.
 
-    Reads through a bare name, `self.x()` / `cls.x()`, and a chain from a
+    Reads through a bare-name function, `self.x()` / `cls.x()`, and a chain from a
     module or class (`module.func()`, `module.Class.method()`). Refuses a call
     to a local or closure name, `self.x()` that isn't there, a method on a
     field's value (`self.x.y()`, even `self.vin.strip()`), `super().x()`, a
     local that hides an owned module or class, and a chain that stops
     resolving inside owned code or ends on something that isn't a function
-    (`module.Class()`). Skipped without a word: a method on any other local
-    value (`data.get()`), a call on a subscript or another call's result
+    (`module.Class()`). Skipped without a word: a bare-name class (`Thing()`;
+    an exception class's own `__init__` is read by `_init_texts` instead), a
+    method on any other local value (`data.get()`), a call on a subscript or another call's result
     (`TABLE[key].method()`, `RULES[kind](self)`, `getattr(self, n)()`), a chain
     through a module-level instance (`module.INSTANCE.method()`), and anything
     rooted outside the app.
@@ -230,25 +233,82 @@ def _message_texts(arg: ast.expr, scope: dict[str, object]) -> Iterator[str]:
         yield f"<unreadable {ast.unparse(arg)}>"
 
 
-def _builds_an_exception(call: ast.Call, scope: dict[str, object], local: set[str]) -> bool:
-    """Whether a call's callee is an exception class: builtin, the app's or a library's."""
+def _exception_class(
+    call: ast.Call, scope: dict[str, object], local: set[str]
+) -> type[BaseException] | None:
+    """The exception class a call builds (builtin, the app's or a library's), or None."""
     attrs: list[str] = []
     root: ast.expr = call.func
     while isinstance(root, ast.Attribute):
         attrs.insert(0, root.attr)
         root = root.value
     if not isinstance(root, ast.Name) or root.id in local:
-        return False
+        return None
     found = scope[root.id] if root.id in scope else getattr(builtins, root.id, None)
     for attr in attrs:
         if not isinstance(found, ModuleType | type):
-            return False
+            return None
         found = (
             getattr(found, attr, None)
             if isinstance(found, ModuleType)
             else inspect.getattr_static(found, attr, None)
         )
-    return isinstance(found, type) and issubclass(found, BaseException)
+    if isinstance(found, type) and issubclass(found, BaseException):
+        return found
+    return None
+
+
+def _init_texts(error: type[BaseException]) -> Iterator[str]:
+    """The message an app exception writes for itself, or a reason it can't be read.
+
+    Reads the app's own `__init__`: what it hands to `super().__init__` or
+    `Base.__init__(self, ...)`, and what it sets as `self.message` / `self.args`.
+    An argument it passes on untouched was read at the call. A class whose
+    `__init__` isn't the app's takes its message from the call, read there.
+    An app `__str__` is refused.
+    """
+    str_owner = next(k for k in error.__mro__ if "__str__" in vars(k))
+    if _owned(str_owner):
+        yield f"<unreadable message of {error.__name__}: {str_owner.__name__} has its own __str__>"
+    init_owner = next(k for k in error.__mro__ if "__init__" in vars(k))
+    if not _owned(init_owner):
+        return
+    init = vars(init_owner)["__init__"]
+    try:
+        source = inspect.getsource(init)
+    except OSError, TypeError:
+        yield f"<unreadable source of {init_owner.__name__}.__init__>"
+        return
+    func_def = cast("ast.FunctionDef", ast.parse(textwrap.dedent(source)).body[0])
+    scope = cast("dict[str, object]", init.__globals__)
+    a = func_def.args
+    params = {p.arg for p in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg] if p}
+    stored = {
+        n.id for n in ast.walk(func_def) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }
+    # A parameter the __init__ never rewrites is the caller's text.
+    passed_on = params - stored
+    for node in ast.walk(func_def):
+        message: list[ast.expr] = []
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "__init__"
+        ):
+            base = node.func.value
+            keywords = [kw.value for kw in node.keywords]
+            if isinstance(base, ast.Call) and ast.unparse(base.func) == "super":
+                message = [*node.args, *keywords]
+            elif isinstance(base, ast.Name):
+                message = [*node.args[1:], *keywords]  # Base.__init__(self, ...)
+        elif isinstance(node, ast.Assign):
+            if any(ast.unparse(t) in ("self.message", "self.args") for t in node.targets):
+                message = [node.value]
+        for arg in message:
+            inner = arg.value if isinstance(arg, ast.Starred) else arg
+            if isinstance(inner, ast.Name) and inner.id in passed_on:
+                continue
+            yield from _message_texts(inner, scope)
 
 
 def _call_texts(call: ast.Call, scope: dict[str, object]) -> Iterator[str]:
@@ -283,8 +343,11 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
             elif reached is not None:
                 yield from _raised_texts(reached, owner, seen)
             # An exception built anywhere can be raised later (an error factory).
-            if id(node) not in raised and _builds_an_exception(node, scope, local):
-                yield from _call_texts(node, scope)
+            error = _exception_class(node, scope, local)
+            if error is not None:
+                if id(node) not in raised:
+                    yield from _call_texts(node, scope)
+                yield from _init_texts(error)
         elif isinstance(node, ast.Assert):
             # An assert's message reaches the banner too ("Assertion failed, ...").
             if node.msg is None:
@@ -474,13 +537,69 @@ class _CallsADeepHelper(BaseModel):
 
 
 def _bad_dates() -> ValueError:
-    return ValueError("Words from an error factory")
+    return builtins.ValueError("Words from an error factory")
 
 
 class _RaisesFromAFactory(BaseModel):
     @model_validator(mode="after")
     def _rule(self) -> Self:
         raise _bad_dates()
+
+
+class _BakedError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Words baked into a class")
+
+
+class _TemplateError(ValueError):
+    def __init__(self, what: str) -> None:
+        super().__init__(f"Words around {what}")
+
+
+class _MessageError(ValueError):
+    def __init__(self) -> None:
+        super().__init__()
+        self.message = "Words set as the message"
+
+
+class _BaseInitError(ValueError):
+    def __init__(self) -> None:
+        ValueError.__init__(self, "Words through the base class")
+
+
+class _PassOnError(ValueError):
+    def __init__(self, *args: str) -> None:
+        super().__init__(*args)
+
+
+class _RaisesABakedError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _BakedError()
+
+
+class _RaisesATemplateError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _TemplateError("Token")
+
+
+class _RaisesAMessageError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _MessageError()
+
+
+class _RaisesABaseInitError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _BaseInitError()
+
+
+class _RaisesAPassOnError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _PassOnError("Words passed on")
 
 
 _FUEL_TEXTS = [FILL_UP_NEEDS_READING, FILL_UP_NEEDS_AMOUNT]
@@ -493,6 +612,11 @@ _FUEL_TEXTS = [FILL_UP_NEEDS_READING, FILL_UP_NEEDS_AMOUNT]
         for model, texts in [
             (_RaisesByKeyword, ["Words by keyword"]),
             (_RaisesFromAFactory, ["Words from an error factory"]),
+            (_RaisesABakedError, ["Words baked into a class"]),
+            (_RaisesATemplateError, ["Token", "Words around {what}"]),
+            (_RaisesAMessageError, ["Words set as the message"]),
+            (_RaisesABaseInitError, ["Words through the base class"]),
+            (_RaisesAPassOnError, ["Words passed on"]),
             (_ImportsAHelper, _FUEL_TEXTS),
             (_ImportsAModuleAs, _FUEL_TEXTS),
             (_ImportsAPackage, _FUEL_TEXTS),
@@ -590,6 +714,46 @@ class _CallsThroughAField(BaseModel):
         return self
 
 
+class _StrError(ValueError):
+    def __str__(self) -> str:
+        return "Words nobody reads"
+
+
+class _RaisesAStrError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _StrError("Words at the raise")
+
+
+class _RewritingError(ValueError):
+    def __init__(self, what: str) -> None:
+        what = what + " for stored_value"
+        super().__init__(what)
+
+
+class _RaisesARewritingError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _RewritingError("Words at the raise")
+
+
+# An app exception whose __init__ has no source to read.
+_UNSOURCED: dict[str, Any] = {"__name__": __name__}
+exec(
+    "class _UnsourcedError(ValueError):\n"
+    "    def __init__(self):\n"
+    "        super().__init__('Words nobody can read')\n",
+    _UNSOURCED,
+)
+_UnsourcedError = cast("type[ValueError]", _UNSOURCED["_UnsourcedError"])
+
+
+class _RaisesAnUnsourcedError(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _UnsourcedError()
+
+
 class _CallsThroughAClassVar(BaseModel):
     tools: ClassVar[type[_ProbeTools]] = _ProbeTools
 
@@ -625,6 +789,9 @@ class _CallsDeepThroughAField(BaseModel):
         _BuildsAnOwnedClass,
         _CallsThroughAField,
         _CallsThroughAClassVar,
+        _RaisesAStrError,
+        _RaisesARewritingError,
+        _RaisesAnUnsourcedError,
         _CallsDeepThroughAField,
     ],
     ids=lambda m: m.__name__,
