@@ -5,17 +5,20 @@ frontend puts that message straight into the form's banner. So it can't name
 a field the way code does (`due_mileage_km`, `end_date`): the user never sees
 those names. This reads every model validator on every JSON request body the
 API publishes, wherever the model lives, and checks the text each one can
-raise. Anything it can't read fails the test instead of passing quietly.
+raise, following the app code it calls. The probes at the bottom list each
+shape it reads through and each one it refuses, which fails the test.
 """
 
 import ast
+import builtins
+import importlib
 import inspect
 import re
 import sys
 import textwrap
 from collections.abc import Callable, Iterator
 from types import ModuleType
-from typing import Any, Self, cast
+from typing import Any, ClassVar, Self, cast
 
 import pytest
 from pydantic import BaseModel, model_validator
@@ -27,8 +30,10 @@ from app.schemas.service_visit import LINE_ITEMS_MIXED_UP, LINK_NEEDS_FLAG
 #: A code name: lower case words joined by underscores, like `due_date`.
 SNAKE_NAME = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")
 
-#: Code the sweep reads through: the app's, and this file's own probes below.
-_FOLLOWED_PREFIXES = ("app.", __name__)
+
+def _followed(module_name: str) -> bool:
+    """Code the sweep reads through: the app's, and this file's own probes below."""
+    return module_name == "app" or module_name.startswith(("app.", __name__))
 
 
 def _published_body_names() -> set[str]:
@@ -48,7 +53,8 @@ def _body_models() -> dict[str, type[BaseModel]]:
     """Every BaseModel a published JSON body refers to, found in any loaded app module.
 
     The routes have all been imported by `app.main`, so every body model is in
-    some loaded `app.*` module. A name that resolves to no model fails here.
+    some loaded `app.*` module. A name that resolves to no model, or to two
+    different ones, fails here.
     """
     named = _published_body_names()
     models: dict[str, type[BaseModel]] = {}
@@ -57,7 +63,8 @@ def _body_models() -> dict[str, type[BaseModel]]:
             continue
         for name, obj in vars(module).items():
             if name in named and isinstance(obj, type) and issubclass(obj, BaseModel):
-                models[name] = obj
+                kept = models.setdefault(name, obj)
+                assert kept is obj, f"two body models named {name}: {kept} and {obj}"
     missing = named - set(models)
     assert not missing, f"published body models the sweep can't find: {sorted(missing)}"
     return models
@@ -66,7 +73,7 @@ def _body_models() -> dict[str, type[BaseModel]]:
 def _own_code(target: object) -> Callable[..., Any] | None:
     """A function the sweep reads through, or None for code it doesn't own."""
     func = getattr(target, "__func__", target)
-    if inspect.isfunction(func) and func.__module__.startswith(_FOLLOWED_PREFIXES):
+    if inspect.isfunction(func) and _followed(func.__module__):
         return func
     return None
 
@@ -74,38 +81,122 @@ def _own_code(target: object) -> Callable[..., Any] | None:
 def _owned(obj: object) -> bool:
     """Whether a module or class is code the sweep reads through."""
     name = obj.__name__ if isinstance(obj, ModuleType) else getattr(obj, "__module__", "")
-    return isinstance(name, str) and name.startswith(_FOLLOWED_PREFIXES)
+    return isinstance(name, str) and _followed(name)
+
+
+def _imported_from(node: ast.ImportFrom, name: str) -> object | None:
+    """What `from module import name` binds, or None if it can't be found."""
+    if node.level or node.module is None:
+        return None  # a relative import
+    try:
+        module = importlib.import_module(node.module)
+        if hasattr(module, name):
+            return getattr(module, name)
+        return importlib.import_module(f"{node.module}.{name}")
+    except ImportError:
+        return None
+
+
+def _local_imports(tree: ast.AST) -> tuple[dict[str, object], list[str]]:
+    """The names a function imports for itself, and a reason for each it can't resolve."""
+    bound: dict[str, object] = {}
+    reasons: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                try:
+                    module = importlib.import_module(alias.name)
+                except ImportError:
+                    reasons.append(f"<unreadable import {alias.name}>")
+                    continue
+                if alias.asname:
+                    bound[alias.asname] = module
+                else:
+                    top = alias.name.partition(".")[0]
+                    bound[top] = sys.modules[top]
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                found = _imported_from(node, alias.name)
+                if found is None:
+                    reasons.append(f"<unreadable import {ast.unparse(node)}>")
+                else:
+                    bound[alias.asname or alias.name] = found
+    return bound, reasons
+
+
+def _local_names(func_def: ast.AST) -> set[str]:
+    """Names a function binds itself (arguments, assignments, nested defs), imports aside."""
+    names: set[str] = set()
+    for node in ast.walk(func_def):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if node is not func_def:
+                names.add(node.name)
+    return names
 
 
 def _called(
-    node: ast.Call, scope: dict[str, object], owner: type
+    node: ast.Call, scope: dict[str, object], local: set[str], owner: type
 ) -> Callable[..., Any] | str | None:
     """What a call reaches: a function to read through, a reason it can't be read, or None.
 
-    Reads through a bare name, `self.x()` / `cls.x()`, `module.func()` and
-    `Class.method()`. A call into owned code that can't be resolved comes back
-    as a reason, so the sweep fails instead of reading nothing.
+    Reads through a bare name, `self.x()` / `cls.x()`, and a chain from a
+    module or class (`module.func()`, `module.Class.method()`). Refuses a call
+    to a local or closure name, `self.x()` that isn't there, a method on a
+    field's value (`self.x.y()`, even `self.vin.strip()`), `super().x()`, a
+    local that hides an owned module or class, and a chain that stops
+    resolving inside owned code or ends on something that isn't a function
+    (`module.Class()`). A method on any other local value
+    (`data.get()`) and anything rooted outside the app are skipped.
     """
     target = node.func
     if isinstance(target, ast.Name):
+        if target.id in local:
+            return f"<unreadable call to the local name {target.id}>"
+        if target.id not in scope and not hasattr(builtins, target.id):
+            return f"<unreadable call to {target.id}, which isn't a module name>"
         return _own_code(scope.get(target.id))
     if not isinstance(target, ast.Attribute):
         return None
-    base = target.value
-    if isinstance(base, ast.Name) and base.id in ("self", "cls"):
-        return _own_code(inspect.getattr_static(owner, target.attr, None))
-    if isinstance(base, ast.Name) and isinstance(found := scope.get(base.id), ModuleType | type):
-        if not _owned(found):
-            return None
-        helper = _own_code(
-            getattr(found, target.attr, None)
-            if isinstance(found, ModuleType)
-            else inspect.getattr_static(found, target.attr, None)
-        )
-        return helper or f"<unreadable call {ast.unparse(target)}>"
-    if isinstance(base, ast.Call) and isinstance(base.func, ast.Name) and base.func.id == "super":
+    attrs: list[str] = []
+    root: ast.expr = target
+    while isinstance(root, ast.Attribute):
+        attrs.insert(0, root.attr)
+        root = root.value
+    if isinstance(root, ast.Call) and isinstance(root.func, ast.Name) and root.func.id == "super":
         return f"<unreadable call {ast.unparse(target)}>"
-    return None
+    if not isinstance(root, ast.Name):
+        return None
+    if root.id in ("self", "cls"):
+        if len(attrs) > 1:
+            return f"<unreadable call {ast.unparse(target)}, a method on a field's value>"
+        method = inspect.getattr_static(owner, attrs[0], None)
+        if method is None:
+            return f"<unreadable call {ast.unparse(target)}, which isn't on {owner.__name__}>"
+        return _own_code(method)
+    if root.id in local:
+        # A local value's method is skipped, unless the local hides owned code.
+        hidden = scope.get(root.id)
+        if isinstance(hidden, ModuleType | type) and _owned(hidden):
+            return f"<unreadable call {ast.unparse(target)}, a local hides {root.id}>"
+        return None
+    found = scope.get(root.id)
+    for attr in attrs:
+        if not isinstance(found, ModuleType | type) or not _owned(found):
+            return None
+        found = (
+            getattr(found, attr, None)
+            if isinstance(found, ModuleType)
+            else inspect.getattr_static(found, attr, None)
+        )
+        if found is None:
+            return f"<unreadable call {ast.unparse(target)}>"
+    return _own_code(found) or f"<unreadable call {ast.unparse(target)}>"
 
 
 def _message_texts(arg: ast.expr, scope: dict[str, object]) -> Iterator[str]:
@@ -145,10 +236,14 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
         yield f"<unreadable source of {func.__qualname__}>"
         return
     tree = ast.parse(textwrap.dedent(source))
-    scope = cast("dict[str, object]", getattr(func, "__globals__", {}))
+    imported, reasons = _local_imports(tree)
+    yield from reasons
+    # What the function imports itself shadows the module's names.
+    scope = {**cast("dict[str, object]", getattr(func, "__globals__", {})), **imported}
+    local = _local_names(tree.body[0])
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            reached = _called(node, scope, owner)
+            reached = _called(node, scope, local, owner)
             if isinstance(reached, str):
                 yield reached
             elif reached is not None:
@@ -161,7 +256,8 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
                 yield from _message_texts(node.msg, scope)
         elif isinstance(node, ast.Raise):
             if isinstance(node.exc, ast.Call):
-                for arg in node.exc.args:
+                # A message can go in by keyword too (`message="..."`).
+                for arg in [*node.exc.args, *(kw.value for kw in node.exc.keywords)]:
                     yield from _message_texts(arg, scope)
             else:
                 exc = ast.unparse(node.exc) if node.exc is not None else "(re-raise)"
@@ -209,8 +305,8 @@ def test_a_whole_body_message_names_no_field(model: str, text: str) -> None:
     assert "{" not in text, f"{model} fills in a value: {text!r}"
 
 
-# Probes: throwaway models with every call and raise shape the sweep must
-# either read through or refuse. None of them is ever validated.
+# Probes: throwaway models, one per shape the sweep reads through or refuses.
+# None of them is ever validated.
 
 _THIS = sys.modules[__name__]
 
@@ -226,7 +322,7 @@ class _ProbeTools:
 
 
 class _ReadThrough(BaseModel):
-    """Every shape the sweep reads through."""
+    """The plain shapes the sweep reads through."""
 
     x: int = 0
 
@@ -296,11 +392,210 @@ class _CallsAMissingHelper(BaseModel):
         return self
 
 
+class _ProbeError(Exception):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class _RaisesByKeyword(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _ProbeError(message="Words by keyword")
+
+
+class _ImportsAHelper(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        from app.schemas.fuel import check_reading_and_amount
+
+        check_reading_and_amount(**self.model_dump())
+        return self
+
+
+class _ImportsAModuleAs(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        import app.schemas.fuel as fuel_rules
+
+        fuel_rules.check_reading_and_amount(**self.model_dump())
+        return self
+
+
+class _ImportsAPackage(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        # The local `app` is the package, not the FastAPI app this file imports.
+        import app.schemas.fuel
+
+        app.schemas.fuel.check_reading_and_amount(**self.model_dump())
+        return self
+
+
+class _CallsADeepHelper(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _THIS._ProbeTools.shout()
+        return self
+
+
+_FUEL_TEXTS = [FILL_UP_NEEDS_READING, FILL_UP_NEEDS_AMOUNT]
+
+
+@pytest.mark.parametrize(
+    ("model", "texts"),
+    [
+        pytest.param(model, texts, id=model.__name__)
+        for model, texts in [
+            (_RaisesByKeyword, ["Words by keyword"]),
+            (_ImportsAHelper, _FUEL_TEXTS),
+            (_ImportsAModuleAs, _FUEL_TEXTS),
+            (_ImportsAPackage, _FUEL_TEXTS),
+            (_CallsADeepHelper, ["Words from another class"]),
+        ]
+    ],
+)
+def test_the_sweep_reads_through_imports_keywords_and_chains(
+    model: type[BaseModel], texts: list[str]
+) -> None:
+    assert sorted(_texts_of(model)) == sorted(texts)
+
+
+def _says_nothing() -> None:
+    """A module helper with nothing to raise, for the alias probe to shadow."""
+
+
+class _CallsALocalAlias(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _says_nothing = _probe_helper  # shadows the module helper above
+        _says_nothing()
+        return self
+
+
+def _make_closure_probe() -> type[BaseModel]:
+    def rule() -> None:
+        raise ValueError("Words from a closure")
+
+    class _CallsAClosure(BaseModel):
+        @model_validator(mode="after")
+        def _rule(self) -> Self:
+            rule()
+            return self
+
+    return _CallsAClosure
+
+
+class _ImportsSomethingMissing(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        import app.no_such_module as rules  # pyright: ignore[reportMissingImports]  # the probe imports nothing on purpose
+
+        rules.check()
+        return self
+
+
+class _ImportsRelatively(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        from . import _no_such_rules  # pyright: ignore[reportAttributeAccessIssue]  # the probe imports nothing on purpose
+
+        _no_such_rules.check()
+        return self
+
+
+class _CallsAMissingMethod(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        self._no_such_rule()  # pyright: ignore[reportAttributeAccessIssue]  # the probe calls nothing on purpose
+        return self
+
+
+_rules = _ProbeTools  # a module name for the next probe's local to hide
+
+
+class _CallsOnAHidingLocal(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _rules = {"a": "b"}
+        _rules.get("a")
+        return self
+
+
+class _CallsAMissingDeepHelper(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _THIS._no_such_tools.shout()
+        return self
+
+
+class _BuildsAnOwnedClass(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _THIS._ProbeTools()
+        return self
+
+
+class _CallsThroughAField(BaseModel):
+    name: str = ""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        self.name.strip()
+        return self
+
+
+class _CallsThroughAClassVar(BaseModel):
+    tools: ClassVar[type[_ProbeTools]] = _ProbeTools
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        self.tools.shout()
+        return self
+
+
+class _CallsDeepThroughAField(BaseModel):
+    x: int = 0
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        self.x.real.bit_length()
+        return self
+
+
 @pytest.mark.parametrize(
     "model",
-    [_RaisesAName, _BareAssert, _CallsSuper, _CallsAMissingHelper],
+    [
+        _RaisesAName,
+        _BareAssert,
+        _CallsSuper,
+        _CallsAMissingHelper,
+        _CallsALocalAlias,
+        _make_closure_probe(),
+        _ImportsSomethingMissing,
+        _ImportsRelatively,
+        _CallsAMissingMethod,
+        _CallsOnAHidingLocal,
+        _CallsAMissingDeepHelper,
+        _BuildsAnOwnedClass,
+        _CallsThroughAField,
+        _CallsThroughAClassVar,
+        _CallsDeepThroughAField,
+    ],
     ids=lambda m: m.__name__,
 )
 def test_the_sweep_refuses_what_it_cant_read(model: type[BaseModel]) -> None:
     texts = _texts_of(model)
     assert any(text.startswith("<unreadable") for text in texts), texts
+
+
+def test_two_body_models_with_one_name_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name that maps to two different models would pick one by import order."""
+
+    class FuelRecordCreate(BaseModel):
+        pass
+
+    impostor = ModuleType("app._probe_impostor")
+    vars(impostor)["FuelRecordCreate"] = FuelRecordCreate
+    monkeypatch.setitem(sys.modules, impostor.__name__, impostor)
+    with pytest.raises(AssertionError, match="FuelRecordCreate"):
+        _body_models()

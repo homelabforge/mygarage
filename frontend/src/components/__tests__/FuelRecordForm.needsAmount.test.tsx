@@ -1,5 +1,5 @@
 /**
- * The no-amount message names the box the user has to tick, which reads
+ * The no-amount message names the box the user has to check, which reads
  * "Missed Charging Session" on an EV and "Missed Fill-up" on anything else.
  * Real English here, since the global mock drops the filled-in label.
  */
@@ -43,8 +43,8 @@ beforeEach(() => {
 })
 
 describe.each([
-  ['gasoline', 'Enter the amount, or tick Missed Fill-up'],
-  ['electric', 'Enter the amount, or tick Missed Charging Session'],
+  ['gasoline', 'Enter the amount, or check "Missed Fill-up"'],
+  ['electric', 'Enter the amount, or check "Missed Charging Session"'],
 ])('a %s fill-up with no amount', (fuelType, expected) => {
   it('names the missed box the form shows', async () => {
     mockedApiGet.mockImplementation((url: string) =>
