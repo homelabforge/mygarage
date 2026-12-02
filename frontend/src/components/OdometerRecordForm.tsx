@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, type Resolver } from 'react-hook-form'
+import { useForm, type Resolver, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -22,6 +22,9 @@ interface OdometerRecordFormProps {
   onClose: () => void
   onSuccess: () => void
 }
+
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<OdometerRecordFormData>> = ['date', 'odometer_km', 'notes']
 
 function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordFormProps) {
   const { t } = useTranslation('forms')
@@ -71,12 +74,6 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
     }
   }, [isEdit, vin, record, odometerOrigin, u.distance, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('odometer.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
@@ -86,6 +83,7 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<OdometerRecordFormData>({
     resolver: zodResolver(schema) as Resolver<OdometerRecordFormData>,
     defaultValues: {
@@ -93,6 +91,13 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
       odometer_km: readNumber(odometerOrigin.display),
       notes: record?.notes || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('odometer.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS },
   })
 
   return (

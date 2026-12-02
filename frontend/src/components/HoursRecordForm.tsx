@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, type Resolver } from 'react-hook-form'
+import { useForm, type Resolver, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -18,6 +18,9 @@ interface HoursRecordFormProps {
   onClose: () => void
   onSuccess: () => void
 }
+
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<HoursRecordFormData>> = ['date', 'engine_hours', 'notes']
 
 /**
  * Engine-hours analog of OdometerRecordForm. Engine hours are dimensionless
@@ -48,12 +51,6 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
     }
   }, [isEdit, vin, record, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('hours.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
@@ -63,6 +60,7 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<HoursRecordFormData>({
     resolver: zodResolver(schema) as Resolver<HoursRecordFormData>,
     defaultValues: {
@@ -74,6 +72,13 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
       })(),
       notes: record?.notes || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('hours.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS },
   })
 
   return (

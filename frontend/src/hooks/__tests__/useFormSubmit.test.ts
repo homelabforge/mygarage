@@ -91,4 +91,53 @@ describe('useFormSubmit error surfacing', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  describe('with the form\'s fields', () => {
+    const envelope = (field: string, msg: string): Error =>
+      fakeAxiosError(422, {
+        error: true,
+        message: 'Validation error',
+        details: [{ type: 'greater_than_equal', loc: ['body', field], msg }],
+      })
+
+    it('puts a 422 on a known field under that field, with no banner', async () => {
+      const setFieldError = vi.fn()
+      const submitFn = vi.fn().mockRejectedValue(envelope('engine_hours', 'Input should be >= 0'))
+      const { result } = renderHook(() =>
+        useFormSubmit<{ engine_hours: number }>(submitFn, {
+          onSuccess,
+          onClose,
+          action: 'save the hours record',
+          fields: { setError: setFieldError, known: ['engine_hours'] },
+        }),
+      )
+
+      await act(async () => {
+        await result.current.handleSubmit({ engine_hours: -1 })
+      })
+
+      expect(setFieldError).toHaveBeenCalledWith('engine_hours', { type: 'server', message: 'Input should be >= 0' })
+      expect(result.current.error).toBeNull()
+    })
+
+    it('banners a 422 on a field the form does not have', async () => {
+      const setFieldError = vi.fn()
+      const submitFn = vi.fn().mockRejectedValue(envelope('vin', 'Bad key'))
+      const { result } = renderHook(() =>
+        useFormSubmit<{ engine_hours: number }>(submitFn, {
+          onSuccess,
+          onClose,
+          action: 'save the hours record',
+          fields: { setError: setFieldError, known: ['engine_hours'] },
+        }),
+      )
+
+      await act(async () => {
+        await result.current.handleSubmit({ engine_hours: 1 })
+      })
+
+      expect(setFieldError).not.toHaveBeenCalled()
+      expect(result.current.error).toBe('Failed to save the hours record. Please check your input.')
+    })
+  })
 })

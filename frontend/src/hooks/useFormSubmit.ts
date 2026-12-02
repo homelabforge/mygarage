@@ -1,7 +1,9 @@
 import { useState, useCallback } from 'react'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import type { FieldValues, Path, UseFormSetError } from 'react-hook-form'
+import { actionErrorMessage, getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { applyServerErrors } from '@/utils/apiFormErrors'
 
-interface UseFormSubmitOptions {
+interface UseFormSubmitOptions<T extends FieldValues> {
   onSuccess: () => void
   onClose: () => void
   /**
@@ -14,6 +16,15 @@ interface UseFormSubmitOptions {
    * the rest of this release fixes everywhere else.
    */
   action: string
+  /**
+   * The form's react-hook-form `setError` and the fields it renders. With
+   * these, a 422's problems land under their fields; one the form can't show
+   * (or a failure with no field at all) still goes to the banner.
+   */
+  fields?: {
+    setError: UseFormSetError<T>
+    known: ReadonlyArray<Path<T>>
+  }
 }
 
 /**
@@ -26,9 +37,9 @@ interface UseFormSubmitOptions {
  * Note: isSubmitting is intentionally NOT managed here because
  * all forms use react-hook-form's formState.isSubmitting instead.
  */
-export function useFormSubmit<T>(
+export function useFormSubmit<T extends FieldValues>(
   submitFn: (data: T) => Promise<void>,
-  { onSuccess, onClose, action }: UseFormSubmitOptions,
+  { onSuccess, onClose, action, fields }: UseFormSubmitOptions<T>,
 ): {
   error: string | null
   setError: React.Dispatch<React.SetStateAction<string | null>>
@@ -44,10 +55,16 @@ export function useFormSubmit<T>(
         onSuccess()
         onClose()
       } catch (err) {
-        setError(getActionErrorMessage(err, action))
+        if (!fields) {
+          setError(getActionErrorMessage(err, action))
+          return
+        }
+        const { parsed, attached, unhandled } = applyServerErrors(fields.setError, err, fields.known)
+        // Every problem sits under its field, so no banner. Anything left over still needs one.
+        setError(attached.length > 0 && unhandled.length === 0 ? null : actionErrorMessage(parsed, action))
       }
     },
-    [submitFn, onSuccess, onClose, action],
+    [submitFn, onSuccess, onClose, action, fields],
   )
 
   return { error, setError, handleSubmit }
