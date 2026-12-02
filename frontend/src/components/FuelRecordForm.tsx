@@ -827,7 +827,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         return
       }
       if (!data.missed_fillup && !hasLiquid && !hasPropane) {
-        // Names the box the user has to tick, which reads differently on an EV.
+        // Names the box the user has to check, which reads differently on an EV.
         setError(t('fuel.needsAmount', { missed: isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
       }

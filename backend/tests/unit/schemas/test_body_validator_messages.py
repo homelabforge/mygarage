@@ -4,9 +4,11 @@ A model validator on a request body answers 422 at loc ["body"], and the
 frontend puts that message straight into the form's banner. So it can't name
 a field the way code does (`due_mileage_km`, `end_date`): the user never sees
 those names. This reads every model validator on every JSON request body the
-API publishes, wherever the model lives, and checks the text each one can
-raise, following the app code it calls. The probes at the bottom list each
-shape it reads through and each one it refuses, which fails the test.
+API publishes, wherever the model lives, and checks the message of every
+exception each one raises or builds (an error factory too), following the
+app code it calls, plus every assert's message. The probes at the bottom list
+each shape it reads through and each one it refuses, which fails the test.
+`_called` lists the call shapes it skips.
 """
 
 import ast
@@ -151,8 +153,11 @@ def _called(
     field's value (`self.x.y()`, even `self.vin.strip()`), `super().x()`, a
     local that hides an owned module or class, and a chain that stops
     resolving inside owned code or ends on something that isn't a function
-    (`module.Class()`). A method on any other local value
-    (`data.get()`) and anything rooted outside the app are skipped.
+    (`module.Class()`). Skipped without a word: a method on any other local
+    value (`data.get()`), a call on a subscript or another call's result
+    (`TABLE[key].method()`, `RULES[kind](self)`, `getattr(self, n)()`), a chain
+    through a module-level instance (`module.INSTANCE.method()`), and anything
+    rooted outside the app.
     """
     target = node.func
     if isinstance(target, ast.Name):
@@ -225,6 +230,33 @@ def _message_texts(arg: ast.expr, scope: dict[str, object]) -> Iterator[str]:
         yield f"<unreadable {ast.unparse(arg)}>"
 
 
+def _builds_an_exception(call: ast.Call, scope: dict[str, object], local: set[str]) -> bool:
+    """Whether a call's callee is an exception class: builtin, the app's or a library's."""
+    attrs: list[str] = []
+    root: ast.expr = call.func
+    while isinstance(root, ast.Attribute):
+        attrs.insert(0, root.attr)
+        root = root.value
+    if not isinstance(root, ast.Name) or root.id in local:
+        return False
+    found = scope[root.id] if root.id in scope else getattr(builtins, root.id, None)
+    for attr in attrs:
+        if not isinstance(found, ModuleType | type):
+            return False
+        found = (
+            getattr(found, attr, None)
+            if isinstance(found, ModuleType)
+            else inspect.getattr_static(found, attr, None)
+        )
+    return isinstance(found, type) and issubclass(found, BaseException)
+
+
+def _call_texts(call: ast.Call, scope: dict[str, object]) -> Iterator[str]:
+    """The text of a call's arguments; a message can go in by keyword too."""
+    for arg in [*call.args, *(kw.value for kw in call.keywords)]:
+        yield from _message_texts(arg, scope)
+
+
 def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> Iterator[str]:
     """The text of everything a validator can raise, read through the code it calls."""
     if func in seen:
@@ -241,6 +273,8 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
     # What the function imports itself shadows the module's names.
     scope = {**cast("dict[str, object]", getattr(func, "__globals__", {})), **imported}
     local = _local_names(tree.body[0])
+    # The raise branch reads these, so the call branch leaves them alone.
+    raised = {id(n.exc) for n in ast.walk(tree) if isinstance(n, ast.Raise) and n.exc}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             reached = _called(node, scope, local, owner)
@@ -248,6 +282,9 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
                 yield reached
             elif reached is not None:
                 yield from _raised_texts(reached, owner, seen)
+            # An exception built anywhere can be raised later (an error factory).
+            if id(node) not in raised and _builds_an_exception(node, scope, local):
+                yield from _call_texts(node, scope)
         elif isinstance(node, ast.Assert):
             # An assert's message reaches the banner too ("Assertion failed, ...").
             if node.msg is None:
@@ -256,9 +293,7 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
                 yield from _message_texts(node.msg, scope)
         elif isinstance(node, ast.Raise):
             if isinstance(node.exc, ast.Call):
-                # A message can go in by keyword too (`message="..."`).
-                for arg in [*node.exc.args, *(kw.value for kw in node.exc.keywords)]:
-                    yield from _message_texts(arg, scope)
+                yield from _call_texts(node.exc, scope)
             else:
                 exc = ast.unparse(node.exc) if node.exc is not None else "(re-raise)"
                 yield f"<unreadable raise {exc}>"
@@ -438,6 +473,16 @@ class _CallsADeepHelper(BaseModel):
         return self
 
 
+def _bad_dates() -> ValueError:
+    return ValueError("Words from an error factory")
+
+
+class _RaisesFromAFactory(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        raise _bad_dates()
+
+
 _FUEL_TEXTS = [FILL_UP_NEEDS_READING, FILL_UP_NEEDS_AMOUNT]
 
 
@@ -447,6 +492,7 @@ _FUEL_TEXTS = [FILL_UP_NEEDS_READING, FILL_UP_NEEDS_AMOUNT]
         pytest.param(model, texts, id=model.__name__)
         for model, texts in [
             (_RaisesByKeyword, ["Words by keyword"]),
+            (_RaisesFromAFactory, ["Words from an error factory"]),
             (_ImportsAHelper, _FUEL_TEXTS),
             (_ImportsAModuleAs, _FUEL_TEXTS),
             (_ImportsAPackage, _FUEL_TEXTS),
