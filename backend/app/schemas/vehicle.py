@@ -367,19 +367,17 @@ class VehicleCreate(VehicleBase):
         """A VIN vehicle sends a VIN; any other kind sends no VIN (#226)."""
         if self.identifier_type == "vin":
             if not self.vin:
-                raise ValueError("vin is required when identifier_type is 'vin'")
+                raise ValueError("This vehicle needs a VIN")
             if self.identifier:
-                raise ValueError("identifier is only used when identifier_type is not 'vin'")
+                raise ValueError("A vehicle with a VIN takes no other identifier")
             return self
         if self.vin:
-            raise ValueError("vin must be omitted when identifier_type is not 'vin'")
+            raise ValueError("Leave the VIN out for a vehicle that uses another identifier")
         if self.identifier_type == "none":
             if self.identifier:
-                raise ValueError("identifier must be empty when identifier_type is 'none'")
+                raise ValueError("Leave the identifier empty for a vehicle without one")
         elif not self.identifier:
-            raise ValueError(
-                f"identifier is required when identifier_type is '{self.identifier_type}'"
-            )
+            raise ValueError("Enter this vehicle's identifier")
         return self
 
     @field_validator("make", mode="before")

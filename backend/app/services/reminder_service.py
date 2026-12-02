@@ -21,6 +21,10 @@ from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.vehicle import Vehicle
 from app.schemas.reminder import (
+    DUE_DATE_REQUIRED,
+    DUE_HOURS_REQUIRED,
+    DUE_MILEAGE_REQUIRED,
+    SMART_NEEDS_ONE_TARGET,
     DueStatus,
     ProgressBasis,
     ReminderCreate,
@@ -69,16 +73,16 @@ def validate_reminder_state(
       rejects specifying both or neither.
     """
     if reminder_type in ("date", "both", "smart") and not due_date:
-        raise ValueError("due_date required for this reminder type")
+        raise ValueError(DUE_DATE_REQUIRED)
     if reminder_type in ("mileage", "both") and not due_mileage_km:
-        raise ValueError("due_mileage_km required for this reminder type")
+        raise ValueError(DUE_MILEAGE_REQUIRED)
     if reminder_type == "hours" and not due_hours:
-        raise ValueError("due_hours required for this reminder type")
+        raise ValueError(DUE_HOURS_REQUIRED)
     if reminder_type == "smart":
         has_mileage = due_mileage_km is not None
         has_hours = due_hours is not None
         if has_mileage == has_hours:
-            raise ValueError("smart reminders require exactly one of due_mileage_km or due_hours")
+            raise ValueError(SMART_NEEDS_ONE_TARGET)
 
 
 async def calculate_driving_rate(vin: str, db: AsyncSession) -> float | None:

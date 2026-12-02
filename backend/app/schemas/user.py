@@ -88,6 +88,10 @@ RelationshipType = Literal[
 ]
 
 
+#: Shown as is in the form's banner, so plain words only.
+CUSTOM_RELATIONSHIP_NEEDS_OTHER = "A custom relationship needs the relationship set to Other"
+
+
 class UserBase(BaseModel):
     """Base user schema."""
 
@@ -290,9 +294,9 @@ class UnitPreferenceUpdate(BaseModel):
         """Enforce D3's all-eleven-or-none rule."""
         is_custom = self.unit_preference == "custom"
         if is_custom and self.units is None:
-            raise ValueError("unit_preference 'custom' requires a full units set")
+            raise ValueError("A custom unit set needs every unit picked")
         if not is_custom and self.units is not None:
-            raise ValueError("units may only accompany unit_preference 'custom'")
+            raise ValueError("Units can only be picked for a custom unit set")
         return self
 
     def column_values(self) -> dict[str, str | None]:
@@ -402,7 +406,7 @@ class AdminUserUpdate(BaseModel):
     def validate_relationship_custom(self) -> AdminUserUpdate:
         """Validate that relationship_custom is only set when relationship is 'other'."""
         if self.relationship_custom and self.relationship != "other":
-            raise ValueError("relationship_custom can only be set when relationship is 'other'")
+            raise ValueError(CUSTOM_RELATIONSHIP_NEEDS_OTHER)
         return self
 
 
@@ -417,7 +421,7 @@ class AdminUserCreate(UserCreate):
     def validate_relationship_custom(self) -> AdminUserCreate:
         """Validate that relationship_custom is only set when relationship is 'other'."""
         if self.relationship_custom and self.relationship != "other":
-            raise ValueError("relationship_custom can only be set when relationship is 'other'")
+            raise ValueError(CUSTOM_RELATIONSHIP_NEEDS_OTHER)
         return self
 
 

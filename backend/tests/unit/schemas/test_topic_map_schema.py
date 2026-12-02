@@ -25,13 +25,13 @@ def test_create_refuses_telemetry_without_a_param_key():
 
     Mutant: delete the base's validator without adding it to the create.
     """
-    with pytest.raises(ValidationError, match="param_key is required"):
+    with pytest.raises(ValidationError, match="needs a parameter key"):
         TopicMapCreate(device_id="gw01", topic="wican/gw01/level", role="telemetry")
 
 
 def test_a_blank_param_key_on_telemetry_is_refused():
     """P2E3: " " used to canonicalise to "_" and register a parameter called `_`."""
-    with pytest.raises(ValidationError, match="param_key is required"):
+    with pytest.raises(ValidationError, match="needs a parameter key"):
         TopicMapCreate(device_id="gw01", topic="wican/gw01/level", role="telemetry", param_key=" ")
 
 

@@ -241,7 +241,7 @@ class AutoRefVersionRequest(BaseModel):
     def needs_an_expectation(self) -> Self:
         """A pick carries a model or a power, or its record can't be checked."""
         if self.expect_model is None and self.expect_kw is None:
-            raise ValueError("expect_model or expect_kw is required")
+            raise ValueError("Pick a model or an engine power to check against")
         return self
 
 

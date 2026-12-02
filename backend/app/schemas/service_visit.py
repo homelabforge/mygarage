@@ -25,6 +25,11 @@ from app.schemas.reminder import ReminderCreate  # noqa: F401 (used in type anno
 from app.schemas.supply import SupplyUsageInput, SupplyUsageResponse
 from app.utils.lenient_vocab import LenientVocab, lenient_reader
 
+# The visit's own rules, shown as is in the form's banner, so plain words only.
+LINE_ITEMS_MIXED_UP = "The line items got mixed up. Close the form and try again"
+REPAIR_INSPECTION_MISSING = "A repair is linked to an inspection that isn't on this visit"
+REPAIR_OF_ITSELF = "A line item can't be the repair for its own inspection"
+
 # A line item's category has no CHECK (the visit's does), so its response reads
 # an unknown one as null instead of 500ing the visit.
 LenientServiceCategory = Annotated[
@@ -175,7 +180,7 @@ class ServiceLineItemCreate(ServiceLineItemBase):
     def validate_temp_id(self) -> ServiceLineItemCreate:
         """temp_id must be a negative integer if provided."""
         if self.temp_id is not None and self.temp_id >= 0:
-            raise ValueError("temp_id must be a negative integer")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         return self
 
     # Not on the base either: a stored link whose flag is off must still read.
@@ -250,7 +255,7 @@ class ServiceLineItemUpdate(BaseModel):
     def validate_temp_id(self) -> ServiceLineItemUpdate:
         """temp_id must be a negative integer if provided."""
         if self.temp_id is not None and self.temp_id >= 0:
-            raise ValueError("temp_id must be a negative integer")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         return self
 
     @model_validator(mode="after")
@@ -403,15 +408,15 @@ class ServiceVisitCreate(ServiceVisitBase):
             return self
         temp_ids = [i.temp_id for i in self.line_items if i.temp_id is not None]
         if len(temp_ids) != len(set(temp_ids)):
-            raise ValueError("temp_id values must be unique within a payload")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         temp_id_set = set(temp_ids)
         for item in self.line_items:
             if item.triggered_by_inspection_id is not None:
                 ref = item.triggered_by_inspection_id
                 if ref < 0 and ref not in temp_id_set:
-                    raise ValueError(f"triggered_by_inspection_id {ref} references unknown temp_id")
+                    raise ValueError(REPAIR_INSPECTION_MISSING)
                 if ref == item.temp_id:
-                    raise ValueError(f"line item with temp_id {ref} cannot link to itself")
+                    raise ValueError(REPAIR_OF_ITSELF)
         return self
 
     model_config = {
@@ -497,16 +502,16 @@ class ServiceVisitUpdate(BaseModel):
             return self
         temp_ids = [i.temp_id for i in self.line_items if i.temp_id is not None]
         if len(temp_ids) != len(set(temp_ids)):
-            raise ValueError("temp_id values must be unique within a payload")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         temp_id_set = set(temp_ids)
         existing_ids = {i.id for i in self.line_items if i.id}
         for item in self.line_items:
             if item.triggered_by_inspection_id is not None:
                 ref = item.triggered_by_inspection_id
                 if ref < 0 and ref not in temp_id_set:
-                    raise ValueError(f"triggered_by_inspection_id {ref} references unknown temp_id")
+                    raise ValueError(REPAIR_INSPECTION_MISSING)
                 if ref == item.temp_id:
-                    raise ValueError(f"line item with temp_id {ref} cannot link to itself")
+                    raise ValueError(REPAIR_OF_ITSELF)
                 if ref > 0 and item.id and ref not in existing_ids:
                     # Positive ref to a real ID that's not in this payload is fine:
                     # it could be an existing DB ID not being edited in this payload.

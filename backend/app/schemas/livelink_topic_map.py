@@ -76,7 +76,7 @@ class TopicMapCreate(TopicMapBase):
     def param_key_required_for_telemetry(self) -> TopicMapCreate:
         """Only a status row may omit param_key."""
         if self.role == "telemetry" and not self.param_key:
-            raise ValueError("param_key is required when role is 'telemetry'")
+            raise ValueError("A telemetry topic needs a parameter key")
         return self
 
 

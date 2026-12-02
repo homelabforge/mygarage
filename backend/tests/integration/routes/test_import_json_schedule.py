@@ -760,7 +760,7 @@ _REFUSED = [
     ),
     pytest.param(
         [_rule(reminders=[{**_PENDING, "due_date": None}])],
-        "Maintenance rule 0, reminder 0: due_date required for this reminder type",
+        "Maintenance rule 0, reminder 0: This reminder needs a due date",
         id="reminder-state",
     ),
     pytest.param(

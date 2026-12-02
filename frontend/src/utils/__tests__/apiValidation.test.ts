@@ -34,10 +34,15 @@ describe('parseValidationErrors', () => {
 
   it('reads an empty loc as form-level too', () => {
     // The topic map PATCH re-raises its model's own error with no loc at all.
-    const detail = [{ type: 'value_error', loc: [], msg: "Value error, param_key is required when role is 'telemetry'" }]
+    const detail = [{ type: 'value_error', loc: [], msg: 'Value error, A telemetry topic needs a parameter key' }]
     expect(parseValidationErrors(detail)).toEqual([
-      { field: '', message: "param_key is required when role is 'telemetry'", type: 'value_error' },
+      { field: '', message: 'A telemetry topic needs a parameter key', type: 'value_error' },
     ])
+  })
+
+  it('drops "Value error, " from a field-level message too', () => {
+    const detail = [{ type: 'value_error', loc: ['body', 'title'], msg: 'Value error, Title is blank' }]
+    expect(parseValidationErrors(detail)[0].message).toBe('Title is blank')
   })
 
   it('carries an object ctx, so a bound can be read as a number', () => {

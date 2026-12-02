@@ -339,9 +339,9 @@ class MountPeriodCreate(BaseModel):
     @model_validator(mode="after")
     def _a_closed_period_in_the_past(self) -> MountPeriodCreate:
         if self.dismounted_on < self.mounted_on:
-            raise ValueError("dismounted_on cannot be before mounted_on")
+            raise ValueError("The dismount date can't be before the mount date")
         if self.dismounted_on > household_today() + timedelta(days=1):
-            raise ValueError("dismounted_on cannot be in the future")
+            raise ValueError("The dismount date can't be in the future")
         return self
 
 

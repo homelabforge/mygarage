@@ -115,12 +115,35 @@ describe('a 422 whose problem is the whole body', () => {
     expect(parseApiError(err).message).toBe('end date must be after start date')
   })
 
-  it('still says it when a field problem comes with it', () => {
+  it('says it, then "check your input" for a field problem nothing shows', () => {
     const err = envelope([
       { type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' },
       { type: 'missing', loc: ['body', 'not_on_this_form'], msg: 'Field required' },
     ])
-    expect(getActionErrorMessage(err, 'save the record')).toBe('end date must be after start date')
+    expect(getActionErrorMessage(err, 'save the record')).toBe(
+      'end date must be after start date. Failed to save the record. Please check your input.'
+    )
+  })
+
+  it('joins two whole-body messages as sentences, with no double period', () => {
+    for (const first of ['Value error, The end date is too early', 'Value error, The end date is too early.']) {
+      const err = envelope([
+        { type: 'value_error', loc: ['body'], msg: first },
+        { type: 'assertion_error', loc: ['body'], msg: 'The start date is too late' },
+      ])
+      expect(getActionErrorMessage(err, 'save the record')).toBe('The end date is too early. The start date is too late')
+    }
+  })
+
+  it('keeps "check your input" for a body problem that is not a rule of the form', () => {
+    for (const problem of [
+      { type: 'missing', loc: ['body'], msg: 'Field required' },
+      { type: 'model_attributes_type', loc: ['body'], msg: 'Input should be a valid dictionary or object to extract fields from' },
+    ]) {
+      expect(getActionErrorMessage(envelope([problem]), 'save the record')).toBe(
+        'Failed to save the record. Please check your input.'
+      )
+    }
   })
 
   it('keeps "check your input" for a 422 whose problems all name fields', () => {

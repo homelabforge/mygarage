@@ -149,19 +149,41 @@ def _is_secret_field(loc: object) -> bool:
     return any(marker in name for marker in _SECRET_FIELD_MARKERS)
 
 
-def _json_ctx_value(value: object) -> object:
+#: Bound keys whose allowed values sit below the bound, and above it.
+_UPPER_BOUNDS = frozenset({"le", "lt"})
+_LOWER_BOUNDS = frozenset({"ge", "gt"})
+
+
+def _decimal_as_json(name: str, value: Decimal) -> int | float:
+    """A finite Decimal as a JSON number, nudged onto the side its bound accepts.
+
+    float() rounds to the nearest double, which can land past the bound: the
+    supply cap 999999999999.9999999999999 comes out as 1e12, which the field
+    refuses. The form quotes this number, so it has to be one the field takes.
+    """
+    if value == value.to_integral_value():
+        return int(value)
+    near = float(value)
+    if name in _UPPER_BOUNDS and Decimal(near) > value:
+        return math.nextafter(near, -math.inf)
+    if name in _LOWER_BOUNDS and Decimal(near) < value:
+        return math.nextafter(near, math.inf)
+    return near
+
+
+def _json_ctx_value(name: str, value: object) -> object:
     """One `ctx` value as JSON: a finite number, string, bool or null stays, anything else is its string.
 
     A bound stays a number so the form can say it in the user's units. A
     Decimal bound (Pydantic keeps a Decimal field's bounds as Decimal) goes out
-    as an int or a float.
+    as an int or a float on the side the bound accepts.
     """
     if value is None or isinstance(value, str | bool | int):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)
     if isinstance(value, Decimal) and value.is_finite():
-        return int(value) if value == value.to_integral_value() else float(value)
+        return _decimal_as_json(name, value)
     return str(value)
 
 
@@ -205,7 +227,7 @@ async def handle_validation_error(request: Request, exc: RequestValidationError)
             # the rejected input, they turned this 422 into a 500.
             if key == "ctx" and isinstance(value, dict):
                 ctx = cast("dict[str, object]", value)
-                json_error[key] = {name: _json_ctx_value(item) for name, item in ctx.items()}
+                json_error[key] = {name: _json_ctx_value(name, item) for name, item in ctx.items()}
             elif isinstance(value, float) and not math.isfinite(value):
                 json_error[key] = str(value)
             elif isinstance(value, (str, int, float, bool, type(None))):

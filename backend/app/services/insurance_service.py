@@ -39,6 +39,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.schemas.insurance import (
+    POLICY_END_BEFORE_START,
     CoverageEntry,
     CoverageEntryResponse,
     InsurancePolicyCreate,
@@ -644,7 +645,7 @@ class InsuranceService:
         for name, value in changes.items():
             setattr(policy, name, value.strip() if isinstance(value, str) else value)
         if policy.end_date < policy.start_date:
-            raise HTTPException(status_code=422, detail="end_date must not be before start_date")
+            raise HTTPException(status_code=422, detail=POLICY_END_BEFORE_START)
 
         if vehicles is not None:
             await self._apply_vehicles(policy, data.vehicles or [], access, current_user)
@@ -899,7 +900,7 @@ class InsuranceService:
         start = data.start_date or old.end_date
         end = data.end_date or (start + (old.end_date - old.start_date))
         if end < start:
-            raise HTTPException(status_code=422, detail="end_date must not be before start_date")
+            raise HTTPException(status_code=422, detail=POLICY_END_BEFORE_START)
         if start < old.end_date:
             # An overlapping "next term" leaves both terms active at once, and
             # analytics accrues both premiums for the overlap.

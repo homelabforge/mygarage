@@ -16,7 +16,7 @@
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
-import { FORM_LEVEL, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
+import { isFormRule, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
 import type { FieldProblem } from './apiValidation'
 
 /**
@@ -86,6 +86,11 @@ const NETWORK_ERROR: Message = [
 const GENERIC_ERROR: Message = ['httpError.generic', 'An error occurred.']
 const UNEXPECTED_ERROR: Message = ['httpError.unexpected', 'An unexpected error occurred.']
 
+/** Messages run together as sentences: ". " between them, never a double period. */
+function asSentences(messages: string[]): string {
+  return messages.map((m) => m.trim().replace(/\.+$/, '')).join('. ')
+}
+
 /** Resolve a (key, English) pair through i18next. */
 const translate = ([key, fallback]: Message): string => tSafe(key, fallback)
 
@@ -104,6 +109,11 @@ export interface ParsedApiError {
   detail?: string
   /** Field-addressable problems from a 422. Empty for every other error. */
   fieldErrors: FieldProblem[]
+  /**
+   * A 422 problem nothing shows: not a whole-form rule, and not under a field.
+   * The apply functions narrow it to what their form couldn't place.
+   */
+  unplacedFieldProblems: boolean
   /** Whether this is a network/connectivity error */
   isNetworkError: boolean
   /** Whether this is a timeout error */
@@ -140,6 +150,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
         message: translate(NETWORK_ERROR),
         detail: error.message,
         fieldErrors: [],
+        unplacedFieldProblems: false,
         isNetworkError: true,
         isTimeout: error.code === 'ECONNABORTED',
         shouldRetry: true,
@@ -164,10 +175,10 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // `getActionErrorMessage` falls through to its translated template.
     // A whole-body problem (a model validator) is the one array item that
     // reads as a sentence on its own, so it becomes the detail the banner shows.
-    const formLevel = fieldErrors.filter((p) => p.field === FORM_LEVEL).map((p) => p.message)
+    const formLevel = fieldErrors.filter(isFormRule).map((p) => p.message)
     const detail = isFieldValidationIssueArray(rawDetail)
       ? formLevel.length > 0
-        ? formLevel.join(' ')
+        ? asSentences(formLevel)
         : undefined
       : typeof rawDetail === 'string'
         ? rawDetail
@@ -191,6 +202,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
       message,
       detail,
       fieldErrors,
+      unplacedFieldProblems: fieldErrors.some((p) => !isFormRule(p)),
       isNetworkError: false,
       isTimeout: status === 504,
       shouldRetry: [502, 503, 504].includes(status),
@@ -204,6 +216,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
       message: error.message || translate(GENERIC_ERROR),
       detail: error.message,
       fieldErrors: [],
+      unplacedFieldProblems: false,
       isNetworkError: false,
       isTimeout: false,
       shouldRetry: false,
@@ -216,6 +229,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     message: translate(UNEXPECTED_ERROR),
     detail: String(error),
     fieldErrors: [],
+    unplacedFieldProblems: false,
     isNetworkError: false,
     isTimeout: false,
     shouldRetry: false,
@@ -269,6 +283,14 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // beats the generic template, and login's "Incorrect username or password"
   // (401) or "User account is inactive" (403) must not read as "session
   // expired" on a typo.
+  const checkInput = (): string =>
+    tSafe('httpError.actionFailedCheckInput', 'Failed to {{action}}. Please check your input.', { action })
+
+  // A whole-form rule beside a problem nothing shows says both, or the other one goes silent.
+  if (parsed.status === 422 && parsed.detail && parsed.unplacedFieldProblems) {
+    return `${parsed.detail}. ${checkInput()}`
+  }
+
   if ([400, 401, 403, 404, 422].includes(parsed.status) && parsed.detail) {
     return parsed.detail
   }
@@ -276,9 +298,7 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // Without a detail only a 400 or 422 is about the input. A 401, 403 or 404
   // gets its status template below.
   if (parsed.status === 400 || parsed.status === 422) {
-    return tSafe('httpError.actionFailedCheckInput', 'Failed to {{action}}. Please check your input.', {
-      action,
-    })
+    return checkInput()
   }
 
   // For conflicts, the message is usually descriptive enough

@@ -379,6 +379,18 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
 // Log purchase / adjustment forms
 // ---------------------------------------------------------------------------
 
+/** The quantity field reads in the supply's unit, so a server bound should too. A count has none. */
+function quantityUnits(unit: SupplyUnit): FieldUnits<'quantity'> | undefined {
+  if (unit === 'count') return undefined
+  return {
+    quantity: {
+      label: unitLabel(unit),
+      precision: displayDecimals(unit),
+      toDisplay: (canonical) => (canonical == null ? null : toDisplay(canonical, unit)),
+    },
+  }
+}
+
 /**
  * Neither inline form below has a zod resolver, so RHF's own `min` rule is
  * what normally enforces a positive quantity. But RHF's built-in min/max
@@ -392,18 +404,6 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
  * refuses anything under 1 mL (the smallest amount the ledger tracks, not a
  * storage limit), and "enter a quantity greater than 0" would be a lie.
  */
-/** The quantity field reads in the supply's unit, so a server bound should too. A count has none. */
-function quantityUnits(unit: SupplyUnit): FieldUnits<'quantity'> | undefined {
-  if (unit === 'count') return undefined
-  return {
-    quantity: {
-      label: unitLabel(unit),
-      precision: displayDecimals(unit),
-      toDisplay: (canonical) => (canonical == null ? null : toDisplay(canonical, unit)),
-    },
-  }
-}
-
 function validateSupplyQuantity(value: unknown, unit: SupplyUnit, t: TFunction): true | string {
   if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
     return t('supplies.history.quantityRequired')

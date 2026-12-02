@@ -347,6 +347,12 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
       setError(t('reminder.distanceRequired'))
       return
     }
+    // A negative interval puts the target behind the baseline, and the
+    // server's "more than" bound would read as a negative distance.
+    if (needsMileageField && !mileageUntouched && mileageInterval != null && mileageInterval < 0) {
+      setError(t('reminder.distanceNegative'))
+      return
+    }
 
     if (needsMileageField && mileageFromLast) {
       if (lastDoneMileage == null || lastDoneMileage <= 0) {
@@ -361,6 +367,10 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
 
     if (needsHoursField && !hoursInterval && !hoursUntouched) {
       setError(t('reminder.hoursRequired'))
+      return
+    }
+    if (needsHoursField && !hoursUntouched && hoursInterval != null && hoursInterval < 0) {
+      setError(t('reminder.hoursNegative'))
       return
     }
 

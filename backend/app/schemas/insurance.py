@@ -311,13 +311,17 @@ class PolicyVehicleResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+#: Shown as is in the form's banner, so it reads as plain words, no field names.
+POLICY_END_BEFORE_START = "The end date can't be before the start date"
+
+
 class _PolicyDates(BaseModel):
     @model_validator(mode="after")
     def _end_not_before_start(self):
         start = getattr(self, "start_date", None)
         end = getattr(self, "end_date", None)
         if start is not None and end is not None and end < start:
-            raise ValueError("end_date must not be before start_date")
+            raise ValueError(POLICY_END_BEFORE_START)
         return self
 
 

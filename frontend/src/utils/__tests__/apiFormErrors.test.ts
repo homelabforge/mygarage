@@ -145,9 +145,41 @@ describe('a server bound on a field the form shows in converted units', () => {
 
   it('says each of the four bound kinds', () => {
     const odo = { odometer_km: miles.distance }
-    expect(placed(bound('less_than', { lt: 100 }), odo)).toBe('Must be less than 62 mi')
+    // 100 km is 62.1 mi: 62 is allowed, so "less than" names 63.
+    expect(placed(bound('less_than', { lt: 100 }), odo)).toBe('Must be less than 63 mi')
     expect(placed(bound('greater_than_equal', { ge: 0 }), odo)).toBe('Must be at least 0 mi')
     expect(placed(bound('greater_than', { gt: 0 }), odo)).toBe('Must be more than 0 mi')
+    // 1 km is 0.62 mi: 1 mi is allowed, so "more than" names 0.
+    expect(placed(bound('greater_than', { gt: 1 }), odo)).toBe('Must be more than 0 mi')
+  })
+
+  it('rounds an exclusive bound for its wording after turning it round', () => {
+    // lt 999.9999 L/100km is gt 0.235 MPG, and 0.3 MPG is allowed, so it names 0.2.
+    expect(placed(bound('less_than', { lt: 999.9999 }), { odometer_km: miles.consumption })).toBe(
+      'Must be more than 0.2 MPG'
+    )
+  })
+
+  it("doesn't read a bound unit off the object's prototype", () => {
+    const err = axios422([
+      { type: 'less_than_equal', loc: ['body', 'constructor'], msg: 'Input should be less than or equal to 5', ctx: { le: 5 } },
+    ])
+    expect(applyControlledFieldErrors(err, ['constructor'], {}).errorsByField).toEqual({
+      constructor: 'Input should be less than or equal to 5',
+    })
+  })
+
+  it('banners a whole-form message alone when every field problem has its field', () => {
+    const err = axios422([
+      { type: 'value_error', loc: ['body'], msg: 'Value error, The end date is too early' },
+      { type: 'decimal_parsing', loc: ['body', 'odometer_km'], msg: 'Input should be a valid decimal' },
+    ])
+    const r = applyServerErrors<OdoValues>(vi.fn(), err, known)
+    expect(actionErrorMessage(r.parsed, 'save the record')).toBe('The end date is too early')
+    const loose = applyServerErrors<OdoValues>(vi.fn(), err, ['notes'])
+    expect(actionErrorMessage(loose.parsed, 'save the record')).toBe(
+      'The end date is too early. Failed to save the record. Please check your input.'
+    )
   })
 
   it('turns the bound round for a unit that runs the other way (MPG)', () => {

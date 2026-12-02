@@ -16,7 +16,9 @@ too-long password, OIDC client secret or API key landed in the server log.
 
 import json
 import logging
+import math
 from decimal import Decimal
+from typing import cast
 
 import pytest
 from fastapi import FastAPI
@@ -25,6 +27,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, field_validator
 from starlette.requests import Request
 
+from app.schemas.supply import SUPPLY_QUANTITY_MAX
 from app.utils.error_handlers import handle_validation_error, register_exception_handler
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -185,6 +188,31 @@ async def test_a_bound_ctx_reaches_the_client_as_numbers(
 ) -> None:
     """The form reads the bound to say it in the user's units, so it can't be a string."""
     assert await _handled_ctx("odometer_km", ctx, "less_than_equal") == (sent or ctx)
+
+
+@pytest.mark.parametrize(
+    ("key", "bound", "sent"),
+    [
+        # float() rounds the supply cap up to 1e12, which the server refuses.
+        pytest.param("le", SUPPLY_QUANTITY_MAX, math.nextafter(1e12, 0), id="supply-cap"),
+        pytest.param("le", Decimal("0.1"), math.nextafter(0.1, 0), id="upper-rounded-up"),
+        pytest.param("lt", Decimal("0.1"), math.nextafter(0.1, 0), id="exclusive-upper"),
+        pytest.param("ge", Decimal("0.3"), math.nextafter(0.3, 1), id="lower-rounded-down"),
+        pytest.param("gt", Decimal("0.3"), math.nextafter(0.3, 1), id="exclusive-lower"),
+        # Already on the accepted side, so left alone.
+        pytest.param("ge", Decimal("0.1"), 0.1, id="lower-already-safe"),
+        pytest.param("le", Decimal("0.3"), 0.3, id="upper-already-safe"),
+    ],
+)
+async def test_a_decimal_bound_lands_on_the_side_the_server_accepts(
+    key: str, bound: Decimal, sent: float
+) -> None:
+    """A float near the bound must still be a value the field takes, or the form quotes a refused number."""
+    ctx = await _handled_ctx("quantity", {key: bound}, "less_than_equal")
+    assert ctx == {key: sent}
+    assert isinstance(ctx, dict)
+    value = Decimal(cast("float", ctx[key]))
+    assert value <= bound if key in ("le", "lt") else value >= bound
 
 
 async def test_a_ctx_value_that_is_not_a_json_scalar_becomes_its_string() -> None:

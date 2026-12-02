@@ -183,9 +183,9 @@ class ReminderCompleteRequest(BaseModel):
     def validate_mode(self) -> ReminderCompleteRequest:
         """`link_visit` names the visit; the other modes must not."""
         if self.mode == "link_visit" and self.service_visit_id is None:
-            raise ValueError("service_visit_id is required to link an existing visit")
+            raise ValueError("Pick the service visit to link")
         if self.mode != "link_visit" and self.service_visit_id is not None:
-            raise ValueError("service_visit_id is only used with mode 'link_visit'")
+            raise ValueError("A service visit is only picked when linking an existing visit")
         return self
 
 
@@ -285,7 +285,7 @@ class ReconcileDuplicatesRequest(BaseModel):
     def validate_ids(self) -> ReconcileDuplicatesRequest:
         """The keeper is never in the list it supersedes."""
         if self.keep_id in self.supersede_ids:
-            raise ValueError("keep_id cannot also be superseded")
+            raise ValueError("The reminder you keep can't also be one of the duplicates")
         if len(set(self.supersede_ids)) != len(self.supersede_ids):
-            raise ValueError("supersede_ids must be unique")
+            raise ValueError("Each duplicate can only be listed once")
         return self

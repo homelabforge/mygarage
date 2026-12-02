@@ -32,6 +32,15 @@ export interface FieldProblem {
 // Pydantic puts this in front of a validator's own message. Nobody wants to read it.
 const VALUE_ERROR_PREFIX = 'Value error, '
 
+// A validator's own rule, the only kind of whole-body problem worth showing as
+// words. A missing or malformed body is a client bug, so it stays generic.
+const RULE_TYPES: ReadonlySet<string> = new Set(['value_error', 'assertion_error'])
+
+/** Whether a problem is one of the form's own rules about the whole body, said in words. */
+export function isFormRule(problem: FieldProblem): boolean {
+  return problem.field === FORM_LEVEL && RULE_TYPES.has(problem.type)
+}
+
 /** A loc is a path, so only names and list indexes belong in it. */
 const isLocSegment = (segment: unknown): segment is string | number =>
   typeof segment === 'string' || typeof segment === 'number'
@@ -62,17 +71,17 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  * A leading `body` segment is dropped so the remainder matches the form field
  * name. Any other prefix (`query`, `path`, `header`) is KEPT so it can never be
  * mistaken for a form field, and will fall through to a toast. A loc of just
- * `body` (or nothing) is the whole body: it comes back as FORM_LEVEL, its
- * message without Pydantic's "Value error, " in front.
+ * `body` (or nothing) is the whole body: it comes back as FORM_LEVEL. Every
+ * message loses Pydantic's "Value error, " in front.
  */
 export function parseValidationErrors(detail: unknown): FieldProblem[] {
   if (!isFieldValidationIssueArray(detail)) return []
 
   return detail.map((p) => {
     const segments = p.loc[0] === 'body' ? p.loc.slice(1) : p.loc
-    const formLevel = segments.length === 0
-    const message = formLevel && p.msg.startsWith(VALUE_ERROR_PREFIX) ? p.msg.slice(VALUE_ERROR_PREFIX.length) : p.msg
-    const problem: FieldProblem = { field: formLevel ? FORM_LEVEL : segments.join('.'), message, type: p.type }
+    const message = p.msg.startsWith(VALUE_ERROR_PREFIX) ? p.msg.slice(VALUE_ERROR_PREFIX.length) : p.msg
+    const field = segments.length === 0 ? FORM_LEVEL : segments.join('.')
+    const problem: FieldProblem = { field, message, type: p.type }
     if (isPlainObject(p.ctx)) problem.ctx = p.ctx
     return problem
   })

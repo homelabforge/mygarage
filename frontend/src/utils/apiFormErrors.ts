@@ -1,7 +1,7 @@
 import type { FieldValues, UseFormSetError, Path } from 'react-hook-form'
 import { parseApiError, tSafe } from './httpErrorHandler'
 import type { ParsedApiError } from './httpErrorHandler'
-import type { FieldProblem } from './apiValidation'
+import { isFormRule, type FieldProblem } from './apiValidation'
 import { formatAtPrecision, withUnitLabel, type QuantityFormat } from './unitFormat'
 
 /**
@@ -60,8 +60,8 @@ function runsBackwards(unit: DisplayUnit): boolean {
 /**
  * A server bound said in the unit the field shows, or null to keep the
  * server's own text. The server's number is canonical (km, L, °C), so it reads
- * wrong under a field in miles. The number is rounded toward the allowed side
- * at the unit's precision, so whatever it says is a value the server takes.
+ * wrong under a field in miles. The number is rounded at the unit's precision
+ * so the wording holds for every value the field can take.
  */
 function boundMessage(problem: FieldProblem, unit: DisplayUnit | undefined): string | null {
   const rule = BOUND_RULES[problem.type]
@@ -73,9 +73,12 @@ function boundMessage(problem: FieldProblem, unit: DisplayUnit | undefined): str
 
   const upper = rule.upper !== runsBackwards(unit)
   const step = 10 ** unit.precision
-  const rounded = upper
-    ? Math.floor(display * step + ROUNDING_SLACK) / step
-    : Math.ceil(display * step - ROUNDING_SLACK) / step
+  // "At most" floors and "at least" ceils, so the number is one it takes.
+  // "Less than" ceils and "more than" floors, so the next step in is one it takes.
+  const roundUp = upper !== rule.inclusive
+  const rounded = roundUp
+    ? Math.ceil(display * step - ROUNDING_SLACK) / step
+    : Math.floor(display * step + ROUNDING_SLACK) / step
   // + 0 turns a -0 from the rounding into 0, or a zero bound reads "-0".
   const text = withUnitLabel(formatAtPrecision(rounded + 0, unit.precision), unit.label)
   const [key, fallback] = upper
@@ -120,13 +123,19 @@ function splitFieldProblems(
   const unhandled: FieldProblem[] = []
   for (const problem of fieldErrors) {
     if (knownFields.includes(problem.field)) {
-      const converted = boundMessage(problem, units[problem.field])
+      const unit = Object.hasOwn(units, problem.field) ? units[problem.field] : undefined
+      const converted = boundMessage(problem, unit)
       attached.push(converted === null ? problem : { ...problem, message: converted })
     } else {
       unhandled.push(problem)
     }
   }
   return { attached, unhandled }
+}
+
+/** The parse, told which problems this form left unplaced, for the banner's wording. */
+function placed(parsed: ParsedApiError, unhandled: FieldProblem[]): ParsedApiError {
+  return { ...parsed, unplacedFieldProblems: unhandled.some((p) => !isFormRule(p)) }
 }
 
 /**
@@ -154,7 +163,7 @@ export function applyServerErrors<T extends FieldValues>(
   for (const problem of result.attached) {
     setFieldError(problem.field as Path<T>, { type: 'server', message: problem.message })
   }
-  return { ...result, parsed }
+  return { ...result, parsed: placed(parsed, result.unhandled) }
 }
 
 /**
@@ -176,7 +185,7 @@ export function applyControlledFieldErrors(
   const parsed = parseApiError(error)
   const result = splitFieldProblems(parsed.fieldErrors, knownFields, units)
   const errorsByField = Object.fromEntries(result.attached.map((p) => [p.field, p.message]))
-  return { ...result, parsed, errorsByField }
+  return { ...result, parsed: placed(parsed, result.unhandled), errorsByField }
 }
 
 /**

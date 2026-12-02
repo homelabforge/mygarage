@@ -409,7 +409,7 @@ async def test_a_bad_row_is_its_own_error(
     # main: no errors, the section is never read.
     assert data["errors"] == [
         "Manual reminder 0: status must be one of pending, done, dismissed",
-        "Manual reminder 1: due_mileage_km required for this reminder type",
+        "Manual reminder 1: This reminder needs a due mileage",
     ]
     assert data["reminders"]["error_count"] == 2
     assert [r["title"] for r in await _manual(db_session, vin)] == ["Plates"]
