@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import type { Mock } from 'vitest'
 import { render } from '../../__tests__/test-utils'
-import { registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
 import type { WarrantyRecord } from '../../types/warranty'
 import type { HoursRecord } from '../../types/hours'
 import type { Note } from '../../types/note'
@@ -54,6 +54,8 @@ interface FormCase {
   fields: string[]
   /** One field to aim the plain case at. */
   field: string
+  /** The field the form shows in the user's distance unit, if it has one. */
+  distanceField?: string
   ui: () => ReactElement
 }
 
@@ -66,6 +68,7 @@ const CASES: FormCase[] = [
     save: updateWarranty,
     fields: ['warranty_type', 'provider', 'start_date', 'end_date', 'mileage_limit_km', 'policy_number', 'coverage_details', 'notes'],
     field: 'provider',
+    distanceField: 'mileage_limit_km',
     ui: () => {
       const record = {
         id: 7, warranty_type: 'Powertrain', provider: 'Honda', start_date: '2025-01-01', end_date: '2029-01-01',
@@ -111,6 +114,7 @@ const CASES: FormCase[] = [
     save: updateOdometer,
     fields: ['date', 'odometer_km', 'notes'],
     field: 'odometer_km',
+    distanceField: 'odometer_km',
     ui: () => {
       const record = { id: 7, vin: 'V1', date: '2026-01-01', odometer_km: '80467', notes: '' } as unknown as OdometerRecord
       return <OdometerRecordForm vin="V1" record={record} onClose={vi.fn()} onSuccess={vi.fn()} />
@@ -160,5 +164,15 @@ describe.each(CASES)('$name: a rejected save', ({ formId, action, save, fields, 
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+})
+
+// The user here is on miles. The server's 99999999.99 km is 62137119.2 mi,
+// floored so the number is one it takes. Mutant: drop the form's units.
+describe.each(CASES.filter((c) => c.distanceField))('$name: a server bound', ({ formId, save, distanceField, ui }) => {
+  it('reads in miles under the distance field', async () => {
+    render(ui())
+    const form = document.getElementById(formId) as HTMLFormElement
+    expect(await boundReads(form, save, distanceField!, 99999999.99, 'Must be at most 62,137,119 mi')).toBe(true)
   })
 })

@@ -1002,7 +1002,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         'obc_avg_speed_kmh',
         'obc_trip_duration_s',
         'notes',
-      ])
+      ], {
+        odometer_km: u.distance,
+        liters: u.volume,
+        propane_liters: u.volume,
+        outside_temp_c: u.temperature,
+        obc_l_per_100km: u.consumption,
+        obc_avg_speed_kmh: u.speed,
+      })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('fuel.saveAction')))
       }

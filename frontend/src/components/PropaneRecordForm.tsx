@@ -323,7 +323,7 @@ function PropaneRecordForm({
         'cost',
         'vendor',
         'notes',
-      ])
+      ], { tank_size_kg: u.mass, propane_liters: u.volume })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('propane.saveAction')))
       }

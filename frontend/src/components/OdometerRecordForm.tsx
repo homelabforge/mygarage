@@ -97,7 +97,7 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
     onSuccess,
     onClose,
     action: t('odometer.saveAction'),
-    fields: { setError: setFieldError, known: SERVER_FIELDS },
+    fields: { setError: setFieldError, known: SERVER_FIELDS, units: { odometer_km: u.distance } },
   })
 
   return (

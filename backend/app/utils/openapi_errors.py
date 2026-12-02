@@ -21,8 +21,10 @@ Pydantic error dict key run through ``handle_validation_error``'s conversion.
   other object becomes its string; a dict, list or tuple is dropped, and so is
   any input on a secret-named field. So it's a string, number, boolean or null,
   or missing.
-- ``ctx``: Pydantic's dict, which isn't a scalar or a list, so it becomes its
-  string. Dropped on a secret-named field.
+- ``ctx``: Pydantic's dict, sent as an object. A finite number (a Decimal bound
+  included), string, boolean or null value stays as it is; anything else (a
+  validator's exception, a NaN, a nested object) becomes its string. Dropped on
+  a secret-named field.
 - ``url``: only on errors re-raised from a model's own ``ValidationError`` (the
   topic map PATCH); FastAPI's own errors leave it out. A string when present.
 """
@@ -61,7 +63,17 @@ VALIDATION_PROBLEM_ITEM: dict[str, Any] = {
                 {"type": "null"},
             ]
         },
-        "ctx": {"type": "string"},
+        "ctx": {
+            "type": "object",
+            "additionalProperties": {
+                "anyOf": [
+                    {"type": "string"},
+                    {"type": "number"},
+                    {"type": "boolean"},
+                    {"type": "null"},
+                ]
+            },
+        },
         "url": {"type": "string"},
     },
     "required": ["type", "loc", "msg"],

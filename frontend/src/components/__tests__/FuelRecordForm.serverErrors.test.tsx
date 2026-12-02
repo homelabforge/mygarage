@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { registeredFieldNames, validationError, whereA422Lands, type Landing, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, validationError, whereA422Lands, type Landing, dropQueuedOnces } from '../../__tests__/serverErrors'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
 
@@ -212,5 +212,38 @@ describe('FuelRecordForm: every field a 422 can name shows it', () => {
         'driver_name_freetext', 'obc_trip_duration_s', ...BANNER_ROUTED, ...CONTROLLED,
       ])
     )
+  })
+})
+
+// The units guard: each field the form shows converted says a server bound in
+// its own unit. Metric here, so the number is the server's and the label says
+// which unit the field was handed. Mutant: drop a field from the form's units.
+describe('FuelRecordForm: a server bound reads in the unit its field shows', () => {
+  const CASES: Array<[shape: 'gasoline' | 'propane', name: string, le: number, expected: string]> = [
+    ['gasoline', 'odometer_km', 99999999.99, 'Must be at most 99,999,999 km'],
+    ['gasoline', 'liters', 9999.999, 'Must be at most 9,999.99 L'],
+    ['gasoline', 'outside_temp_c', 70, 'Must be at most 70.0 °C'],
+    ['gasoline', 'obc_l_per_100km', 999.9999, 'Must be at most 999.99 L/100km'],
+    ['gasoline', 'obc_avg_speed_kmh', 9999.9, 'Must be at most 9,999 km/h'],
+    ['propane', 'propane_liters', 9999.999, 'Must be at most 9,999.99 L'],
+  ]
+
+  it('guard: every converted field', async () => {
+    const wrong: string[] = []
+    for (const shape of ['gasoline', 'propane'] as const) {
+      vi.clearAllMocks()
+      localStorage.setItem('fuel_form:more_details_expanded', '1')
+      mockGets(mockVehicle({ fuel_type: shape === 'propane' ? 'propane_lpg' : 'gasoline' }))
+      render(<FuelRecordForm {...DEFAULT_PROPS} />)
+      await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+      await waitFor(() => expect(control('obc_trip_duration_s')).not.toBeNull())
+      if (shape === 'propane') await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+      for (const [caseShape, name, le, expected] of CASES) {
+        if (caseShape !== shape) continue
+        if (!(await boundReads(drawerForm(), mockedApiPost, name, le, expected))) wrong.push(name)
+      }
+      cleanup()
+    }
+    expect(wrong).toEqual([])
   })
 })

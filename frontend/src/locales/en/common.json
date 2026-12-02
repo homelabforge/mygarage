@@ -706,7 +706,13 @@
     "generic": "An error occurred.",
     "unexpected": "An unexpected error occurred.",
     "actionFailed": "Failed to {{action}}. {{message}}",
-    "actionFailedCheckInput": "Failed to {{action}}. Please check your input."
+    "actionFailedCheckInput": "Failed to {{action}}. Please check your input.",
+    "bound": {
+      "atMost": "Must be at most {{bound}}",
+      "lessThan": "Must be less than {{bound}}",
+      "atLeast": "Must be at least {{bound}}",
+      "moreThan": "Must be more than {{bound}}"
+    }
   },
   "mustNotBeNegative": "Cannot be negative",
   "mustBeANumber": "Enter a number",

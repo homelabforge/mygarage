@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { render, screen } from '../../__tests__/test-utils'
 import type { Supply } from '../../types/supplies'
 import { setActiveLocale } from '../../constants/i18n'
-import { registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
 
 // Mock the supplies query hooks so this stays a unit test — no real network
 // calls needed. The api layer itself is already mocked globally (setup.ts
@@ -727,6 +727,13 @@ describe('SupplyHistoryModal: a rejected purchase', () => {
     }
     expect(wrong).toEqual([])
   })
+
+  it("says a server bound in the supply's own unit", async () => {
+    // The cap is in litres: 1e12 L / 0.946352946 L per qt = 1056688209432.59 qt.
+    render(<SupplyHistoryModal supply={{ ...mockSupply, volume_unit: 'qt_us' }} onClose={vi.fn()} initialForm="purchase" />)
+    fireEvent.change(document.getElementById('purchase-quantity')!, { target: { value: '2' } })
+    expect(await boundReads(purchaseForm(), addPurchaseMock, 'quantity', 1e12, 'Must be at most 1,056,688,209,432.59 qt')).toBe(true)
+  })
 })
 
 describe('SupplyHistoryModal: a rejected adjustment', () => {
@@ -773,5 +780,11 @@ describe('SupplyHistoryModal: a rejected adjustment', () => {
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+
+  it("says a server bound in the supply's own unit", async () => {
+    render(<SupplyHistoryModal supply={{ ...mockSupply, volume_unit: 'qt_us' }} onClose={vi.fn()} initialForm="adjustment" />)
+    fireEvent.change(document.getElementById('adjustment-quantity')!, { target: { value: '1' } })
+    expect(await boundReads(adjustmentForm(), addAdjustmentMock, 'quantity', 1e12, 'Must be at most 1,056,688,209,432.59 qt')).toBe(true)
   })
 })

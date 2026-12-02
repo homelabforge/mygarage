@@ -108,7 +108,7 @@ function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
     onSuccess,
     onClose,
     action: t('warranty.saveAction'),
-    fields: { setError: setFieldError, known: SERVER_FIELDS },
+    fields: { setError: setFieldError, known: SERVER_FIELDS, units: { mileage_limit_km: u.distance } },
   })
 
   return (

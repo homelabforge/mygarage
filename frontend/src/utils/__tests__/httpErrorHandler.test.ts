@@ -100,6 +100,38 @@ describe("parseApiError on MyGarage's own 422 envelope", () => {
   })
 })
 
+describe('a 422 whose problem is the whole body', () => {
+  const envelope = (details: unknown): unknown => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: { status: 422, data: { error: true, message: 'Validation error', details } },
+  })
+
+  it("puts the model's own message in the banner, without Pydantic's prefix", () => {
+    const err = envelope([
+      { type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' },
+    ])
+    expect(getActionErrorMessage(err, 'save the record')).toBe('end date must be after start date')
+    expect(parseApiError(err).message).toBe('end date must be after start date')
+  })
+
+  it('still says it when a field problem comes with it', () => {
+    const err = envelope([
+      { type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' },
+      { type: 'missing', loc: ['body', 'not_on_this_form'], msg: 'Field required' },
+    ])
+    expect(getActionErrorMessage(err, 'save the record')).toBe('end date must be after start date')
+  })
+
+  it('keeps "check your input" for a 422 whose problems all name fields', () => {
+    const err = envelope([{ type: 'missing', loc: ['body', 'not_on_this_form'], msg: 'Field required' }])
+    expect(getActionErrorMessage(err, 'save the record')).toBe(
+      'Failed to save the record. Please check your input.'
+    )
+    expect(parseApiError(err).detail).toBeUndefined()
+  })
+})
+
 describe('getActionErrorMessage on a 404', () => {
   const axios404 = (detail?: unknown): unknown => ({
     isAxiosError: true,

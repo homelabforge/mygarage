@@ -31,7 +31,7 @@ import { parseOptionalDecimal } from '../utils/decimalInput'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
-import { applyControlledFieldErrors } from '../utils/apiFormErrors'
+import { applyControlledFieldErrors, pastBaseline } from '../utils/apiFormErrors'
 import { getActiveLocale } from '@/constants/i18n'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -387,16 +387,22 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
       u.distance,
     )
     let due_mileage_km: number | undefined
+    // What the interval field counts from, so a server bound on the target
+    // can be said as an interval too.
+    let mileageBaselineKm = 0
     if (needsMileageField && mileageUntouched) {
       due_mileage_km = readNumber(reminder?.due_mileage_km) ?? undefined
+      mileageBaselineKm = currentMileage ?? 0
     } else if (needsMileageField) {
       if (mileageFromLast && lastDoneMileage != null && intervalKm != null) {
         // The baseline is typed, never seeded, so there is no origin to
         // preserve and the plain adapter is the whole conversion.
         const lastKm = u.distance.toCanonical(lastDoneMileage)
         due_mileage_km = lastKm != null ? lastKm + intervalKm : undefined
+        mileageBaselineKm = lastKm ?? 0
       } else if (hasMileage && intervalKm != null && !mileageFromLast) {
         due_mileage_km = currentMileage! + intervalKm
+        mileageBaselineKm = currentMileage!
       } else {
         due_mileage_km = intervalKm ?? undefined
       }
@@ -460,7 +466,7 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
         'due_mileage_km',
         'due_hours',
         'notes',
-      ])
+      ], { due_mileage_km: pastBaseline(u.distance, mileageBaselineKm) })
       if (attached.length > 0) {
         setFieldErrors(errorsByField)
       }

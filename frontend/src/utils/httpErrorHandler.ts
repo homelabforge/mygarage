@@ -16,7 +16,7 @@
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
-import { parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
+import { FORM_LEVEL, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
 import type { FieldProblem } from './apiValidation'
 
 /**
@@ -26,7 +26,7 @@ import type { FieldProblem } from './apiValidation'
  * initialised yet, namespace failed to load). An English message beats an
  * exception inside a catch block.
  */
-function tSafe(key: string, fallback: string, values?: Record<string, unknown>): string {
+export function tSafe(key: string, fallback: string, values?: Record<string, unknown>): string {
   try {
     const value = i18next.t(key, { ns: 'common', defaultValue: fallback, ...values })
     return typeof value === 'string' && value.length > 0 ? value : fallback
@@ -162,8 +162,13 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // unreadable Blob, so `.detail` never resolves there) plus any non-JSON
     // error page from a proxy. Leave `detail` undefined instead so
     // `getActionErrorMessage` falls through to its translated template.
+    // A whole-body problem (a model validator) is the one array item that
+    // reads as a sentence on its own, so it becomes the detail the banner shows.
+    const formLevel = fieldErrors.filter((p) => p.field === FORM_LEVEL).map((p) => p.message)
     const detail = isFieldValidationIssueArray(rawDetail)
-      ? undefined
+      ? formLevel.length > 0
+        ? formLevel.join(' ')
+        : undefined
       : typeof rawDetail === 'string'
         ? rawDetail
         : undefined
@@ -174,6 +179,10 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
 
     // For 409 conflicts, use the API detail if it's more specific
     if (status === 409 && detail && !detail.includes('Exception')) {
+      message = detail
+    }
+    // A 422 that says what's wrong with the whole form beats "could not be processed".
+    if (status === 422 && formLevel.length > 0 && detail) {
       message = detail
     }
 

@@ -237,7 +237,7 @@ function DEFRecordForm({
         'source',
         'brand',
         'notes',
-      ])
+      ], { odometer_km: u.distance, liters: u.volume })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('def.saveAction')))
       }

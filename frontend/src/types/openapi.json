@@ -29614,7 +29614,23 @@
       "ValidationProblemItem": {
         "properties": {
           "ctx": {
-            "type": "string"
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
           },
           "input": {
             "anyOf": [

@@ -165,10 +165,22 @@ export function formatAtPrecision(value: number, precision: number): string {
 }
 
 /**
- * Render one adapter's view of a canonical value, label included.
+ * Put a unit label after an already formatted number.
  *
  * The separating space is suppressed for a label that starts with `/`, so tread
- * reads `'9/32 in'` rather than `'9 /32 in'`.
+ * reads `'9/32 in'` rather than `'9 /32 in'`. Exported for text that converts
+ * its own number first (a server bound rounded toward the safe side).
+ *
+ * @param number The formatted number.
+ * @param label The unit's display label.
+ * @returns The labelled string.
+ */
+export function withUnitLabel(number: string, label: string): string {
+  return label.startsWith('/') ? `${number}${label}` : `${number} ${label}`
+}
+
+/**
+ * Render one adapter's view of a canonical value, label included.
  *
  * @param adapter The adapter to render through.
  * @param canonical The canonical value.
@@ -177,8 +189,7 @@ export function formatAtPrecision(value: number, precision: number): string {
 function render(adapter: UnitAdapter, canonical: number | null | undefined): string {
   const display = adapter.toDisplay(canonical)
   if (display === null) return NOT_AVAILABLE
-  const number = formatAtPrecision(display, adapter.precision)
-  return adapter.label.startsWith('/') ? `${number}${adapter.label}` : `${number} ${adapter.label}`
+  return withUnitLabel(formatAtPrecision(display, adapter.precision), adapter.label)
 }
 
 /**

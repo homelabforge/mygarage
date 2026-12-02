@@ -112,3 +112,30 @@ export function dropQueuedOnces(...mocks: Mock[]): () => void {
     })
   }
 }
+
+/** An axios-shaped 422 with an upper bound on one field, `ctx` and all, the way the server sends it. */
+export function boundError(field: string, le: number): ReturnType<typeof validationError> {
+  const error = validationError({})
+  error.response.data.details = [
+    { type: 'less_than_equal', loc: ['body', field], msg: `Input should be less than or equal to ${le}`, ctx: { le } },
+  ]
+  return error
+}
+
+/**
+ * Reject the next save with an upper bound of `le` on `name`, submit, and say
+ * whether the form shows `expected`: the bound in the unit the field reads in.
+ */
+export async function boundReads(
+  form: HTMLFormElement,
+  save: Mock,
+  name: string,
+  le: number,
+  expected: string
+): Promise<boolean> {
+  const calls = save.mock.calls.length
+  save.mockRejectedValueOnce(boundError(name, le))
+  await submitAndSettle(form)
+  expect(save, `${name}: the save never ran`).toHaveBeenCalledTimes(calls + 1)
+  return within(form).queryByText(expected) !== null
+}

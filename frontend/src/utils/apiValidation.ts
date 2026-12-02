@@ -13,14 +13,24 @@ export interface FieldValidationIssue {
   loc: (string | number)[]
   msg: string
   input?: unknown
+  /** The rule's own values, e.g. `{ le: 99999999.99 }` for a bound. */
+  ctx?: unknown
 }
 
+/** The `field` of a problem about the whole body (a model validator), which no control owns. */
+export const FORM_LEVEL = ''
+
 export interface FieldProblem {
-  /** react-hook-form field path, e.g. `premium_amount` or `items.0.qty`. */
+  /** react-hook-form field path, e.g. `premium_amount` or `items.0.qty`; FORM_LEVEL for the whole body. */
   field: string
   message: string
   type: string
+  /** The rule's values when the server sent them as an object. */
+  ctx?: Readonly<Record<string, unknown>>
 }
+
+// Pydantic puts this in front of a validator's own message. Nobody wants to read it.
+const VALUE_ERROR_PREFIX = 'Value error, '
 
 /** A loc is a path, so only names and list indexes belong in it. */
 const isLocSegment = (segment: unknown): segment is string | number =>
@@ -43,21 +53,27 @@ export function isFieldValidationIssueArray(detail: unknown): detail is FieldVal
   )
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
 /**
  * Flatten problems into field-addressable form.
  *
  * A leading `body` segment is dropped so the remainder matches the form field
  * name. Any other prefix (`query`, `path`, `header`) is KEPT so it can never be
- * mistaken for a form field, and will fall through to a toast.
+ * mistaken for a form field, and will fall through to a toast. A loc of just
+ * `body` (or nothing) is the whole body: it comes back as FORM_LEVEL, its
+ * message without Pydantic's "Value error, " in front.
  */
 export function parseValidationErrors(detail: unknown): FieldProblem[] {
   if (!isFieldValidationIssueArray(detail)) return []
 
-  const problems: FieldProblem[] = []
-  for (const p of detail) {
+  return detail.map((p) => {
     const segments = p.loc[0] === 'body' ? p.loc.slice(1) : p.loc
-    if (segments.length === 0) continue
-    problems.push({ field: segments.join('.'), message: p.msg, type: p.type })
-  }
-  return problems
+    const formLevel = segments.length === 0
+    const message = formLevel && p.msg.startsWith(VALUE_ERROR_PREFIX) ? p.msg.slice(VALUE_ERROR_PREFIX.length) : p.msg
+    const problem: FieldProblem = { field: formLevel ? FORM_LEVEL : segments.join('.'), message, type: p.type }
+    if (isPlainObject(p.ctx)) problem.ctx = p.ctx
+    return problem
+  })
 }

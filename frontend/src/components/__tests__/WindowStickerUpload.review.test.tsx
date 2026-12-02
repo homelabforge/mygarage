@@ -213,6 +213,39 @@ describe('WindowStickerUpload review: fuel economy in the user\'s unit', () => {
     expect(body.fuel_economy_city_l_per_100km as number).toBeCloseTo(9.41, 2)
   })
 
+  // The cap is 999.9999 L/100 km, which is 0.235 mpg: a cap on L/100 km is a
+  // floor on mpg, raised to one place so the number is one the server takes.
+  it('a server bound on each economy field reads in mpg, turned round', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    const fields = ['fuel_economy_city_l_per_100km', 'fuel_economy_highway_l_per_100km', 'fuel_economy_combined_l_per_100km']
+    apiPatch.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: fields.map((field) => ({
+            type: 'less_than_equal',
+            loc: ['body', field],
+            msg: 'Input should be less than or equal to 999.9999',
+            ctx: { le: 999.9999 },
+          })),
+        },
+      },
+    })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await reachReview(user)
+    await user.clear(screen.getByLabelText('detail.misc.city'))
+    await user.type(screen.getByLabelText('detail.misc.city'), '25')
+    await save(user)
+    await vi.waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(1))
+
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts.map((alert) => alert.textContent)).toEqual(fields.map(() => 'Must be at least 0.3 MPG'))
+  })
+
   it('an untouched fuel economy is not re-posted when another field changes', async () => {
     const user = userEvent.setup({ applyAccept: false })
     render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)

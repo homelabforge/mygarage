@@ -19,10 +19,12 @@ import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
 import { useDownloadExport } from '@/hooks/useDownloadExport'
 import {
   costDecimals,
+  displayDecimals,
   formatSupplyAmount,
   formatSupplyQuantity,
   supplyDisplayUnit,
   toCanonical,
+  toDisplay,
   unitCostToDisplay,
   unitLabel,
   type SupplyUnit,
@@ -36,7 +38,7 @@ import type { Supply } from '@/types/supplies'
 import type { AddressBookEntry } from '@/types/addressBook'
 import type { components } from '@/types/api.generated'
 import { getActiveLocale } from '@/constants/i18n'
-import { applyServerErrors } from '@/utils/apiFormErrors'
+import { applyServerErrors, type FieldUnits } from '@/utils/apiFormErrors'
 import { getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
 import { moneyError } from '@/schemas/shared'
 import { withUnitSession } from '@/contexts/UnitSession'
@@ -390,6 +392,18 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
  * refuses anything under 1 mL (the smallest amount the ledger tracks, not a
  * storage limit), and "enter a quantity greater than 0" would be a lie.
  */
+/** The quantity field reads in the supply's unit, so a server bound should too. A count has none. */
+function quantityUnits(unit: SupplyUnit): FieldUnits<'quantity'> | undefined {
+  if (unit === 'count') return undefined
+  return {
+    quantity: {
+      label: unitLabel(unit),
+      precision: displayDecimals(unit),
+      toDisplay: (canonical) => (canonical == null ? null : toDisplay(canonical, unit)),
+    },
+  }
+}
+
 function validateSupplyQuantity(value: unknown, unit: SupplyUnit, t: TFunction): true | string {
   if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
     return t('supplies.history.quantityRequired')
@@ -499,7 +513,7 @@ function PurchaseForm({
         'total_cost',
         'supplier_id',
         'part_number',
-      ])
+      ], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logPurchaseAction')))
       }
@@ -671,7 +685,7 @@ function AdjustmentForm({
       // attached.length === 0 catches a non-422 failure (network drop, 500):
       // it carries no field problems at all, so `unhandled` alone would stay
       // empty and this banner would never show.
-      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'])
+      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logAdjustmentAction')))
       }

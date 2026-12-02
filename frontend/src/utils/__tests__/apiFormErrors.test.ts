@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { Path } from 'react-hook-form'
-import { applyServerErrors, applyControlledFieldErrors, withoutFieldError } from '@/utils/apiFormErrors'
+import { applyServerErrors, applyControlledFieldErrors, pastBaseline, withoutFieldError } from '@/utils/apiFormErrors'
 import { actionErrorMessage } from '@/utils/httpErrorHandler'
+import { makeUnitFormat } from '@/utils/unitFormat'
+import { IMPERIAL_UNITS, METRIC_UNITS } from '@/__tests__/factories'
 
 const axios422 = (details: unknown): unknown => ({
   isAxiosError: true,
@@ -106,5 +108,98 @@ describe('withoutFieldError', () => {
   it('hands back the same map when that field has no error', () => {
     const errors = { misc_fees: 'common:mustNotBeNegative' }
     expect(withoutFieldError(errors, 'tax_amount')).toBe(errors)
+  })
+})
+
+// A bound on a metric field, sent the way the server sends it. Expected numbers
+// are worked by hand: 99999999.99 km / 1.609344 = 62137119.2 mi, floored for an
+// upper bound; 235.214583 / 999.9999 = 0.2352 MPG, raised for a lower one.
+describe('a server bound on a field the form shows in converted units', () => {
+  interface OdoValues {
+    odometer_km?: number
+    notes?: string
+  }
+  const bound = (type: string, ctx: unknown, field = 'odometer_km'): unknown =>
+    axios422([{ type, loc: ['body', field], msg: `Input should be ${type} the km number`, ctx }])
+  const miles = makeUnitFormat(IMPERIAL_UNITS)
+  const km = makeUnitFormat(METRIC_UNITS)
+  const known: ReadonlyArray<Path<OdoValues>> = ['odometer_km', 'notes']
+
+  const placed = (err: unknown, units: Parameters<typeof applyServerErrors<OdoValues>>[3]): string => {
+    const setFieldError = vi.fn()
+    applyServerErrors<OdoValues>(setFieldError, err, known, units)
+    return setFieldError.mock.calls[0][1].message
+  }
+
+  it('says an upper bound in miles to a miles user', () => {
+    expect(placed(bound('less_than_equal', { le: 99999999.99 }), { odometer_km: miles.distance })).toBe(
+      'Must be at most 62,137,119 mi'
+    )
+  })
+
+  it('says it in km to a km user', () => {
+    expect(placed(bound('less_than_equal', { le: 99999999.99 }), { odometer_km: km.distance })).toBe(
+      'Must be at most 99,999,999 km'
+    )
+  })
+
+  it('says each of the four bound kinds', () => {
+    const odo = { odometer_km: miles.distance }
+    expect(placed(bound('less_than', { lt: 100 }), odo)).toBe('Must be less than 62 mi')
+    expect(placed(bound('greater_than_equal', { ge: 0 }), odo)).toBe('Must be at least 0 mi')
+    expect(placed(bound('greater_than', { gt: 0 }), odo)).toBe('Must be more than 0 mi')
+  })
+
+  it('turns the bound round for a unit that runs the other way (MPG)', () => {
+    const economy = { odometer_km: miles.consumption }
+    expect(placed(bound('less_than_equal', { le: 999.9999 }), economy)).toBe('Must be at least 0.3 MPG')
+    // 0 L/100km has no MPG, so the server's own words stay.
+    expect(placed(bound('greater_than_equal', { ge: 0 }), economy)).toBe(
+      'Input should be greater_than_equal the km number'
+    )
+  })
+
+  it('follows an offset scale (Fahrenheit)', () => {
+    const temp = { odometer_km: miles.temperature }
+    expect(placed(bound('greater_than_equal', { ge: -60 }), temp)).toBe('Must be at least -76.0 °F')
+    expect(placed(bound('less_than_equal', { le: 70 }), temp)).toBe('Must be at most 158.0 °F')
+  })
+
+  it('says a bound on the absolute value as an interval past a baseline', () => {
+    // 16093.44 km is 10,000 mi; past a 1,000 mi baseline that leaves 9,000.
+    const interval = pastBaseline(miles.distance, 1609.344)
+    expect(placed(bound('less_than_equal', { le: 16093.44 }), { odometer_km: interval })).toBe(
+      'Must be at most 9,000 mi'
+    )
+  })
+
+  it("keeps the server's text for a problem that isn't a bound", () => {
+    const err = axios422([
+      { type: 'decimal_parsing', loc: ['body', 'odometer_km'], msg: 'Input should be a valid decimal' },
+    ])
+    expect(placed(err, { odometer_km: miles.distance })).toBe('Input should be a valid decimal')
+  })
+
+  it("keeps the server's text when the bound isn't a number", () => {
+    expect(placed(bound('less_than_equal', "{'le': 5}"), { odometer_km: miles.distance })).toBe(
+      'Input should be less_than_equal the km number'
+    )
+    expect(placed(bound('less_than_equal', { lt: 5 }), { odometer_km: miles.distance })).toBe(
+      'Input should be less_than_equal the km number'
+    )
+  })
+
+  it("keeps the server's text on a field the form shows as typed", () => {
+    expect(placed(bound('less_than_equal', { le: 99999999.99 }), undefined)).toBe(
+      'Input should be less_than_equal the km number'
+    )
+  })
+
+  it('does the same for a controlled form', () => {
+    const r = applyControlledFieldErrors(bound('less_than_equal', { le: 99999999.99 }), ['odometer_km'], {
+      odometer_km: miles.distance,
+    })
+    expect(r.errorsByField).toEqual({ odometer_km: 'Must be at most 62,137,119 mi' })
+    expect(r.attached[0].message).toBe('Must be at most 62,137,119 mi')
   })
 })

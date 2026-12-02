@@ -14,7 +14,9 @@ too-long password, OIDC client secret or API key landed in the server log.
   in the body and the log.
 """
 
+import json
 import logging
+from decimal import Decimal
 
 import pytest
 from fastapi import FastAPI
@@ -156,6 +158,54 @@ async def test_the_body_drops_a_container_input_for_any_field(
     assert "3f9a" not in body
     assert "Field required" in body
     assert "3f9a" not in caplog.text
+
+
+async def _handled_ctx(field: str, ctx: dict[str, object], error_type: str) -> object:
+    """Run one error with `ctx` through the handler and hand back the body's `ctx`."""
+    exc = RequestValidationError(
+        [{"type": error_type, "loc": ("body", field), "msg": "no", "input": 5, "ctx": ctx}]
+    )
+    response = await handle_validation_error(_request(), exc)
+    (error,) = json.loads(bytes(response.body))["details"]
+    return error.get("ctx", "<dropped>")
+
+
+@pytest.mark.parametrize(
+    ("ctx", "sent"),
+    [
+        pytest.param({"le": 99999999.99}, {"le": 99999999.99}, id="float"),
+        pytest.param({"gt": 0}, {"gt": 0}, id="int"),
+        pytest.param({"ge": Decimal("-60.0")}, {"ge": -60}, id="whole-decimal"),
+        pytest.param({"le": Decimal("9999.999")}, {"le": 9999.999}, id="decimal"),
+        pytest.param({"pattern": "^x$", "strict": True, "x": None}, None, id="other-scalars"),
+    ],
+)
+async def test_a_bound_ctx_reaches_the_client_as_numbers(
+    ctx: dict[str, object], sent: dict[str, object] | None
+) -> None:
+    """The form reads the bound to say it in the user's units, so it can't be a string."""
+    assert await _handled_ctx("odometer_km", ctx, "less_than_equal") == (sent or ctx)
+
+
+async def test_a_ctx_value_that_is_not_a_json_scalar_becomes_its_string() -> None:
+    ctx = {
+        "error": ValueError("end date must be after start date"),
+        "le": float("nan"),
+        "ge": Decimal("Infinity"),
+        "nested": {"a": 1},
+        "gt": 3,
+    }
+    assert await _handled_ctx("end_date", ctx, "value_error") == {
+        "error": "end date must be after start date",
+        "le": "nan",
+        "ge": "Infinity",
+        "nested": "{'a': 1}",
+        "gt": 3,
+    }
+
+
+async def test_a_secret_named_field_still_loses_a_numeric_ctx() -> None:
+    assert await _handled_ctx("password", {"max_length": 100}, "string_too_long") == "<dropped>"
 
 
 async def test_a_missing_field_does_not_echo_the_whole_body(

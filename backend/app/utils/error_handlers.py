@@ -3,6 +3,7 @@
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
+from decimal import Decimal
 from typing import Any, cast
 
 from fastapi import FastAPI, Request, status
@@ -148,6 +149,22 @@ def _is_secret_field(loc: object) -> bool:
     return any(marker in name for marker in _SECRET_FIELD_MARKERS)
 
 
+def _json_ctx_value(value: object) -> object:
+    """One `ctx` value as JSON: a finite number, string, bool or null stays, anything else is its string.
+
+    A bound stays a number so the form can say it in the user's units. A
+    Decimal bound (Pydantic keeps a Decimal field's bounds as Decimal) goes out
+    as an int or a float.
+    """
+    if value is None or isinstance(value, str | bool | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return int(value) if value == value.to_integral_value() else float(value)
+    return str(value)
+
+
 def _is_fixed_rule(error: Mapping[str, object]) -> bool:
     """Whether a validator error came from a FixedRuleError, whose text is safe to show."""
     ctx = error.get("ctx")
@@ -159,7 +176,8 @@ def _is_fixed_rule(error: Mapping[str, object]) -> bool:
 async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Handle validation errors.
 
-    The 422 body keeps each error's `input` and `ctx`, except for a field named
+    The 422 body keeps each error's `input` and `ctx` (an object whose values
+    are JSON scalars, anything else as its string), except for a field named
     like a secret, which loses both, and except for an `input` that is a dict
     or a list (the whole parent object, on a missing field), which is dropped
     for any field. A secret-named field's validator error also gets a generic
@@ -185,7 +203,10 @@ async def handle_validation_error(request: Request, exc: RequestValidationError)
             # Convert any non-serializable objects to strings. NaN and
             # infinity are floats JSON has no spelling for: echoed back as
             # the rejected input, they turned this 422 into a 500.
-            if isinstance(value, float) and not math.isfinite(value):
+            if key == "ctx" and isinstance(value, dict):
+                ctx = cast("dict[str, object]", value)
+                json_error[key] = {name: _json_ctx_value(item) for name, item in ctx.items()}
+            elif isinstance(value, float) and not math.isfinite(value):
                 json_error[key] = str(value)
             elif isinstance(value, (str, int, float, bool, type(None))):
                 json_error[key] = value

@@ -24,8 +24,30 @@ describe('parseValidationErrors', () => {
     expect(parseValidationErrors(detail)[0].field).toBe('query.vin')
   })
 
-  it('ignores a bare body loc with no field', () => {
-    expect(parseValidationErrors([{ type: 'missing', loc: ['body'], msg: 'Field required' }])).toEqual([])
+  it('keeps a bare body loc as a form-level problem, without "Value error, "', () => {
+    // A model validator: the whole body broke a rule, so no field owns it.
+    const detail = [{ type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' }]
+    expect(parseValidationErrors(detail)).toEqual([
+      { field: '', message: 'end date must be after start date', type: 'value_error' },
+    ])
+  })
+
+  it('reads an empty loc as form-level too', () => {
+    // The topic map PATCH re-raises its model's own error with no loc at all.
+    const detail = [{ type: 'value_error', loc: [], msg: "Value error, param_key is required when role is 'telemetry'" }]
+    expect(parseValidationErrors(detail)).toEqual([
+      { field: '', message: "param_key is required when role is 'telemetry'", type: 'value_error' },
+    ])
+  })
+
+  it('carries an object ctx, so a bound can be read as a number', () => {
+    const detail = [{ type: 'less_than_equal', loc: ['body', 'odometer_km'], msg: 'Input should be less than or equal to 99999999.99', ctx: { le: 99999999.99 } }]
+    expect(parseValidationErrors(detail)[0].ctx).toEqual({ le: 99999999.99 })
+  })
+
+  it('leaves out a ctx that is not an object', () => {
+    const detail = [{ type: 'less_than_equal', loc: ['body', 'odometer_km'], msg: 'no', ctx: "{'le': 5}" }]
+    expect(parseValidationErrors(detail)[0]).not.toHaveProperty('ctx')
   })
 
   it('returns empty for shapes that are not validation arrays', () => {

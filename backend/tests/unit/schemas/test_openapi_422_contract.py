@@ -44,7 +44,9 @@ FASTAPI_COMPONENTS = ("HTTPValidationError", "ValidationError")
 DEFAULT_422_DESCRIPTION = "Validation error, or a request the server refused"
 
 #: The keywords the checker evaluates, and the ones it reads past.
-CHECKED = frozenset({"type", "properties", "required", "items", "anyOf", "$ref", "enum"})
+CHECKED = frozenset(
+    {"type", "properties", "required", "items", "anyOf", "$ref", "enum", "additionalProperties"}
+)
 IGNORED = frozenset({"title", "description"})
 
 TYPES: dict[str, Callable[[object], bool]] = {
@@ -83,6 +85,11 @@ def vet(schema: dict[str, Any], spec: dict[str, Any], seen: set[str] | None = No
             vet(_resolve(ref, spec), spec, seen)
     for sub in schema.get("properties", {}).values():
         vet(sub, spec, seen)
+    extra = schema.get("additionalProperties")
+    if extra is not None and not isinstance(extra, dict):
+        raise UncheckedKeywordError(f"unchecked additionalProperties {extra!r}")
+    if isinstance(extra, dict):
+        vet(cast("dict[str, Any]", extra), spec, seen)
     if "items" in schema:
         vet(schema["items"], spec, seen)
     for sub in schema.get("anyOf", []):
@@ -103,9 +110,15 @@ def _matches(value: object, schema: dict[str, Any], spec: dict[str, Any]) -> boo
     if isinstance(value, dict):
         if any(key not in value for key in schema.get("required", [])):
             return False
-        for key, sub in schema.get("properties", {}).items():
+        properties = schema.get("properties", {})
+        for key, sub in properties.items():
             if key in value and not _matches(value[key], sub, spec):
                 return False
+        extra = schema.get("additionalProperties")
+        if extra is not None and not all(
+            _matches(item, extra, spec) for key, item in value.items() if key not in properties
+        ):
+            return False
     if isinstance(value, list) and "items" in schema:
         if not all(_matches(item, schema["items"], spec) for item in value):
             return False
@@ -188,16 +201,39 @@ async def test_a_real_validation_422_matches_its_published_schema(
     body = response.json()
     (error,) = [e for e in body["details"] if e["loc"][-1] == "cost"]
     assert error["loc"] == ["body", "line_items", "0", "cost"]
-    assert isinstance(error["ctx"], str)
+    assert error["ctx"] == {"ge": 0}
     spec = app.openapi()
     published = _published_422(spec, "/api/vehicles/{vin}/service-visits", "post")
     assert check(body, published, spec)
 
-    # The same error with FastAPI's types (an int index, a dict ctx) isn't what we send.
+    # The same error with FastAPI's int index, or a ctx we don't send, isn't what we send.
     lying = {**body, "details": [{**error, "loc": ["body", "line_items", 0, "cost"]}]}
     assert not check(lying, published, spec)
-    lying = {**body, "details": [{**error, "ctx": {"ge": 0}}]}
+    lying = {**body, "details": [{**error, "ctx": "{'ge': 0}"}]}
     assert not check(lying, published, spec)
+    lying = {**body, "details": [{**error, "ctx": {"ge": {"value": 0}}}]}
+    assert not check(lying, published, spec)
+
+
+async def test_a_bounded_metric_field_422_sends_its_bound_as_a_number(
+    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+) -> None:
+    """The form says the bound in the user's units, so `ctx.le` has to be a number it can convert."""
+    vin = test_vehicle["vin"]
+    response = await client.post(
+        f"/api/vehicles/{vin}/odometer",
+        json={"vin": vin, "date": "2026-01-01", "odometer_km": 100000000},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    (error,) = body["details"]
+    assert error["loc"] == ["body", "odometer_km"]
+    assert error["type"] == "less_than_equal"
+    assert error["ctx"] == {"le": 99999999.99}
+    spec = app.openapi()
+    assert check(body, _published_422(spec, "/api/vehicles/{vin}/odometer", "post"), spec)
 
 
 async def test_a_bad_path_number_422_matches_its_published_schema(
@@ -312,6 +348,20 @@ def test_the_checker_refuses_a_keyword_it_does_not_check() -> None:
         check(1, {"type": "integer", "minimum": 0}, {})
     with pytest.raises(UncheckedKeywordError):
         check(1, {"type": ["integer", "null"]}, {})
+    with pytest.raises(UncheckedKeywordError):
+        check({}, {"type": "object", "additionalProperties": False}, {})
+    with pytest.raises(UncheckedKeywordError):
+        check({}, {"type": "object", "additionalProperties": {"type": "string", "format": "x"}}, {})
+
+
+def test_the_checker_reads_additional_properties() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}},
+        "additionalProperties": {"type": "number"},
+    }
+    assert check({"a": "x", "b": 1}, schema, {})
+    assert not check({"a": "x", "b": "1"}, schema, {})
 
 
 def _tiny_spec(responses: dict[str, Any]) -> dict[str, Any]:

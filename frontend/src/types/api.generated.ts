@@ -20139,7 +20139,9 @@ export interface components {
         };
         /** ValidationProblemItem */
         ValidationProblemItem: {
-            ctx?: string;
+            ctx?: {
+                [key: string]: string | number | boolean | null;
+            };
             input?: string | number | boolean | null;
             loc: string[];
             msg: string;

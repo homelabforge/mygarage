@@ -311,6 +311,25 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     expect(await screen.findByText('Failed to service.saveAction. Please check your input.')).toBeInTheDocument()
   })
 
+  it('a bound on the odometer reads in km for a km user', async () => {
+    mockedApiPut.mockRejectedValueOnce(axios422([
+      {
+        type: 'less_than_equal',
+        loc: ['body', 'odometer_km'],
+        msg: 'Input should be less than or equal to 99999999.99',
+        ctx: { le: 99999999.99 },
+      },
+    ]))
+    render(<ServiceVisitForm {...DEFAULT_PROPS} visit={editableVisit()} />)
+    await waitFor(() => expect(odometerInput()).toBeInTheDocument())
+
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() =>
+      expect(document.getElementById('service-odometer-error')).toHaveTextContent('Must be at most 99,999,999 km')
+    )
+  })
+
   it('a 422 with one mapped field and one unmapped field shows BOTH the field message and the banner', async () => {
     mockedApiPut.mockRejectedValueOnce(axios422([
       { type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 5000 characters or fewer' },
