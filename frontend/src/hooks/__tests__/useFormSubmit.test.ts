@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useFormSubmit } from '../useFormSubmit'
+import { parseApiError } from '@/utils/httpErrorHandler'
 
 // Real axios AxiosError instances extend Error (unlike the plain-object
 // fakes used elsewhere in this suite for parseApiError, which only checks
@@ -51,11 +52,12 @@ describe('useFormSubmit error surfacing', () => {
 
     // Not the axios status line — that's the exact bug being fenced.
     expect(result.current.error).not.toBe('Request failed with status code 422')
-    // A 422 with no matched field routes through applyServerErrors upstream
-    // in the real forms; here (no field mapping) getActionErrorMessage falls
-    // through to the translated "check your input" template rather than the
-    // raw status string.
-    expect(result.current.error).not.toBeNull()
+    // The hook only hands back a banner, so a field list becomes "check your input".
+    expect(result.current.error).toBe('Failed to save the hours record. Please check your input.')
+    // And the field problem is read from `details`, ready for a form that places it.
+    expect(parseApiError(axiosError).fieldErrors).toEqual([
+      { field: 'hours', message: 'Input should be >= 0', type: 'greater_than_equal' },
+    ])
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })

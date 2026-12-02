@@ -27,6 +27,9 @@ from httpx import AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status as starlette_status
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import JSONResponse as StarletteJSONResponse
+from starlette.responses import Response as StarletteResponse
 
 from app.main import app
 from app.models.livelink_device import LiveLinkDevice
@@ -550,6 +553,47 @@ def _is_dumped_detail_body(content: ast.expr | None, module: ModuleType | None) 
     )
 
 
+def _resolve_callable(func: ast.expr, module: ModuleType | None) -> object | None:
+    """What a call's target is on its module, through attribute chains, or None."""
+    if module is None:
+        return None
+    if isinstance(func, ast.Name):
+        return getattr(module, func.id, None)
+    if isinstance(func, ast.Attribute):
+        owner = _resolve_callable(func.value, module)
+        return getattr(owner, func.attr, None) if owner is not None else None
+    return None
+
+
+def _call_kind(func: ast.expr, module: ModuleType | None) -> str | None:
+    """Whether a call builds an HTTP exception, a JSON response or a plain one.
+
+    A class found on the module is judged by what it subclasses, so an alias
+    can't hide it and a pydantic `*Response` isn't mistaken for one. A name
+    that doesn't resolve falls back to its suffix; a bare `...Response` alias
+    can't be told from a model that way, so only `Response` itself counts.
+    """
+    target = _resolve_callable(func, module)
+    if isinstance(target, type):
+        if issubclass(target, StarletteHTTPException):
+            return "exception"
+        if issubclass(target, StarletteJSONResponse):
+            return "json"
+        if issubclass(target, StarletteResponse):
+            return "plain"
+        return None
+    if target is not None:
+        return None
+    name = ast.unparse(func).rsplit(".", 1)[-1]
+    if name.endswith("HTTPException"):
+        return "exception"
+    if name.endswith(tuple(JSON_RESPONSES)):
+        return "json"
+    if name == "Response" or name.endswith(tuple(PLAIN_RESPONSES - {"Response"})):
+        return "plain"
+    return None
+
+
 def detail_violations(source: str, path: str, module: ModuleType | None) -> tuple[int, list[str]]:
     """The 422 sites in `source` and the ones whose detail might not be a str.
 
@@ -564,14 +608,15 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
         if (path, owner) in ENVELOPE_SITES | passthrough_bodies:
             continue
         func = ast.unparse(node.func)
-        kind = func.rsplit(".", 1)[-1]
+        name = func.rsplit(".", 1)[-1]
+        kind = _call_kind(node.func, module)
         where = f"{path}:{node.lineno}"
-        if kind in STATUS_PASSTHROUGH:
-            _, keyword, position, default = STATUS_PASSTHROUGH[kind]
+        if name in STATUS_PASSTHROUGH:
+            _, keyword, position, default = STATUS_PASSTHROUGH[name]
             checked += 1
             if _has_splat(node) or _maybe_422(_arg(node, keyword, position), default):
                 bad.append(f"{where} {func} may pass a 422 on")
-        elif kind == "HTTPException":
+        elif kind == "exception":
             if _has_splat(node):
                 checked += 1
                 bad.append(f"{where} {ast.unparse(node)}: a splat hides the detail")
@@ -582,7 +627,7 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
             detail = _arg(node, "detail", 1)
             if detail is not None and not _is_text(detail, module):
                 bad.append(f"{where} detail={ast.unparse(detail)}")
-        elif kind in JSON_RESPONSES | PLAIN_RESPONSES:
+        elif kind in ("json", "plain"):
             if _has_splat(node):
                 checked += 1
                 bad.append(f"{where} {ast.unparse(node)}: a splat hides the body")
@@ -591,7 +636,7 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
                 continue
             checked += 1
             content = _arg(node, "content", 0)
-            fits = _is_detail_body if kind in JSON_RESPONSES else _is_dumped_detail_body
+            fits = _is_detail_body if kind == "json" else _is_dumped_detail_body
             if not fits(content, module):
                 bad.append(f"{where} content={ast.unparse(content) if content else None}")
     return checked, bad
@@ -636,6 +681,10 @@ def test_every_422_detail_the_app_sends_is_a_string() -> None:
         # A plain response has to spell out the JSON.
         "return Response(status_code=422, content='nope')",
         "return Response(content=json.dumps({'detail': ['x']}), status_code=422)",
+        # Starlette's own exception, and an aliased response class.
+        "raise StarletteHTTPException(422, {'a': 1})",
+        "raise exceptions.HTTPException(status_code=422, detail=[1])",
+        "return StarletteJSONResponse(status_code=422, content={'detail': [1]})",
     ],
 )
 def test_the_detail_check_catches_a_planted_structured_detail(source: str) -> None:
@@ -658,3 +707,26 @@ def test_the_detail_check_catches_a_planted_structured_detail(source: str) -> No
 )
 def test_the_detail_check_passes_a_string_detail_or_another_status(source: str, sites: int) -> None:
     assert detail_violations(f"def f():\n    {source}\n", "planted.py", None) == (sites, [])
+
+
+def test_the_detail_check_sees_a_response_class_under_another_name() -> None:
+    """An alias is resolved on its module, so its name doesn't matter."""
+    module = ModuleType("planted")
+    vars(module).update(Plain=StarletteResponse, Raise=StarletteHTTPException)
+    source = (
+        "def f():\n"
+        "    return Plain(status_code=422, content='x')\n"
+        "def g():\n"
+        "    raise Raise(422, {'a': 1})\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 2
+    assert len(bad) == 2
+
+
+def test_the_detail_check_leaves_a_model_named_like_a_response_alone() -> None:
+    """A pydantic `*Response` built from a splat isn't an HTTP response."""
+    module = ModuleType("planted")
+    vars(module).update(StatusResponse=type("StatusResponse", (), {}))
+    source = "def f():\n    return StatusResponse(**status)\n"
+    assert detail_violations(source, "planted.py", module) == (0, [])
