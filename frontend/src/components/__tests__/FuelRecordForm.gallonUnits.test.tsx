@@ -972,6 +972,16 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((await submit()).cost).toBe(2)
   })
 
+  it('a propane price typed before the amount still totals', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(lpg)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    fireEvent.change(field('price_per_unit'), { target: { value: '3' } })
+    fireEvent.change(field('propane_liters'), { target: { value: '10' } })
+    expect(field('cost').value).toBe('30')
+  })
+
   it('an edit keeps the stored basis', async () => {
     serveVehicle(ev)
     const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }
