@@ -804,7 +804,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
 
   it.each([
     ['rebate', '1', '59'],
-    ['price_basis', 'per_volume', '60'],
+    // per kWh on a petrol fill falls back to the litres, and it's a real change on the select.
+    ['price_basis', 'per_kwh', '60'],
   ])('a %s typed while a receipt waits totals the litres that land', async (id, value, cost) => {
     await heldReceipt(
       () => fireEvent.change(field(id), { target: { value } }),
