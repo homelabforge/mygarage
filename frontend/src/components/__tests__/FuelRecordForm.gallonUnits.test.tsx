@@ -743,7 +743,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
   /** Accept a receipt (1000 km, 30 L) on a petrol car with its GET held, run `between`, then release. */
   async function heldReceipt(between: () => void, before?: () => void): Promise<void> {
     unitPrefMock.units = METRIC_UNITS
-    receipt.draft = { odometer_km: 1000, liters: 30, cost: 54 }
+    receipt.draft ??= { odometer_km: 1000, liters: 30, cost: 54 }
     let release = (): void => {}
     serveVehicle(vehicle, new Promise<void>((resolve) => { release = resolve }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
@@ -774,6 +774,16 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     await heldReceipt(() => {}, () => fireEvent.change(field('odometer_km'), { target: { value: '999' } }))
     expect(field('odometer_km').value).toBe('1000')
     expect(field('liters').value).toBe('30')
+  })
+
+  it('a receipt fuel type accepted before the vehicle loads stays', async () => {
+    // The vehicle GET used to put the primary fuel back over it.
+    receipt.draft = { odometer_km: 1000, liters: 30, cost: 54, fuel_type_used: 'e85' }
+    await heldReceipt(() => {})
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload().fuel_type_used).toBe('e85')
   })
 
   it('a per-tank basis labels the price box per tank', async () => {

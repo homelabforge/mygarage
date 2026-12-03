@@ -514,7 +514,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // vehicles, so for everyone else this is what puts a fuel type on the
         // record at all. Guarded on the enum: a vehicle carrying a legacy
         // off-vocabulary value would otherwise fail the form's own validation.
-        if (!record && vehicleData.fuel_type) {
+        // A fuel type already there came from a receipt accepted before load, so it stays.
+        if (!record && vehicleData.fuel_type && !getValues('fuel_type_used')) {
           const primary = vehicleData.fuel_type as FuelRecordFormData['fuel_type_used']
           if (FUEL_TYPE_VALUES.includes(primary as (typeof FUEL_TYPE_VALUES)[number])) {
             setValue('fuel_type_used', primary)
@@ -527,7 +528,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       }
     }
     fetchVehicle()
-  }, [vin, record, setValue])
+  }, [vin, record, setValue, getValues])
 
   // #164 — create-mode prefill: people buy the same fuel at the same pump,
   // so seed octane / diesel grade from the newest fill-up (client-side, the
