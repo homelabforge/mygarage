@@ -878,8 +878,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
     // A price per tank or per lb isn't per the amount, so there's no total to work out.
     if (basis === 'per_tank' || basis === 'per_weight') return undefined
-    // The basis's own amount, or the other one when that's empty (on edit, a row saved on the wrong basis).
-    const volumeNum = basis === 'per_kwh' ? (energy ?? volume) : (volume ?? energy)
+    // The basis's own amount. Only an edit falls back to the other one, for a row saved on the
+    // wrong basis; a create with the basis's own box empty is refused at submit instead.
+    const own = basis === 'per_kwh' ? energy : volume
+    const volumeNum = own ?? (record ? (basis === 'per_kwh' ? volume : energy) : undefined)
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return undefined
 
@@ -932,6 +934,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // Names the box the user has to check, which reads differently on an EV.
         setError(t('fuel.needsAmount', { missed: isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
+      }
+      // A basis whose own box is empty would price the other amount, so say so under the basis.
+      // A missed fill-up and a tank refill have nothing to price, and per tank or weight isn't per the amount.
+      if (!data.missed_fillup && !tankRefill) {
+        const basisNeeds =
+          data.price_basis === 'per_kwh' && readNumber(data.kwh) == null
+            ? t('fuel.priceBasisNeedsKwh')
+            : data.price_basis === 'per_volume' && readNumber(data.liters) == null && !hasPropane
+              ? t('fuel.priceBasisNeedsVolume', { unit: UnitFormatter.getVolumeUnit(units) })
+              : undefined
+        if (basisNeeds) {
+          setFieldError('price_basis', { type: 'manual', message: basisNeeds })
+          return
+        }
       }
     }
     // filled_at = record date + entered time. Edit-safety (review R1-H2): if

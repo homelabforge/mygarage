@@ -699,8 +699,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(postedPayload().price_per_unit).toBeCloseTo(1.8, 3)
   })
 
-  /** Accept `draft` from the receipt panel on a pure EV, before or after it loads, and save. */
-  async function evReceipt(draft: Record<string, unknown>, early: boolean): Promise<Record<string, unknown>> {
+  /** Accept `draft` from the receipt panel on a pure EV, before or after it loads, and submit. */
+  async function evReceiptSubmitted(draft: Record<string, unknown>, early: boolean): Promise<{ unmount: () => void }> {
     unitPrefMock.units = IMPERIAL_UNITS
     receipt.draft = draft
     let release = (): void => {}
@@ -716,6 +716,12 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     await settle()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.submit(drawerForm())
+    return view
+  }
+
+  /** Accept `draft` from the receipt panel on a pure EV, before or after it loads, and save. */
+  async function evReceipt(draft: Record<string, unknown>, early: boolean): Promise<Record<string, unknown>> {
+    const view = await evReceiptSubmitted(draft, early)
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
     const payload = postedPayload()
     view.unmount()
@@ -729,13 +735,14 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(payload).toMatchObject({ kwh: 40, price_basis: 'per_kwh', cost: 14, odometer_km: 1000 })
   })
 
-  it('a receipt accepted before the vehicle loads saves what it would after', async () => {
-    // A receipt price is per litre whenever it comes, so it sets per volume either way.
-    const draft = { odometer_km: 1000, kwh: 40, price_per_unit: 0.35, cost: 14 }
-    const early = await evReceipt(draft, true)
-    const late = await evReceipt(draft, false)
-    expect(early).toEqual(late)
-    expect(late).toMatchObject({ kwh: 40, price_basis: 'per_volume' })
+  it.each([true, false])('a per-litre receipt price on a kWh-only charge asks for the litres (before load: %s)', async (early) => {
+    // A receipt price is per litre whenever it comes, so it sets per volume either way, and with
+    // no litres to price the save stops under the basis. It used to save that way.
+    const view = await evReceiptSubmitted({ odometer_km: 1000, kwh: 40, price_per_unit: 0.35, cost: 14 }, early)
+    expect(await screen.findByText('fuel.priceBasisNeedsVolume (gal)')).toBeInTheDocument()
+    expect(field('price_basis').value).toBe('per_volume')
+    expect(fuelPosted()).toBe(false)
+    view.unmount()
   })
 
   it('a receipt still fills the litres box when the vehicle GET fails', async () => {
@@ -804,8 +811,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
 
   it.each([
     ['rebate', '1', '59'],
-    // per kWh on a petrol fill falls back to the litres, and it's a real change on the select.
-    ['price_basis', 'per_kwh', '60'],
+    // per kWh on a petrol fill has no kWh to price, so the receipt's total stays.
+    ['price_basis', 'per_kwh', '54'],
   ])('a %s typed while a receipt waits totals the litres that land', async (id, value, cost) => {
     await heldReceipt(
       () => fireEvent.change(field(id), { target: { value } }),
@@ -815,6 +822,19 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
       }
     )
     expect(field('cost').value).toBe(cost)
+  })
+
+  it('a basis typed while a receipt waits totals the litres that land', async () => {
+    // Per tank kept the total off, and per volume while it waits totals the 25 L, then the 30 L.
+    await heldReceipt(
+      () => fireEvent.change(field('price_basis'), { target: { value: 'per_volume' } }),
+      () => {
+        fireEvent.change(field('price_basis'), { target: { value: 'per_tank' } })
+        fireEvent.change(field('liters'), { target: { value: '25' } })
+        fireEvent.change(field('price_per_unit'), { target: { value: '2' } })
+      }
+    )
+    expect(field('cost').value).toBe('60')
   })
 
   it('a cost typed by hand while a receipt waits stays when the litres land', async () => {
@@ -1009,6 +1029,65 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(field('price_per_unit').getAttribute('placeholder')).toBeTruthy()
     fireEvent.change(field('price_basis'), { target: { value: basis } })
     expect(field('price_per_unit').getAttribute('placeholder') ?? '').toBe('')
+  })
+
+  // A new record whose basis has an empty box of its own: no total from the other amount, and
+  // the save stops under the basis unless there's nothing to price.
+  /** Create on `v` once `box` shows, with the date and then each of `steps` typed in order. */
+  async function typeNew(v: Vehicle, box: string, steps: Array<[string, string]>): Promise<void> {
+    serveVehicle(v)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field(box)).not.toBeNull())
+    await settle()
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    for (const [id, value] of steps) fireEvent.change(field(id), { target: { value } })
+  }
+
+  it('per kWh picked on a range-extender litres fill neither prices the litres nor saves', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    await typeNew(rex, 'kwh', [['liters', '30'], ['cost', '20'], ['price_basis', 'per_kwh'], ['price_per_unit', '0.3'], ['odometer_km', '1000']])
+    // It used to price the 30 L at the kWh price, 9.
+    expect(field('cost').value).toBe('20')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('fuel.priceBasisNeedsKwh')).toBeInTheDocument()
+    expect(fuelPosted()).toBe(false)
+  })
+
+  it('per volume picked on a plug-in hybrid charge neither prices the kWh nor saves', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    await typeNew(phev, 'kwh', [['kwh', '10'], ['cost', '20'], ['price_basis', 'per_volume'], ['price_per_unit', '1.8'], ['odometer_km', '1000']])
+    expect(field('cost').value).toBe('20')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('fuel.priceBasisNeedsVolume (L)')).toBeInTheDocument()
+    expect(fuelPosted()).toBe(false)
+  })
+
+  it.each([
+    ['a missed fill-up', rex, 'liters', '30', 'per_kwh'],
+    ['a missed charging session', ev, 'kwh', '40', 'per_volume'],
+  ] as const)('%s saves on a basis with an empty box', async (_name, v, box, amount, basis) => {
+    unitPrefMock.units = METRIC_UNITS
+    await typeNew(v, 'kwh', [[box, amount], ['price_basis', basis], ['price_per_unit', '0.3'], ['odometer_km', '1000']])
+    fireEvent.click(field('missed_fillup'))
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(fuelPosted()).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: basis, missed_fillup: true })
+  })
+
+  it('a propane tank refill saves priced per kWh', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    await typeNew(lpg, 'propane_liters', [['propane_liters', '20'], ['price_basis', 'per_kwh'], ['price_per_unit', '0.9']])
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(fuelPosted()).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: 'per_kwh', propane_liters: 20 })
+  })
+
+  it.each(['per_tank', 'per_weight'])('a plug-in hybrid charge priced %s saves', async (basis) => {
+    unitPrefMock.units = METRIC_UNITS
+    await typeNew(phev, 'kwh', [['kwh', '10'], ['price_basis', basis], ['price_per_unit', '3'], ['odometer_km', '1000']])
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(fuelPosted()).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: basis, kwh: 10 })
   })
 
   // The auto total, round 13. A price per tank or per lb isn't per the amount, an edit re-totals

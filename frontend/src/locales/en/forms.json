@@ -158,7 +158,9 @@
     "pricesUnavailable": "Fuel prices could not be fetched right now.",
     "pricesNone": "This station has not reported any price.",
     "needsAmount": "Enter the amount, or check \"{{missed}}\"",
-    "needsReading": "Enter a reading: the odometer, or engine hours on a vehicle tracked by hours"
+    "needsReading": "Enter a reading: the odometer, or engine hours on a vehicle tracked by hours",
+    "priceBasisNeedsKwh": "Per kWh needs the kWh charged.",
+    "priceBasisNeedsVolume": "Per volume ({{unit}}) needs the amount filled."
   },
   "hours": {
     "createTitle": "Add Engine Hours Reading",
