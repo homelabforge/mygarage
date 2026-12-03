@@ -1429,6 +1429,11 @@ async def test_a_busy_pdf_reader_keeps_the_sticker_on_file(
 
     assert response.status_code == 503, response.text
     assert response.headers["Retry-After"] == "30"
+    # The page tells a retry-safe busy reader apart from an unknown outcome by this.
+    assert response.json() == {
+        "detail": "Another document is still being read. Try again in a moment.",
+        "code": "pdf_busy",
+    }
     assert {c: await _stored(test_sessionmaker, vin, c) for c in columns} == before
     assert sticker_on_file.read_bytes() == OLD_BYTES
     assert _files_under(tmp_path) == [sticker_on_file]

@@ -32,6 +32,9 @@ _IMAGE_MAGIC = (
     b"GIF89a",
     b"II*\x00",  # TIFF, little-endian
     b"MM\x00*",  # TIFF, big-endian
+    # BigTIFF, little-endian. Pillow can't read a big-endian one (MM\0+), so
+    # that one stays a 400 instead of failing later as "no text".
+    b"II+\x00",
 )
 #: The DIB header sizes a real BMP carries at byte 14, so "BMW service" text isn't one.
 _BMP_DIB_SIZES = frozenset({12, 40, 52, 56, 64, 108, 124})

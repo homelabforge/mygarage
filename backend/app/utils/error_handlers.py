@@ -374,6 +374,11 @@ async def handle_settings_key_unavailable(
     )
 
 
+#: The 503's code when another upload held the PDF reader. Pages match on it,
+#: not on the sentence, to say a retry is safe.
+PDF_BUSY = "pdf_busy"
+
+
 async def handle_pdf_busy(request: Request, exc: PdfBusyError) -> JSONResponse:
     """Another upload held the PDF reader past its wait: 503, try again shortly.
 
@@ -386,7 +391,7 @@ async def handle_pdf_busy(request: Request, exc: PdfBusyError) -> JSONResponse:
     )
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content={"detail": str(exc)},
+        content={"detail": str(exc), "code": PDF_BUSY},
         headers={"Retry-After": "30"},
     )
 

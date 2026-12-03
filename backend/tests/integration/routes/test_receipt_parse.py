@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import func, select
@@ -17,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.fuel import FuelRecord
 from app.models.settings import Setting
 from app.services import read_budget
+from app.services.document_images import RECEIPT_FORMATS
+from app.services.receipt_parse_service import receipt_is_pdf
 from tests._pymupdf import pymupdf_busy
 
 
@@ -613,6 +616,30 @@ class TestReceiptParse:
         assert response.status_code == 400
         assert "could not read" in response.json()["detail"].lower()
 
+    async def test_a_bigtiff_receipt_is_read(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """A BigTIFF is still a TIFF to Pillow, so it reaches OCR like one."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        buffer = io.BytesIO()
+        Image.new("RGB", (300, 200), "white").save(buffer, format="TIFF", big_tiff=True)
+        assert buffer.getvalue()[:4] == b"II+\x00"
+        seen: list[tuple[int, int]] = []
+
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+            seen.append(image.size)
+            return ""
+
+        with patch("pytesseract.image_to_string", side_effect=_ocr):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("scan.tif", buffer.getvalue(), "image/tiff")},
+                headers=auth_headers,
+            )
+        assert seen == [(300, 200)]
+        assert response.status_code == 400
+        assert "could not read" in response.json()["detail"].lower()
+
     @pytest.mark.parametrize(
         ("name", "data"),
         [
@@ -790,6 +817,49 @@ class TestReceiptParse:
                 headers=auth_headers,
             )
         assert response.status_code == 413
+
+
+def _saved(fmt: str, **options: Any) -> bytes:
+    """A small image saved by Pillow, the way a scanner or phone app would."""
+    mode = options.pop("mode", "RGB")
+    buffer = io.BytesIO()
+    Image.new(mode, (16, 16)).save(buffer, format=fmt, **options)
+    return buffer.getvalue()
+
+
+def _opens(data: bytes) -> bool:
+    try:
+        with Image.open(io.BytesIO(data), formats=RECEIPT_FORMATS) as image:
+            image.load()
+        return True
+    except Exception:  # noqa: BLE001 - any refusal means Pillow can't read it
+        return False
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(_saved("JPEG"), id="jpeg"),
+        pytest.param(_saved("PNG"), id="png"),
+        pytest.param(_saved("WEBP"), id="webp"),
+        pytest.param(_saved("HEIF"), id="heif"),
+        pytest.param(_saved("GIF"), id="gif"),
+        pytest.param(_saved("BMP"), id="bmp"),
+        pytest.param(_saved("TIFF"), id="tiff"),
+        pytest.param(_saved("TIFF", mode="I;16B"), id="tiff-big-endian"),
+        pytest.param(_saved("TIFF", big_tiff=True), id="bigtiff"),
+        # Pillow writes this one but can't read it back (2026-12), so it's refused.
+        pytest.param(_saved("TIFF", mode="I;16B", big_tiff=True), id="bigtiff-big-endian"),
+    ],
+)
+def test_the_receipt_signature_check_agrees_with_pillow(data: bytes) -> None:
+    """A file the decoders open passes the signature check, and one they can't
+    is refused up front instead of failing as "could not read any text"."""
+    try:
+        accepted = receipt_is_pdf(data) is False
+    except HTTPException:
+        accepted = False
+    assert accepted is _opens(data), data[:8]
 
 
 def test_number_caps_whole_digits() -> None:

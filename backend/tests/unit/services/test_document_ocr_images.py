@@ -27,11 +27,11 @@ import pytesseract
 import pytest
 from PIL import Image, ImageFile, UnidentifiedImageError
 
-from app.services import document_images, document_ocr
+from app.services import document_images, document_ocr, read_budget
 from app.services.document_images import PhotoTooLargeError, open_upright, to_images
 from app.services.document_ocr import DocumentOCRService
 from app.services.window_sticker_ocr import WindowStickerOCRService
-from tests._logged import CaplogOnly
+from tests._logged import CaplogOnly, problems
 from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy
 
 
@@ -1104,7 +1104,9 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
 async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
     scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The render's wait is cut to what's left, not a fresh 45 s."""
+    """The render's wait is cut to what's left, not a fresh 45 s. Nobody else
+    held the reader, so that's this scan's time running out, not a busy reader:
+    it reads as nothing instead of a 503."""
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.0)
 
     def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
@@ -1114,8 +1116,269 @@ async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
     monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
     began = time.monotonic()
     try:
-        with pytest.raises(document_images.PdfBusyError):
-            await scan(_blank_pdf(1), tmp_path)
+        assert await scan(_blank_pdf(1), tmp_path) == ""
         assert time.monotonic() - began < 2.6
     finally:
         drain_pymupdf_thread()
+
+
+async def test_a_job_the_reader_never_got_to_is_busy(monkeypatch: pytest.MonkeyPatch):
+    """Held by another upload the whole wait: that's the 503 case."""
+    with pymupdf_busy(monkeypatch, wait=5.0), pytest.raises(document_images.PdfBusyError):
+        await document_images.pdf_text(_blank_pdf(1), wait=0.2)
+
+
+async def test_a_job_that_ran_out_of_its_own_time_is_not_busy(monkeypatch: pytest.MonkeyPatch):
+    """The reader was free and got to the file; the file just took longer than
+    the caller had left. Retrying later wouldn't help, so it's no 503."""
+
+    def _slow_text(_pdf: bytes) -> str:
+        time.sleep(1)
+        return "late"
+
+    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
+    try:
+        with pytest.raises(document_images.PdfOutOfTimeError) as raised:
+            await document_images.pdf_text(_blank_pdf(1), wait=0.2)
+        assert not isinstance(raised.value, document_images.PdfBusyError)
+    finally:
+        drain_pymupdf_thread()
+
+
+async def test_the_vision_render_running_out_of_time_is_read_timed_out(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Not "not a readable PDF": the route's own 422 read_timed_out says what happened."""
+    monkeypatch.setattr(document_images, "PDF_WAIT_SECONDS", 0.2)
+
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+        time.sleep(1)
+        return []
+
+    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    try:
+        with pytest.raises(read_budget.ReadTimedOutError):
+            await to_images(_blank_pdf(1), "scan.pdf", "application/pdf")
+    finally:
+        drain_pymupdf_thread()
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_scan_document, id="document"),
+        pytest.param(_read_window_sticker_pdf, id="window_sticker"),
+    ],
+)
+async def test_a_text_read_that_runs_out_of_time_reads_as_nothing(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The text layer read is this file's own work too, so running out of the
+    scan's time there isn't a busy reader either."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 0.5)
+
+    def _slow_text(_pdf: bytes) -> str:
+        time.sleep(1.5)
+        return "late"
+
+    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
+    try:
+        assert await scan(_blank_pdf(1), tmp_path) == ""
+    finally:
+        drain_pymupdf_thread()
+
+
+def _slow_tesseract(seconds: float, timeouts: list[int]) -> Any:
+    """A Tesseract that takes ``seconds`` a page and keeps to the timeout it's given."""
+
+    def _read(_image: Any, *_a: Any, timeout: int = 0, **_k: Any) -> str:
+        timeouts.append(timeout)
+        if timeout and timeout < seconds:
+            time.sleep(timeout)
+            raise RuntimeError("Tesseract process timeout")
+        time.sleep(seconds)
+        return f"page {len(timeouts)}"
+
+    return _read
+
+
+async def test_a_scan_the_clock_cut_short_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
+):
+    """Scaled down: 2.5 s for the scan, 1 s a page, five pages. Two get read,
+    and the caller is told the rest weren't."""
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    timeouts: list[int] = []
+    with (
+        caplog_only(document_ocr.__name__),
+        patch("pytesseract.image_to_string", side_effect=_slow_tesseract(1, timeouts)),
+    ):
+        read = await DocumentOCRService().read_pdf(_blank_pdf(5), ocr_seconds=2.5)
+
+    assert read.text == "page 1\npage 2"
+    assert read.cut_short is True
+
+
+async def test_a_scan_read_to_the_end_isnt_cut_short(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    with patch("pytesseract.image_to_string", return_value="page"):
+        read = await DocumentOCRService().read_pdf(_blank_pdf(2), ocr_seconds=10)
+    assert read.text == "page\npage"
+    assert read.cut_short is False
+
+
+async def test_a_last_page_cut_by_the_clock_still_counts_as_cut_short(
+    monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
+):
+    """No page is left over to skip, but the one Tesseract was stopped on wasn't read."""
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    timeouts: list[int] = []
+    with (
+        caplog_only(document_ocr.__name__),
+        patch("pytesseract.image_to_string", side_effect=_slow_tesseract(3, timeouts)),
+    ):
+        read = await DocumentOCRService().read_pdf(_blank_pdf(1), ocr_seconds=1.5)
+    assert timeouts == [1]
+    assert (read.text, read.cut_short) == ("", True)
+
+
+async def test_a_render_that_ran_out_of_time_is_cut_short(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
+
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+        time.sleep(3)
+        return []
+
+    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    try:
+        read = await DocumentOCRService().read_pdf(_blank_pdf(1))
+    finally:
+        drain_pymupdf_thread()
+    assert (read.text, read.cut_short) == ("", True)
+
+
+@pytest.mark.parametrize(
+    ("scan", "logger_name"),
+    [
+        pytest.param(_scan_document, document_ocr.__name__, id="document"),
+        pytest.param(_scan_window_sticker, "app.services.window_sticker_ocr", id="window_sticker"),
+    ],
+)
+async def test_a_page_the_clock_stopped_isnt_logged_as_an_error(
+    scan: Any,
+    logger_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+):
+    """A planned stop: an INFO line, not "Error OCR-ing image bytes"."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+    timeouts: list[int] = []
+    with (
+        caplog_only(document_ocr.__name__, logger_name),
+        caplog.at_level(logging.INFO),
+        patch("pytesseract.image_to_string", side_effect=_slow_tesseract(3, timeouts)),
+    ):
+        assert await scan(_blank_pdf(1), tmp_path) == ""
+
+    assert timeouts == [1]
+    assert problems(caplog, document_ocr.__name__) == []
+    assert problems(caplog, logger_name) == []
+    assert any("out of time" in r.getMessage() for r in caplog.records)
+
+
+class _SlowPaddleEngine:
+    """A built PaddleOCR engine that takes ``seconds`` a page."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self.pages = 0
+        self.threads: list[str] = []
+
+    def ocr(self, _array: Any, cls: bool = True) -> list[Any]:
+        self.threads.append(threading.current_thread().name)
+        time.sleep(self.seconds)
+        self.pages += 1
+        return [[[None, (f"paddle {self.pages}", 0.99)]]]
+
+
+@pytest.fixture
+def paddle_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(document_ocr, "PADDLEOCR_ENABLED", True)
+    monkeypatch.setattr("app.services.window_sticker_ocr.PADDLEOCR_ENABLED", True)
+    monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_scan_document, id="document"),
+        pytest.param(_scan_window_sticker, id="window_sticker"),
+    ],
+)
+async def test_a_paddle_page_past_the_clock_keeps_what_was_read(
+    scan: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    paddle_on: None,
+    caplog_only: CaplogOnly,
+):
+    """A page Paddle is still chewing on when the time runs out is given up,
+    and the pages already read stay. Tesseract doesn't get another go at it
+    on time the scan no longer has."""
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.5)
+
+    class _FirstFastThenStuck(_SlowPaddleEngine):
+        def ocr(self, _array: Any, cls: bool = True) -> list[Any]:
+            self.seconds = 0.2 if self.pages == 0 else 5.0
+            return super().ocr(_array, cls)
+
+    engine = _FirstFastThenStuck(0.2)
+    _engine_ready(monkeypatch, engine)
+    began = time.monotonic()
+    with (
+        caplog_only(document_ocr.__name__, "app.services.window_sticker_ocr"),
+        patch("pytesseract.image_to_string", return_value="tesseract") as tesseract,
+    ):
+        text = await scan(_blank_pdf(5), tmp_path)
+    took = time.monotonic() - began
+    _drain_paddle()
+
+    assert text == "paddle 1"
+    assert took < 3.4, took
+    tesseract.assert_not_called()
+
+
+async def test_a_paddle_read_waiting_its_turn_takes_no_default_executor_thread(
+    monkeypatch: pytest.MonkeyPatch, paddle_on: None
+):
+    """Waiting on the one engine used to park a default-executor thread on a lock."""
+    engine = _SlowPaddleEngine(0.3)
+    _engine_ready(monkeypatch, engine)
+    loop = asyncio.get_running_loop()
+    default_jobs: list[Any] = []
+    real = loop.run_in_executor
+
+    def _spy(executor: Any, func: Any, *args: Any) -> Any:
+        if executor is None:
+            default_jobs.append(getattr(func, "__name__", repr(func)))
+        return real(executor, func, *args)
+
+    monkeypatch.setattr(loop, "run_in_executor", _spy)
+    image = await asyncio.to_thread(open_upright, _sideways_jpeg())
+    default_jobs.clear()
+    results = await asyncio.gather(
+        *(document_ocr.run_paddleocr(engine, image, timeout=5) for _ in range(3))
+    )
+    monkeypatch.undo()
+
+    assert len(results) == 3
+    assert default_jobs == []
+    assert all(name.startswith("paddleocr") for name in engine.threads)
+
+
+def _drain_paddle() -> None:
+    """Wait for anything still running on the Paddle thread."""
+    document_ocr._PADDLE_POOL.submit(lambda: None).result(timeout=10)

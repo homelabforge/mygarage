@@ -60,6 +60,10 @@ _MIN_OFFLINE_TEXT = 30
 AI_SCAN_OCR_SECONDS = 30.0
 #: The 422 detail the frontend matches on: a photo Tesseract got nothing out of.
 PHOTO_UNREADABLE = "photo_unreadable"
+#: Said with a scan the OCR clock stopped early when there's no model to read the rest.
+PARTIAL_SCAN_WARNING = (
+    "Some pages of this scan couldn't be read in time, so check the policy against the document."
+)
 
 
 def _found_nothing(parsed: dict[str, Any], text: str) -> bool:
@@ -261,7 +265,9 @@ async def parse_insurance_pdf(
     to the vision model when document reading is on (#211). With it off, a
     photo goes through Tesseract and the same parsers, and one it can't read
     is 422 `photo_unreadable`; a scan nothing reads offline is 409
-    `ai_reading_not_configured`. A photo over the pixel budget is 422
+    `ai_reading_not_configured`. A scan the OCR clock stopped before its
+    last page goes to the model when reading is on; with it off, what was
+    read comes back with a warning that some pages weren't. A photo over the pixel budget is 422
     `photo_too_large` on either path, and a PDF reader still busy with
     other uploads is a 503 with Retry-After. A read that runs out of its
     90 s budget is 422 `read_timed_out`. `source` says which path read it.
@@ -282,20 +288,23 @@ async def parse_insurance_pdf(
     offline_text = ""
     offline_photo = False
     offline_pdf = is_pdf(file.filename, file.content_type)
+    # The OCR clock stopped a scan before its last page, and the model can't read the rest.
+    partial_scan = False
     # One 90 s deadline for the read, so a slow one answers our own 422 before
     # Cloudflare's default 100 s proxy timeout. The parse and matching stay outside it.
     async with read_budget():
         if offline_pdf:
             # With AI reading on, a scan nothing reads offline goes on to the
             # model, so the OCR gets less time and the model keeps about 60 s.
-            ocr_seconds = (
-                AI_SCAN_OCR_SECONDS
-                if await document_reader_service.reading_enabled(db)
-                else document_ocr.SCAN_OCR_SECONDS
+            reading_on = await document_reader_service.reading_enabled(db)
+            scan = await document_ocr_service.read_pdf(
+                contents,
+                ocr_seconds=AI_SCAN_OCR_SECONDS if reading_on else document_ocr.SCAN_OCR_SECONDS,
             )
-            offline_text = await document_ocr_service.extract_text_from_bytes(
-                contents, is_pdf=True, ocr_seconds=ocr_seconds
-            )
+            # A scan the clock cut short would parse like a clean read with the
+            # later pages' vehicles missing, so the model reads it instead.
+            offline_text = "" if scan.cut_short and reading_on else scan.text
+            partial_scan = scan.cut_short and not reading_on
         elif not await document_reader_service.reading_enabled(db):
             # No AI reading: Tesseract reads the photo like a scanned page.
             offline_photo = True
@@ -346,6 +355,8 @@ async def parse_insurance_pdf(
             f"Coverage not in the catalogue: {name}"
             for name in parsed.get("unmatched_coverages") or []
         )
+        if partial_scan and read.source == "text":
+            warnings.append(PARTIAL_SCAN_WARNING)
 
         service = InsuranceService(db)
         attachable = await service.attachable_vehicles(current_user)

@@ -12,10 +12,13 @@ import io
 import logging
 import os
 import shutil
+import time
+import warnings
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
+import pymupdf
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -29,12 +32,14 @@ from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.services import read_budget
+from app.routes.insurance import PARTIAL_SCAN_WARNING
+from app.services import document_images, read_budget
+from app.services.document_ocr import ScanText
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
 from tests._logged import CaplogOnly
 from tests._policy_scope import PolicyScope
-from tests._pymupdf import pymupdf_busy
+from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy
 
 SECOND_VIN = "INS2NDVEH00000001"
 FOREIGN_VIN = "INSFOREIGN0000001"
@@ -1191,6 +1196,15 @@ def _upload(name: str = "avis.pdf", mime: str = "application/pdf"):
     return {"file": (name, b"%PDF-1.4 not really", mime)}
 
 
+def _scan_upload():
+    """A real one-page PDF with no text layer, so it goes to the scan's render."""
+    doc = pymupdf.open()
+    doc.new_page(width=200, height=200)
+    data = doc.tobytes()
+    doc.close()
+    return {"file": ("scan.pdf", data, "application/pdf")}
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 class TestEuropeanPolicies:
@@ -1527,6 +1541,76 @@ class TestPolicyPhotosWithoutAi:
         assert response.status_code == 503, response.text
         assert response.headers["Retry-After"] == "30"
         assert "Try again" in response.json()["detail"]
+        assert response.json()["code"] == "pdf_busy"
+
+    async def test_a_scan_out_of_ocr_time_on_an_idle_reader_still_reaches_the_model(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Nobody else held the PDF reader; the scan's own render just ran past
+        the OCR's share. That's no 503: the model still has its time. Scaled
+        down: 1.5 s of OCR time, a 3 s render."""
+        monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
+
+        def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+            time.sleep(3)
+            return []
+
+        monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+        reader = AsyncMock(return_value=_llm_read({"insurer": "AXA"}))
+        try:
+            with _reading(True), patch(READ_DOCUMENT, new=reader):
+                response = await client.post(
+                    "/api/insurance/parse-pdf", files=_scan_upload(), headers=auth_headers
+                )
+        finally:
+            drain_pymupdf_thread()
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        reader.assert_awaited_once()
+
+    async def test_a_scan_the_clock_cut_short_goes_to_the_model_with_ai_on(
+        self, client: AsyncClient, auth_headers
+    ):
+        """The pages it got read like a clean policy, but the vehicles on the
+        pages it didn't would be missing. The model reads the whole thing."""
+        reader = AsyncMock(return_value=_llm_read({"insurer": "AXA"}))
+        partial = AsyncMock(return_value=ScanText(POLICY_PHOTO_TEXT, cut_short=True))
+        with (
+            _reading(True),
+            patch("app.routes.insurance.document_ocr_service.read_pdf", new=partial),
+            patch(READ_DOCUMENT, new=reader),
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        reader.assert_awaited_once()
+        assert reader.await_args is not None
+        assert reader.await_args.kwargs["offline_read_done"] is True
+
+    @pytest.mark.parametrize("cut_short", [True, False])
+    async def test_with_ai_off_a_cut_short_scan_says_some_pages_werent_read(
+        self, client: AsyncClient, auth_headers, cut_short: bool
+    ):
+        """Nothing else can read the rest, so the pages it got are used, and the
+        response says it isn't the whole document."""
+        scan = AsyncMock(return_value=ScanText(POLICY_PHOTO_TEXT, cut_short=cut_short))
+        reader = AsyncMock()
+        with (
+            _reading(False),
+            patch("app.routes.insurance.document_ocr_service.read_pdf", new=scan),
+            patch(READ_DOCUMENT, new=reader),
+        ):
+            response = await client.post(
+                "/api/insurance/parse-pdf", files=_upload(), headers=auth_headers
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["source"] == "text"
+        assert body["data"]["policy_number"] == "123456789"
+        reader.assert_not_awaited()
+        assert (PARTIAL_SCAN_WARNING in body["warnings"]) is cut_short
 
     async def test_a_read_past_its_deadline_is_read_timed_out(
         self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
@@ -1535,14 +1619,12 @@ class TestPolicyPhotosWithoutAi:
         proxy timeout, and nothing after the read (the parse, vehicle matching) runs."""
         monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)
 
-        async def _slow_ocr(*_a: object, **_k: object) -> str:
+        async def _slow_ocr(*_a: object, **_k: object) -> ScanText:
             await asyncio.sleep(10)
-            return POLICY_PHOTO_TEXT
+            return ScanText(POLICY_PHOTO_TEXT)
 
         with (
-            patch(
-                "app.routes.insurance.document_ocr_service.extract_text_from_bytes", new=_slow_ocr
-            ),
+            patch("app.routes.insurance.document_ocr_service.read_pdf", new=_slow_ocr),
             patch("app.routes.insurance.document_ocr_service.parse_insurance_text") as parse,
             patch(
                 "app.routes.insurance.InsuranceService.attachable_vehicles", new=AsyncMock()
@@ -1594,10 +1676,10 @@ class TestPolicyPhotosWithoutAi:
     ):
         """With AI reading on, a scan nothing reads offline still goes to the
         model, so the OCR gets 30 s and the model keeps at least 60 s of the read."""
-        ocr = AsyncMock(return_value="")
+        ocr = AsyncMock(return_value=ScanText(""))
         with (
             _reading(reading),
-            patch("app.routes.insurance.document_ocr_service.extract_text_from_bytes", new=ocr),
+            patch("app.routes.insurance.document_ocr_service.read_pdf", new=ocr),
             patch(READ_DOCUMENT, new=AsyncMock(return_value=_llm_read({"insurer": "AXA"}))),
         ):
             response = await client.post(
@@ -1637,6 +1719,41 @@ class TestPolicyPhotosWithoutAi:
         ocr.assert_not_called()
         assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
         assert any("pixel budget" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize("reading", [False, True], ids=["offline", "vision"])
+    @pytest.mark.parametrize("guard", ["error", "warning_as_error"])
+    async def test_a_photo_pillow_refuses_for_size_says_so(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        reading: bool,
+        guard: str,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog_only: CaplogOnly,
+    ):
+        """Pillow's own decompression-bomb guard fires in Image.open, before our
+        budget check gets a look. Same answer as our check, not "unreadable".
+        Scaled down: a 100x100 photo against a lowered Pillow limit."""
+        buffer = io.BytesIO()
+        Image.new("RGB", (100, 100), "white").save(buffer, format="PNG")
+        # 10,000 px: over twice the limit is the error, just over it the warning.
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 4_000 if guard == "error" else 6_000)
+        with (
+            caplog_only(*_OCR_LOGGERS),
+            warnings.catch_warnings(),
+            _reading(reading),
+            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch(TESSERACT) as ocr,
+        ):
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            response = await client.post(
+                "/api/insurance/parse-pdf",
+                files=_photo(buffer.getvalue(), name="huge.png"),
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_too_large"
+        ocr.assert_not_called()
 
     @pytest.mark.skipif(not _HAS_TESSERACT, reason="no tesseract binary on this runner")
     async def test_real_tesseract_reads_a_rendered_policy(self, client: AsyncClient, auth_headers):

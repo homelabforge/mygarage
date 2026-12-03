@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageOps
 
+from app.services.read_budget import ReadTimedOutError
+
 try:
     from pillow_heif.as_plugin import register_heif_opener
 
@@ -71,6 +73,12 @@ class PdfBusyError(RuntimeError):
     swallow it as "no text"."""
 
 
+class PdfOutOfTimeError(ReadTimedOutError):
+    """The PDF reader got to this file, but reading it ran past the time the
+    caller had left. Nobody else held the reader, so it's no 503: a scan stops
+    there and keeps what it read, anything else answers ``read_timed_out``."""
+
+
 class PhotoTooLargeError(ValueError):
     """A photo over ``MAX_OCR_PIXELS`` that can't decode smaller. The app answers
     it with a 422 ``photo_too_large``; a caller that only catches ValueError
@@ -78,18 +86,25 @@ class PhotoTooLargeError(ValueError):
 
 
 async def _on_pymupdf_thread[*Ts, T](wait: float | None, fn: Callable[[*Ts], T], *args: *Ts) -> T:
-    """Run ``fn`` on the PyMuPDF thread, or raise PdfBusyError after the wait:
-    ``PDF_WAIT_SECONDS``, or less when the caller has less time left.
+    """Run ``fn`` on the PyMuPDF thread within the wait: ``PDF_WAIT_SECONDS``,
+    or less when the caller has less time left.
 
-    On a timeout the asyncio side cancels the pool future, so a job still in
-    the queue never runs. One already running finishes on its own.
+    Past the wait it's PdfBusyError if the job never got the thread (another
+    upload held it), and PdfOutOfTimeError if it did and just ran long. A job
+    still in the queue is cancelled and never runs; one already running
+    finishes on its own.
     """
     timeout = PDF_WAIT_SECONDS if wait is None else min(PDF_WAIT_SECONDS, wait)
     job = _PYMUPDF_POOL.submit(fn, *args)
     try:
         return await asyncio.wait_for(asyncio.wrap_future(job), timeout)
     except TimeoutError as exc:
-        raise PdfBusyError("Another document is still being read. Try again in a moment.") from exc
+        # cancel() only lands on a job that never started.
+        if job.cancel():
+            raise PdfBusyError(
+                "Another document is still being read. Try again in a moment."
+            ) from exc
+        raise PdfOutOfTimeError("Reading the PDF took longer than the time left") from exc
 
 
 def is_pdf(filename: str | None, content_type: str | None) -> bool:
@@ -142,9 +157,15 @@ def open_within_budget(image_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORM
     """An uploaded photo, opened lazily and checked against ``MAX_OCR_PIXELS``
     before anything is decoded. Only ``formats`` open.
 
-    Raises PhotoTooLargeError for one over the budget that can't decode smaller.
+    Raises PhotoTooLargeError for one over the budget that can't decode smaller,
+    and for one Pillow's own size guard refuses.
     """
-    opened = Image.open(io.BytesIO(image_bytes), formats=formats)
+    try:
+        opened = Image.open(io.BytesIO(image_bytes), formats=formats)
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        # Pillow refuses these before we get to look; the warning only lands
+        # here when a warnings filter turns it into an error.
+        raise PhotoTooLargeError(f"The photo is too large to read ({exc})") from exc
     width, height = opened.size
     if width * height > MAX_OCR_PIXELS:
         # A JPEG decodes at 1/2, 1/4 or 1/8 for free. Asking for half the budget's
@@ -321,13 +342,14 @@ async def to_images(
     """The document as JPEG ``(bytes, mime)`` pairs, bounded as described above.
 
     Raises ValueError for a file neither PyMuPDF nor Pillow can open, and its
-    PhotoTooLargeError subclass for a photo over the pixel budget.
+    PhotoTooLargeError subclass for a photo over the pixel budget. A render
+    that runs past its wait is PdfBusyError or PdfOutOfTimeError.
     """
     photo = not is_pdf(filename, content_type)
     try:
         pages = [file_bytes] if photo else await render_pdf_pages(file_bytes, max_pages=max_pages)
         sources = await asyncio.to_thread(_open_sources, pages, photo=photo) if pages else []
-    except PdfBusyError, PhotoTooLargeError:
+    except PdfBusyError, PdfOutOfTimeError, PhotoTooLargeError:
         raise
     except Exception as exc:  # noqa: BLE001 - both libraries raise broadly
         raise ValueError("The file is not a readable PDF or image") from exc

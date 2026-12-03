@@ -8,9 +8,10 @@ import asyncio
 import logging
 import os
 import subprocess
-import threading
 import time
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import pytesseract
 from app.services.document_images import (
     PHOTO_FORMATS,
     PdfBusyError,
+    PdfOutOfTimeError,
     PhotoTooLargeError,
     open_upright,
     pdf_text,
@@ -52,6 +54,24 @@ SCAN_OCR_SECONDS = 60.0
 OCR_LANGUAGES = ("eng", "fra")
 
 _missing_tesseract_logged = False
+
+
+@dataclass(frozen=True)
+class ScanText:
+    """What a PDF read got, and whether the scan's clock stopped it before
+    every page it meant to read was read."""
+
+    text: str
+    cut_short: bool = False
+
+
+class OcrTimeoutError(RuntimeError):
+    """An OCR engine ran out of the time one page was given."""
+
+
+def tesseract_timed_out(exc: BaseException) -> bool:
+    """pytesseract's own timeout, which it raises as a bare RuntimeError."""
+    return type(exc) is RuntimeError and str(exc) == "Tesseract process timeout"
 
 
 def log_missing_tesseract() -> None:
@@ -94,15 +114,19 @@ async def ocr_rendered_pdf(
     read: Callable[[bytes, int], Awaitable[str]],
     started: float,
     seconds: float | None = None,
-) -> str:
+) -> ScanText:
     """Render a scan's first pages and OCR them, all inside the time left of
     ``seconds`` (``SCAN_OCR_SECONDS`` when not given) since ``started``."""
     if scan_time_left(started, seconds) < 1:
         logger.info("Skipped OCR of a scanned PDF: its text read used up the time")
-        return ""
-    pages = await render_pdf_pages(
-        pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started, seconds)
-    )
+        return ScanText("", cut_short=True)
+    try:
+        pages = await render_pdf_pages(
+            pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started, seconds)
+        )
+    except PdfOutOfTimeError:
+        logger.info("Skipped OCR of a scanned PDF: rendering it ran out of time")
+        return ScanText("", cut_short=True)
     return await read_scanned_pages(pages, read, started, seconds)
 
 
@@ -111,20 +135,35 @@ async def read_scanned_pages(
     read: Callable[[bytes, int], Awaitable[str]],
     started: float,
     seconds: float | None = None,
-) -> str:
+) -> ScanText:
     """OCR rendered pages in order until the scan's time runs out. `read` gets
-    each page and the seconds Tesseract may spend on it."""
+    each page and the seconds it may spend on it, and raises OcrTimeoutError
+    when the page doesn't fit them. Either way the result says it was cut short."""
     texts: list[str] = []
+    cut_short = False
     for index, page in enumerate(pages):
         left = scan_time_left(started, seconds)
         if left < 1:
             logger.info("Stopped OCR after %d of %d scanned pages: out of time", index, len(pages))
+            cut_short = True
             break
         # Tesseract takes whole seconds; left is at least 1 here.
-        text = await read(page, min(TESSERACT_TIMEOUT_SECONDS, int(left)))
+        allowed = min(TESSERACT_TIMEOUT_SECONDS, int(left))
+        try:
+            text = await read(page, allowed)
+        except OcrTimeoutError:
+            # A planned stop, not a failure: the page didn't fit its time.
+            logger.info(
+                "Gave up OCR of scanned page %d of %d: out of time after %d s",
+                index + 1,
+                len(pages),
+                allowed,
+            )
+            cut_short = True
+            continue
         if text:
             texts.append(text)
-    return "\n".join(texts)
+    return ScanText("\n".join(texts), cut_short)
 
 
 def build_paddleocr() -> Any:
@@ -162,19 +201,23 @@ async def shared_paddleocr() -> Any:
     return await asyncio.shield(build)
 
 
-#: Paddle's inference isn't thread-safe, and every read shares the one engine.
-_paddle_ocr_lock = threading.Lock()
+#: Paddle's inference isn't thread-safe and every read shares the one engine,
+#: so it all runs on this one thread. Reads waiting their turn queue here
+#: instead of each holding a default-executor thread.
+_PADDLE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paddleocr")
 
 
-def _ocr_one_at_a_time(engine: Any, image: Any) -> Any:
-    with _paddle_ocr_lock:
-        return engine.ocr(image, cls=True)
-
-
-async def run_paddleocr(engine: Any, image: Any) -> Any:
-    """``engine.ocr`` on a worker thread, one call at a time. The lock is
-    taken in that thread, so a read waiting its turn never blocks the loop."""
-    return await asyncio.to_thread(_ocr_one_at_a_time, engine, image)
+async def run_paddleocr(engine: Any, image: Any, timeout: float = TESSERACT_TIMEOUT_SECONDS) -> Any:
+    """``engine.ocr`` on the Paddle thread, one call at a time, inside
+    ``timeout`` seconds counting the wait for the thread. Past that it's
+    OcrTimeoutError: a call still queued never runs, one already running
+    finishes on its own."""
+    job = _PADDLE_POOL.submit(engine.ocr, image, cls=True)
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(job), timeout)
+    except TimeoutError as exc:
+        job.cancel()
+        raise OcrTimeoutError(f"PaddleOCR took longer than {timeout:g} s") from exc
 
 
 class DocumentOCRService:
@@ -353,7 +396,7 @@ class DocumentOCRService:
         read (``SCAN_OCR_SECONDS`` when not given); the text read keeps the
         full clock."""
         if is_pdf:
-            return await self._extract_text_from_pdf_bytes(file_bytes, ocr_seconds)
+            return (await self.read_pdf(file_bytes, ocr_seconds=ocr_seconds)).text
         else:
             return await self._ocr_image_bytes(file_bytes, image_formats)
 
@@ -364,12 +407,11 @@ class DocumentOCRService:
         except OSError as e:
             logger.error("Error extracting text from PDF: %s", e)
             return ""
-        return await self._extract_text_from_pdf_bytes(pdf_bytes)
+        return (await self.read_pdf(pdf_bytes)).text
 
-    async def _extract_text_from_pdf_bytes(
-        self, pdf_bytes: bytes, ocr_seconds: float | None = None
-    ) -> str:
-        """Extract text from PDF bytes."""
+    async def read_pdf(self, pdf_bytes: bytes, *, ocr_seconds: float | None = None) -> ScanText:
+        """A PDF's text layer, or its scan OCR'd, and whether the scan's clock
+        cut that short. `ocr_seconds` is as for ``extract_text_from_bytes``."""
         # One clock for the text read, the render and the OCR.
         started = time.monotonic()
         try:
@@ -380,27 +422,30 @@ class DocumentOCRService:
                 logger.info("PDF appears to be scanned, attempting OCR")
                 return await self._ocr_pdf_bytes(pdf_bytes, started, ocr_seconds)
 
-            return full_text
+            return ScanText(full_text)
 
         except PdfBusyError:
             # Not "no text": the next step would only wait on the lock again.
             raise
+        except PdfOutOfTimeError:
+            logger.info("Gave up reading a PDF's text layer: out of time")
+            return ScanText("", cut_short=True)
         except ImportError:
             logger.error("PyMuPDF not installed - cannot extract text from PDF")
-            return ""
+            return ScanText("")
         except Exception as e:
             logger.error("Error extracting text from PDF bytes: %s", e)
-            return ""
+            return ScanText("")
 
     async def _ocr_pdf_bytes(
         self, pdf_bytes: bytes, started: float | None = None, ocr_seconds: float | None = None
-    ) -> str:
+    ) -> ScanText:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages, inside the
         time left of ``ocr_seconds`` since ``started`` (now, if not given)."""
         try:
             return await ocr_rendered_pdf(
                 pdf_bytes,
-                lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds),
+                lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds, scan_page=True),
                 time.monotonic() if started is None else started,
                 ocr_seconds,
             )
@@ -408,7 +453,7 @@ class DocumentOCRService:
             raise
         except Exception as e:
             logger.error("Error OCR-ing PDF bytes: %s", e)
-            return ""
+            return ScanText("")
 
     async def _extract_text_from_image(self, file_path: str) -> str:
         """Extract text from an image file using OCR."""
@@ -425,17 +470,29 @@ class DocumentOCRService:
         img_bytes: bytes,
         formats: tuple[str, ...] = PHOTO_FORMATS,
         timeout: int = TESSERACT_TIMEOUT_SECONDS,
+        *,
+        scan_page: bool = False,
     ) -> str:
-        """OCR image from bytes."""
+        """OCR image from bytes in about ``timeout`` seconds. For a page of a
+        scan (``scan_page``) running out of them is OcrTimeoutError, so the
+        scan can tell a page it gave up on from a blank one."""
+        began = time.monotonic()
         if PADDLEOCR_ENABLED:
             try:
-                text = await self._paddleocr_extract_bytes(img_bytes, formats)
+                text = await self._paddleocr_extract_bytes(img_bytes, formats, timeout=timeout)
                 if text:
                     return text
             except PhotoTooLargeError:
                 raise
+            except OcrTimeoutError:
+                if scan_page:
+                    # The page's time is gone; Tesseract would only run past it.
+                    raise
+                logger.warning("PaddleOCR gave up on an image after %d s", timeout)
             except Exception as e:
                 logger.warning("PaddleOCR bytes failed: %s", e)
+            # What Paddle spent comes out of Tesseract's share.
+            timeout = max(1, int(timeout - (time.monotonic() - began)))
 
         # Fallback to Tesseract (offload CPU-intensive OCR to thread pool)
         try:
@@ -456,13 +513,23 @@ class DocumentOCRService:
             log_missing_tesseract()
             return ""
         except Exception as e:
+            if tesseract_timed_out(e):
+                if scan_page:
+                    raise OcrTimeoutError(f"Tesseract took longer than {timeout} s") from e
+                logger.warning("Tesseract gave up on an image after %d s", timeout)
+                return ""
             logger.error("Error OCR-ing image bytes: %s", e)
             return ""
 
     async def _paddleocr_extract_bytes(
-        self, img_bytes: bytes, formats: tuple[str, ...] = PHOTO_FORMATS
+        self,
+        img_bytes: bytes,
+        formats: tuple[str, ...] = PHOTO_FORMATS,
+        *,
+        timeout: float = TESSERACT_TIMEOUT_SECONDS,
     ) -> str:
-        """Extract text from image bytes using PaddleOCR."""
+        """Extract text from image bytes using PaddleOCR, inside ``timeout``
+        seconds (OcrTimeoutError past them)."""
         try:
             import numpy as np
 
@@ -471,7 +538,7 @@ class DocumentOCRService:
             img_array = np.array(await asyncio.to_thread(open_upright, img_bytes, formats))
 
             # Seconds of CPU per page, so it runs off the event loop.
-            result = await run_paddleocr(paddle, img_array)
+            result = await run_paddleocr(paddle, img_array, timeout)
 
             lines = []
             for line in result:
@@ -483,7 +550,7 @@ class DocumentOCRService:
 
             return "\n".join(lines)
 
-        except PhotoTooLargeError:
+        except PhotoTooLargeError, OcrTimeoutError:
             raise
         except Exception as e:
             logger.error("PaddleOCR bytes extraction failed: %s", e)
