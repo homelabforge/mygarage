@@ -66,7 +66,9 @@ class RecurrenceSpec(BaseModel):
         ):
             raise ValueError("A repeating reminder needs at least one interval")
         if self.interval_km is not None and self.interval_hours is not None:
-            raise ValueError("A repeating reminder repeats by distance or by engine hours, not both")
+            raise ValueError(
+                "A repeating reminder repeats by distance or by engine hours, not both"
+            )
         return self
 
 
