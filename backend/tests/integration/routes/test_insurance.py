@@ -16,6 +16,7 @@ import time
 import warnings
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pymupdf
@@ -33,7 +34,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.routes.insurance import PARTIAL_SCAN_WARNING
-from app.services import document_images, read_budget
+from app.services import document_images, document_ocr, read_budget
 from app.services.document_ocr import ScanText
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from app.utils.household_time import household_today
@@ -1597,7 +1598,7 @@ class TestPolicyPhotosWithoutAi:
         down: 1.5 s of OCR time, a 3 s render."""
         monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
 
-        def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+        def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
             time.sleep(3)
             return []
 
@@ -1613,6 +1614,81 @@ class TestPolicyPhotosWithoutAi:
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "llm"
         reader.assert_awaited_once()
+
+    @staticmethod
+    def _another_upload_takes_the_reader_after_our_text_read(
+        monkeypatch: pytest.MonkeyPatch, hold: float
+    ) -> list[int]:
+        """Our text read finds no text layer, and another upload's job lands on the
+        reader right behind it, so our scan render waits behind that one. Counts
+        every page render that really runs."""
+        renders: list[int] = []
+        real_render = document_images._render_pdf_pages
+
+        def _text_then_someone_else(_pdf: bytes) -> str:
+            document_images._PYMUPDF_POOL.submit(time.sleep, hold)
+            return ""
+
+        def _counted_render(*args: Any, **kwargs: Any) -> list[bytes]:
+            renders.append(1)
+            return real_render(*args, **kwargs)
+
+        monkeypatch.setattr(document_images, "_pdf_text", _text_then_someone_else)
+        monkeypatch.setattr(document_images, "_render_pdf_pages", _counted_render)
+        return renders
+
+    async def test_with_ai_on_a_busy_reader_during_the_short_render_wait_goes_to_the_model(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The scan's render only waits what's left of the OCR's share, but the
+        vision read waits its own full turn, so contention there isn't a 503.
+        And the render our scan gave up on was dropped from the queue, so the
+        vision render never waits behind our own leftover. Scaled down: 1.5 s of
+        OCR time (a render needs at least 1 s left), another upload holding the
+        reader 3 s."""
+        monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
+        renders = self._another_upload_takes_the_reader_after_our_text_read(monkeypatch, 3.0)
+
+        async def _vision(_db: Any, **kwargs: Any) -> DocumentReadResult:
+            # The real vision render, so it really queues on the reader.
+            pages = await document_images.to_images(
+                kwargs["file_bytes"], kwargs["filename"], kwargs["content_type"]
+            )
+            assert pages
+            return _llm_read({"insurer": "AXA"})
+
+        reader = AsyncMock(side_effect=_vision)
+        try:
+            with _reading(True), patch(READ_DOCUMENT, new=reader):
+                response = await client.post(
+                    "/api/insurance/parse-pdf", files=_scan_upload(), headers=auth_headers
+                )
+        finally:
+            drain_pymupdf_thread()
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        reader.assert_awaited_once()
+        # Only the vision render ran: the scan's queued one never did.
+        assert renders == [1]
+
+    async def test_with_ai_off_a_busy_reader_during_the_render_is_still_a_503(
+        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Nothing else can read the scan, so a reader held by someone else is
+        the 503 that says to try again."""
+        monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
+        renders = self._another_upload_takes_the_reader_after_our_text_read(monkeypatch, 3.0)
+        try:
+            with _reading(False):
+                response = await client.post(
+                    "/api/insurance/parse-pdf", files=_scan_upload(), headers=auth_headers
+                )
+        finally:
+            drain_pymupdf_thread()
+        assert response.status_code == 503, response.text
+        assert response.headers["Retry-After"] == "30"
+        assert response.json()["code"] == "pdf_busy"
+        assert renders == []
 
     async def test_a_scan_the_clock_cut_short_goes_to_the_model_with_ai_on(
         self, client: AsyncClient, auth_headers

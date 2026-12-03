@@ -1071,7 +1071,7 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
         time.sleep(1)
         return ""
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
         time.sleep(1)
         return [_png_page()] * max_pages
 
@@ -1109,7 +1109,7 @@ async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
     it reads as nothing instead of a 503."""
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.0)
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
         time.sleep(4)
         return []
 
@@ -1151,7 +1151,7 @@ async def test_the_vision_render_running_out_of_time_is_read_timed_out(
     """Not "not a readable PDF": the route's own 422 read_timed_out says what happened."""
     monkeypatch.setattr(document_images, "PDF_WAIT_SECONDS", 0.2)
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
         time.sleep(1)
         return []
 
@@ -1245,7 +1245,7 @@ async def test_a_last_page_cut_by_the_clock_still_counts_as_cut_short(
 async def test_a_render_that_ran_out_of_time_is_cut_short(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float) -> list[bytes]:
+    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
         time.sleep(3)
         return []
 
@@ -1382,3 +1382,42 @@ async def test_a_paddle_read_waiting_its_turn_takes_no_default_executor_thread(
 def _drain_paddle() -> None:
     """Wait for anything still running on the Paddle thread."""
     document_ocr._PADDLE_POOL.submit(lambda: None).result(timeout=10)
+
+
+async def test_a_render_nobody_waits_for_stops_after_the_page_its_on(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A scan's render that ran past its time keeps the reader, and the vision
+    render queues behind it. It stops at the next page instead of rendering the
+    rest for nobody. PyMuPDF can't stop mid-page, so that one page still runs.
+    Scaled down: half a second a page, five pages, a 0.3 s wait."""
+    real_fit = document_images._fitted_zoom
+    pages_begun: list[int] = []
+
+    def _slow_fit(width: float, height: float, zoom: float) -> float | None:
+        pages_begun.append(1)
+        time.sleep(0.5)
+        return real_fit(width, height, zoom)
+
+    monkeypatch.setattr(document_images, "_fitted_zoom", _slow_fit)
+    try:
+        with pytest.raises(document_images.PdfOutOfTimeError):
+            await document_images.render_pdf_pages(_blank_pdf(5), max_pages=5, wait=0.3)
+        began = time.monotonic()
+        drain_pymupdf_thread()
+        freed_after = time.monotonic() - began
+    finally:
+        drain_pymupdf_thread()
+    assert len(pages_begun) == 1
+    assert freed_after < 0.5, freed_after
+
+
+async def test_with_its_full_wait_used_a_busy_reader_is_still_busy_before_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The vision read would only wait all over again, past the read's budget,
+    so a render that waited the whole turn stays a 503 even with the model next."""
+    with pymupdf_busy(monkeypatch, wait=0.2), pytest.raises(document_images.PdfBusyError):
+        await document_ocr.ocr_rendered_pdf(
+            _blank_pdf(1), AsyncMock(return_value="text"), time.monotonic(), 30.0, vision_next=True
+        )

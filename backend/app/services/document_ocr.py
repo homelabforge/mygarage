@@ -19,6 +19,7 @@ import pytesseract
 
 # open_upright's module registers the HEIC codec on import, so photos open here
 # without counting on some route having imported it first.
+from app.services import document_images
 from app.services.document_images import (
     PHOTO_FORMATS,
     PdfBusyError,
@@ -114,18 +115,30 @@ async def ocr_rendered_pdf(
     read: Callable[[bytes, int], Awaitable[str]],
     started: float,
     seconds: float | None = None,
+    *,
+    vision_next: bool = False,
 ) -> ScanText:
     """Render a scan's first pages and OCR them, all inside the time left of
-    ``seconds`` (``SCAN_OCR_SECONDS`` when not given) since ``started``."""
+    ``seconds`` (``SCAN_OCR_SECONDS`` when not given) since ``started``.
+
+    ``vision_next`` says a vision read follows a cut-short scan. Its render waits
+    the full ``PDF_WAIT_SECONDS``, so a reader still busy when this render's
+    shorter wait ends is a cut-short scan, not PdfBusyError.
+    """
     if scan_time_left(started, seconds) < 1:
         logger.info("Skipped OCR of a scanned PDF: its text read used up the time")
         return ScanText("", cut_short=True)
+    wait = scan_time_left(started, seconds)
     try:
-        pages = await render_pdf_pages(
-            pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=scan_time_left(started, seconds)
-        )
+        pages = await render_pdf_pages(pdf_bytes, max_pages=MAX_OCR_PDF_PAGES, wait=wait)
     except PdfOutOfTimeError:
         logger.info("Skipped OCR of a scanned PDF: rendering it ran out of time")
+        return ScanText("", cut_short=True)
+    except PdfBusyError:
+        # The busy render never started, so it's dropped and the vision one won't queue behind it.
+        if not vision_next or wait >= document_images.PDF_WAIT_SECONDS:
+            raise
+        logger.info("Skipped OCR of a scanned PDF: the reader was busy, so the model reads it")
         return ScanText("", cut_short=True)
     return await read_scanned_pages(pages, read, started, seconds)
 
@@ -409,9 +422,12 @@ class DocumentOCRService:
             return ""
         return (await self.read_pdf(pdf_bytes)).text
 
-    async def read_pdf(self, pdf_bytes: bytes, *, ocr_seconds: float | None = None) -> ScanText:
+    async def read_pdf(
+        self, pdf_bytes: bytes, *, ocr_seconds: float | None = None, vision_next: bool = False
+    ) -> ScanText:
         """A PDF's text layer, or its scan OCR'd, and whether the scan's clock
-        cut that short. `ocr_seconds` is as for ``extract_text_from_bytes``."""
+        cut that short. `ocr_seconds` is as for ``extract_text_from_bytes``;
+        `vision_next` as for ``ocr_rendered_pdf``."""
         # One clock for the text read, the render and the OCR.
         started = time.monotonic()
         try:
@@ -420,7 +436,9 @@ class DocumentOCRService:
             # If PDF has minimal text, OCR it
             if len(full_text.strip()) < 100:
                 logger.info("PDF appears to be scanned, attempting OCR")
-                return await self._ocr_pdf_bytes(pdf_bytes, started, ocr_seconds)
+                return await self._ocr_pdf_bytes(
+                    pdf_bytes, started, ocr_seconds, vision_next=vision_next
+                )
 
             return ScanText(full_text)
 
@@ -438,7 +456,12 @@ class DocumentOCRService:
             return ScanText("")
 
     async def _ocr_pdf_bytes(
-        self, pdf_bytes: bytes, started: float | None = None, ocr_seconds: float | None = None
+        self,
+        pdf_bytes: bytes,
+        started: float | None = None,
+        ocr_seconds: float | None = None,
+        *,
+        vision_next: bool = False,
     ) -> ScanText:
         """OCR a PDF from bytes, its first ``MAX_OCR_PDF_PAGES`` pages, inside the
         time left of ``ocr_seconds`` since ``started`` (now, if not given)."""
@@ -448,6 +471,7 @@ class DocumentOCRService:
                 lambda page, seconds: self._ocr_image_bytes(page, timeout=seconds, scan_page=True),
                 time.monotonic() if started is None else started,
                 ocr_seconds,
+                vision_next=vision_next,
             )
         except PdfBusyError:
             raise

@@ -2268,7 +2268,8 @@ export interface paths {
          *     read comes back with a warning that some pages weren't. A photo over
          *     the pixel budget is 422 `photo_too_large` on either path, and a PDF
          *     reader still busy with other uploads is a 503 with Retry-After (code
-         *     `pdf_busy`). A read that runs out of its
+         *     `pdf_busy`), except that with reading on a scan whose render found it
+         *     busy goes to the model, which waits its own turn. A read that runs out of its
          *     90 s budget is 422 `read_timed_out`. `source` says which path read it.
          *     A vision model outside the household's network answers 409
          *     `vision_consent_required` first, until the request carries

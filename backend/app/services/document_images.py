@@ -18,6 +18,7 @@ import asyncio
 import io
 import logging
 import math
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -265,7 +266,9 @@ def _fitted_zoom(width: float, height: float, zoom: float) -> float | None:
     return fitted if fitted >= MIN_RENDER_ZOOM else None
 
 
-def _render_pdf_pages(pdf_bytes: bytes, max_pages: int, zoom: float) -> list[bytes]:
+def _render_pdf_pages(
+    pdf_bytes: bytes, max_pages: int, zoom: float, stop: threading.Event | None = None
+) -> list[bytes]:
     import pymupdf
 
     pages: list[bytes] = []
@@ -274,6 +277,9 @@ def _render_pdf_pages(pdf_bytes: bytes, max_pages: int, zoom: float) -> list[byt
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
+            if stop is not None and stop.is_set():
+                logger.info("Stopped rendering a PDF after %d pages: nobody waits for it", index)
+                return pages
             # The page size comes from the file, so a few bytes can ask for a
             # gigapixel. Checked before anything is allocated.
             fitted = _fitted_zoom(page.rect.width, page.rect.height, zoom)
@@ -301,7 +307,14 @@ async def render_pdf_pages(
 ) -> list[bytes]:
     """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``.
     ``wait`` caps the wait for the reader."""
-    return await _on_pymupdf_thread(wait, _render_pdf_pages, pdf_bytes, max_pages, zoom)
+    # A render whose wait ended stops after the page it's on, so the next job on
+    # the reader (this request's vision render, say) doesn't wait out the rest.
+    # PyMuPDF can't be stopped mid-page; the read's own budget bounds that one.
+    stop = threading.Event()
+    try:
+        return await _on_pymupdf_thread(wait, _render_pdf_pages, pdf_bytes, max_pages, zoom, stop)
+    finally:
+        stop.set()
 
 
 def _jpegs(
