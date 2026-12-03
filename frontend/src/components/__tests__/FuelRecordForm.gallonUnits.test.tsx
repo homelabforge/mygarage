@@ -727,6 +727,23 @@ describe('FuelRecordForm: the price basis follows the vehicle and the receipt', 
     expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15 })
   })
 
+  it('a pure EV with nothing filled starts on per kWh and saves a missed session that way', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(ev)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    await waitFor(() => expect(field('price_basis').value).toBe('per_kwh'))
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.click(field('missed_fillup'))
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
+    fireEvent.change(field('cost'), { target: { value: '14' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35 })
+  })
+
   it('an edit keeps the stored basis', async () => {
     serveVehicle(ev)
     const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }
