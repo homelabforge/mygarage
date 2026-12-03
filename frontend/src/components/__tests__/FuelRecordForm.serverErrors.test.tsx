@@ -232,6 +232,8 @@ describe('FuelRecordForm: a server bound reads in the unit its field shows', () 
     ['gasoline', 'outside_temp_c', 70, 'Must be at most 70.0 °C'],
     ['gasoline', 'obc_l_per_100km', 999.9999, 'Must be at most 999.99 L/100km'],
     ['gasoline', 'obc_avg_speed_kmh', 9999.9, 'Must be at most 9,999 km/h'],
+    // Not converted, but typed in seconds, so the bound reads in seconds too.
+    ['gasoline', 'obc_trip_duration_s', 36000000, 'Must be at most 36,000,000 s'],
     ['propane', 'propane_liters', 9999.999, 'Must be at most 9,999.999 L'],
   ]
 

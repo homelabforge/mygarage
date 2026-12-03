@@ -10,7 +10,7 @@ import type { FuelRecord, FuelRecordCreate, FuelRecordUpdate } from '../types/fu
 import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
-import { isOctaneScale, makeFuelRecordSchema, type FuelRecordFormData } from '../schemas/fuel'
+import { isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelRecordFormData } from '../schemas/fuel'
 import {
   FUEL_TYPE_VALUES,
   PAYMENT_METHOD_VALUES,
@@ -1029,6 +1029,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         outside_temp_c: u.temperature,
         obc_l_per_100km: u.consumption,
         obc_avg_speed_kmh: u.speed,
+        obc_trip_duration_s: OBC_TRIP_SECONDS,
       })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('fuel.saveAction')))

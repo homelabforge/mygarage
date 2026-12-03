@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { TFunction } from 'i18next'
 import type { UnitSet } from '@/types/units'
-import type { QuantityFormat } from '@/utils/unitFormat'
+import { formatAtPrecision, withUnitLabel, type QuantityFormat } from '@/utils/unitFormat'
+import type { DisplayUnit } from '@/utils/apiFormErrors'
 import {
   checkUnitPriceCap,
   makeDateSchema,
@@ -20,6 +21,16 @@ import {
   PAYMENT_METHOD_VALUES,
   TRIP_TYPE_VALUES,
 } from '../constants/fuel'
+
+/** The server's top for a trip duration: 10,000 hours, in seconds (app/schemas/fuel.py). */
+export const OBC_TRIP_DURATION_MAX_S = 36_000_000
+
+/** The trip duration is typed in whole seconds, which no unit set converts. */
+export const OBC_TRIP_SECONDS: DisplayUnit = {
+  label: 's', // i18n-exempt: the SI symbol, like km and L
+  precision: 0,
+  toDisplay: (seconds) => seconds ?? null,
+}
 
 /**
  * Fuel record schema matching backend Pydantic validators.
@@ -198,6 +209,12 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
         /^(\s*|\d+|\d{1,3}:\d{2}(?::\d{2})?)$/,
         t('common:validation.fuel.obcTripDurationFormat')
       )
+      // Only plain seconds can get there: HH:MM:SS tops out at 999:59:59.
+      .refine((value) => !/^\d+$/.test(value) || Number(value) <= OBC_TRIP_DURATION_MAX_S, {
+        message: t('common:validation.fuel.obcTripDurationTooLong', {
+          max: withUnitLabel(formatAtPrecision(OBC_TRIP_DURATION_MAX_S, 0), OBC_TRIP_SECONDS.label),
+        }),
+      })
       .optional()
       .or(z.literal('')),
   })
