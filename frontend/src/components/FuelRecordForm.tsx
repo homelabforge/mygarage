@@ -859,13 +859,19 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // (see useOnUserEdit). Reopening a record must leave its stored total
   // alone: a receipt is often not exactly volume by price, because a car
   // wash or a bag of ice rode along on the same swipe.
-  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate'], (values) => {
-    // Same amounts the basis counts, and the price goes on the one its basis names. A basis
-    // that still follows the fill is worked out here, since the effect that moves it runs later.
-    const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
+  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate'], (values, name) => {
+    // An edit re-totals on litres, kWh, price and rebate only, as it always has. A basis switch
+    // there would just replace a stored total, and propane rows never had one.
+    if (record && (name === 'price_basis' || name === 'propane_liters')) return
+    // Same amounts the basis counts. A basis that still follows the fill is worked out here,
+    // since the effect that moves it runs later.
+    const volume = shownAmount(showGallons, values.liters) ?? (record ? undefined : shownAmount(showPropane, values.propane_liters))
     const energy = shownAmount(showKwh, values.kwh)
     const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
-    const volumeNum = basis === 'per_kwh' ? energy : basis === 'per_volume' ? volume : (volume ?? energy)
+    // A price per tank or per lb isn't per the amount, so there's no total to work out.
+    if (basis === 'per_tank' || basis === 'per_weight') return
+    // The basis's own amount, or the other one when that's empty (a row saved on the wrong basis).
+    const volumeNum = basis === 'per_kwh' ? (energy ?? volume) : (volume ?? energy)
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return
 

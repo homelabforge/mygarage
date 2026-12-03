@@ -884,6 +884,86 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(field('price_per_unit').getAttribute('placeholder') ?? '').toBe('')
   })
 
+  // The auto total, round 13. A price per tank or per lb isn't per the amount, an edit only
+  // re-totals on litres, kWh, price and rebate, and a row saved on the wrong basis still re-totals.
+  const lpg = { ...vehicle, fuel_type: 'propane_lpg' } as Vehicle
+  /** Open `stored` for editing on `v` once its first amount box shows, and hand back a submit. */
+  async function editRow(v: Vehicle, stored: Record<string, unknown>, box: string): Promise<() => Promise<Record<string, unknown>>> {
+    serveVehicle(v)
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 7, vin: VIN, date: '2026-01-05', odometer_km: 1000, ...stored } as never} />)
+    await waitFor(() => expect(field(box)).not.toBeNull())
+    return async () => {
+      fireEvent.submit(drawerForm())
+      await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+      return mockedApiPut.mock.calls[0][1] as Record<string, unknown>
+    }
+  }
+
+  it.each(['per_tank', 'per_weight'])('a propane fill priced %s keeps the total typed', async (basis) => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(lpg)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    fireEvent.change(field('price_basis'), { target: { value: basis } })
+    fireEvent.change(field('cost'), { target: { value: '25' } })
+    fireEvent.change(field('propane_liters'), { target: { value: '5.283' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '25' } })
+    expect(field('cost').value).toBe('25')
+  })
+
+  it('editing the amount of a per-tank row keeps its stored total', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(vehicle, { liters: 40, price_per_unit: 22, price_basis: 'per_tank', cost: 22 }, 'liters')
+    fireEvent.change(field('liters'), { target: { value: '45' } })
+    expect((await submit()).cost).toBe(22)
+  })
+
+  it('editing the price of a per-weight propane row keeps its stored total', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const submit = await editRow(lpg, { propane_liters: 37.854, price_per_unit: 2.425, price_basis: 'per_weight', cost: 21 }, 'propane_liters')
+    fireEvent.change(field('price_per_unit'), { target: { value: '1.10' } })
+    expect((await submit()).cost).toBe(21)
+  })
+
+  it('editing the price of a per-volume propane row keeps its stored total', async () => {
+    // Propane rows never got an auto total on edit, so a new price leaves the stored one.
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpg, { propane_liters: 20, price_per_unit: 0.9, price_basis: 'per_volume', cost: 19 }, 'propane_liters')
+    fireEvent.change(field('price_per_unit'), { target: { value: '1' } })
+    expect((await submit()).cost).toBe(19)
+  })
+
+  it('editing the propane on a row with litres too keeps its stored total', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpg, { liters: 10, propane_liters: 20, price_per_unit: 1, price_basis: 'per_volume', cost: 31 }, 'propane_liters')
+    fireEvent.change(field('propane_liters'), { target: { value: '21' } })
+    expect((await submit()).cost).toBe(31)
+  })
+
+  // A pure EV charge stored per volume (the round 8 shape): 0.0925 $/L reads 0.35 per gallon.
+  const evPerVolume = { kwh: 40, price_per_unit: 0.0925, price_basis: 'per_volume', cost: 14.37 }
+
+  it('switching the basis on an edit keeps a hand-typed total', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const submit = await editRow(ev, evPerVolume, 'kwh')
+    fireEvent.change(field('price_basis'), { target: { value: 'per_kwh' } })
+    expect(await submit()).toMatchObject({ price_basis: 'per_kwh', cost: 14.37 })
+  })
+
+  it('an EV charge stored per volume still re-totals on its kWh', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const submit = await editRow(ev, evPerVolume, 'kwh')
+    fireEvent.change(field('kwh'), { target: { value: '45' } })
+    expect((await submit()).cost).toBe(15.75)
+  })
+
+  it('a range-extender fill stored per kWh still re-totals on its litres', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(rex, { liters: 30, price_per_unit: 1.8, price_basis: 'per_kwh', cost: 54 }, 'kwh')
+    fireEvent.change(field('price_per_unit'), { target: { value: '1.9' } })
+    expect((await submit()).cost).toBe(57)
+  })
+
   it('an edit keeps the stored basis', async () => {
     serveVehicle(ev)
     const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }

@@ -95,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A save error on a field in a fuel record's closed More details panel opens the panel and shows the message; the save used to do nothing on screen.
 - A bad amount under folded « more coverages » on a policy opens the list and keeps it open while you fix it; the save used to do nothing on screen.
 - A fuel record on a range-extender EV has a litres box and one on a petrol plug-in with electric as its second fuel has a kWh box, and a receipt read fills only the boxes the vehicle shows and prices the fill per volume.
-- A charge typed into the fuel form, on an EV, plug-in or range-extender, saves its price per kWh and a fuel fill per volume, and the total is worked out on that amount; a charge used to save as a per-volume price, divided by the gallon on gallon accounts.
+- A charge typed into the fuel form, on an EV, plug-in or range-extender, saves its price per kWh and a fuel fill per volume, and the total is worked out on the amount the price is for (none for a price per tank or per weight); a charge used to save as a per-volume price, divided by the gallon on gallon accounts.
 - A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
 
