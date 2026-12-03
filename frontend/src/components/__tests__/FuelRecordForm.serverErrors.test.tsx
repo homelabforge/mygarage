@@ -374,3 +374,81 @@ describe('FuelRecordForm: an error on a More details field opens the panel', () 
     expect(document.body.textContent).not.toContain('obc_trip_duration_s')
   })
 })
+
+// The station box is a custom autocomplete, not a Field, so a name over the cap
+// used to stop the save with nothing marked anywhere.
+describe('FuelRecordForm: a station name over the cap', () => {
+  const toggle = (): HTMLElement => screen.getByRole('button', { name: /fuel\.moreDetails/ })
+
+  it('shows its error under the station box, marks the box and posts nothing', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('station_name_freetext')!, { target: { value: 'x'.repeat(151) } })
+    fireEvent.click(toggle())
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('station_name_freetext-error')).not.toBeNull())
+    expect(control('station_name_freetext-error')).toHaveTextContent('common:validation.fuel.stationNameTooLong')
+    expect(control('station_name_freetext')).toHaveAttribute('aria-invalid', 'true')
+    expect(control('station_name_freetext')?.getAttribute('aria-describedby')).toContain('station_name_freetext-error')
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it('150 characters is still a station name', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('station_name_freetext')!, { target: { value: 'x'.repeat(150) } })
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
+    expect(control('station_name_freetext-error')).toBeNull()
+  })
+})
+
+// A receipt draft used to land every number it had, shown or not, so an EV got
+// litres and a bad one blocked the save from a field nobody could see.
+describe('FuelRecordForm: a receipt draft lands only in the fields the vehicle shows', () => {
+  function mockReceipt(vehicle: TestVehicle, draft: Record<string, unknown>): void {
+    mockedApiGet.mockImplementation((url: string) => {
+      if (String(url).includes('/settings/public')) {
+        return Promise.resolve({ data: { settings: [{ key: 'llm_receipt_parse_enabled', value: 'true' }] } })
+      }
+      if (String(url).includes('/fuel')) return Promise.resolve({ data: { records: [] } })
+      return Promise.resolve({ data: vehicle })
+    })
+    mockedApiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: String(url).includes('parse-receipt') ? { draft, source: 'llm' } : {} })
+    )
+  }
+  const saved = (): Record<string, unknown> | undefined =>
+    mockedApiPost.mock.calls.find(([url]) => !String(url).includes('parse-receipt'))?.[1] as
+      | Record<string, unknown>
+      | undefined
+
+  afterEach(() => mockedApiPost.mockReset().mockResolvedValue({ data: {} }))
+
+  it.each([
+    ['litres on an EV', mockVehicle({ fuel_type: 'electric' }), { liters: 12345, kwh: 40, cost: 20 }, 'liters'],
+    ['kWh on a petrol car', mockVehicle(), { liters: 40, kwh: 999999, cost: 60 }, 'kwh'],
+    ['an odometer on an hours-only machine', mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>), { odometer_km: 99999999, liters: 40 }, 'odometer_km'],
+  ])('%s stays out of the form and the save', async (_name, vehicle, draft, hidden) => {
+    mockReceipt(vehicle, draft)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('receipt_text')).not.toBeNull())
+    fireEvent.change(control('receipt_text')!, { target: { value: 'a receipt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    expect(control(hidden)).toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()?.[hidden]).toBeUndefined()
+  })
+})

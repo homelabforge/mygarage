@@ -156,7 +156,7 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
       .or(z.nan())
       .transform((val) => (isNaN(val) ? undefined : val))
       .optional(),
-    station_name_freetext: z.string().max(150).optional(),
+    station_name_freetext: z.string().max(150, t('common:validation.fuel.stationNameTooLong')).optional(),
     one_time_visit: z.boolean().optional(),
     driver_user_id: z
       .number()
@@ -165,7 +165,7 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
       .or(z.nan())
       .transform((val) => (isNaN(val) ? undefined : val))
       .optional(),
-    driver_name_freetext: z.string().max(100).optional(),
+    driver_name_freetext: z.string().max(100, t('common:validation.fuel.driverNameTooLong')).optional(),
     payment_method: optionalEnum(PAYMENT_METHOD_VALUES),
     trip_type: optionalEnum(TRIP_TYPE_VALUES),
     // Held in Celsius (the form converts as you type), but the message names

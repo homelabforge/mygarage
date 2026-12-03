@@ -770,6 +770,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   const acceptReceiptDraft = () => {
     if (!receiptDraft) return
+    // Only into fields this vehicle shows. A hidden one would still be posted, and a bad
+    // number in it blocks the save with nothing on screen to fix.
     if (receiptDraft.date) setValue('date', receiptDraft.date, { shouldValidate: true })
     // Through the SAME adapter and the same presentation the seed uses, so an
     // accepted draft lands the value a seeded field would have shown. This
@@ -778,14 +780,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // rounded on save: 72420.5 km shows as 45000 mi and re-converts to
     // 72420.3. Both of Task 2's surviving mutants lived in this function, and
     // it is now the same call the OBC suggestion makes.
-    acceptUnitField('odometer_km', readNumber(receiptDraft.odometer_km), u.distance)
+    if (tracksDistance) acceptUnitField('odometer_km', readNumber(receiptDraft.odometer_km), u.distance)
     // Through `acceptUnitField` for the same reason the odometer is: the draft's
     // litres are CANONICAL, so landing them is a second SEED and needs a fresh
     // origin as well as a converted value. This used to be an inline copy that
     // set the value alone, which left the load-time origin behind and made the
     // next submit reconvert the display it had just written.
-    acceptUnitField('liters', readNumber(receiptDraft.liters), u.volume)
-    if (receiptDraft.kwh != null) {
+    if (showGallons) acceptUnitField('liters', readNumber(receiptDraft.liters), u.volume)
+    if (showKwh && receiptDraft.kwh != null) {
       setValue('kwh', Number(receiptDraft.kwh), { shouldValidate: true })
     }
     if (receiptDraft.cost != null) {
@@ -1293,10 +1295,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       // field it accepted into show a different one. Same adapter as
                       // the field, `formatPrimary` because this line is a compact
                       // dot-separated summary with no room for a counterpart.
-                      receiptDraft.liters != null
+                      showGallons && receiptDraft.liters != null
                         ? u.volume.formatPrimary(Number(receiptDraft.liters))
                         : null,
-                      receiptDraft.kwh != null ? `${receiptDraft.kwh} kWh` : null,
+                      showKwh && receiptDraft.kwh != null ? `${receiptDraft.kwh} kWh` : null,
                       receiptDraft.cost != null ? String(receiptDraft.cost) : null,
                     ]
                       .filter(Boolean)
@@ -1669,30 +1671,34 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <p className="text-xs text-text-mute mt-1">{t('fuel.filledAtTimeOnlyHint')}</p>
                 </fieldset>
 
-                {/* Station autocomplete + one-time-visit (AddressBookAutocomplete OUT of scope — only its className retokenized) */}
+                {/* Station autocomplete + one-time-visit. In a Field, so a name over the cap shows its error under the box. */}
                 <div>
-                  <label htmlFor="station_name_freetext" className="block text-sm font-medium text-text mb-1">{t('fuel.station')}</label>
-                  <AddressBookAutocomplete
-                    id="station_name_freetext"
-                    value={stationText}
-                    onChange={handleStationTextChange}
-                    onSelectEntry={handleStationSelect}
-                    poiCategoryFilter="gas_station"
-                    placeholder={t('fuel.stationPlaceholder')}
-                    helperText={hasLinkedStation ? t('fuel.stationPicked') : t('fuel.stationCreatedHint')}
-                    className="ui-focus-input ui-motion w-full rounded-control border border-border bg-surface-2 px-3 py-2 text-sm text-text"
-                    onClear={() => {
-                      setStationText('')
-                      setLinkedStation(null)
-                      setValue('station_address_book_id', undefined, { shouldValidate: true })
-                      setValue('station_name_freetext', '', { shouldValidate: true })
-                    }}
-                    onAddNew={(typedName) => {
-                      setQuickAddName(typedName)
-                      setQuickAddOpen(true)
-                    }}
-                  />
-                  <div className="mt-2">
+                  <Field id="station_name_freetext" label={t('fuel.station')} error={errors.station_name_freetext}>
+                    <AddressBookAutocomplete
+                      id="station_name_freetext"
+                      value={stationText}
+                      onChange={handleStationTextChange}
+                      onSelectEntry={handleStationSelect}
+                      poiCategoryFilter="gas_station"
+                      placeholder={t('fuel.stationPlaceholder')}
+                      helperText={hasLinkedStation ? t('fuel.stationPicked') : t('fuel.stationCreatedHint')}
+                      invalid={!!errors.station_name_freetext}
+                      className={`ui-focus-input ui-motion w-full rounded-control border bg-surface-2 px-3 py-2 text-sm text-text ${
+                        errors.station_name_freetext ? 'border-danger' : 'border-border'
+                      }`}
+                      onClear={() => {
+                        setStationText('')
+                        setLinkedStation(null)
+                        setValue('station_address_book_id', undefined, { shouldValidate: true })
+                        setValue('station_name_freetext', '', { shouldValidate: true })
+                      }}
+                      onAddNew={(typedName) => {
+                        setQuickAddName(typedName)
+                        setQuickAddOpen(true)
+                      }}
+                    />
+                  </Field>
+                  <div className="-mt-2">
                     <Checkbox id="one_time_visit" label={t('fuel.stationOneTimeVisit')} {...register('one_time_visit')} disabled={isSubmitting || hasLinkedStation} />
                   </div>
                 </div>

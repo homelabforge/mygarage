@@ -666,7 +666,9 @@
       "obcInvalid": "Enter a valid number",
       "outsideTempTooLow": "Outside temperature must be at least {{min}}",
       "outsideTempTooHigh": "Outside temperature must be at most {{max}}",
-      "outsideTempInvalid": "Enter a valid number"
+      "outsideTempInvalid": "Enter a valid number",
+      "stationNameTooLong": "Station name too long (max 150 characters)",
+      "driverNameTooLong": "Driver name too long (max 100 characters)"
     },
     "tireSet": {
       "nameRequired": "Name is required"

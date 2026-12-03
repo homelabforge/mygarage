@@ -157,3 +157,18 @@ describe('Fuel Record Schema: the OBC trip duration has a top', () => {
     expect(schema.safeParse({ ...REQUIRED, obc_trip_duration_s: value }).success).toBe(true)
   })
 })
+
+describe('Fuel Record Schema: the two free-text names say their cap in a translated line', () => {
+  // Both used zod's built-in English, which no translator ever sees.
+  it.each([
+    ['station_name_freetext', 150, 'common:validation.fuel.stationNameTooLong'],
+    ['driver_name_freetext', 100, 'common:validation.fuel.driverNameTooLong'],
+  ])('%s takes %i characters and refuses one more', (field, cap, key) => {
+    expect(fuelRecordSchema.safeParse({ ...REQUIRED, [field]: 'x'.repeat(cap) }).success).toBe(true)
+    const result = fuelRecordSchema.safeParse({ ...REQUIRED, [field]: 'x'.repeat(cap + 1) })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.find((issue) => issue.path[0] === field)?.message).toBe(key)
+    }
+  })
+})
