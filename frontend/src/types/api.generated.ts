@@ -22183,19 +22183,34 @@ export interface components {
         WebhookFuelPayload: {
             /** Battery Soh Pct */
             battery_soh_pct?: number | string | null;
-            /** Charge Level */
+            /**
+             * Charge Level
+             * @description One of: L1, L2, DCFC
+             */
             charge_level?: string | null;
-            /** Charge Location */
+            /**
+             * Charge Location
+             * @description One of: home, public
+             */
             charge_location?: string | null;
             /** Cost */
             cost?: number | string | null;
             /** Date */
             date?: string | null;
-            /** Diesel Grade */
+            /**
+             * Diesel Grade
+             * @description One of: onroad, offroad
+             */
             diesel_grade?: string | null;
-            /** Fuel Grade */
+            /**
+             * Fuel Grade
+             * @description An EN 16942 pump label, any case. One of: E5, E10, E85, B7, B10, B20, B30, B100, XTL, H2, CNG, LPG, LNG
+             */
             fuel_grade?: string | null;
-            /** Fuel Type Used */
+            /**
+             * Fuel Type Used
+             * @description One of: gasoline, diesel, electric, hybrid, plugin_hybrid, e85, propane_lpg, cng, hydrogen, other
+             */
             fuel_type_used?: string | null;
             /**
              * Is Full Tank
@@ -22208,11 +22223,17 @@ export interface components {
             liters?: number | string | null;
             /** Notes */
             notes?: string | null;
-            /** Octane */
+            /**
+             * Octane
+             * @description A whole number from 50 to 150
+             */
             octane?: number | null;
             /** Odometer Km */
             odometer_km?: number | string | null;
-            /** Price Basis */
+            /**
+             * Price Basis
+             * @description One of: per_volume, per_weight, per_tank, per_kwh
+             */
             price_basis?: string | null;
             /** Price Per Unit */
             price_per_unit?: number | string | null;

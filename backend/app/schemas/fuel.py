@@ -78,7 +78,7 @@ def _validate_price_basis(v: str | None) -> str | None:
 
 def _validate_charge_level(v: str | None) -> str | None:
     if v is not None and v not in CHARGE_LEVEL_VALUES:
-        raise ValueError("That charging level isn't one the app knows")
+        raise ValueError("The charging level has to be L1, L2 or DCFC")
     return v
 
 
@@ -124,7 +124,7 @@ def _validate_octane_scale(v: str | None) -> str | None:
 def _validate_diesel_grade(v: str | None) -> str | None:
     """'onroad' | 'offroad': the US clear-vs-dyed (farm) distinction."""
     if v is not None and v not in DIESEL_GRADE_VALUES:
-        raise ValueError("The diesel grade has to be on-road or off-road")
+        raise ValueError("The diesel grade has to be onroad or offroad")
     return v
 
 

@@ -34991,6 +34991,7 @@
                 "type": "null"
               }
             ],
+            "description": "One of: L1, L2, DCFC",
             "title": "Charge Level"
           },
           "charge_location": {
@@ -35003,6 +35004,7 @@
                 "type": "null"
               }
             ],
+            "description": "One of: home, public",
             "title": "Charge Location"
           },
           "cost": {
@@ -35043,6 +35045,7 @@
                 "type": "null"
               }
             ],
+            "description": "One of: onroad, offroad",
             "title": "Diesel Grade"
           },
           "fuel_grade": {
@@ -35055,6 +35058,7 @@
                 "type": "null"
               }
             ],
+            "description": "An EN 16942 pump label, any case. One of: E5, E10, E85, B7, B10, B20, B30, B100, XTL, H2, CNG, LPG, LNG",
             "title": "Fuel Grade"
           },
           "fuel_type_used": {
@@ -35067,6 +35071,7 @@
                 "type": "null"
               }
             ],
+            "description": "One of: gasoline, diesel, electric, hybrid, plugin_hybrid, e85, propane_lpg, cng, hydrogen, other",
             "title": "Fuel Type Used"
           },
           "is_full_tank": {
@@ -35126,6 +35131,7 @@
                 "type": "null"
               }
             ],
+            "description": "A whole number from 50 to 150",
             "title": "Octane"
           },
           "odometer_km": {
@@ -35154,6 +35160,7 @@
                 "type": "null"
               }
             ],
+            "description": "One of: per_volume, per_weight, per_tank, per_kwh",
             "title": "Price Basis"
           },
           "price_per_unit": {
