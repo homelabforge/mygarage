@@ -535,24 +535,32 @@ class _CsvRow(dict[str, Any]):
         return super().get(self._key(key), default)
 
 
-def _spelled_headers(fieldnames: Sequence[str]) -> dict[str, str]:
-    """Each header's folded form to the header itself. Two that only differ in
-    case or spacing are refused: there's no telling which one the row means."""
-    spelled: dict[str, str] = {}
+def _refuse_twin_headers(fieldnames: Sequence[object]) -> None:
+    """Two named columns that fold to one name (the same, or only differing in
+    case or spacing) would share a cell, the later quietly overwriting the
+    first. There's no telling which one the row means, so the file is refused.
+    Read off the raw header row, before spacing is tidied away."""
+    seen: dict[str, str] = {}
     for header in fieldnames:
-        if not header:
+        if not isinstance(header, str) or not header.strip():
             continue
         folded = fold_header(header)
-        if spelled.get(folded, header) != header:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"CSV has both {spelled[folded]!r} and {header!r} columns. "
-                    "Keep one and re-import."
-                ),
-            )
-        spelled[folded] = header
-    return spelled
+        if folded not in seen:
+            seen[folded] = header
+            continue
+        first = seen[folded]
+        # Same wording as the unit columns' own duplicate check.
+        detail = (
+            f"CSV has a duplicate {header!r} column. Remove the duplicate and re-import."
+            if first == header
+            else f"CSV has both {first!r} and {header!r} columns. Keep one and re-import."
+        )
+        raise HTTPException(status_code=400, detail=detail)
+
+
+def _spelled_headers(fieldnames: Sequence[str]) -> dict[str, str]:
+    """Each header's folded form to the header itself."""
+    return {fold_header(header): header for header in fieldnames if header}
 
 
 def _read_mygarage_csv(csv_data: str) -> tuple[list[dict[str, Any]], Sequence[str] | None]:
@@ -567,6 +575,7 @@ def _read_mygarage_csv(csv_data: str) -> tuple[list[dict[str, Any]], Sequence[st
     reader = csv.DictReader(io.StringIO(csv_data))
     if reader.fieldnames is None:
         return [], None
+    _refuse_twin_headers(reader.fieldnames)
     headers = CsvHeaders(" ".join(h.split()) for h in reader.fieldnames)
     reader.fieldnames = list(headers)
     spelled = _spelled_headers(headers)

@@ -752,10 +752,60 @@ class TestNotATireFile:
         response = await _import(client, auth_headers, vin, exported.text)
 
         assert response.status_code == 400, response.text
-        assert "Brand, Model, Size or DOT" in response.json()["detail"]
+        assert "isn't a tire CSV" in response.json()["detail"]
         assert await _tires(db_session, vin) == []
         assert await _sets(db_session, vin) == []
         assert await _effective_layout(client, auth_headers, vin) == "none"
+
+    async def test_a_def_export_with_a_brand_is_refused_and_changes_nothing(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """The DEF export has a Brand column too. Brand alone used to pass the
+        file check, so each DEF fill came in as a stored tire named BlueDEF."""
+        vin = await new_vehicle(vehicle_type="Boat", fuel_type="diesel")
+        created = await client.post(
+            f"/api/vehicles/{vin}/def",
+            json={"vin": vin, "date": "2031-09-11", "liters": 9.5, "brand": "BlueDEF"},
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+        exported = await client.get(f"/api/export/vehicles/{vin}/def/csv", headers=auth_headers)
+        assert exported.status_code == 200, exported.text
+        assert "BlueDEF" in exported.text
+
+        response = await _import(client, auth_headers, vin, exported.text)
+
+        assert response.status_code == 400, response.text
+        assert "isn't a tire CSV" in response.json()["detail"]
+        assert await _tires(db_session, vin) == []
+        assert await _sets(db_session, vin) == []
+        assert await _effective_layout(client, auth_headers, vin) == "none"
+
+    async def test_a_hand_made_sheet_needs_more_than_a_brand(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+
+        brand_only = await _import(client, auth_headers, vin, "Brand,Notes\nNokian,spare\n")
+        with_tread = await _import(client, auth_headers, vin, "brand,tread depth (mm)\nKumho,6\n")
+
+        assert brand_only.status_code == 400, brand_only.text
+        assert with_tread.status_code == 200, with_tread.text
+        assert [(t.brand, t.tread_depth_mm) for t in await _tires(db_session, vin)] == [
+            ("Kumho", Decimal("6.00"))
+        ]
+
+    async def test_a_hand_made_sheet_with_size_imports(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        vin = await new_vehicle()
+
+        response = await _import(client, auth_headers, vin, "Brand,Size\nNokian,225/45R17\n")
+
+        assert response.status_code == 200, response.text
+        assert [(t.brand, t.size) for t in await _tires(db_session, vin)] == [
+            ("Nokian", "225/45R17")
+        ]
 
     async def test_trailing_comma_rows_are_skipped_without_a_word(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
@@ -768,17 +818,81 @@ class TestNotATireFile:
         assert (data["success_count"], data["error_count"], data["total_processed"]) == (1, 0, 1)
         assert [t.dot_code for t in await _tires(db_session, vin)] == ["2324"]
 
-    async def test_a_row_with_nothing_on_the_sidewall_is_a_row_error(
+    async def test_a_row_with_nothing_on_the_sidewall_still_imports(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
     ):
-        vin = await new_vehicle(vehicle_type="Boat")
+        """The file is a tire file by its header, so a row with a tread and a
+        note is a tire, even with a blank sidewall."""
+        vin = await new_vehicle()
         body = f"{HEADER}\n8,metric,,,,,,stored,,,7.00,,,,just a note"
 
         data = (await _import(client, auth_headers, vin, body)).json()
 
-        assert data["errors"] == ["Row 2: Brand, Model, Size or DOT is required"]
-        assert await _tires(db_session, vin) == []
-        assert await _effective_layout(client, auth_headers, vin) == "none"
+        assert (data["success_count"], data["errors"]) == (1, [])
+        assert [(t.brand, t.tread_depth_mm, t.notes) for t in await _tires(db_session, vin)] == [
+            (None, Decimal("7.00"), "just a note")
+        ]
+
+    async def test_a_tire_with_a_blank_sidewall_round_trips_once(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    ):
+        """Made through the API with only measurements and a note, exported, and
+        imported twice: it comes back once, field for field."""
+        source = await new_vehicle()
+        target = await new_vehicle()
+        created = await client.post(
+            f"/api/vehicles/{source}/tires",
+            json={
+                "vin": source,
+                "tread_depth_mm": "5.25",
+                "min_tread_mm": "1.60",
+                "pressure_kpa": "230.00",
+                "notes": "the spare under the bed",
+            },
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+        body = await _export(client, auth_headers, source, "metric")
+
+        first = (await _import(client, auth_headers, target, body)).json()
+        second = (await _import(client, auth_headers, target, body)).json()
+
+        assert (first["success_count"], first["error_count"]) == (1, 0), first
+        assert (second["success_count"], second["skipped_count"]) == (0, 1), second
+        assert [_portable(t) for t in await _tires(db_session, target)] == [
+            _portable(t) for t in await _tires(db_session, source)
+        ]
+
+
+async def test_no_other_export_carries_a_tire_only_column():
+    """The tire file check leans on these columns being the tire export's alone.
+    Every export's header list is read off export.py, so a new one that adds
+    one of them fails here instead of letting its files into the tire import."""
+    import ast
+    from pathlib import Path
+
+    from app.routes import export
+
+    tree = ast.parse(Path(export.__file__).read_text())
+    found: dict[str, list[str]] = {}
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        for node in ast.walk(func):
+            if (
+                isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "headers" for t in node.targets)
+                and isinstance(node.value, ast.List)
+            ):
+                names = [e.value for e in node.value.elts if isinstance(e, ast.Constant)]
+                found[func.name] = [str(n) for n in names]
+    assert "export_tires_csv" in found, sorted(found)
+    tire_only = {
+        name: [h for h in headers if csv_routes._column_name(h) in csv_routes._TIRE_ONLY_NAMES]
+        for name, headers in found.items()
+    }
+    assert tire_only.pop("export_tires_csv")
+    assert {name: hits for name, hits in tire_only.items() if hits} == {}
 
 
 class TestRetiredTiresMatchRetiredRows:

@@ -582,6 +582,48 @@ class TestSiblingCsvImportsReadAsTyped:
         ).scalar_one()
         assert (record.odometer_km, record.notes) == (Decimal("4321"), "typed")
 
+    @pytest.mark.parametrize(
+        ("header", "said"),
+        [
+            pytest.param("Date,Reading (km),Notes,Notes", "a duplicate 'Notes' column", id="exact"),
+            pytest.param("Date,Reading (km),Notes,Notes ", "both 'Notes' and 'Notes '", id="space"),
+            pytest.param("Date,Reading (km),Notes,notes", "both 'Notes' and 'notes'", id="case"),
+        ],
+    )
+    async def test_two_columns_for_one_name_refuse_the_file(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+        header: str,
+        said: str,
+    ):
+        """They'd share one cell, the later one quietly overwriting the first,
+        so there's no telling which the row means. Refused before any write."""
+        vin = own_vehicle.vin
+        response = await client.post(
+            f"/api/import/vehicles/{vin}/odometer/csv",
+            headers=auth_headers,
+            files={
+                "file": (
+                    "odometer.csv",
+                    BytesIO(f"{header}\n2043-07-05,4321,first,second\n".encode()),
+                    "text/csv",
+                )
+            },
+            data={"skip_duplicates": "false"},
+        )
+
+        assert response.status_code == 400, response.text
+        assert said in response.json()["detail"]
+        stored = await db_session.execute(
+            select(OdometerRecord).where(
+                OdometerRecord.vin == vin, OdometerRecord.date == date(2043, 7, 5)
+            )
+        )
+        assert stored.scalars().all() == []
+
     async def test_a_row_with_more_cells_than_the_header_still_imports(
         self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
     ):

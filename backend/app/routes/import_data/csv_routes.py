@@ -3,6 +3,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -140,6 +141,7 @@ from app.utils.csv_units import (
     VOLUME,
     CsvUnitContext,
     build_csv_unit_context,
+    fold_header,
 )
 from app.utils.def_sync import ensure_def_capable
 from app.utils.file_validation import validate_csv_upload
@@ -1291,8 +1293,29 @@ def _fuel_price_column(units: CsvUnitContext, basis: str | None) -> _FileColumn 
 
 #: What a tire CSV's Status column may say.
 _TIRE_STATUSES = ("mounted", "stored", "retired")
-#: The sidewall columns. A tire file has at least one, and a row fills at least one.
-_TIRE_SIDEWALL = ("Brand", "Model", "Size", "DOT")
+#: Columns only the tire export has, matched without their unit. A tire file
+#: needs one: Brand alone isn't enough, the DEF export has a Brand column too.
+#: A test reads every export's headers to keep these the tire export's alone.
+_TIRE_ONLY_NAMES = frozenset(
+    {"size", "dot", "tread depth", "min tread", "pressure", "retired on", "position"}
+)
+#: Every column the tire import knows. A row with something in any of them is a tire.
+_TIRE_CELL_NAMES = _TIRE_ONLY_NAMES | {
+    "brand",
+    "model",
+    "set",
+    "status",
+    "storage location",
+    "notes",
+}
+
+
+def _column_name(header: str) -> str:
+    """A header as the tire import compares it: folded, and without the
+    `(unit)` a measurement column carries."""
+    folded = fold_header(header)
+    open_paren = folded.rfind(" (")
+    return folded[:open_paren] if folded.endswith(")") and open_paren > 0 else folded
 
 
 @dataclass(frozen=True)
@@ -1330,15 +1353,18 @@ def _tire_figure(
         raise _RowError(f"{name} is not a number") from e
 
 
-def _parse_tire_row(units: CsvUnitContext, row: dict[str, Any], row_num: int) -> _TireCsvRow | None:
+def _parse_tire_row(
+    units: CsvUnitContext, row: dict[str, Any], row_num: int, tire_columns: Sequence[str]
+) -> _TireCsvRow | None:
     """Check one tire row without touching the session. A bad cell raises a row
-    error; a row with nothing in it at all is None, skipped without a word."""
-    # A row with more commas than headers keeps the spare cells in a list.
-    cells = [c for cell in row.values() for c in (cell if isinstance(cell, list) else [cell])]
-    if all(_is_blank(cell) for cell in cells):
+    error; a row with nothing in any of the file's `tire_columns` is None,
+    skipped without a word.
+
+    The file's header already says it's tires, so a tire with a blank sidewall
+    (only a tread or a note, say) still imports, as its own export writes it.
+    """
+    if all(_is_blank(row.get(header)) for header in tire_columns):
         return None
-    if all(_is_blank(row.get(header)) for header in _TIRE_SIDEWALL):
-        raise _RowError("Brand, Model, Size or DOT is required")
     status = _in_vocabulary(
         (row.get("Status") or "").strip().lower() or None, "Status", _TIRE_STATUSES
     )
@@ -1427,15 +1453,26 @@ async def import_tires_csv(
 
     csv_data = await validate_csv_upload(file)
     rows, fieldnames = _read_mygarage_csv(csv_data)
-    # An odometer or fuel file would otherwise come in as a row of blank tires.
-    if not any(header in CsvHeaders(fieldnames or ()) for header in _TIRE_SIDEWALL):
+    # An odometer, fuel or DEF file would otherwise come in as a row of tires.
+    if not any(_column_name(header) in _TIRE_ONLY_NAMES for header in CsvHeaders(fieldnames or ())):
         raise HTTPException(
             status_code=400,
-            detail="This isn't a tire CSV: it has no Brand, Model, Size or DOT column",
+            detail=(
+                "This isn't a tire CSV: it needs a Size, DOT, Tread Depth, Min Tread, "
+                "Pressure, Retired On or Position column"
+            ),
         )
     units = build_csv_unit_context(
         fieldnames, rows, (TIRE_TREAD_DEPTH, TIRE_MIN_TREAD, TIRE_PRESSURE)
     )
+
+    # The unit columns are filled on every exported row, and a row's spare
+    # cells past the header have no name: neither says there's a tire.
+    tire_columns = [
+        header
+        for header in CsvHeaders(fieldnames or ())
+        if _column_name(header) in _TIRE_CELL_NAMES
+    ]
 
     await lock_vehicle_for_write(db, vin)
     matcher = await _DuplicateMatcher.before_import(db, Tire)
@@ -1444,7 +1481,7 @@ async def import_tires_csv(
     checked: list[_TireCsvRow] = []
     for row_num, row in enumerate(rows, start=2):
         try:
-            parsed = _parse_tire_row(units, row, row_num)
+            parsed = _parse_tire_row(units, row, row_num, tire_columns)
         except _RowError as e:
             import_result.add_error(row_num, e.reason)
             continue
