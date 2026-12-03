@@ -830,8 +830,18 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setValue('cost', parseFloat(Math.max(0, net).toFixed(2)))
   })
 
-  const onSubmit = async (data: FuelRecordFormData) => {
+  const onSubmit = async (submitted: FuelRecordFormData) => {
     setError(null)
+    // On a new record an amount box the vehicle doesn't show stays out, so litres typed
+    // before an EV loaded don't post beside its kWh. An edit sends what it loaded.
+    const data: FuelRecordFormData = isEdit
+      ? submitted
+      : {
+          ...submitted,
+          liters: showGallons ? submitted.liters : undefined,
+          kwh: showKwh ? submitted.kwh : undefined,
+          propane_liters: showPropane ? submitted.propane_liters : undefined,
+        }
     // Authoritative recompute — independent of blur/Enter having fired (#109).
     const rawTime = filledTime.trim()
     const normTime = normalizeTime(filledTime, timeFormat)

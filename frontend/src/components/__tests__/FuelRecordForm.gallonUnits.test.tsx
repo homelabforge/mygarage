@@ -717,6 +717,10 @@ describe('FuelRecordForm: the price basis follows the vehicle and the receipt', 
     expect(await chargeAfterLateLitres()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35, kwh: 40 })
   })
 
+  it('litres a pure EV no longer shows stay out of a new record', async () => {
+    expect((await chargeAfterLateLitres()).liters).toBeUndefined()
+  })
+
   it('a 0 in the litres box of a range-extender charge still prices per kWh', async () => {
     unitPrefMock.units = IMPERIAL_UNITS
     const payload = await fillByHand(rex, { liters: '0', kwh: '10' }, '0.15')
