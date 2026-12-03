@@ -1215,14 +1215,16 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [filledLiters, filledKwh, filledPropane] = watch(['liters', 'kwh', 'propane_liters'])
   useEffect(() => {
     if (record || basisChosenRef.current) return
-    const has = (value: unknown): boolean => readNumber(value) !== undefined
-    const basis = has(filledLiters) || has(filledPropane)
+    // Only a box the vehicle shows counts, and only with a number above 0, so litres left
+    // from the pre-load layout or a stray 0 can't flip a charge to per volume.
+    const has = (value: unknown): boolean => (readNumber(value) ?? 0) > 0
+    const basis = (showGallons && has(filledLiters)) || (showPropane && has(filledPropane))
       ? 'per_volume'
-      : has(filledKwh) || isElectric
+      : (showKwh && has(filledKwh)) || isElectric
         ? 'per_kwh'
         : 'per_volume'
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
-  }, [record, filledLiters, filledKwh, filledPropane, isElectric, getValues, setValue])
+  }, [record, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, getValues, setValue])
 
   // Dynamic labels. The denominator follows the PRICE BASIS, not the volume
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved

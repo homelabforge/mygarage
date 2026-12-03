@@ -692,6 +692,37 @@ describe('FuelRecordForm: the price basis follows the vehicle and the receipt', 
     expect(priceLabel()).toBe('fuel.pricePerTank')
   })
 
+  // Probe A: litres typed into the pre-load layout stay in the form after a pure EV loads
+  // and its litres box goes away. They used to price the charge per volume and post beside it.
+  async function chargeAfterLateLitres(): Promise<Record<string, unknown>> {
+    unitPrefMock.units = IMPERIAL_UNITS
+    let release = (): void => {}
+    serveVehicle(ev, new Promise<void>((resolve) => { release = resolve }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    fireEvent.change(field('liters'), { target: { value: '7.925' } })
+    release()
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    expect(field('liters')).toBeNull()
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.change(field('kwh'), { target: { value: '40' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    return postedPayload()
+  }
+
+  it('litres typed before a pure EV loads do not price its charge per volume', async () => {
+    expect(await chargeAfterLateLitres()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35, kwh: 40 })
+  })
+
+  it('a 0 in the litres box of a range-extender charge still prices per kWh', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const payload = await fillByHand(rex, { liters: '0', kwh: '10' }, '0.15')
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15 })
+  })
+
   it('an edit keeps the stored basis', async () => {
     serveVehicle(ev)
     const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }
