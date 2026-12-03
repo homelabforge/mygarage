@@ -12,7 +12,10 @@ schema change can't slip a keyword past it unchecked.
 
 import ast
 import builtins
+import functools
 import importlib
+import inspect
+import textwrap
 import typing
 import warnings
 from collections.abc import AsyncGenerator, Callable, Iterator
@@ -608,6 +611,13 @@ def _import_target(
         return UNRESOLVED
 
 
+class _Either:
+    """What `a if test else b` names: either one, so a call is judged for both."""
+
+    def __init__(self, options: tuple[object, ...]) -> None:
+        self.options = options
+
+
 class _Scope:
     """Name lookup at one call: the enclosing functions, the module, then builtins."""
 
@@ -615,21 +625,23 @@ class _Scope:
         self.module = module
         self.frames = frames
 
-    def local(self, name: str) -> list[ast.AST] | None:
-        """How the nearest enclosing function binds `name`, or None if none does."""
-        for frame in reversed(self.frames):
-            if name in frame:
-                return frame[name]
+    def local(self, name: str) -> tuple[list[ast.AST], _Scope] | None:
+        """How the nearest enclosing function binds `name`, and the scope that
+        binding sees (its own function and the ones around it), or None."""
+        for depth in range(len(self.frames) - 1, -1, -1):
+            if name in self.frames[depth]:
+                return self.frames[depth][name], _Scope(self.module, self.frames[: depth + 1])
         return None
 
-    def assigned(self, name: str) -> ast.expr | None:
-        """The value of the one plain assignment that binds `name` locally."""
-        how = self.local(name)
-        if how is None or len(how) != 1:
+    def assigned(self, name: str) -> tuple[ast.expr, _Scope] | None:
+        """The value of the one plain assignment that binds `name` locally, with
+        the scope it's read in."""
+        found = self.local(name)
+        if found is None or len(found[0]) != 1:
             return None
-        statement = how[0]
-        if isinstance(statement, (ast.Assign, ast.AnnAssign)):
-            return statement.value
+        statement = found[0][0]
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+            return statement.value, found[1]
         return None
 
     def resolve(self, node: ast.expr, depth: int = 0) -> object:
@@ -639,20 +651,25 @@ class _Scope:
         if isinstance(node, ast.Attribute):
             owner = self.resolve(node.value, depth + 1)
             return UNRESOLVED if owner is UNRESOLVED else getattr(owner, node.attr, UNRESOLVED)
+        if isinstance(node, ast.IfExp):
+            options = (self.resolve(node.body, depth + 1), self.resolve(node.orelse, depth + 1))
+            return _Either(options)
         if not isinstance(node, ast.Name):
             return UNRESOLVED
-        how = self.local(node.id)
-        if how is None:
+        found = self.local(node.id)
+        if found is None:
             if self.module is not None and hasattr(self.module, node.id):
                 return getattr(self.module, node.id)
             return getattr(builtins, node.id, UNRESOLVED)
+        how, where = found
         if len(how) != 1:
             return UNRESOLVED
         statement = how[0]
         if isinstance(statement, (ast.Import, ast.ImportFrom)):
             return _import_target(statement, node.id, self.module)
         if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
-            return self.resolve(statement.value, depth + 1)
+            # Read the value where it was assigned, not from the call's inner functions.
+            return where.resolve(statement.value, depth + 1)
         if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return _local_function
         return UNRESOLVED
@@ -678,9 +695,9 @@ def _is_text(node: ast.expr, scope: _Scope, depth: int = 0) -> bool:
             return _returns_str(scope.resolve(func))
         return False
     if isinstance(node, ast.Name):
-        value = scope.assigned(node.id)
-        if value is not None:
-            return _is_text(value, scope, depth + 1)
+        assigned = scope.assigned(node.id)
+        if assigned is not None:
+            return _is_text(assigned[0], assigned[1], depth + 1)
         return isinstance(scope.resolve(node), str)
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
         table = scope.resolve(node.value)
@@ -699,14 +716,16 @@ def _arg(call: ast.Call, keyword: str, position: int) -> ast.expr | None:
 
 
 class _Calls(ast.NodeVisitor):
-    """Every call, with the function it sits in, its scope and whether it's raised."""
+    """Every call, with the function it sits in, its scope and whether it's raised or
+    returned (a response has to be returned to be sent)."""
 
     def __init__(self, module: ModuleType | None) -> None:
         self.module = module
         self.owner = ""
         self.frames: list[dict[str, list[ast.AST]]] = []
         self.raised: set[int] = set()
-        self.found: list[tuple[str, ast.Call, _Scope, bool]] = []
+        self.returned: set[int] = set()
+        self.found: list[tuple[str, ast.Call, _Scope, bool, bool]] = []
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         for outside in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]:
@@ -732,9 +751,15 @@ class _Calls(ast.NodeVisitor):
             self.raised.add(id(node.exc))
         self.generic_visit(node)
 
+    def visit_Return(self, node: ast.Return) -> None:
+        if isinstance(node.value, ast.Call):
+            self.returned.add(id(node.value))
+        self.generic_visit(node)
+
     def visit_Call(self, node: ast.Call) -> None:
         scope = _Scope(self.module, list(self.frames))
-        self.found.append((self.owner, node, scope, id(node) in self.raised))
+        raised, returned = id(node) in self.raised, id(node) in self.returned
+        self.found.append((self.owner, node, scope, raised, returned))
         self.generic_visit(node)
 
 
@@ -760,24 +785,25 @@ def _is_dumped_detail_body(content: ast.expr | None, scope: _Scope) -> bool:
     )
 
 
-def _may_be_a_site(call: ast.Call, raised: bool) -> bool:
-    """Whether a call to something unknown could be an HTTP exception or response."""
+def _may_be_a_site(call: ast.Call, raised: bool, returned: bool) -> bool:
+    """Whether a call to something unknown could be an HTTP exception or response:
+    raised, splatted, called with a status, detail or content, given a 422, or
+    returned with a positional argument whose status can't be pinned down."""
     if raised or _has_splat(call):
         return True
     if any(kw.arg in ("status_code", "detail", "content") for kw in call.keywords):
         return True
-    return any(_fixed_status(arg) == 422 for arg in call.args)
+    if any(_fixed_status(arg) == 422 for arg in call.args):
+        return True
+    return returned and any(_fixed_status(arg) is None for arg in call.args)
 
 
 def _builds_a_response(target: object, name: str) -> bool:
-    """Whether a function from outside the app is named or annotated as returning a response.
+    """Whether a function is named or annotated as returning a response or exception.
 
-    An app function's own body is swept like any other, so whatever it builds
-    is checked where it's built.
+    Its source is then read with this checker (`_library_sends_no_bad_422`), the
+    app's and a library's alike.
     """
-    home = getattr(target, "__module__", None) or ""
-    if home == "app" or home.startswith("app."):
-        return False
     if name.endswith(("HTTPException", *JSON_RESPONSES, *PLAIN_RESPONSES)):
         return True
     try:
@@ -789,7 +815,54 @@ def _builds_a_response(target: object, name: str) -> bool:
     )
 
 
-def _call_kind(call: ast.Call, scope: _Scope, raised: bool) -> str | None:
+def _own_constructor(target: type) -> str | None:
+    """The app subclass between `target` and Starlette's class that writes its own
+    `__init__`: its arguments don't line up with status and detail."""
+    for klass in target.__mro__:
+        if klass in (StarletteHTTPException, StarletteJSONResponse, StarletteResponse):
+            return None
+        home = klass.__module__
+        if "__init__" in vars(klass) and not home.startswith(("fastapi", "starlette")):
+            return klass.__name__
+    return None
+
+
+def _call_kind_of_class(target: type) -> str | None:
+    if issubclass(target, StarletteHTTPException | StarletteResponse) and _own_constructor(target):
+        return "unresolved"
+    if issubclass(target, StarletteHTTPException):
+        return "exception"
+    if issubclass(target, StarletteJSONResponse):
+        return "json"
+    if issubclass(target, StarletteResponse):
+        return "plain"
+    return None
+
+
+_LIBRARY_READING: set[object] = set()
+
+
+def _library_sends_no_bad_422(target: object) -> bool:
+    """Read a library response builder's own source with this checker.
+
+    It passes when its source is there and nothing in it can send a 422 with a
+    detail that isn't a string (slowapi's rate limit handler answers 429).
+    """
+    if target in _LIBRARY_READING:
+        return True  # already being read further up
+    try:
+        source = textwrap.dedent(inspect.getsource(cast("Callable[..., object]", target)))
+    except OSError, TypeError:
+        return False
+    _LIBRARY_READING.add(target)
+    try:
+        _, bad = detail_violations(source, "<library>", inspect.getmodule(target))
+    finally:
+        _LIBRARY_READING.discard(target)
+    return not bad
+
+
+def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> str | None:
     """Whether a call builds an HTTP exception, a JSON response or a plain one.
 
     A target that resolves (on its module, or through a local import or
@@ -799,18 +872,47 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool) -> str | None:
     it's raised or called with a status, detail, content or splat: that fails.
     """
     target = scope.resolve(call.func)
-    if isinstance(target, type):
-        if issubclass(target, StarletteHTTPException):
-            return "exception"
-        if issubclass(target, StarletteJSONResponse):
-            return "json"
-        if issubclass(target, StarletteResponse):
-            return "plain"
+    if isinstance(target, functools.partial):
+        bound = target.func
+        if isinstance(bound, type) and issubclass(
+            bound, StarletteHTTPException | StarletteResponse
+        ):
+            return "unresolved"  # its bound status and detail aren't in the source
         return None
+    if isinstance(target, type):
+        return _call_kind_of_class(target)
     name = ast.unparse(call.func).rsplit(".", 1)[-1]
+    # A chain from a name nothing binds (not a local value's method, which is
+    # everywhere) is judged on its evidence like a bare name.
+    root = call.func
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    free = isinstance(call.func, ast.Name) or (
+        isinstance(root, ast.Name)
+        and scope.local(root.id) is None
+        and scope.resolve(root) is UNRESOLVED
+    )
+    shape = (call, name, raised, returned, free)
+    if isinstance(target, _Either):
+        kinds = {_call_kind_of(option, *shape) for option in target.options}
+        return None if kinds == {None} else "unresolved"
+    return _call_kind_of(target, *shape)
+
+
+def _call_kind_of(
+    target: object, call: ast.Call, name: str, raised: bool, returned: bool, free: bool
+) -> str | None:
+    """`_call_kind` for one resolved target, or UNRESOLVED judged by the call's shape."""
+    if isinstance(target, type):
+        return _call_kind_of_class(target)
     if target is not UNRESOLVED:
-        # A library function that builds a response or exception can't be read through.
-        if _builds_a_response(target, name) and _may_be_a_site(call, raised):
+        # A library function that builds a response or exception is read like app
+        # code; one with no source to read fails.
+        if (
+            _builds_a_response(target, name)
+            and _may_be_a_site(call, raised, returned)
+            and not _library_sends_no_bad_422(target)
+        ):
             return "unresolved"
         return None
     if name.endswith("HTTPException"):
@@ -819,7 +921,7 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool) -> str | None:
         return "json"
     if name == "Response" or name.endswith(tuple(PLAIN_RESPONSES - {"Response"})):
         return "plain"
-    if isinstance(call.func, ast.Name) and _may_be_a_site(call, raised):
+    if free and _may_be_a_site(call, raised, returned):
         return "unresolved"
     return None
 
@@ -844,12 +946,12 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
     calls.visit(ast.parse(source))
     passthrough_bodies = {(home, name) for name, (home, *_) in STATUS_PASSTHROUGH.items()}
     checked, bad = 0, []
-    for owner, node, scope, raised in calls.found:
+    for owner, node, scope, raised, returned in calls.found:
         if (path, owner) in ENVELOPE_SITES | passthrough_bodies:
             continue
         func = ast.unparse(node.func)
         name = func.rsplit(".", 1)[-1]
-        kind = _call_kind(node, scope, raised)
+        kind = _call_kind(node, scope, raised, returned)
         where = f"{path}:{node.lineno}"
         if name in STATUS_PASSTHROUGH:
             _, keyword, position, default = STATUS_PASSTHROUGH[name]
@@ -1071,3 +1173,169 @@ def test_the_detail_check_fails_a_library_function_that_builds_a_response() -> N
 )
 def test_the_detail_check_leaves_an_unknown_call_that_is_not_a_site_alone(source: str) -> None:
     assert detail_violations(f"def f():\n    {source}\n", "planted.py", None) == (0, [])
+
+
+def _harmless_helper(value: object) -> object:
+    return value
+
+
+class _Harmless:
+    """A module-level name a local binding shadows: not a response, so if the
+    checker read the module's instead of the local one, the site would pass."""
+
+
+def _shadowing_module() -> ModuleType:
+    module = ModuleType("planted")
+    vars(module).update(
+        HTTPException=StarletteHTTPException,
+        JSONResponse=StarletteJSONResponse,
+        **dict.fromkeys(("make", "Boom", "item", "err", "G", "cap", "Inner", "R"), _Harmless),
+    )
+    return module
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Each local binding hides the module's harmless name, so only reading
+        # the local one (and failing it) catches the site.
+        pytest.param("def g(make):\n        raise make(payload)", id="a parameter"),
+        pytest.param(
+            "Boom = _Harmless\n    Boom = HTTPException\n    raise Boom(422, {'a': 1})",
+            id="a name bound twice",
+        ),
+        pytest.param(
+            "for item in things:\n        raise item(422, {'a': 1})", id="a loop variable"
+        ),
+        pytest.param(
+            "try:\n        pass\n    except Exception as err:\n        raise err(422, {'a': 1})",
+            id="an except name",
+        ),
+        pytest.param("global G\n    raise G(422, {'a': 1})", id="a global"),
+        pytest.param(
+            "match thing:\n        case cap:\n            raise cap(422, {'a': 1})",
+            id="a match capture",
+        ),
+        pytest.param(
+            "class Inner(HTTPException):\n        pass\n    raise Inner(422, {'a': 1})",
+            id="a nested class",
+        ),
+        pytest.param(
+            "f = lambda make: make(status_code=422, content='x')", id="a lambda parameter"
+        ),
+        pytest.param(
+            "from no_such_module import thing as Boom\n    raise Boom(422, {'a': 1})",
+            id="a failed local import",
+        ),
+    ],
+)
+def test_a_local_binding_hides_the_module_name(source: str) -> None:
+    checked, bad = detail_violations(f"def f():\n    {source}\n", "planted.py", _shadowing_module())
+    assert checked == 1
+    assert len(bad) == 1
+    assert "can't resolve" in bad[0]
+
+
+def test_an_outer_alias_is_read_in_its_own_function() -> None:
+    """`R = JSONResponse` in the outer function means the module's class, whatever the
+    inner function calls JSONResponse."""
+    source = (
+        "def f():\n"
+        "    make = JSONResponse\n"
+        "    def g():\n"
+        "        JSONResponse = dict\n"
+        "        return make(status_code=422, content={'detail': [1]})\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", _shadowing_module())
+    assert checked == 1
+    assert bad == ["planted.py:5 content={'detail': [1]}"]
+
+
+def test_an_outer_alias_reaches_an_inner_function() -> None:
+    source = "def f():\n    make = HTTPException\n    def g():\n        raise make(422, [1])\n"
+    assert detail_violations(source, "planted.py", _shadowing_module()) == (
+        1,
+        ["planted.py:4 detail=[1]"],
+    )
+
+
+class _Unprocessable(StarletteHTTPException):
+    def __init__(self, detail: object) -> None:
+        super().__init__(422, cast("str", detail))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("return make({'detail': [1]}, status)", id="a returned bare call"),
+        pytest.param("return Reply(body, code)", id="a variable status"),
+        pytest.param("return nothere.Problem({'detail': [1]}, 422)", id="an unresolved chain"),
+        pytest.param("raise PartialBoom(detail={'a': 1})", id="a partial exception"),
+        pytest.param("return PartialJson({'detail': [1]})", id="a partial response"),
+        pytest.param("raise Unprocessable({'a': 1})", id="a subclass with its own init"),
+        pytest.param("handler = helper if x else Reply\n    return handler(a, b)", id="either"),
+        # Not raised or returned: the call's own arguments say it's a response.
+        pytest.param("Reply(detail=[1])", id="a detail keyword"),
+        pytest.param("Reply(content=[1])", id="a content keyword"),
+        pytest.param("Reply(status_code=422)", id="a status keyword"),
+        pytest.param("Reply({'x': 1}, 422)", id="a positional 422"),
+    ],
+)
+def test_a_site_the_checker_cant_read_fails(source: str) -> None:
+    module = ModuleType("planted")
+    vars(module).update(
+        PartialBoom=functools.partial(StarletteHTTPException, 422),
+        PartialJson=functools.partial(StarletteJSONResponse, status_code=422),
+        Unprocessable=_Unprocessable,
+        helper=_harmless_helper,
+    )
+    checked, bad = detail_violations(f"def f():\n    {source}\n", "planted.py", module)
+    assert checked == 1
+    assert len(bad) == 1
+
+
+def _library_429(request: object) -> StarletteJSONResponse:
+    return StarletteJSONResponse({"error": "slow down"}, status_code=429)
+
+
+def _library_422(request: object) -> StarletteJSONResponse:
+    return StarletteJSONResponse({"detail": [1]}, status_code=422)
+
+
+def test_a_library_response_builder_is_read_like_app_code() -> None:
+    """slowapi's rate limit handler answers 429, which its own source shows."""
+    module = ModuleType("planted")
+    vars(module).update(handler_429=_library_429, handler_422=_library_422, unsourced=print)
+    vars(module)["unsourced_JSONResponse"] = print
+    source = (
+        "def f(request):\n"
+        "    return handler_429(request)\n"
+        "def g(request):\n"
+        "    return handler_422(request)\n"
+        "def h(request):\n"
+        "    return unsourced_JSONResponse(request)\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 2
+    assert [line.split(" ")[0] for line in bad] == ["planted.py:4", "planted.py:6"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("return callback(value)", id="a returned call on two app functions"),
+        pytest.param("return 1 if x else helper(value)", id="a constant"),
+        pytest.param(
+            "def inner(v):\n        return v\n    return inner(value)", id="a local function"
+        ),
+        pytest.param("callback(value)", id="not returned"),
+    ],
+)
+def test_the_new_rules_leave_a_plain_call_alone(source: str) -> None:
+    module = ModuleType("planted")
+    vars(module).update(helper=_harmless_helper)
+    prefix = "callback = helper if x else helper\n    " if "callback" in source else ""
+    assert detail_violations(f"def f(value):\n    {prefix}{source}\n", "planted.py", module) == (
+        0,
+        [],
+    )
