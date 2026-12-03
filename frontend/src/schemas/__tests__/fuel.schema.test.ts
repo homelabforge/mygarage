@@ -140,8 +140,8 @@ describe('Fuel Record Schema: the unit-price cap follows the price basis', () =>
 
 describe('Fuel Record Schema: the OBC trip duration has a top', () => {
   // A t that shows the bound it was handed, so the test can read it.
-  const tWithMax = ((key: string, values?: { max?: string }) =>
-    values?.max ? `${key} ${values.max}` : key) as unknown as TFunction
+  const tWithMax = ((key: string, values?: { bound?: string }) =>
+    values?.bound ? `${key} ${values.bound}` : key) as unknown as TFunction
   const schema = makeFuelRecordSchema(tWithMax, METRIC_UNITS, makeUnitFormat(METRIC_UNITS).temperature)
 
   it('refuses seconds past 10,000 hours, saying the bound in seconds', () => {
@@ -149,7 +149,7 @@ describe('Fuel Record Schema: the OBC trip duration has a top', () => {
     expect(result.success).toBe(false)
     if (!result.success) {
       const issue = result.error.issues.find((i) => i.path[0] === 'obc_trip_duration_s')
-      expect(issue?.message).toBe('common:validation.fuel.obcTripDurationTooLong 36,000,000 s')
+      expect(issue?.message).toBe('common:httpError.bound.atMost 36,000,000 s')
     }
   })
 

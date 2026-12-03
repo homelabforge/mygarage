@@ -211,8 +211,9 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
       )
       // Only plain seconds can get there: HH:MM:SS tops out at 999:59:59.
       .refine((value) => !/^\d+$/.test(value) || Number(value) <= OBC_TRIP_DURATION_MAX_S, {
-        message: t('common:validation.fuel.obcTripDurationTooLong', {
-          max: withUnitLabel(formatAtPrecision(OBC_TRIP_DURATION_MAX_S, 0), OBC_TRIP_SECONDS.label),
+        // The server bound's own sentence, so translators see it once.
+        message: t('common:httpError.bound.atMost', {
+          bound: withUnitLabel(formatAtPrecision(OBC_TRIP_DURATION_MAX_S, 0), OBC_TRIP_SECONDS.label),
         }),
       })
       .optional()

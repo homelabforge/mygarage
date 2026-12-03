@@ -662,7 +662,6 @@
       "octaneTooLarge": "Octane cannot exceed 150",
       "octaneInvalid": "Enter a whole-number octane rating",
       "obcTripDurationFormat": "Use seconds (e.g. 8100), HH:MM (e.g. 2:15), or HH:MM:SS",
-      "obcTripDurationTooLong": "Must be at most {{max}}",
       "obcNegative": "OBC value cannot be negative",
       "obcTooLarge": "OBC value too large",
       "obcInvalid": "Enter a valid number",
