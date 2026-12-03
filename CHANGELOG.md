@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Financing records export to CSV, and the tax and financing lists both have an Export CSV button.
 - Export CSV on the Insurance page downloads every policy you can see, past ones included, one row per covered vehicle.
 - Policy photos are read without the vision model: with it off, the server reads them with OCR in English and French, upright, and says when a photo can't be read.
-- Search finds insurance policies by insurer, policy number or notes, expired ones included, and opens the Insurance page on that policy.
-- Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units.
+- Search finds insurance policies by insurer, policy number or notes, expired ones included and accents matched in any case, and opens the Insurance page on that policy.
+- Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units (a fill with two fuels on one cost counts in spend, not the averages).
 - Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
 
 ### Changed
@@ -36,10 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Migration 097 no longer promises a later reminder check: a check it skipped stays off, and writes are still validated.
 - On-track reminder bars warm toward yellow once they're past half full.
 - Amber and teal progress bars are darker in light mode so they stay readable, Garage Analytics spend bars fill with the accent colour, and its category bars are shaded in light mode.
-- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, all read within 60 seconds, and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
-- PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker that couldn't be read then keeps the one on file.
+- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, read within 60 seconds (30 with AI reading on, so the model keeps its share), and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
+- PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker upload then says the sticker on file was kept and offers the retry.
+- A scanned policy that runs out of OCR time goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't.
 - A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
-- CSV imports read column names in any case or spacing.
+- CSV imports read column names in any case or spacing, and refuse a file with two columns for one name.
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
 - A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
@@ -76,12 +77,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
 - Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
 - Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
-- Export, report and analytics downloads, the Garage Analytics CSV included, are dated by the household's day instead of the server's or the browser's, and the toll CSV keeps its dated name.
+- Export, report and analytics downloads, the Garage Analytics CSV included, are dated by the household's day instead of the server's or the browser's (the annual cost and tax deduction PDFs carry their report year), and the toll CSV keeps its dated name.
 - Importing the household insurance CSV on one vehicle is refused, since it would put every policy on that vehicle.
-- A tire CSV import refuses a file with no Brand, Model, Size or DOT column, skips blank rows, and doesn't count a retired tire as a stored one's duplicate.
+- A tire CSV import refuses a file without a column only a tire file has (Size, DOT, Tread Depth, Min Tread, Pressure, Retired On or Position), so a DEF export can't come in as tires, imports a tire with a blank sidewall, skips blank rows, and doesn't count a retired tire as a stored one's duplicate.
 - A CSV import's out-of-range number is named by the file's column and unit, and NaN or Infinity is a row error instead of failing the upload.
 - A sideways window sticker photo is turned upright before it's read.
 - The API schema now describes the 422 body the server sends: `{error, message, details}` for a validation error, `{detail}` for anything else.
+- A server limit on a number shows under its field in your units (miles, gallons, °F), at the precision the field takes.
+- A rule the server checks across the form, or on a line item or coverage, shows its own words in the form's banner instead of "check your input".
+- The warranty, engine hours, note and odometer forms show the server's message under the field it's about.
+- A new fill-up says it needs a reading and an amount before it's sent.
+- A reminder's interval can be negative for a mark already passed, as long as the target stays above zero; one at zero or below is refused before saving.
+- Agreeing to send a policy scan to an outside vision model sends only the file you agreed for.
+- A policy link opens history only for a policy that has expired, checked against fresh lists, and a later link to a current policy doesn't keep it on.
+- A photo Pillow refuses as too large says so, and a BigTIFF fuel receipt is read.
 
 ## [3.11.3] - 2026-11-23
 
