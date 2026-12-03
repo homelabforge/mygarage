@@ -428,23 +428,44 @@ describe('InsurancePDFUpload as a dialog', () => {
 })
 
 describe('InsurancePDFUpload mid-parse', () => {
-  it('a result keeps the label of the file that was sent, even if the picker changed meanwhile', async () => {
-    let finish: (value: unknown) => void = () => {}
-    postMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  // Pick A, parse, pick B while A is out: A's answer is about a file that's
+  // gone, so it never shows under B's name or fills the form from A.
+  const parseThenRepick = async (): Promise<{ answer: (outcome: { ok: unknown } | { err: unknown }) => void }> => {
+    let settle: (outcome: { ok: unknown } | { err: unknown }) => void = () => {}
+    postMock.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        settle = (outcome) => ('ok' in outcome ? resolve(outcome.ok) : reject(outcome.err))
+      })
+    )
     const user = userEvent.setup()
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
     await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
     await vi.waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
-
     fireEvent.change(fileInput(), {
       target: { files: [new File(['%PDF-1.4'], 'policy.pdf', { type: 'application/pdf' })] },
     })
-    finish({ data: { success: true, source: 'text', data: emptyData, confidence: {}, vehicles: [], confidence_score: 0, parser_used: 'generic', warnings: [] } })
+    return { answer: settle }
+  }
 
-    await screen.findByText('insurancePdfUpload.parseSuccess')
-    expect(screen.getByText('insurancePdfUpload.readFromPhoto')).toBeInTheDocument()
-    expect(screen.queryByText('insurancePdfUpload.readFromPdf')).not.toBeInTheDocument()
+  it("a result for a file that's no longer picked is dropped", async () => {
+    const { answer } = await parseThenRepick()
+    answer({ ok: { data: { success: true, source: 'text', data: { ...emptyData, provider: 'Old Insurer' }, confidence: {}, vehicles: [], confidence_score: 0, parser_used: 'generic', warnings: [] } } })
+
+    // The parse button comes back for the new pick once the old request is done.
+    expect(await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })).toBeEnabled()
+    expect(screen.getByText('policy.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.parseSuccess')).not.toBeInTheDocument()
+    expect(screen.queryByText('Old Insurer')).not.toBeInTheDocument()
+  })
+
+  it("an error for a file that's no longer picked is dropped", async () => {
+    const { answer } = await parseThenRepick()
+    answer({ err: { isAxiosError: true, response: { status: 422, data: { detail: 'photo_unreadable' } } } })
+
+    expect(await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })).toBeEnabled()
+    expect(screen.getByText('policy.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
   })
 
   it('Escape and the close X leave it open while the parse runs', async () => {

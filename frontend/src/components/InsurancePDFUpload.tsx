@@ -81,8 +81,6 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [parseResult, setParseResult] = useState<InsurancePDFParseResponse | null>(null)
-  // What the parse read, kept with its result: the picker can change mid-request.
-  const [readPhoto, setReadPhoto] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   // Set while the server waits for a yes before sending a scan to this host,
@@ -160,13 +158,15 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
         ...(allowExternalVision ? { params: { allow_external_vision: true } } : {}),
       })
 
+      // An answer about a file that's no longer picked never fills the form.
+      if (submitted !== selectedRef.current) return
       setParseResult(response.data)
-      setReadPhoto(!isPdfFile(submitted))
     } catch (err) {
+      // Same for a failure, consent included: the new pick parses on its own.
+      if (submitted !== selectedRef.current) return
       const host = visionConsentHost(err)
       if (host !== null) {
-        // Asked about a file that's no longer picked: the new pick parses on its own.
-        if (submitted === selectedRef.current) setConsent({ host, file: submitted })
+        setConsent({ host, file: submitted })
       } else if (isPhotoUnreadable(err)) {
         setError(t('insurancePdfUpload.photoUnreadable'))
       } else if (isPhotoTooLarge(err)) {
@@ -189,6 +189,9 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     onDataExtracted(parseResult)
     onClose()
   }
+
+  // A result only lands for the file still picked, so that's the one it read.
+  const readPhoto = file !== null && !isPdfFile(file)
 
   const getConfidenceBadge = (field: string) => {
     const confidence = parseResult?.confidence[CONFIDENCE_ALIAS[field] ?? field]
