@@ -182,10 +182,10 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // unreadable Blob, so `.detail` never resolves there) plus any non-JSON
     // error page from a proxy. Leave `detail` undefined instead so
     // `getActionErrorMessage` falls through to its translated template.
-    // The app's own rules (a model validator, the whole body's or a nested
-    // line's) read as sentences on their own, so they become the detail the
-    // banner shows. Nothing is under a field yet: the apply functions take out
-    // what their form attaches (`withUnplacedProblems`).
+    // A validator's own rule, at any loc (the whole body, a nested line or a
+    // single field), reads as a sentence on its own, so it becomes the detail a
+    // banner or toast shows. The backend keeps those plain words (its body
+    // message sweep). The apply functions take out what their form attaches.
     const rules = status === 422 ? ruleSentences(fieldErrors) : undefined
     const detail = isFieldValidationIssueArray(rawDetail)
       ? rules

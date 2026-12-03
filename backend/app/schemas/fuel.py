@@ -39,6 +39,9 @@ from app.constants.fuel import (
     FUEL_TYPE_VALUES,
     PAYMENT_METHOD_VALUES,
     TRIP_TYPE_VALUES,
+    UNKNOWN_FUEL_TYPE,
+    UNKNOWN_PAYMENT_METHOD,
+    UNKNOWN_TRIP_TYPE,
 )
 from app.schemas._figures import to_stored_tenth
 from app.schemas._money import OptionalMoney, OptionalUnitPrice
@@ -51,37 +54,37 @@ CHARGE_LOCATION_VALUES = ("home", "public")
 
 def _validate_payment_method(v: str | None) -> str | None:
     if v is not None and v not in PAYMENT_METHOD_VALUES:
-        raise ValueError(f"payment_method must be one of {PAYMENT_METHOD_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_PAYMENT_METHOD)
     return v
 
 
 def _validate_trip_type(v: str | None) -> str | None:
     if v is not None and v not in TRIP_TYPE_VALUES:
-        raise ValueError(f"trip_type must be one of {TRIP_TYPE_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_TRIP_TYPE)
     return v
 
 
 def _validate_fuel_type_enum(v: str | None) -> str | None:
     if v is not None and v not in FUEL_TYPE_VALUES:
-        raise ValueError(f"fuel_type_used must be one of {FUEL_TYPE_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_FUEL_TYPE)
     return v
 
 
 def _validate_price_basis(v: str | None) -> str | None:
     if v is not None and v not in PRICE_BASIS_VALUES:
-        raise ValueError(f"price_basis must be one of {PRICE_BASIS_VALUES}, got {v!r}")
+        raise ValueError("That way of pricing a fill isn't one the app knows")
     return v
 
 
 def _validate_charge_level(v: str | None) -> str | None:
     if v is not None and v not in CHARGE_LEVEL_VALUES:
-        raise ValueError(f"charge_level must be one of {CHARGE_LEVEL_VALUES}, got {v!r}")
+        raise ValueError("That charging level isn't one the app knows")
     return v
 
 
 def _validate_charge_location(v: str | None) -> str | None:
     if v is not None and v not in CHARGE_LOCATION_VALUES:
-        raise ValueError(f"charge_location must be one of {CHARGE_LOCATION_VALUES}, got {v!r}")
+        raise ValueError("That charging location isn't one the app knows")
     return v
 
 
@@ -98,7 +101,7 @@ def _validate_octane(v: int | None) -> int | None:
     construct ORM rows directly and must run the same check per-row.
     """
     if v is not None and not (50 <= v <= 150):
-        raise ValueError(f"octane must be between 50 and 150, got {v!r}")
+        raise ValueError("The octane rating has to be between 50 and 150")
     return v
 
 
@@ -114,14 +117,14 @@ def _validate_octane_scale(v: str | None) -> str | None:
     if not cleaned:
         return None
     if cleaned not in OCTANE_SCALE_VALUES:
-        raise ValueError(f"octane_scale must be one of {OCTANE_SCALE_VALUES}, got {v!r}")
+        raise ValueError("The octane scale has to be RON or AKI")
     return cleaned
 
 
 def _validate_diesel_grade(v: str | None) -> str | None:
     """'onroad' | 'offroad': the US clear-vs-dyed (farm) distinction."""
     if v is not None and v not in DIESEL_GRADE_VALUES:
-        raise ValueError(f"diesel_grade must be one of {DIESEL_GRADE_VALUES}, got {v!r}")
+        raise ValueError("The diesel grade has to be on-road or off-road")
     return v
 
 
@@ -137,8 +140,12 @@ def _validate_fuel_grade(v: str | None) -> str | None:
     if not cleaned:
         return None
     if cleaned not in FUEL_GRADE_VALUES:
-        raise ValueError(f"fuel_grade must be one of {FUEL_GRADE_VALUES}, got {v!r}")
+        raise ValueError("That fuel grade isn't one the app knows")
     return cleaned
+
+
+#: What a trip duration the parser can't read gets told.
+OBC_DURATION_FORMAT = "Enter the trip duration as seconds, HH:MM or HH:MM:SS"
 
 
 def _parse_obc_trip_duration(v: object) -> int | None:
@@ -170,12 +177,10 @@ def _parse_obc_trip_duration(v: object) -> int | None:
             minutes = int(parts[1])
             seconds = int(parts[2]) if len(parts) == 3 else 0
             if minutes >= 60 or seconds >= 60:
-                raise ValueError(f"obc_trip_duration_s {v!r} has minute or second component ≥ 60")
+                raise ValueError("The trip duration's minutes and seconds have to be under 60")
             return hours * 3600 + minutes * 60 + seconds
-        raise ValueError(
-            f"obc_trip_duration_s must be an int (seconds), 'HH:MM', or 'HH:MM:SS'; got {v!r}"
-        )
-    raise ValueError(f"obc_trip_duration_s must be int or str; got {type(v).__name__}")
+        raise ValueError(OBC_DURATION_FORMAT)
+    raise ValueError(OBC_DURATION_FORMAT)
 
 
 # The fields `check_reading_and_amount` reads, which an update must hold to
@@ -494,7 +499,7 @@ class FuelRecordCreate(FuelRecordBase):
         has_qty = v is not None
 
         if has_size != has_qty:
-            raise ValueError("Both tank_size_kg and tank_quantity must be provided together")
+            raise ValueError("Give both the tank size and the number of tanks, or neither")
 
         return v
 
@@ -737,7 +742,7 @@ class FuelRecordUpdate(BaseModel):
         has_qty = v is not None
 
         if has_size != has_qty:
-            raise ValueError("Both tank_size_kg and tank_quantity must be provided together")
+            raise ValueError("Give both the tank size and the number of tanks, or neither")
 
         return v
 

@@ -10,10 +10,13 @@ from typing import Any
 
 from pydantic import field_validator
 
+#: Plain words, since the form's banner can show it with no field beside it.
+NULL_REFUSED = "A required value can't be cleared"
+
 
 def _refuse_null(value: Any, info: Any) -> Any:
     if value is None:
-        raise ValueError(f"{info.field_name} cannot be null")
+        raise ValueError(NULL_REFUSED)
     return value
 
 

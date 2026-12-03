@@ -143,7 +143,7 @@ class ServiceLineItemBase(BaseModel):
             return v
         valid_values = ["passed", "failed", "needs_attention"]
         if v not in valid_values:
-            raise ValueError(f"inspection_result must be one of: {', '.join(valid_values)}")
+            raise ValueError("That inspection result isn't one the app knows")
         return v
 
     @field_validator("inspection_severity")
@@ -154,7 +154,7 @@ class ServiceLineItemBase(BaseModel):
             return v
         valid_values = ["green", "yellow", "red"]
         if v not in valid_values:
-            raise ValueError(f"inspection_severity must be one of: {', '.join(valid_values)}")
+            raise ValueError("That inspection severity isn't one the app knows")
         return v
 
 
@@ -389,7 +389,7 @@ class ServiceVisitBase(BaseModel):
             "Detailing",
         ]
         if v not in valid_types:
-            raise ValueError(f"Service category must be one of: {', '.join(valid_types)}")
+            raise ValueError("That service category isn't one the app knows")
         return v
 
 

@@ -53,7 +53,7 @@ def _not_in_the_future(value: date_type | None) -> date_type | None:
     are still worn out completes.
     """
     if value is not None and value > household_today() + timedelta(days=1):
-        raise ValueError("cannot be in the future")
+        raise ValueError("That date can't be in the future")
     return value
 
 

@@ -953,9 +953,10 @@ class TestStandardCoverages:
         )
         assert response.status_code == 422, response.text
 
-    async def test_the_same_coverage_twice_is_refused_by_name(
+    async def test_the_same_coverage_twice_is_refused_in_plain_words(
         self, client: AsyncClient, auth_headers, owned_vehicle
     ):
+        """No code name: the coverage labels live in the frontend, so it doesn't say which."""
         response = await client.post(
             API,
             json=_body(
@@ -969,7 +970,9 @@ class TestStandardCoverages:
             headers=auth_headers,
         )
         assert response.status_code == 422, response.text
-        assert "collision" in response.text
+        (problem,) = response.json()["details"]
+        assert problem["loc"] == ["body", "vehicles", "0", "coverages"]
+        assert problem["msg"] == "Value error, A coverage is listed more than once"
 
     async def test_a_fractional_count_is_refused(
         self, client: AsyncClient, auth_headers, owned_vehicle

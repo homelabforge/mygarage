@@ -25,7 +25,7 @@ def usable_title(value: str | None) -> str | None:
         return value
     stripped = value.strip()
     if not stripped:
-        raise ValueError("title cannot be blank")
+        raise ValueError("A title can't be blank")
     return stripped
 
 

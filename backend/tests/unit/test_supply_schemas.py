@@ -165,7 +165,7 @@ _QUANTITY_SCHEMAS = [
 def test_a_quantity_under_one_millilitre_is_refused(
     build: Callable[[Decimal], BaseModel], given: Decimal
 ):
-    with pytest.raises(ValidationError, match="smallest amount tracked"):
+    with pytest.raises(ValidationError, match="smallest one tracked"):
         build(given)
 
 

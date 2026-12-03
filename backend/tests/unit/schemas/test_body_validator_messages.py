@@ -1,14 +1,17 @@
 """A body validator's message is plain words, since the form's banner shows it as is.
 
-A model validator on a request body answers 422 at loc ["body"], and one on a
-model the body holds (a line item, a policy vehicle's coverage) at that
-model's own loc. The frontend puts either message straight into the form's
-banner when no field takes it. So it can't name a field the way code does
-(`due_mileage_km`, `end_date`): the user never sees those names. This reads
-every model validator on every JSON request body the API publishes and on every
-model nested in one, wherever the model lives, and checks the message of every
-exception each one raises or builds (an error factory too), following the
-app code it calls, plus every assert's message. For an app exception with its
+A validator on a request body answers 422 at its own loc: ["body"] for a model
+rule, the model's loc for one on a model the body holds (a line item, a policy
+vehicle's coverage), the field's loc for a field rule. The frontend puts any of
+these messages straight into the form's banner or a toast when no field takes
+it. So it can't name a field the way code does (`due_mileage_km`, `end_date`):
+the user never sees those names. This reads every model validator, field
+validator (`@field_validator`, shared ones like `reject_null` too) and Annotated
+After, Before, Plain or Wrap validator on every JSON request body the API
+publishes and on every model nested in one, wherever the model lives, and checks
+the message of every exception each one raises or builds (an error factory
+too), following the app code it calls, plus every assert's message. A field
+type that builds its own schema is refused, apart from `_PLAIN_LIBRARY_TYPES`. For an app exception with its
 own `__init__`, it also reads the message that `__init__` writes (see
 `_init_texts`). The probes at the bottom list each shape it reads through and
 each one it refuses, which fails the test. `_called` lists the call shapes it
@@ -17,20 +20,35 @@ skips.
 
 import ast
 import builtins
+import dataclasses
 import importlib
 import inspect
 import re
 import sys
 import textwrap
 import typing
+import warnings
 from collections.abc import Callable, Iterator
 from types import ModuleType
-from typing import Any, ClassVar, Self, cast
+from typing import Annotated, Any, ClassVar, Self, TypeAliasType, TypedDict, cast, is_typeddict
 
 import pytest
-from pydantic import BaseModel, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    EmailStr,
+    PlainValidator,
+    WrapValidator,
+    field_validator,
+    model_validator,
+    validator,
+)
+from pydantic_core import CoreSchema, core_schema
 
+from app.constants.fuel import UNKNOWN_FUEL_TYPE
 from app.main import app
+from app.schemas._nullability import NULL_REFUSED, reject_null
 from app.schemas.fuel import FILL_UP_NEEDS_AMOUNT, FILL_UP_NEEDS_READING
 from app.schemas.service_visit import LINE_ITEMS_MIXED_UP, LINK_NEEDS_FLAG
 
@@ -320,8 +338,13 @@ def _call_texts(call: ast.Call, scope: dict[str, object]) -> Iterator[str]:
         yield from _message_texts(arg, scope)
 
 
-def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> Iterator[str]:
-    """The text of everything a validator can raise, read through the code it calls."""
+def _raised_texts(
+    func: Callable[..., Any], owner: type, seen: set[object], handler: str | None = None
+) -> Iterator[str]:
+    """The text of everything a validator can raise, read through the code it calls.
+
+    `handler` is a wrap validator's inner-schema callable, which isn't read here.
+    """
     if func in seen:
         return
     seen.add(func)
@@ -340,6 +363,8 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
     raised = {id(n.exc) for n in ast.walk(tree) if isinstance(n, ast.Raise) and n.exc}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == handler:
+                continue
             reached = _called(node, scope, local, owner)
             if isinstance(reached, str):
                 yield reached
@@ -365,13 +390,26 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
                 yield f"<unreadable raise {exc}>"
 
 
-def _annotation_models(annotation: object) -> Iterator[type[BaseModel]]:
-    """The models a field's type names, through Optional, list and the like."""
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        yield annotation
+def _annotation_parts(annotation: object) -> Iterator[object]:
+    """Every type and Annotated extra a field's type holds, through Optional, list and aliases."""
+    if isinstance(annotation, TypeAliasType):
+        yield from _annotation_parts(annotation.__value__)
+        return
+    yield annotation
+    if typing.get_origin(annotation) is Annotated:
+        meta = cast("tuple[object, ...]", getattr(annotation, "__metadata__", ()))
+        yield from meta
+        yield from _annotation_parts(typing.get_args(annotation)[0])
         return
     for arg in typing.get_args(annotation):
-        yield from _annotation_models(arg)
+        yield from _annotation_parts(arg)
+
+
+def _annotation_models(annotation: object) -> Iterator[type[BaseModel]]:
+    """The models a field's type names, through Optional, list and the like."""
+    for part in _annotation_parts(annotation):
+        if isinstance(part, type) and issubclass(part, BaseModel):
+            yield part
 
 
 def _nested_models(bodies: dict[str, type[BaseModel]]) -> dict[str, type[BaseModel]]:
@@ -390,10 +428,68 @@ def _nested_models(bodies: dict[str, type[BaseModel]]) -> dict[str, type[BaseMod
     return found
 
 
+#: Annotated validators the sweep reads through, by the mode they run in.
+_ANNOTATED_VALIDATORS: dict[type, str] = {
+    AfterValidator: "after",
+    BeforeValidator: "before",
+    PlainValidator: "plain",
+    WrapValidator: "wrap",
+}
+
+#: Library types with a schema of their own whose message is already plain words.
+#: EmailStr says "value is not a valid email address: <email-validator's reason>".
+#: (A class at runtime; its stub is an Annotated alias.)
+_PLAIN_LIBRARY_TYPES: tuple[type, ...] = (cast("type", EmailStr),)
+
+
+def _handler_name(func: Callable[..., Any], mode: str) -> str | None:
+    """A wrap validator's `handler` parameter: what it raises is the inner schema's, read there."""
+    if mode != "wrap":
+        return None
+    params = list(inspect.signature(func).parameters)
+    return params[1] if len(params) > 1 else None
+
+
+def _validator_texts(func: object, mode: str, owner: type) -> Iterator[str]:
+    """What one validator function can say, or why it can't be read."""
+    own = _own_code(func)
+    if own is None or own.__name__ == "<lambda>":
+        yield f"<unreadable validator {func!r}>"
+        return
+    validator = cast("Callable[..., Any]", func)
+    yield from _raised_texts(validator, owner, set(), _handler_name(validator, mode))
+
+
+def _field_parts_texts(model: type[BaseModel]) -> Iterator[str]:
+    """The Annotated validators on every field, and a refusal for a type that checks itself."""
+    for name, field in model.model_fields.items():
+        for part in [*field.metadata, *_annotation_parts(field.annotation)]:
+            mode = _ANNOTATED_VALIDATORS.get(type(part))
+            if mode is not None:
+                validator = cast("AfterValidator", part)
+                yield from _validator_texts(validator.func, mode, model)
+            elif isinstance(part, type) and issubclass(part, BaseModel):
+                continue  # read as a model of its own
+            elif isinstance(part, type) and issubclass(part, _PLAIN_LIBRARY_TYPES):
+                continue
+            elif hasattr(part, "__get_pydantic_core_schema__"):
+                yield f"<unreadable {model.__name__}.{name}: {part!r} builds its own schema>"
+            elif isinstance(part, type) and (dataclasses.is_dataclass(part) or is_typeddict(part)):
+                yield f"<unreadable {model.__name__}.{name}: {part!r} isn't a model the sweep reads>"
+
+
 def _texts_of(model: type[BaseModel]) -> list[str]:
+    """Every message a model's validators can raise: model and field rules, Annotated ones too."""
     texts: list[str] = []
-    for decorator in model.__pydantic_decorators__.model_validators.values():
-        texts.extend(_raised_texts(decorator.func, model, set()))
+    decorators = model.__pydantic_decorators__
+    for decorator in [*decorators.model_validators.values(), *decorators.field_validators.values()]:
+        texts.extend(_validator_texts(decorator.func, decorator.info.mode, model))
+    for old_style in [*decorators.validators, *decorators.root_validators]:
+        texts.append(f"<unreadable pydantic v1 validator {old_style} on {model.__name__}>")
+    post_init = next((k for k in model.__mro__ if "model_post_init" in vars(k)), None)
+    if post_init is not None and _owned(post_init):
+        texts.append(f"<unreadable model_post_init on {post_init.__name__}>")
+    texts.extend(_field_parts_texts(model))
     return texts
 
 
@@ -423,14 +519,34 @@ def test_the_sweep_sees_the_validators_it_is_about() -> None:
     assert {"CoverageEntry", "RecurrenceSpec", "BrakeMeasurementCorner"} <= models
     # A body model that lives outside app.schemas (the fuel webhook's).
     assert "WebhookFuelPayload" in models
+    # Field rules: a decorated one, a shared helper, and an Annotated one.
+    assert {
+        ("PolicyVehicleCreate", "A coverage is listed more than once"),
+        ("VehicleUpdate", NULL_REFUSED),
+        ("FuelRecordCreate", UNKNOWN_FUEL_TYPE),
+        ("ReminderCreate", "Input should be greater than 0 once rounded to a tenth"),
+    } <= found
+
+
+def _problem(text: str) -> str | None:
+    """Why a message can't go in front of a person as is, or None when it can."""
+    if text.startswith("<unreadable"):
+        return "the sweep can't read it"
+    if SNAKE_NAME.search(text):
+        return "it names a field the way code does"
+    # A sentence, not a field's name with a rule after it ("title cannot be blank").
+    if not text[:1].isupper():
+        return "it starts with a lower case word"
+    # A filled-in value can't be checked here, and a field name is what it usually is.
+    if "{" in text:
+        return "it fills in a value"
+    return None
 
 
 @pytest.mark.parametrize(("model", "text"), _messages())
 def test_a_whole_body_message_names_no_field(model: str, text: str) -> None:
-    assert not text.startswith("<unreadable"), f"{model}: {text}"
-    assert not SNAKE_NAME.search(text), f"{model} says {text!r}"
-    # A filled-in value can't be checked here, and a field name is what it usually is.
-    assert "{" not in text, f"{model} fills in a value: {text!r}"
+    problem = _problem(text)
+    assert problem is None, f"{model} says {text!r}: {problem}"
 
 
 # Probes: throwaway models, one per shape the sweep reads through or refuses.
@@ -842,3 +958,196 @@ def test_two_body_models_with_one_name_fail(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setitem(sys.modules, impostor.__name__, impostor)
     with pytest.raises(AssertionError, match="FuelRecordCreate"):
         _body_models()
+
+
+# Field rule probes: the shapes a field's own validator comes in.
+
+
+def _after_rule(value: object) -> object:
+    raise ValueError("Words from an after validator")
+
+
+def _before_rule(value: object) -> object:
+    raise ValueError("Words from a before validator")
+
+
+def _plain_rule(value: object) -> object:
+    raise ValueError("Words from a plain validator")
+
+
+def _wrap_rule(value: object, handler: Callable[[object], object]) -> object:
+    if value == "":
+        raise ValueError("Words from a wrap validator")
+    return handler(value)
+
+
+def _aliased_rule(value: object) -> object:
+    raise ValueError("Words from an aliased validator")
+
+
+type _AliasedFigure = Annotated[int, AfterValidator(_aliased_rule)]
+
+
+class _FieldRules(BaseModel):
+    """Every field rule shape the sweep reads through."""
+
+    a: Annotated[int, AfterValidator(_after_rule)] = 0
+    b: Annotated[int, BeforeValidator(_before_rule)] | None = None
+    c: list[Annotated[int, PlainValidator(_plain_rule)]] = []
+    d: Annotated[str, WrapValidator(_wrap_rule)] = ""
+    e: _AliasedFigure | None = None
+    f: int | None = None
+    g: str = ""
+
+    _no_null = reject_null("f")
+
+    @field_validator("g")
+    @classmethod
+    def _decorated(cls, value: str) -> str:
+        raise ValueError("Words from a field validator")
+
+    @field_validator("g", mode="wrap")
+    @classmethod
+    def _decorated_wrap(cls, value: str, handler: Callable[[str], str]) -> str:
+        if not value:
+            raise ValueError("Words from a wrap field validator")
+        return handler(value)
+
+
+def test_the_sweep_reads_every_field_rule_shape() -> None:
+    assert sorted(_texts_of(_FieldRules)) == sorted(
+        [
+            "Words from an after validator",
+            "Words from a before validator",
+            "Words from a plain validator",
+            "Words from a wrap validator",
+            "Words from an aliased validator",
+            NULL_REFUSED,
+            "Words from a field validator",
+            "Words from a wrap field validator",
+        ]
+    )
+
+
+class _FieldRuleNamingAField(BaseModel):
+    """The mutant: a field rule that says a field's code name."""
+
+    fuel_type_used: str = ""
+
+    @field_validator("fuel_type_used")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        raise ValueError("fuel_type_used is not a fuel the app knows")
+
+
+def test_a_field_rule_that_names_a_field_fails_the_sweep() -> None:
+    assert [_problem(text) for text in _texts_of(_FieldRuleNamingAField)] == [
+        "it names a field the way code does"
+    ]
+
+
+class _SelfChecking:
+    """A type that builds its own schema, so its messages come from code the sweep can't see."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: object, handler: object) -> CoreSchema:
+        return core_schema.no_info_plain_validator_function(cls._check)
+
+    @staticmethod
+    def _check(value: object) -> object:
+        raise ValueError("custom_type says no")
+
+
+@dataclasses.dataclass
+class _ProbeDataclass:
+    x: int = 0
+
+    def __post_init__(self) -> None:
+        raise ValueError("dataclass_rule says no")
+
+
+class _ProbeTypedDict(TypedDict):
+    x: int
+
+
+class _ValidatesWithALambda(BaseModel):
+    x: Annotated[int, AfterValidator(lambda v: v)] = 0
+
+
+class _ValidatesWithLibraryCode(BaseModel):
+    x: Annotated[str, AfterValidator(str.strip)] = ""
+
+
+class _HoldsASelfCheckingType(BaseModel):
+    x: _SelfChecking | None = None
+
+
+class _HoldsASelfCheckingMarker(BaseModel):
+    x: Annotated[int, _SelfChecking()] = 0
+
+
+class _HoldsADataclass(BaseModel):
+    x: list[_ProbeDataclass] = []
+
+
+class _HoldsATypedDict(BaseModel):
+    x: _ProbeTypedDict | None = None
+
+
+class _PostInits(BaseModel):
+    def model_post_init(self, context: object, /) -> None:
+        raise ValueError("post_init says no")
+
+
+class _WrapCallsALocal(BaseModel):
+    x: int = 0
+
+    @field_validator("x", mode="wrap")
+    @classmethod
+    def _rule(cls, value: int, handler: Callable[[int], int]) -> int:
+        check = handler
+        return check(value)
+
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")  # pydantic warns on the v1 decorator, which is the point
+
+    class _OldStyleValidator(BaseModel):
+        x: int = 0
+
+        @validator("x")
+        @classmethod
+        def _rule(cls, value: int) -> int:
+            raise ValueError("Words from a v1 validator")
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        _ValidatesWithALambda,
+        _ValidatesWithLibraryCode,
+        _HoldsASelfCheckingType,
+        _HoldsASelfCheckingMarker,
+        _HoldsADataclass,
+        _HoldsATypedDict,
+        _PostInits,
+        _WrapCallsALocal,
+        _OldStyleValidator,
+    ],
+    ids=lambda m: m.__name__,
+)
+def test_the_sweep_refuses_a_field_rule_it_cant_read(model: type[BaseModel]) -> None:
+    texts = _texts_of(model)
+    assert any(text.startswith("<unreadable") for text in texts), texts
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("title cannot be blank", "it starts with a lower case word"),
+        ("Words around {what}", "it fills in a value"),
+        ("A title can't be blank.", None),
+    ],
+)
+def test_what_the_sweep_holds_a_message_to(text: str, problem: str | None) -> None:
+    assert _problem(text) == problem

@@ -56,6 +56,9 @@ EU_MEMBER_STATES: frozenset[str] = frozenset(
 )
 
 
+#: What a 422 says for a code that isn't in the list, in plain words.
+UNKNOWN_COUNTRY = "That country isn't one the app knows"
+
 #: The instance setting read when neither the vehicle nor its owner has a country.
 DEFAULT_COUNTRY_SETTING_KEY = "default_country"
 

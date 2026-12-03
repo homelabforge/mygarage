@@ -44,7 +44,7 @@ class WebhookVehicleRef(BaseModel):
     @model_validator(mode="after")
     def _one_reference(self) -> Self:
         if not (self.vin or "").strip() and not (self.vehicle or "").strip():
-            raise ValueError("vin or vehicle is required")
+            raise ValueError("Say which vehicle: give its VIN or its name")
         return self
 
     @property

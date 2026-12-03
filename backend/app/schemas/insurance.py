@@ -184,14 +184,15 @@ def no_repeated_coverage(entries: list[CoverageEntry] | None) -> list[CoverageEn
 
     The database's UNIQUE would catch it as a 409 at commit time, after the
     premium arithmetic has already run; this says which key, before anything
-    is written. A plain function attached per schema, the way the reminder and
+    is written. The message can't say which one: the coverage names live in the
+    frontend. A plain function attached per schema, the way the reminder and
     maintenance schemas share their validators, so the check names the field it
     guards instead of riding on a base class a schema can forget to inherit.
     """
     seen = set()
     for entry in entries or []:
         if entry.coverage_key in seen:
-            raise ValueError(f"{entry.coverage_key} is listed more than once")
+            raise ValueError("A coverage is listed more than once")
         seen.add(entry.coverage_key)
     return entries
 

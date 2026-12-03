@@ -41,7 +41,7 @@ def validate_maintenance_type(value: str | None) -> str | None:
     if value is None:
         return None
     if not is_valid_code(value):
-        raise ValueError("maintenance_type must be a lowercase snake_case code (2-50 chars)")
+        raise ValueError("That maintenance type isn't one the app can store")
     return value
 
 

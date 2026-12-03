@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.constants.countries import is_country_code, normalize_country_code
+from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
 
 #: The decoders (#219 takeover).
 Provider = Literal["nhtsa", "autoref"]
@@ -28,7 +28,7 @@ def country_input(v: str | None) -> str | None:
     if code is None:
         return None
     if not is_country_code(code):
-        raise ValueError("country must be an ISO 3166-1 alpha-2 code")
+        raise ValueError(UNKNOWN_COUNTRY)
     return code
 
 
