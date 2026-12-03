@@ -1026,7 +1026,21 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       // it carries no field problems at all, so `unhandled` alone would stay
       // empty and this banner would never show. The checkboxes aren't listed:
       // they have nowhere to show an error, so theirs go to the banner.
-      const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, [
+      // A box this vehicle doesn't show has nowhere to put a message, so its problem
+      // goes to the banner instead of landing on nothing.
+      const hidden = new Set<string>([
+        ...(tracksDistance ? [] : ['odometer_km']),
+        ...(tracksHours ? [] : ['engine_hours']),
+        ...(showGallons ? [] : ['liters']),
+        ...(showKwh ? [] : ['kwh', 'soc_start_pct', 'soc_end_pct', 'battery_soh_pct', 'charge_level', 'charge_location']),
+        ...(showPropane ? [] : ['propane_liters']),
+        ...(showDefLevel ? [] : ['def_fill_level']),
+        ...(isMultiFuel ? [] : ['fuel_type_used']),
+        ...(showOctane ? [] : ['octane', 'octane_scale']),
+        ...(showDieselGrade ? [] : ['diesel_grade']),
+        ...(showPlainGradeSelect ? [] : ['fuel_grade']),
+      ])
+      const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, ([
         'date',
         'odometer_km',
         'engine_hours',
@@ -1056,7 +1070,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         'obc_avg_speed_kmh',
         'obc_trip_duration_s',
         'notes',
-      ], {
+      ] as const).filter((field) => !hidden.has(field)), {
         odometer_km: u.distance,
         liters: editableAt(u.volume, LITERS_WIRE_DECIMALS),
         propane_liters: editableAt(u.volume, LITERS_WIRE_DECIMALS),

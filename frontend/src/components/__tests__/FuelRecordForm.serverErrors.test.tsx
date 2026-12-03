@@ -367,6 +367,40 @@ describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 12345678 })
   })
+
+  // The 422 list was static, so a hidden box "took" the error and nothing showed.
+  const hiddenOdometer422 = (type: string, msg: string, ctx?: Record<string, unknown>) => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: { status: 422, data: { error: true, message: 'Validation error', details: [{ type, loc: ['body', 'odometer_km'], msg, ctx }] } },
+  })
+  const editHoursOnly = async (): Promise<void> => {
+    mockGets(mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>))
+    const imported = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 12345678, engine_hours: 120 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={imported as never} />)
+    await waitFor(() => expect(control('engine_hours')).not.toBeNull())
+    expect(control('odometer_km')).toBeNull()
+    fireEvent.submit(drawerForm())
+  }
+
+  it('a server rule on a field the vehicle hides goes to the banner in its own words', async () => {
+    mockedApiPut.mockRejectedValueOnce(hiddenOdometer422('value_error', 'Value error, That reading is lower than the last one'))
+    await editHoursOnly()
+
+    // A rule's own words are the whole banner, with no "Failed to" in front.
+    expect(await screen.findByText('That reading is lower than the last one')).toBeInTheDocument()
+    expect(mockedApiPut).toHaveBeenCalled()
+  })
+
+  it('a server bound on a field the vehicle hides still shows the banner', async () => {
+    mockedApiPut.mockRejectedValueOnce(
+      hiddenOdometer422('less_than_equal', 'Input should be less than or equal to 99999999.99', { le: 99999999.99 })
+    )
+    await editHoursOnly()
+
+    await waitFor(() => expect(banner()).not.toBeNull())
+    expect(banner()).toHaveTextContent('Please check your input.')
+  })
 })
 
 // More details closes by default and unmounts its fields, but they stay
