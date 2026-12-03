@@ -1433,7 +1433,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               <CurrencyInput
                 id="price_per_unit"
                 {...registerDecimal(register, 'price_per_unit')}
-                placeholder={priceBasis === 'per_kwh' ? '0.130' : VOLUME_EXAMPLES[units.volume].price}
+                placeholder={
+                  priceBasis === 'per_kwh' ? '0.130' : priceBasis === 'per_tank' ? undefined : VOLUME_EXAMPLES[units.volume].price
+                }
                 invalid={!!errors.price_per_unit}
                 disabled={isSubmitting}
               />
