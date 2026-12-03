@@ -835,10 +835,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // Boxes typed in after a receipt is accepted, which its held odometer and litres then leave
   // alone. The kWh box never shows before load, so it can't be typed in while one waits. The
   // price, rebate, basis and cost tell the held landing whether to total again: a cost typed
-  // after them stays, and one typed before them doesn't.
+  // after them stays, and one typed before them doesn't stop the re-total.
   const typedSinceReceiptRef = useRef(new Set<string>())
   useOnUserEdit(subscribe, ['odometer_km', 'liters', 'price_per_unit', 'rebate', 'price_basis', 'cost'], (_values, name) => {
-    // A price, rebate or basis typed after the cost re-totals over it, so the cost mark goes.
+    // A price, rebate or basis typed after the cost gets to total again, so the cost mark goes.
     const typed = typedSinceReceiptRef.current
     if (name === 'price_per_unit' || name === 'rebate' || name === 'price_basis') typed.delete('cost')
     typed.add(name)
