@@ -740,6 +740,42 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     await waitFor(() => expect(field('liters').value).toBe('30'))
   })
 
+  /** Accept a receipt (1000 km, 30 L) on a petrol car with its GET held, run `between`, then release. */
+  async function heldReceipt(between: () => void, before?: () => void): Promise<void> {
+    unitPrefMock.units = METRIC_UNITS
+    receipt.draft = { odometer_km: 1000, liters: 30, cost: 54 }
+    let release = (): void => {}
+    serveVehicle(vehicle, new Promise<void>((resolve) => { release = resolve }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    before?.()
+    fireEvent.change(field('receipt_text'), { target: { value: '30 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    between()
+    release()
+    // The octane box only shows once the petrol car has loaded.
+    await waitFor(() => expect(field('octane')).not.toBeNull())
+  }
+
+  it('a receipt held for the vehicle leaves what the user typed after accepting', async () => {
+    await heldReceipt(() => {
+      fireEvent.change(field('odometer_km'), { target: { value: '1234' } })
+      fireEvent.change(field('liters'), { target: { value: '31' } })
+    })
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload()).toMatchObject({ odometer_km: 1234, liters: 31 })
+  })
+
+  it('a receipt held for the vehicle still replaces what was typed before accepting', async () => {
+    // Same as accepting after load, where the receipt lands over the boxes.
+    await heldReceipt(() => {}, () => fireEvent.change(field('odometer_km'), { target: { value: '999' } }))
+    expect(field('odometer_km').value).toBe('1000')
+    expect(field('liters').value).toBe('30')
+  })
+
   it('a per-tank basis labels the price box per tank', async () => {
     unitPrefMock.units = IMPERIAL_UNITS
     serveVehicle(vehicle)

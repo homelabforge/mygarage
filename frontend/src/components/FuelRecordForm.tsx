@@ -831,10 +831,18 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
   }
 
+  // Boxes typed in after a receipt is accepted, which its held odometer and litres then leave
+  // alone. The kWh box never shows before load, so it can't be typed in while one waits.
+  const typedSinceReceiptRef = useRef(new Set<string>())
+  useOnUserEdit(subscribe, ['odometer_km', 'liters'], (_values, name) => {
+    typedSinceReceiptRef.current.add(name)
+  })
+
   const acceptReceiptDraft = () => {
     if (!receiptDraft) return
     if (receiptDraft.date) setValue('date', receiptDraft.date, { shouldValidate: true })
     // The odometer and amounts go in once the vehicle has loaded (see the effect below).
+    typedSinceReceiptRef.current.clear()
     setPendingReceipt(receiptDraft)
     if (receiptDraft.cost != null) {
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
@@ -1143,6 +1151,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // its litres and dropped its kWh.
   useEffect(() => {
     if (!vehicleLoaded || !pendingReceipt) return
+    const typed = typedSinceReceiptRef.current
     // Through the SAME adapter and the same presentation the seed uses, so an
     // accepted draft lands the value a seeded field would have shown. This
     // used to be an inline copy of that, and the copy set the value without
@@ -1150,13 +1159,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // rounded on save: 72420.5 km shows as 45000 mi and re-converts to
     // 72420.3. Both of Task 2's surviving mutants lived in the receipt accept,
     // and it is now the same call the OBC suggestion makes.
-    if (tracksDistance) acceptUnitField('odometer_km', readNumber(pendingReceipt.odometer_km), u.distance)
+    if (tracksDistance && !typed.has('odometer_km')) acceptUnitField('odometer_km', readNumber(pendingReceipt.odometer_km), u.distance)
     // Through `acceptUnitField` for the same reason the odometer is: the draft's
     // litres are CANONICAL, so landing them is a second SEED and needs a fresh
     // origin as well as a converted value. This used to be an inline copy that
     // set the value alone, which left the load-time origin behind and made the
     // next submit reconvert the display it had just written.
-    if (showGallons) acceptUnitField('liters', readNumber(pendingReceipt.liters), u.volume)
+    if (showGallons && !typed.has('liters')) acceptUnitField('liters', readNumber(pendingReceipt.liters), u.volume)
     if (showKwh && pendingReceipt.kwh != null) {
       setValue('kwh', Number(pendingReceipt.kwh), { shouldValidate: true })
     }
