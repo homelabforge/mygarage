@@ -15,8 +15,10 @@ type that builds its own schema is refused, apart from `_PLAIN_LIBRARY_TYPES`.
 For an app exception with its own `__init__`, it also reads the message that
 `__init__` writes (see `_init_texts`). A library or builtin call (`int(v)`,
 `date.fromisoformat(v)`) would put the library's own words in the 422, so one is
-refused unless it's in `_QUIET_CALLS`, takes only literals, or sits in a `try`
-that catches ValueError. The probes at the bottom list each shape it reads
+refused unless it's in `_QUIET_CALLS` (in the shape `_QUIET_WHEN` allows), is a
+named callable given only literals, or sits in a `try` that catches ValueError.
+So is building an app Enum or model ("'x' is not a valid Kind"); building any
+other app class reads its `__init__` (a dataclass's `__post_init__`). The probes at the bottom list each shape it reads
 through and each one it refuses, which fails the test. `_called` lists the call
 shapes it doesn't follow.
 """
@@ -24,6 +26,7 @@ shapes it doesn't follow.
 import ast
 import builtins
 import dataclasses
+import enum
 import importlib
 import inspect
 import json
@@ -31,11 +34,13 @@ import re
 import sys
 import textwrap
 import typing
+import unicodedata
 import uuid
 import warnings
 from collections.abc import Callable, Iterator
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path, PurePath
 from types import ModuleType
 from typing import Annotated, Any, ClassVar, Self, TypeAliasType, TypedDict, cast, is_typeddict
 from zoneinfo import ZoneInfo
@@ -188,7 +193,8 @@ def _called(
     local that hides an owned module or class, and a chain that stops
     resolving inside owned code or ends on something that isn't a function
     (`module.Class()`). Not followed here: a bare-name class (`Thing()`; an
-    exception class's own `__init__` is read by `_init_texts` instead), a method
+    exception class's own `__init__` is read by `_init_texts`, any other app
+    class's by `_constructor_texts`), a method
     on any other local value (`data.get()`), a call on a subscript or another
     call's result (`TABLE[key].method()`, `RULES[kind](self)`), a chain through a
     module-level instance (`module.INSTANCE.method()`), and anything rooted
@@ -277,8 +283,13 @@ def _foreign_call(node: ast.Call, scope: dict[str, object], local: set[str]) -> 
         return f"<call on {ast.unparse(target)}>"
     if found is None:
         return None  # _called refuses a name it can't find
-    if isinstance(found, type) and (issubclass(found, BaseException) or _owned(found)):
-        return None  # an exception is read by _init_texts; an app class is built, not called
+    if isinstance(found, type) and issubclass(found, BaseException):
+        return None  # read by _init_texts
+    if isinstance(found, type) and _owned(found):
+        if issubclass(found, enum.Enum | BaseModel):
+            # Built from input, it says "'x' is not a valid Kind" or lists field names.
+            return _qualified(found)
+        return None  # a plain app class: _raised_texts reads its constructor
     if _own_code(found) is not None:
         # App code _called didn't follow: through a module-level instance.
         return f"app code through an instance, {_qualified(found)}"
@@ -322,6 +333,36 @@ def _guarded_calls(tree: ast.AST, scope: dict[str, object]) -> set[int]:
     return guarded
 
 
+def _built_app_class(node: ast.Call, scope: dict[str, object], local: set[str]) -> type | None:
+    """The plain app class a bare-name call builds (`Thing(value)`), if it is one."""
+    target = node.func
+    if not isinstance(target, ast.Name) or target.id in local:
+        return None
+    found = scope.get(target.id)
+    if (
+        isinstance(found, type)
+        and _owned(found)
+        and not issubclass(found, BaseException | enum.Enum | BaseModel)
+    ):
+        return found
+    return None
+
+
+def _constructor_texts(built: type, seen: set[object]) -> Iterator[str]:
+    """What building an app class can raise: its own `__init__`, and a dataclass's
+    `__post_init__`. A dataclass's generated `__init__` only assigns fields."""
+    names = ["__post_init__"] if dataclasses.is_dataclass(built) else ["__init__"]
+    for name in names:
+        owner = next((k for k in built.__mro__ if name in vars(k)), None)
+        if owner is None or not _owned(owner):
+            continue
+        method = _own_code(vars(owner)[name])
+        if method is None:
+            yield f"<unreadable {owner.__name__}.{name}>"
+        else:
+            yield from _raised_texts(method, built, seen)
+
+
 #: Calls the sweep doesn't read through that can't put their own words in a 422:
 #: none of them raises ValueError on a value the request sends. A name that starts
 #: with a dot is a method on a value the sweep can't type, so it's allowed on any.
@@ -329,7 +370,6 @@ _QUIET_CALLS: dict[str, str] = {
     "builtins.all": "TypeError at worst",
     "builtins.any": "TypeError at worst",
     "builtins.bool": "calls __bool__; nothing here has one that raises",
-    "builtins.dict": "TypeError at worst",
     "builtins.dict.fromkeys": "TypeError at worst",
     "builtins.dict.get": "never raises on a hashable key",
     "builtins.getattr": "AttributeError, not ValueError",
@@ -341,11 +381,11 @@ _QUIET_CALLS: dict[str, str] = {
     "builtins.ord": "TypeError for anything but one character",
     "builtins.set": "TypeError at worst",
     "builtins.set.add": "TypeError at worst",
-    "builtins.str": "calls __str__; nothing here has one that raises",
+    "builtins.str": "with one argument it calls __str__, which nothing here makes raise",
     "builtins.sum": "TypeError at worst",
     "builtins.tuple": "TypeError at worst",
     "datetime.datetime.now": "the server's clock, not the request",
-    "json.load": "reads the app's own bundled data file, not the request",
+    "json.load": "only a handle opened from a module-level Path: the app's own data file",
     "logging.Logger.warning": "logging reports its own errors instead of raising",
     "re.Pattern.fullmatch": "re.error, and only for a bad pattern",
     "re.Pattern.split": "re.error, and only for a bad pattern",
@@ -356,7 +396,7 @@ _QUIET_CALLS: dict[str, str] = {
     "re.sub": "re.error, and only for a bad pattern",
     "typing.cast": "returns its argument",
     "unicodedata.combining": "TypeError at worst",
-    "unicodedata.normalize": "ValueError only for an unknown form, and every form here is a literal",
+    "unicodedata.normalize": "ValueError only for an unknown form, so only a literal form passes",
     ".add": "a set's add",
     ".append": "a list's append",
     ".astimezone": "a datetime's: OverflowError at the extremes, never ValueError",
@@ -370,7 +410,8 @@ _QUIET_CALLS: dict[str, str] = {
     ".lower": "a string's",
     ".quantize": "a Decimal's: InvalidOperation is an ArithmeticError, not a ValueError",
     ".register": "the LiveLink registry adding the app's own source modules",
-    ".replace": "a string's",
+    ".replace": "a string's replace(old, new) or a datetime's replace(tzinfo=...) only: a "
+    "date's replace(year=...) can raise",
     ".setdefault": "a dict's",
     ".slots": "an insurance coverage's own slot list",
     ".split": "a string's",
@@ -380,6 +421,59 @@ _QUIET_CALLS: dict[str, str] = {
     ".valid_kinds": "the LiveLink registry's own list of kinds",
     ".values": "a dict's",
 }
+
+
+def _one_argument(node: ast.Call, _tree: ast.AST, _scope: dict[str, object]) -> bool:
+    return len(node.args) <= 1 and not node.keywords
+
+
+def _replace_shape(node: ast.Call, _tree: ast.AST, _scope: dict[str, object]) -> bool:
+    if node.keywords:
+        return not node.args and [kw.arg for kw in node.keywords] == ["tzinfo"]
+    return len(node.args) == 2
+
+
+def _literal_form(node: ast.Call, _tree: ast.AST, _scope: dict[str, object]) -> bool:
+    return bool(node.args) and isinstance(node.args[0], ast.Constant)
+
+
+def _module_path_handle(node: ast.Call, tree: ast.AST, scope: dict[str, object]) -> bool:
+    """`json.load(handle)` where `with SOME_PATH.open(...) as handle` opened a
+    module-level Path, not one built from the request."""
+    if len(node.args) != 1 or node.keywords or not isinstance(node.args[0], ast.Name):
+        return False
+    handle = node.args[0].id
+    for statement in ast.walk(tree):
+        if not isinstance(statement, ast.With):
+            continue
+        for item in statement.items:
+            opened = item.context_expr
+            if (
+                isinstance(item.optional_vars, ast.Name)
+                and item.optional_vars.id == handle
+                and isinstance(opened, ast.Call)
+                and isinstance(opened.func, ast.Attribute)
+                and opened.func.attr == "open"
+                and isinstance(opened.func.value, ast.Name)
+                and isinstance(scope.get(opened.func.value.id), PurePath)
+            ):
+                return True
+    return False
+
+
+#: The entries that only hold in some shapes, checked at the call.
+_QUIET_WHEN: dict[str, Callable[[ast.Call, ast.AST, dict[str, object]], bool]] = {
+    "builtins.str": _one_argument,
+    ".replace": _replace_shape,
+    "unicodedata.normalize": _literal_form,
+    "json.load": _module_path_handle,
+}
+
+
+def _quiet(foreign: str, node: ast.Call, tree: ast.AST, scope: dict[str, object]) -> bool:
+    """Whether a call is on `_QUIET_CALLS`, in the shape its entry allows."""
+    check = _QUIET_WHEN.get(foreign)
+    return foreign in _QUIET_CALLS and (check is None or check(node, tree, scope))
 
 
 def _message_texts(arg: ast.expr, scope: dict[str, object]) -> Iterator[str]:
@@ -529,12 +623,19 @@ def _raised_texts(
             elif reached is not None:
                 yield from _raised_texts(reached, owner, seen)
             elif id(node) not in guarded:
+                built = _built_app_class(node, scope, local)
+                if built is not None:
+                    yield from _constructor_texts(built, seen)
                 # A library's ValueError is a value_error too, in the library's words.
                 foreign = _foreign_call(node, scope, local)
+                # Literals only count for a resolved name: a method's receiver, or a
+                # computed callable, can be the input itself.
                 fixed = (
-                    foreign is not None and not foreign.startswith(".") and _fixed_arguments(node)
+                    foreign is not None
+                    and not foreign.startswith((".", "<"))
+                    and _fixed_arguments(node)
                 )
-                if foreign is not None and not fixed and foreign not in _QUIET_CALLS:
+                if foreign is not None and not fixed and not _quiet(foreign, node, tree, scope):
                     yield f"<unreadable call {foreign}: it can raise its own message>"
             # An exception built anywhere can be raised later (an error factory).
             error = _exception_class(node, scope, local)
@@ -1425,3 +1526,192 @@ def test_a_parse_that_cant_reach_the_response_passes(
 def test_a_parse_caught_as_the_wrong_error_still_fails() -> None:
     texts = _texts_of(_CatchesTheWrongError)
     assert any(t.startswith("<unreadable call builtins.int") for t in texts), texts
+
+
+# Round 4 probes: a computed callable, an app class built from input, and the
+# allowlist entries that only hold in some shapes.
+
+_PROBE_RULES: dict[str, Callable[[], None]] = {"a": _probe_helper}
+
+
+class _ProbeKind(enum.Enum):
+    CAR = "car"
+
+
+class _ProbeModel(BaseModel):
+    kind: str
+
+
+class _ProbeBuilt:
+    """A plain app class: building it runs its __init__."""
+
+    def __init__(self, value: str) -> None:
+        if not value:
+            raise ValueError("Words from a built class")
+
+
+@dataclasses.dataclass
+class _ProbeRecord:
+    value: str
+
+    def __post_init__(self) -> None:
+        if not self.value:
+            raise ValueError("Words from a dataclass's post init")
+
+
+class _CallsAGetattrResult(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        getattr(value, "index")(":")
+        return value
+
+
+class _CallsATableEntry(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        _PROBE_RULES[value]()
+        return value
+
+
+class _BuildsAnEnumFromInput(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return _ProbeKind(value).value
+
+
+class _BuildsAModelFromInput(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return _ProbeModel(kind=value).kind
+
+
+class _DecodesBytes(BaseModel):
+    x: bytes = b""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: bytes) -> bytes:
+        str(value, "utf-8")
+        return value
+
+
+class _BuildsADictFromInput(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        dict(cast("Any", value))
+        return value
+
+
+class _ReplacesAYear(BaseModel):
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        return None if value is None else value.replace(year=2029)
+
+
+class _NormalizesWithAnInputForm(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return unicodedata.normalize(cast("Any", value), "text")
+
+
+class _LoadsJsonFromInput(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        json.load(cast("Any", value))
+        return value
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        _CallsAGetattrResult,
+        _CallsATableEntry,
+        _BuildsAnEnumFromInput,
+        _BuildsAModelFromInput,
+        _DecodesBytes,
+        _BuildsADictFromInput,
+        _ReplacesAYear,
+        _NormalizesWithAnInputForm,
+        _LoadsJsonFromInput,
+    ],
+    ids=lambda m: m.__name__,
+)
+def test_the_sweep_refuses_a_call_that_can_raise_on_input(model: type[BaseModel]) -> None:
+    texts = _texts_of(model)
+    assert any(text.startswith("<unreadable call") for text in texts), texts
+
+
+_PROBE_DATA = Path(__file__)
+
+
+class _QuietShapes(BaseModel):
+    """The shapes of those calls that stay quiet."""
+
+    x: str = ""
+    when: datetime | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        str(len(value))
+        value.replace("-", " ")
+        unicodedata.normalize("NFKD", value)
+        _ProbeKind("car")
+        try:
+            _ProbeKind(value)
+        except ValueError:
+            raise ValueError("Words for a kind the app doesn't know") from None
+        with _PROBE_DATA.open(encoding="utf-8") as handle:
+            json.load(handle)
+        return value
+
+    @field_validator("when")
+    @classmethod
+    def _naive(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=None)
+
+
+class _BuildsAppClasses(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        _ProbeBuilt(value)
+        _ProbeRecord(value)
+        return value
+
+
+def test_the_quiet_shapes_of_those_calls_pass() -> None:
+    assert _texts_of(_QuietShapes) == ["Words for a kind the app doesn't know"]
+
+
+def test_the_sweep_reads_an_app_class_it_builds() -> None:
+    assert sorted(_texts_of(_BuildsAppClasses)) == [
+        "Words from a built class",
+        "Words from a dataclass's post init",
+    ]

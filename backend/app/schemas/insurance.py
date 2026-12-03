@@ -146,7 +146,7 @@ class CoverageEntry(BaseModel):
 
     @model_validator(mode="after")
     def _only_the_slots_this_coverage_has(self):
-        slots = dict(COVERAGE_BY_KEY[self.coverage_key].slots())
+        slots = {name: slot for name, slot in COVERAGE_BY_KEY[self.coverage_key].slots()}
         for name in ("limit_primary", "limit_secondary", "deductible", "premium"):
             value = getattr(self, name)
             if value is None:
