@@ -172,6 +172,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const parseReceiptMutation = useParseFuelReceipt(vin)
   const [vehicleFuelType, setVehicleFuelType] = useState<string>('')
   const [vehicleFuelTypeSecondary, setVehicleFuelTypeSecondary] = useState<string>('')
+  // Until the vehicle GET settles the boxes on screen are a guess (litres for everyone).
+  // A failed GET settles it too, so the default layout stands.
+  const [vehicleLoaded, setVehicleLoaded] = useState(false)
   // #211 — the country whose pump names and octane scale apply: the
   // vehicle's registration country first, then the person's, then the
   // instance's. No country, or a country without a profile, means the
@@ -482,6 +485,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         }
       } catch {
         // Silent fail - non-critical auto-populate
+      } finally {
+        setVehicleLoaded(true)
       }
     }
     fetchVehicle()
@@ -1459,8 +1464,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           </div>
 
           {/* #211 — the prices the linked station reports, where a source covers the country */}
-          {/* Shown wherever the litres box is, so a range-extender gets its pump price too */}
-          {fuelPriceSource && hasLinkedStation && showGallons && (
+          {/* Shown wherever the litres box is, so a range-extender gets its pump price too.
+              Not before the vehicle loads, when every vehicle has the litres box. */}
+          {fuelPriceSource && hasLinkedStation && vehicleLoaded && showGallons && (
             <FuelPriceHint
               prices={fuelPrices.data}
               loading={fuelPrices.isLoading}

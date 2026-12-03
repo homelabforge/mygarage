@@ -67,8 +67,9 @@ const rex = {
   fuel_type: 'electric', fuel_type_secondary: 'gasoline',
 } as Vehicle & { fuel_type_secondary: string }
 const ev = { ...rex, nickname: 'EV', fuel_type_secondary: '' }
-/** The vehicle the GET hands back. */
+/** The vehicle the GET hands back, after `gate` resolves when there is one. */
 let served: Vehicle = rex
+let gate: Promise<void> | null = null
 const priceButton = (): HTMLElement | null => screen.queryByRole('button', { name: 'fuel.pricesUseThisPrice' })
 
 const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -77,9 +78,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   served = rex
-  mockedApiGet.mockImplementation((url: string) =>
-    Promise.resolve({ data: String(url).includes('/fuel') ? { records: [] } : served })
-  )
+  gate = null
+  mockedApiGet.mockImplementation(async (url: string) => {
+    if (String(url).includes('/fuel')) return { data: { records: [] } }
+    if (gate) await gate
+    return { data: served }
+  })
 })
 
 describe('FuelRecordForm: the station price on a range-extender', () => {
@@ -110,5 +114,36 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
     await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
     expect(document.getElementById('liters')).toBeNull()
     expect(priceButton()).toBeNull()
+  })
+
+  it('a pure EV gets no pump price while it loads either', async () => {
+    // Every vehicle has the litres box until the GET comes back, so the hint waits for it.
+    served = ev
+    let release = (): void => {}
+    gate = new Promise<void>((resolve) => { release = resolve })
+    const stored = {
+      id: 4, vin: VIN, date: '2026-01-05', odometer_km: 1000, kwh: 40,
+      price_per_unit: 0.35, price_basis: 'per_kwh', station_address_book_id: 5, station_name: 'Station',
+    }
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('liters')).not.toBeNull())
+    expect(priceButton()).toBeNull()
+    release()
+    await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
+    expect(priceButton()).toBeNull()
+  })
+
+  it('a range-extender gets its pump price once it loads', async () => {
+    let release = (): void => {}
+    gate = new Promise<void>((resolve) => { release = resolve })
+    const stored = {
+      id: 3, vin: VIN, date: '2026-01-05', odometer_km: 1000, liters: 30,
+      price_per_unit: 1.8, price_basis: 'per_volume', station_address_book_id: 5, station_name: 'Station',
+    }
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('liters')).not.toBeNull())
+    expect(priceButton()).toBeNull()
+    release()
+    expect(await screen.findByRole('button', { name: 'fuel.pricesUseThisPrice' })).toBeInTheDocument()
   })
 })
