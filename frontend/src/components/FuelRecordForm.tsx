@@ -1443,7 +1443,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           </div>
 
           {/* #211 — the prices the linked station reports, where a source covers the country */}
-          {fuelPriceSource && hasLinkedStation && !isElectric && (
+          {/* Shown wherever the litres box is, so a range-extender gets its pump price too */}
+          {fuelPriceSource && hasLinkedStation && showGallons && (
             <FuelPriceHint
               prices={fuelPrices.data}
               loading={fuelPrices.isLoading}

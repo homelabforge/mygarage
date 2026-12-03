@@ -1,0 +1,96 @@
+/**
+ * The station's pump price hint (#211) on a range-extender: it shows whenever the
+ * litres box does, and using a price saves it per volume.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { render } from '../../__tests__/test-utils'
+import FuelRecordForm from '../FuelRecordForm'
+import type { Vehicle } from '../../types/vehicle'
+
+const mockedApiGet = vi.fn()
+const mockedApiPost = vi.fn().mockResolvedValue({ data: {} })
+const mockedApiPut = vi.fn().mockResolvedValue({ data: {} })
+
+vi.mock('../../services/api', () => ({
+  default: {
+    get: (...args: unknown[]) => mockedApiGet(...args),
+    post: (...args: unknown[]) => mockedApiPost(...args),
+    put: (...args: unknown[]) => mockedApiPut(...args),
+  },
+}))
+
+vi.mock('../../hooks/useUnitPreference', async () => {
+  const { METRIC_UNITS } = await import('@/__tests__/factories')
+  const unitPreference = () => ({ system: 'metric', showBoth: false, units: METRIC_UNITS })
+  return { useUnitPreference: unitPreference, useAccountUnitPreference: unitPreference }
+})
+
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '24h' }) }))
+
+// A country whose profile names a pump price source, and one station reporting E10 at 1.80.
+vi.mock('../../hooks/useResolvedCountry', () => ({ useResolvedCountry: () => 'FR' }))
+vi.mock('../../hooks/queries/useCountryProfile', () => ({
+  useCountryProfile: () => ({
+    data: {
+      country: 'FR',
+      fuel: { octane_scale: 'RON', diesel_dyed_distinction: false, grades: [] },
+      data_sources: { recalls: [], fuel_prices: 'prix-carburants' },
+    },
+    isLoading: false,
+  }),
+}))
+vi.mock('../../hooks/queries/useFuelPrices', () => ({
+  useFuelPrices: () => ({
+    data: {
+      provider: 'prix-carburants',
+      country: 'FR',
+      currency: 'EUR',
+      stations: [
+        {
+          external_id: '1',
+          name: 'Station',
+          prices: [{ grade: 'E10', octane: null, price: '1.80', currency: 'EUR', updated_at: null }],
+        },
+      ],
+      warnings: [],
+    },
+    isLoading: false,
+  }),
+}))
+
+const VIN = 'TEST12345678901234'
+const rex = {
+  vin: VIN, nickname: 'REx', vehicle_type: 'Car', year: 2019, make: 'BMW', model: 'i3',
+  created_at: '2024-01-15T00:00:00Z', archived_visible: true,
+  fuel_type: 'electric', fuel_type_secondary: 'gasoline',
+} as Vehicle & { fuel_type_secondary: string }
+
+const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelector('form') as HTMLFormElement
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  mockedApiGet.mockImplementation((url: string) =>
+    Promise.resolve({ data: String(url).includes('/fuel') ? { records: [] } : rex })
+  )
+})
+
+describe('FuelRecordForm: the station price on a range-extender', () => {
+  it('shows the pump price and saves it per volume', async () => {
+    // Keyed on "not an EV", a REx never saw its station's petrol price.
+    const stored = {
+      id: 3, vin: VIN, date: '2026-01-05', odometer_km: 1000, liters: 30,
+      price_per_unit: 0.4, price_basis: 'per_kwh', station_address_book_id: 5, station_name: 'Station',
+    }
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.pricesUseThisPrice' }))
+    expect((document.getElementById('price_basis') as HTMLSelectElement).value).toBe('per_volume')
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ price_basis: 'per_volume', price_per_unit: 1.8 })
+  })
+})
