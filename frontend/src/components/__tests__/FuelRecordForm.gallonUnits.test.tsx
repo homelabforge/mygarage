@@ -743,6 +743,17 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(postedPayload().liters).toBeUndefined()
   })
 
+  it('litres a pure EV hides never count as the amount', async () => {
+    // With no kWh, the hidden litres would have let the charge save with no amount at all.
+    await evAfterLateLitres('7.925')
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.needsAmount')).toBeInTheDocument()
+    expect(fuelPosted()).toBe(false)
+  })
+
   it('a 0 in the litres box of a range-extender charge still prices per kWh', async () => {
     unitPrefMock.units = IMPERIAL_UNITS
     const payload = await fillByHand(rex, { liters: '0', kwh: '10' }, '0.15')
