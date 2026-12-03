@@ -1,6 +1,6 @@
 /**
- * The station's pump price hint (#211) on a range-extender: it shows whenever the
- * litres box does, and using a price saves it per volume.
+ * The station's pump price hint (#211): it shows whenever the litres box does, so a
+ * range-extender gets it and a pure EV doesn't, and using a price saves it per volume.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
@@ -66,14 +66,19 @@ const rex = {
   created_at: '2024-01-15T00:00:00Z', archived_visible: true,
   fuel_type: 'electric', fuel_type_secondary: 'gasoline',
 } as Vehicle & { fuel_type_secondary: string }
+const ev = { ...rex, nickname: 'EV', fuel_type_secondary: '' }
+/** The vehicle the GET hands back. */
+let served: Vehicle = rex
+const priceButton = (): HTMLElement | null => screen.queryByRole('button', { name: 'fuel.pricesUseThisPrice' })
 
 const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelector('form') as HTMLFormElement
 
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  served = rex
   mockedApiGet.mockImplementation((url: string) =>
-    Promise.resolve({ data: String(url).includes('/fuel') ? { records: [] } : rex })
+    Promise.resolve({ data: String(url).includes('/fuel') ? { records: [] } : served })
   )
 })
 
@@ -92,5 +97,18 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ price_basis: 'per_volume', price_per_unit: 1.8 })
+  })
+
+  it('a pure EV gets no pump price', async () => {
+    // A per-litre pump price on a charge is what saved per volume before; no litres box, no hint.
+    served = ev
+    const stored = {
+      id: 4, vin: VIN, date: '2026-01-05', odometer_km: 1000, kwh: 40,
+      price_per_unit: 0.35, price_basis: 'per_kwh', station_address_book_id: 5, station_name: 'Station',
+    }
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
+    expect(document.getElementById('liters')).toBeNull()
+    expect(priceButton()).toBeNull()
   })
 })
