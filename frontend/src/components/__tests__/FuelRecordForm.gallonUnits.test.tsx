@@ -872,13 +872,13 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(postedPayload().price_per_unit).toBeCloseTo(3, 2)
   })
 
-  it('a per-tank basis drops the per-volume price example', async () => {
+  it.each(['per_tank', 'per_weight'])('a %s basis drops the per-volume price example', async (basis) => {
     unitPrefMock.units = IMPERIAL_UNITS
     serveVehicle(vehicle)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
     expect(field('price_per_unit').getAttribute('placeholder')).toBeTruthy()
-    fireEvent.change(field('price_basis'), { target: { value: 'per_tank' } })
+    fireEvent.change(field('price_basis'), { target: { value: basis } })
     expect(field('price_per_unit').getAttribute('placeholder') ?? '').toBe('')
   })
 

@@ -1475,7 +1475,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                 id="price_per_unit"
                 {...registerDecimal(register, 'price_per_unit')}
                 placeholder={
-                  priceBasis === 'per_kwh' ? '0.130' : priceBasis === 'per_tank' ? undefined : VOLUME_EXAMPLES[units.volume].price
+                  // Only per volume and per kWh have an example; a per-gallon number under "per tank" or "per lb" misleads.
+                  priceBasis === 'per_kwh'
+                    ? '0.130'
+                    : priceBasis === 'per_tank' || priceBasis === 'per_weight'
+                      ? undefined
+                      : VOLUME_EXAMPLES[units.volume].price
                 }
                 invalid={!!errors.price_per_unit}
                 disabled={isSubmitting}
