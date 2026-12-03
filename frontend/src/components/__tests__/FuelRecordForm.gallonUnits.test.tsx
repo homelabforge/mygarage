@@ -870,6 +870,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
     expect(postedPayload().price_basis).toBe('per_volume')
     expect(postedPayload().price_per_unit).toBeCloseTo(3, 2)
+    // And the total is the propane's, 2.642 x 11.356, not the 5 kWh's 56.78.
+    expect(postedPayload().cost).toBe(30)
   })
 
   it.each(['per_tank', 'per_weight'])('a %s basis drops the per-volume price example', async (basis) => {
