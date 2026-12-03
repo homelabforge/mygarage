@@ -1,6 +1,6 @@
 """The fuel webhook's vocabulary fields say what they take.
 
-A webhook caller (Home Assistant, a shell script) reads the 422 and /docs, not
+A webhook caller (Home Assistant, a shell script) reads the 422 and /openapi.json, not
 a form's dropdown. The 422s are plain words now, so the allowed values live in
 each field's description, and the short non-code lists in the message too.
 """

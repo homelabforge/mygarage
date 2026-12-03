@@ -39,7 +39,7 @@ from app.utils.household_time import household_today
 
 
 def _one_of(values: tuple[str, ...]) -> str:
-    """A field description naming what it takes, for /docs: the 422 doesn't list it."""
+    """A field description naming what it takes, for /openapi.json: the 422 doesn't list it."""
     return "One of: " + ", ".join(values)
 
 
