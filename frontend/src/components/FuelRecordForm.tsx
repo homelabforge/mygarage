@@ -307,6 +307,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         {
           ...values,
           liters: showGallons ? values.liters : undefined,
+          // Only litres can hold a value while hidden (the pre-load layout); kWh and propane match for symmetry.
           kwh: showKwh ? values.kwh : undefined,
           propane_liters: showPropane ? values.propane_liters : undefined,
         },
@@ -1271,7 +1272,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useEffect(() => {
     if (record || basisChosenRef.current) return
     // Only a box the vehicle shows counts, and only with a number above 0, so litres left
-    // from the pre-load layout or a stray 0 can't flip a charge to per volume.
+    // from the pre-load layout or a stray 0 can't flip a charge to per volume. Only litres
+    // can be hidden with a value; the kWh and propane checks are there for symmetry.
     const volume = shownAmount(showGallons, filledLiters) ?? shownAmount(showPropane, filledPropane)
     const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
