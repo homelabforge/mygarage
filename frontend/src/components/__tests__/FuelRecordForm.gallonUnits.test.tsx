@@ -525,7 +525,7 @@ describe('FuelRecordForm: the price cap is in $/L or $/kg, as the basis select s
 // mounts, so an EV charge was saved as a per-volume price, divided by 3.785 for a
 // gallon user. The basis now follows the vehicle on create, and a receipt's price,
 // which is always per litre, sets per volume.
-describe('FuelRecordForm: the price basis follows the vehicle and the receipt', () => {
+describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a pick and a price-bearing fill', () => {
   const ev = { ...vehicle, fuel_type: 'electric' } as Vehicle
   const rex = { ...vehicle, fuel_type: 'electric', fuel_type_secondary: 'gasoline' } as Vehicle
   /** Serve `v` as the vehicle, after `gate` resolves when one is given. */
