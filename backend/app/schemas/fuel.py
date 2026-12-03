@@ -144,6 +144,10 @@ def _validate_fuel_grade(v: str | None) -> str | None:
     return cleaned
 
 
+#: 10,000 hours, past any trip timer an OBC shows and well inside the int4 column
+#: (2,147,483,647), which PostgreSQL's driver answered with a 500 past its top.
+OBC_TRIP_DURATION_MAX_S = 36_000_000
+
 #: What a trip duration the parser can't read gets told.
 OBC_DURATION_FORMAT = "Enter the trip duration as seconds, HH:MM or HH:MM:SS"
 
@@ -411,6 +415,7 @@ class FuelRecordBase(BaseModel):
         default=None,
         description="OBC reported trip duration in seconds",
         ge=0,
+        le=OBC_TRIP_DURATION_MAX_S,
     )
 
     @field_validator("obc_trip_duration_s", mode="before")
@@ -676,7 +681,7 @@ class FuelRecordUpdate(BaseModel):
     outside_temp_c: Decimal | None = Field(default=None, ge=Decimal("-60.0"), le=Decimal("70.0"))
     obc_l_per_100km: Decimal | None = Field(default=None, ge=0, le=Decimal("999.9999"))
     obc_avg_speed_kmh: Decimal | None = Field(default=None, ge=0, le=9999.9)
-    obc_trip_duration_s: int | None = Field(default=None, ge=0)
+    obc_trip_duration_s: int | None = Field(default=None, ge=0, le=OBC_TRIP_DURATION_MAX_S)
 
     # NOT NULL columns: omitted keeps the stored value, null is a 422.
     _no_null = reject_null("date", "is_full_tank", "is_hauling", "missed_fillup")

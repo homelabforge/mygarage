@@ -8939,6 +8939,7 @@
           "obc_trip_duration_s": {
             "anyOf": [
               {
+                "maximum": 36000000.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -10092,6 +10093,7 @@
           "obc_trip_duration_s": {
             "anyOf": [
               {
+                "maximum": 36000000.0,
                 "minimum": 0.0,
                 "type": "integer"
               },

@@ -366,6 +366,59 @@ class TestFuelRecordRoutes:
 
         assert response.status_code == 422  # Validation error
 
+    @pytest.mark.parametrize("duration", ["9999999999", "600000:00", "10000:00:01"])
+    async def test_a_trip_duration_past_the_cap_is_refused_on_create_and_edit(
+        self, client: AsyncClient, auth_headers, test_vehicle, duration: str
+    ):
+        """The column is a 32-bit integer, so on PostgreSQL anything over
+        2,147,483,647 seconds was a 500 from the driver. 10,000 hours is the cap."""
+        vin = test_vehicle["vin"]
+        body = {
+            "vin": vin,
+            "date": "2024-01-15",
+            "liters": 40.0,
+            "odometer_km": 24944.77,
+            "is_full_tank": True,
+        }
+        created = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            json={**body, "obc_trip_duration_s": duration},
+            headers=auth_headers,
+        )
+        assert created.status_code == 422, created.text
+        (problem,) = created.json()["details"]
+        assert problem["loc"] == ["body", "obc_trip_duration_s"]
+        assert problem["msg"] == "Input should be less than or equal to 36000000"
+
+        saved = await client.post(f"/api/vehicles/{vin}/fuel", json=body, headers=auth_headers)
+        assert saved.status_code == 201, saved.text
+        edited = await client.put(
+            f"/api/vehicles/{vin}/fuel/{saved.json()['id']}",
+            json={"obc_trip_duration_s": duration},
+            headers=auth_headers,
+        )
+        assert edited.status_code == 422, edited.text
+        assert edited.json()["details"][0]["loc"] == ["body", "obc_trip_duration_s"]
+
+    async def test_a_trip_duration_at_the_cap_saves(
+        self, client: AsyncClient, auth_headers, test_vehicle
+    ):
+        vin = test_vehicle["vin"]
+        response = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            json={
+                "vin": vin,
+                "date": "2024-01-15",
+                "liters": 40.0,
+                "odometer_km": 24944.77,
+                "is_full_tank": True,
+                "obc_trip_duration_s": "10000:00",
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["obc_trip_duration_s"] == 36_000_000
+
     async def test_fuel_record_pagination(
         self, client: AsyncClient, auth_headers, test_vehicle_with_records
     ):
