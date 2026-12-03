@@ -610,7 +610,13 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     ['UK gallon', UK_IMPERIAL_UNITS],
   ] as const
   /** Create on `v`, fill `amounts` and `price` by hand, save, and hand back the payload. */
-  async function fillByHand(v: Vehicle, amounts: Record<string, string>, price: string, basis?: string): Promise<Record<string, unknown>> {
+  async function fillByHand(
+    v: Vehicle,
+    amounts: Record<string, string>,
+    price: string,
+    basis?: string,
+    after: Record<string, string> = {}
+  ): Promise<Record<string, unknown>> {
     serveVehicle(v)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('kwh')).not.toBeNull())
@@ -620,6 +626,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.change(field('price_per_unit'), { target: { value: price } })
     // Picked last, so the total has to follow the pick and not just the price.
     if (basis) fireEvent.change(field('price_basis'), { target: { value: basis } })
+    for (const [id, value] of Object.entries(after)) fireEvent.change(field(id), { target: { value } })
     fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
@@ -877,6 +884,14 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     unitPrefMock.units = IMPERIAL_UNITS
     const payload = await fillByHand(rex, { liters: '7.925', kwh: '10' }, '0.15', 'per_kwh')
     expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15, kwh: 10, cost: 1.5 })
+  })
+
+  it('litres typed last on a range-extender charge move the total to the litres', async () => {
+    // The kWh put the basis on per kWh, and the litres move it to per volume after the
+    // total is worked out, so the total has to follow the litres already.
+    unitPrefMock.units = IMPERIAL_UNITS
+    const payload = await fillByHand(rex, { kwh: '10' }, '0.15', undefined, { liters: '7.925' })
+    expect(payload).toMatchObject({ price_basis: 'per_volume', cost: 1.19 })
   })
 
   it('a range-extender price typed before its litres totals the litres', async () => {
