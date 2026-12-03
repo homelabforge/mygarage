@@ -1863,6 +1863,7 @@
       "uploadSuccess": "Window sticker uploaded successfully! Review the extracted data below.",
       "saveSuccess": "Window sticker data saved successfully!",
       "uploadUnconfirmed": "We couldn't confirm the upload, so it may have saved. Close this to reload the page, then check the sticker before you upload again.",
+      "readerBusy": "Another document is still being read, so this upload didn't go through and the sticker on file is as it was. Try again in a moment.",
       "dragDropPrompt": "Drag and drop your window sticker here, or click to select",
       "selectFile": "Select File",
       "cancel": "Cancel",

@@ -643,6 +643,43 @@ describe('WindowStickerUpload upload: a lost answer still reloads', () => {
     expect(onClose).toHaveBeenCalledWith(false)
   })
 
+  it('a busy PDF reader says to retry and that the sticker on file was kept, not "may have saved"', async () => {
+    // The backend's own busy answer (handle_pdf_busy): the replacement was
+    // rolled back and its file dropped, so a retry is safe.
+    const user = userEvent.setup({ applyAccept: false })
+    apiPost.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 503',
+      response: {
+        status: 503,
+        headers: { 'retry-after': '30' },
+        data: { detail: 'Another document is still being read. Try again in a moment.', code: 'pdf_busy' },
+      },
+    })
+    const onClose = vi.fn()
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={onClose} />)
+    await startUpload(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('windowSticker.misc.readerBusy')
+    expect(alert).not.toHaveTextContent('windowSticker.misc.uploadUnconfirmed')
+    // The retry is offered, and nothing changed, so close doesn't reload.
+    expect(screen.getByRole('button', { name: 'windowSticker.uploadAndExtract' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'windowSticker.misc.cancel' }))
+    expect(onClose).toHaveBeenCalledWith(false)
+  })
+
+  it('a 503 without the busy code still reads as maybe saved', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    apiPost.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 503',
+      response: { status: 503, data: { detail: 'Service Unavailable' } },
+    })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await startUpload(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('windowSticker.misc.uploadUnconfirmed')
+  })
+
   it('a 4xx with a response keeps the usual error and closes without a reload', async () => {
     const user = userEvent.setup({ applyAccept: false })
     apiPost.mockRejectedValueOnce({

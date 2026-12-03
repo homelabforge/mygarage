@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, type ReactElement, type SyntheticEvent } f
 import { useTranslation } from 'react-i18next'
 import { Upload, FileText, DollarSign, Fuel, Edit2, Save, Palette, Shield, Leaf, Cog, Car } from 'lucide-react'
 import api from '../services/api'
-import { actionErrorMessage } from '../utils/httpErrorHandler'
+import { actionErrorMessage, isPdfBusy } from '../utils/httpErrorHandler'
 import {
   applyControlledFieldErrors,
   withoutFieldError,
@@ -259,6 +259,11 @@ function WindowStickerUpload({
         WINDOW_STICKER_KNOWN_FIELDS,
         economyUnits(u.consumption)
       )
+      // A busy reader rolled the upload back, so the sticker on file stands and a retry is safe.
+      if (isPdfBusy(err)) {
+        setError(t('windowSticker.misc.readerBusy'))
+        return
+      }
       if (parsed.isNetworkError || (parsed.status >= 500 && !failedBeforeSaving(err))) {
         setMaybeUploaded(true)
         setError(t('windowSticker.misc.uploadUnconfirmed'))

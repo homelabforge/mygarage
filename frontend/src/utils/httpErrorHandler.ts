@@ -397,6 +397,16 @@ export function statusDetail(error: unknown, status: number): unknown {
   return response?.status === status ? response.data?.detail : undefined
 }
 
+/**
+ * The 503 a document read answers when another upload held the PDF reader
+ * (`code: pdf_busy`). Nothing was read or saved, so a retry is safe.
+ */
+export function isPdfBusy(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } }).response
+  return response?.status === 503 && response.data?.code === 'pdf_busy'
+}
+
 /** The 422 any document read answers for a photo with more pixels than the server reads. */
 export function isPhotoTooLarge(error: unknown): boolean {
   return statusDetail(error, 422) === 'photo_too_large'
