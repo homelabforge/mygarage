@@ -873,13 +873,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const totalFor = useCallback((values: FuelRecordFormData): number | undefined => {
     // Same amounts the basis counts. A basis that still follows the fill is worked out here,
     // since the effect that moves it runs later.
-    const volume = shownAmount(showGallons, values.liters) ?? (record ? undefined : shownAmount(showPropane, values.propane_liters))
+    const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
     const energy = shownAmount(showKwh, values.kwh)
     const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
     // A price per tank or per lb isn't per the amount, so there's no total to work out.
     if (basis === 'per_tank' || basis === 'per_weight') return undefined
-    // A propane plug-in's edit holds its amount in the propane box, so it doesn't fall back to the kWh.
-    if (record && basis !== 'per_kwh' && volume === undefined && shownAmount(showPropane, values.propane_liters) !== undefined) return undefined
     // The basis's own amount, or the other one when that's empty (on edit, a row saved on the wrong basis).
     const volumeNum = basis === 'per_kwh' ? (energy ?? volume) : (volume ?? energy)
     const priceNum = readNumber(values.price_per_unit)
@@ -896,9 +894,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // alone: a receipt is often not exactly volume by price, because a car
   // wash or a bag of ice rode along on the same swipe.
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate'], (values, name) => {
-    // An edit re-totals on litres, kWh, price and rebate only, as it always has. A basis switch
-    // there would just replace a stored total, and propane rows never had one.
-    if (record && (name === 'price_basis' || name === 'propane_liters')) return
+    // A basis switch on an edit would just replace a stored total.
+    if (record && name === 'price_basis') return
+    // And a propane change on an edit only re-totals a total priced on the propane, so a row
+    // priced on its litres or its kWh keeps what it stored.
+    if (record && name === 'propane_liters' && (shownAmount(showGallons, values.liters) !== undefined || (values.price_basis === 'per_kwh' && shownAmount(showKwh, values.kwh) !== undefined))) return
     const total = totalFor(values)
     if (total !== undefined) setValue('cost', total)
   })
