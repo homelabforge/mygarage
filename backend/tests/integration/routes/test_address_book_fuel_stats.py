@@ -339,6 +339,39 @@ class TestStationSpend:
 
         assert stats == {"fill_count": 1, "total_spent": "60.00", "kinds": []}
 
+    async def test_a_fill_with_two_fuels_stays_out_of_the_average(
+        self, client, owner_headers, garage
+    ):
+        """An RV's diesel and propane on one record, $250 together. Its whole
+        cost over the 20 L of propane read as $12.50/L propane. The cost isn't
+        split per fuel, so it counts in spend and nowhere else."""
+        station = await garage.station()
+        await garage.fill(
+            station,
+            liters=Decimal("100"),
+            propane_liters=Decimal("20"),
+            cost=Decimal("250"),
+            fuel_type_used="diesel",
+        )
+        await garage.fill(station, propane_liters=Decimal("10"), cost=Decimal("25"))
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats is not None
+        assert stats["fill_count"] == 2
+        assert Decimal(stats["total_spent"]) == Decimal("275")
+        assert _kinds(stats) == {"propane": (Decimal("10"), Decimal("25"))}
+
+    async def test_a_charge_with_litres_on_it_stays_out_of_the_average(
+        self, client, owner_headers, garage
+    ):
+        station = await garage.station()
+        await garage.fill(station, kwh=Decimal("30"), liters=Decimal("20"), cost=Decimal("45"))
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats == {"fill_count": 1, "total_spent": "45.00", "kinds": []}
+
     async def test_a_station_with_no_fills_has_no_stats(self, client, owner_headers, garage):
         station = await garage.station()
 

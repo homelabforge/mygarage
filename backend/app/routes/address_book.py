@@ -101,6 +101,8 @@ async def _station_fuel_stats(
     else propane if it has propane litres or a tank size and count, else the
     fuel that came out of the pump (see `_PUMP_FUEL`; "liquid" when there's no
     type). The average per kind is spend over quantity, from fills with both.
+    A fill with two fuels on it (diesel and propane on an RV, kWh and litres)
+    has one cost for both, so it counts in spend but in no average.
     """
     electric = FuelRecord.kwh.is_not(None)
     propane = or_(
@@ -124,12 +126,18 @@ async def _station_fuel_stats(
         (propane, FuelRecord.propane_liters),
         else_=FuelRecord.liters,
     )
+    fuels_on_it = (
+        case((FuelRecord.kwh > 0, 1), else_=0)
+        + case((FuelRecord.propane_liters > 0, 1), else_=0)
+        + case((FuelRecord.liters > 0, 1), else_=0)
+    )
     fills = (
         select(
             FuelRecord.station_address_book_id.label("station_id"),
             kind.label("kind"),
             quantity.label("quantity"),
             FuelRecord.cost.label("cost"),
+            fuels_on_it.label("fuels"),
         )
         .join(Vehicle, Vehicle.vin == FuelRecord.vin)
         .where(FuelRecord.station_address_book_id.in_(entry_ids))
@@ -139,7 +147,7 @@ async def _station_fuel_stats(
         fills = fills.where(scope)
     # One row per fill with its kind and quantity, then summed per station and kind.
     sub = fills.subquery()
-    priced = and_(sub.c.cost.is_not(None), sub.c.quantity > 0)
+    priced = and_(sub.c.cost.is_not(None), sub.c.quantity > 0, sub.c.fuels < 2)
     rows = await db.execute(
         select(
             sub.c.station_id,
