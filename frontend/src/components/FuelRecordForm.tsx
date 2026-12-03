@@ -36,6 +36,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { UnitFormatter } from '../utils/units'
 import {
   canonicalFromPriceField,
+  LITERS_WIRE_DECIMALS,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
@@ -58,7 +59,7 @@ import { formatDateForInput } from '../utils/dateUtils'
 import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInput24'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
-import { applyServerErrors } from '../utils/apiFormErrors'
+import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveLocale } from '../constants/i18n'
@@ -1023,8 +1024,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         'notes',
       ], {
         odometer_km: u.distance,
-        liters: u.volume,
-        propane_liters: u.volume,
+        liters: editableAt(u.volume, LITERS_WIRE_DECIMALS),
+        propane_liters: editableAt(u.volume, LITERS_WIRE_DECIMALS),
         outside_temp_c: u.temperature,
         obc_l_per_100km: u.consumption,
         obc_avg_speed_kmh: u.speed,

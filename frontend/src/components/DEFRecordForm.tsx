@@ -12,6 +12,7 @@ import { useUnitPreference } from '../hooks/useUnitPreference'
 import { UnitFormatter } from '../utils/units'
 import {
   canonicalFromPriceField,
+  LITERS_WIRE_DECIMALS,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
@@ -23,7 +24,7 @@ import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { formatDateForInput } from '../utils/dateUtils'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
-import { applyServerErrors } from '../utils/apiFormErrors'
+import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -237,7 +238,7 @@ function DEFRecordForm({
         'source',
         'brand',
         'notes',
-      ], { odometer_km: u.distance, liters: u.volume })
+      ], { odometer_km: u.distance, liters: editableAt(u.volume, LITERS_WIRE_DECIMALS) })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('def.saveAction')))
       }

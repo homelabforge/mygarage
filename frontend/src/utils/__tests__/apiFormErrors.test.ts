@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { Path } from 'react-hook-form'
-import { applyServerErrors, applyControlledFieldErrors, pastBaseline, withoutFieldError } from '@/utils/apiFormErrors'
+import {
+  applyServerErrors,
+  applyControlledFieldErrors,
+  editableAt,
+  pastBaseline,
+  withoutFieldError,
+} from '@/utils/apiFormErrors'
 import { actionErrorMessage } from '@/utils/httpErrorHandler'
 import { makeUnitFormat } from '@/utils/unitFormat'
 import { IMPERIAL_UNITS, METRIC_UNITS } from '@/__tests__/factories'
@@ -101,6 +107,46 @@ describe('the parsed error the apply functions hand back', () => {
   })
 })
 
+describe("a model's rule no field shows", () => {
+  interface VisitValues {
+    notes?: string
+  }
+
+  it('reads in the banner in its own words, each once', () => {
+    const err = axios422([
+      { type: 'value_error', loc: ['body', 'line_items', '0', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+      { type: 'value_error', loc: ['body', 'line_items', '2', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+      { type: 'assertion_error', loc: ['body', 'vehicles', '0', 'coverages', '1'], msg: 'A coverage was given an amount it does not have' },
+    ])
+    const r = applyControlledFieldErrors(err, ['notes'])
+    expect(actionErrorMessage(r.parsed, 'save the visit')).toBe(
+      'This reminder needs a due date. A coverage was given an amount it does not have'
+    )
+  })
+
+  it('stays with its field when the form shows that field, and leaves the banner', () => {
+    const err = axios422([
+      { type: 'value_error', loc: ['body', 'notes'], msg: 'Value error, Notes are too shouty' },
+      { type: 'value_error', loc: ['body', 'line_items', '0'], msg: 'Value error, The line items got mixed up' },
+    ])
+    const setFieldError = vi.fn()
+    const r = applyServerErrors<VisitValues>(setFieldError, err, ['notes'])
+    expect(setFieldError).toHaveBeenCalledWith('notes', { type: 'server', message: 'Notes are too shouty' })
+    expect(actionErrorMessage(r.parsed, 'save the visit')).toBe('The line items got mixed up')
+  })
+
+  it('still says check your input beside one for a problem with no words of its own', () => {
+    const err = axios422([
+      { type: 'value_error', loc: ['body', 'line_items', '0', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+      { type: 'missing', loc: ['body', 'line_items', '0', 'description'], msg: 'Field required' },
+    ])
+    const r = applyControlledFieldErrors(err, ['notes'])
+    expect(actionErrorMessage(r.parsed, 'save the visit')).toBe(
+      'This reminder needs a due date. Failed to save the visit. Please check your input.'
+    )
+  })
+})
+
 describe('withoutFieldError', () => {
   // Guard: it passed the day it was written. The form tests can't see this one,
   // so the mutant that kills it is dropping the hasOwn early return (always copy),
@@ -180,6 +226,18 @@ describe('a server bound on a field the form shows in converted units', () => {
     expect(actionErrorMessage(loose.parsed, 'save the record')).toBe(
       'The end date is too early. Failed to save the record. Please check your input.'
     )
+  })
+
+  it('says a bound at the precision the field takes, not the readout', () => {
+    // A fuel volume reads to two places and takes three: 9,999.999 L is a value it sends.
+    const volume = { odometer_km: editableAt(km.volume, 3) }
+    expect(placed(bound('less_than_equal', { le: 9999.999 }), volume)).toBe('Must be at most 9,999.999 L')
+    expect(placed(bound('less_than_equal', { le: 9999.999 }), { odometer_km: km.volume })).toBe(
+      'Must be at most 9,999.99 L'
+    )
+    // In gallons it still floors, so the number quoted converts back under the cap.
+    const gallons = { odometer_km: editableAt(miles.volume, 3) }
+    expect(placed(bound('less_than_equal', { le: 9999.999 }), gallons)).toBe('Must be at most 2,641.720 gal')
   })
 
   it('turns the bound round for a unit that runs the other way (MPG)', () => {

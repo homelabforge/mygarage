@@ -567,6 +567,34 @@ describe('PolicyForm: a rejected submit (G1b-69)', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('a coverage rule no field shows toasts in its own words', async () => {
+    // CoverageEntry's model rule answers at the coverage's own loc, which has no field.
+    createMutateAsync.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: [{
+            type: 'value_error',
+            loc: ['body', 'vehicles', '0', 'coverages', '1'],
+            msg: "Value error, A coverage was given an amount it doesn't have",
+          }],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await fillPolicy(user)
+    await addVehicle(user, RAM, 'Full Coverage', 0)
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenCalledWith("A coverage was given an amount it doesn't have")
+  })
+
   it('saves a comma-decimal premium as a number', async () => {
     const user = userEvent.setup()
     render(<PolicyForm mode="create" onClose={vi.fn()} onSuccess={vi.fn()} />)

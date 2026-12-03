@@ -32,13 +32,18 @@ export interface FieldProblem {
 // Pydantic puts this in front of a validator's own message. Nobody wants to read it.
 const VALUE_ERROR_PREFIX = 'Value error, '
 
-// A validator's own rule, the only kind of whole-body problem worth showing as
-// words. A missing or malformed body is a client bug, so it stays generic.
+// A validator's own rule, the only kind of problem worth showing as words when
+// no field shows it. A missing or malformed body is a client bug, so it stays generic.
 const RULE_TYPES: ReadonlySet<string> = new Set(['value_error', 'assertion_error'])
+
+/** Whether a problem is one of the app's own rules, said in words. */
+export function isRule(problem: FieldProblem): boolean {
+  return RULE_TYPES.has(problem.type)
+}
 
 /** Whether a problem is one of the form's own rules about the whole body, said in words. */
 export function isFormRule(problem: FieldProblem): boolean {
-  return problem.field === FORM_LEVEL && RULE_TYPES.has(problem.type)
+  return problem.field === FORM_LEVEL && isRule(problem)
 }
 
 /** A loc is a path, so only names and list indexes belong in it. */

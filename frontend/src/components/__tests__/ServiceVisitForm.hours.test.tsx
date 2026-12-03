@@ -308,7 +308,24 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
-    expect(await screen.findByText('Failed to service.saveAction. Please check your input.')).toBeInTheDocument()
+    // A rule the server put into words says them, since no field can.
+    expect(await screen.findByText('Vendor not found')).toBeInTheDocument()
+  })
+
+  it("a line item reminder's rule reads in the banner in its own words, said once", async () => {
+    // ReminderCreate's rule on two line items answers at each one's own loc,
+    // which no field shows. The words are the server's, not "check your input".
+    mockedApiPut.mockRejectedValueOnce(axios422([
+      { type: 'value_error', loc: ['body', 'line_items', '0', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+      { type: 'value_error', loc: ['body', 'line_items', '1', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+    ]))
+    render(<ServiceVisitForm {...DEFAULT_PROPS} visit={editableVisit()} />)
+    await waitFor(() => expect(odometerInput()).toBeInTheDocument())
+
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(await screen.findByText('This reminder needs a due date')).toBeInTheDocument()
   })
 
   it('a bound on the odometer reads in km for a km user', async () => {
@@ -344,6 +361,6 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     await waitFor(() =>
       expect(screen.getByText('Notes must be 5000 characters or fewer')).toBeInTheDocument()
     )
-    expect(screen.getByText('Failed to service.saveAction. Please check your input.')).toBeInTheDocument()
+    expect(screen.getByText('Vendor not found')).toBeInTheDocument()
   })
 })

@@ -292,7 +292,7 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
 })
 
 // The server's bound is canonical. 99999999.99 km is 62137119.2 mi and
-// 9999.999 L is 2641.720 gal, floored so the number is one it takes.
+// 9999.999 L is 2641.720 gal, floored at the three places the field takes.
 describe('DEFRecordForm: a server bound reads in the unit its field shows', () => {
   it('guard: every converted field, for an imperial user', async () => {
     unitPrefMock.system = 'imperial'
@@ -301,7 +301,7 @@ describe('DEFRecordForm: a server bound reads in the unit its field shows', () =
     const wrong: string[] = []
     for (const [name, le, expected] of [
       ['odometer_km', 99999999.99, 'Must be at most 62,137,119 mi'],
-      ['liters', 9999.999, 'Must be at most 2,641.72 gal'],
+      ['liters', 9999.999, 'Must be at most 2,641.720 gal'],
     ] as const) {
       if (!(await boundReads(defForm(), createMock, name, le, expected))) wrong.push(name)
     }

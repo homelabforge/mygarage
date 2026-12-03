@@ -1,7 +1,7 @@
 import type { FieldValues, UseFormSetError, Path } from 'react-hook-form'
-import { parseApiError, tSafe } from './httpErrorHandler'
+import { parseApiError, tSafe, withUnplacedProblems } from './httpErrorHandler'
 import type { ParsedApiError } from './httpErrorHandler'
-import { isFormRule, type FieldProblem } from './apiValidation'
+import type { FieldProblem } from './apiValidation'
 import { formatAtPrecision, withUnitLabel, type QuantityFormat } from './unitFormat'
 
 /**
@@ -24,6 +24,14 @@ export function pastBaseline(unit: DisplayUnit, baseline: number): DisplayUnit {
     precision: unit.precision,
     toDisplay: (canonical) => (canonical == null ? null : unit.toDisplay(canonical - baseline)),
   }
+}
+
+/**
+ * A field that takes more places than its readout shows (a fuel volume takes
+ * three, its readout two), so a bound on it reads at the precision it accepts.
+ */
+export function editableAt(unit: DisplayUnit, precision: number): DisplayUnit {
+  return { label: unit.label, precision, toDisplay: (canonical) => unit.toDisplay(canonical) }
 }
 
 interface BoundRule {
@@ -60,8 +68,8 @@ function runsBackwards(unit: DisplayUnit): boolean {
 /**
  * A server bound said in the unit the field shows, or null to keep the
  * server's own text. The server's number is canonical (km, L, °C), so it reads
- * wrong under a field in miles. The number is rounded at the unit's precision
- * so the wording holds for every value the field can take.
+ * wrong under a field in miles. The number is rounded at the precision the
+ * field takes (see `editableAt`), the way that keeps it a number the server accepts.
  */
 function boundMessage(problem: FieldProblem, unit: DisplayUnit | undefined): string | null {
   const rule = BOUND_RULES[problem.type]
@@ -135,7 +143,7 @@ function splitFieldProblems(
 
 /** The parse, told which problems this form left unplaced, for the banner's wording. */
 function placed(parsed: ParsedApiError, unhandled: FieldProblem[]): ParsedApiError {
-  return { ...parsed, unplacedFieldProblems: unhandled.some((p) => !isFormRule(p)) }
+  return withUnplacedProblems(parsed, unhandled)
 }
 
 /**

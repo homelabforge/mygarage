@@ -16,7 +16,7 @@
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
-import { isFormRule, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
+import { isRule, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
 import type { FieldProblem } from './apiValidation'
 
 /**
@@ -91,6 +91,15 @@ function asSentences(messages: string[]): string {
   return messages.map((m) => m.trim().replace(/\.+$/, '')).join('. ')
 }
 
+/**
+ * What a banner says for these problems: each of the app's own rules once
+ * (two line items missing the same date say it once), or undefined if none is one.
+ */
+function ruleSentences(problems: FieldProblem[]): string | undefined {
+  const messages = [...new Set(problems.filter(isRule).map((p) => p.message))]
+  return messages.length > 0 ? asSentences(messages) : undefined
+}
+
 /** Resolve a (key, English) pair through i18next. */
 const translate = ([key, fallback]: Message): string => tSafe(key, fallback)
 
@@ -110,8 +119,8 @@ export interface ParsedApiError {
   /** Field-addressable problems from a 422. Empty for every other error. */
   fieldErrors: FieldProblem[]
   /**
-   * A 422 problem nothing shows: not a whole-form rule, and not under a field.
-   * The apply functions narrow it to what their form couldn't place.
+   * A 422 problem nothing shows: not a rule the banner says in words, and not
+   * under a field. The apply functions narrow it to what their form couldn't place.
    */
   unplacedFieldProblems: boolean
   /** Whether this is a network/connectivity error */
@@ -173,13 +182,13 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // unreadable Blob, so `.detail` never resolves there) plus any non-JSON
     // error page from a proxy. Leave `detail` undefined instead so
     // `getActionErrorMessage` falls through to its translated template.
-    // A whole-body problem (a model validator) is the one array item that
-    // reads as a sentence on its own, so it becomes the detail the banner shows.
-    const formLevel = fieldErrors.filter(isFormRule).map((p) => p.message)
+    // The app's own rules (a model validator, the whole body's or a nested
+    // line's) read as sentences on their own, so they become the detail the
+    // banner shows. Nothing is under a field yet: the apply functions take out
+    // what their form attaches (`withUnplacedProblems`).
+    const rules = status === 422 ? ruleSentences(fieldErrors) : undefined
     const detail = isFieldValidationIssueArray(rawDetail)
-      ? formLevel.length > 0
-        ? asSentences(formLevel)
-        : undefined
+      ? rules
       : typeof rawDetail === 'string'
         ? rawDetail
         : undefined
@@ -192,9 +201,9 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     if (status === 409 && detail && !detail.includes('Exception')) {
       message = detail
     }
-    // A 422 that says what's wrong with the whole form beats "could not be processed".
-    if (status === 422 && formLevel.length > 0 && detail) {
-      message = detail
+    // A 422 that says what's wrong in words beats "could not be processed".
+    if (status === 422 && rules) {
+      message = rules
     }
 
     return stamp({
@@ -202,7 +211,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
       message,
       detail,
       fieldErrors,
-      unplacedFieldProblems: fieldErrors.some((p) => !isFormRule(p)),
+      unplacedFieldProblems: fieldErrors.some((p) => !isRule(p)),
       isNetworkError: false,
       isTimeout: status === 504,
       shouldRetry: [502, 503, 504].includes(status),
@@ -234,6 +243,25 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     isTimeout: false,
     shouldRetry: false,
   })
+}
+
+/**
+ * The parse once a form has put some of its 422 problems under its own fields,
+ * so the banner speaks only for `unplaced`: a rule shown on its field isn't
+ * said again up top, and one with no field to go to still is.
+ */
+export function withUnplacedProblems(parsed: ParsedApiError, unplaced: FieldProblem[]): ParsedApiError {
+  const unplacedFieldProblems = unplaced.some((p) => !isRule(p))
+  if (parsed.status !== 422 || parsed.fieldErrors.length === 0) {
+    return { ...parsed, unplacedFieldProblems }
+  }
+  const rules = ruleSentences(unplaced)
+  return {
+    ...parsed,
+    detail: rules,
+    message: rules ?? translate(STATUS_MESSAGES[422]),
+    unplacedFieldProblems,
+  }
 }
 
 /**

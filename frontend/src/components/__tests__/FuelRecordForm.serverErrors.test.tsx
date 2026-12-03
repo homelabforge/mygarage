@@ -228,11 +228,11 @@ describe('FuelRecordForm: every field a 422 can name shows it', () => {
 describe('FuelRecordForm: a server bound reads in the unit its field shows', () => {
   const CASES: Array<[shape: 'gasoline' | 'propane', name: string, le: number, expected: string]> = [
     ['gasoline', 'odometer_km', 99999999.99, 'Must be at most 99,999,999 km'],
-    ['gasoline', 'liters', 9999.999, 'Must be at most 9,999.99 L'],
+    ['gasoline', 'liters', 9999.999, 'Must be at most 9,999.999 L'],
     ['gasoline', 'outside_temp_c', 70, 'Must be at most 70.0 °C'],
     ['gasoline', 'obc_l_per_100km', 999.9999, 'Must be at most 999.99 L/100km'],
     ['gasoline', 'obc_avg_speed_kmh', 9999.9, 'Must be at most 9,999 km/h'],
-    ['propane', 'propane_liters', 9999.999, 'Must be at most 9,999.99 L'],
+    ['propane', 'propane_liters', 9999.999, 'Must be at most 9,999.999 L'],
   ]
 
   it('guard: every converted field', async () => {
@@ -253,6 +253,27 @@ describe('FuelRecordForm: a server bound reads in the unit its field shows', () 
       cleanup()
     }
     expect(wrong).toEqual([])
+  })
+})
+
+// The bound above reads 9,999.999 L because the field takes three places. The
+// number it quotes has to be one the form sends as is, or the message lies.
+describe('FuelRecordForm: the volume a bound quotes is one the form sends', () => {
+  it('9,999.999 L goes out as typed', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.change(control('liters')!, { target: { value: '9999.999' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() =>
+      expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true)
+    )
+    const sent = mockedApiPost.mock.calls.find((c) => String(c[0]).endsWith('/fuel'))![1]
+    // The API's own cap, `le=9999.999` in schemas/fuel.py: this is the most it takes.
+    expect(sent.liters).toBe(9999.999)
   })
 })
 

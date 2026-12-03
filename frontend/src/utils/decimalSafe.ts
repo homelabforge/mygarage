@@ -61,7 +61,7 @@ const CANONICAL_SIGNIFICANT_DIGITS = 12
  * The old 2-decimal rounding was the client's own, tighter than the contract,
  * and it lost a digit of a gallon entry on every save.
  */
-const LITERS_WIRE_DECIMALS = 3
+export const LITERS_WIRE_DECIMALS = 3
 
 /**
  * Decimal places a price is READ and ENTERED at.

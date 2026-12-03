@@ -13,7 +13,11 @@ import { fireEvent, waitFor, within } from '@testing-library/react'
 import { expect, type Mock } from 'vitest'
 import type { components } from '@/types/api.generated'
 
-/** An axios-shaped 422 whose body names each field once, under `body`. */
+/**
+ * An axios-shaped 422 whose body names each field once, under `body`. The
+ * type is a plain field check, not a validator's own rule: a rule nothing
+ * places is said in the banner in its own words, which would read as placed.
+ */
 export function validationError(problems: Record<string, string>): {
   isAxiosError: true
   message: string
@@ -28,7 +32,7 @@ export function validationError(problems: Record<string, string>): {
         error: true,
         message: 'Validation error',
         details: Object.entries(problems).map(([field, msg]) => ({
-          type: 'value_error',
+          type: 'string_too_long',
           loc: ['body', field],
           msg,
         })),

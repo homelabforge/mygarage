@@ -124,9 +124,8 @@ describe('DocumentUpload — centered upload modal: guard + upload', () => {
     await user.upload(fileInput(), file)
     await user.click(screen.getByRole('button', { name: 'documentUpload.uploadBtn' }))
     await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1))
-    expect(
-      await screen.findByText('Failed to documentUpload.uploadAction. Please check your input.')
-    ).toBeInTheDocument()
+    // A rule the server put into words says them, since no field can.
+    expect(await screen.findByText('Unsupported file content')).toBeInTheDocument()
   })
 })
 

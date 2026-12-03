@@ -382,14 +382,14 @@ describe('PropaneRecordForm: a rejected save', () => {
   })
 
   // The server's bound is in kg and L. 9999.999 kg is 22046.224 lb and
-  // 9999.999 L is 2641.720 gal, floored at two places.
+  // 9999.999 L is 2641.720 gal, floored at the three places the field takes.
   it('guard: a server bound on each converted field reads in the imperial unit', async () => {
     unitPrefMock.system = 'imperial'
     openFilled()
     const wrong: string[] = []
     for (const [name, expected] of [
       ['tank_size_kg', 'Must be at most 22,046.22 lb'],
-      ['propane_liters', 'Must be at most 2,641.72 gal'],
+      ['propane_liters', 'Must be at most 2,641.720 gal'],
     ]) {
       if (!(await boundReads(propaneForm(), createMock, name, 9999.999, expected))) wrong.push(name)
     }
