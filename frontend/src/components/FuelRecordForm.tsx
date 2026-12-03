@@ -333,7 +333,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     seedPriceField(record?.price_per_unit, units, record?.price_basis)
   )
   // Set once the basis is picked by the user or by a price that arrives with one, so the
-  // vehicle loading late can't overwrite it.
+  // fill rule and a late vehicle can't overwrite it.
   const basisChosenRef = useRef(false)
 
   const {
