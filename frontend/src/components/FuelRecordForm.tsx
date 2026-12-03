@@ -1068,12 +1068,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   // Conditional field visibility based on fuel_type
   const isElectric = vehicleFuelType?.toLowerCase().includes('electric')
-  const isHybrid = vehicleFuelType?.toLowerCase().includes('hybrid')
   const isPropane = vehicleFuelType?.toLowerCase().includes('propane')
 
   const isDiesel = isDieselFuelType(vehicleFuelType)
-  const showGallons = !isElectric || isHybrid
-  const showKwh = isElectric || isHybrid
+  // Litres and kWh follow both fuels, so a range-extender EV (electric + petrol) gets
+  // a litres box and a petrol + electric plug-in gets a kWh one. The rest stays on the primary.
+  const fuels = [vehicleFuelType.toLowerCase(), ...(vehicleFuelTypeSecondary ? [vehicleFuelTypeSecondary.toLowerCase()] : [])]
+  const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
+  const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
   const showPropane = isPropane
   const showFullTankCheckbox = !isElectric
   const showHaulingCheckbox = !isElectric

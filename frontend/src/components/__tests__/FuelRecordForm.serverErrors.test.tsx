@@ -470,4 +470,42 @@ describe('FuelRecordForm: a receipt draft lands only in the fields the vehicle s
     await waitFor(() => expect(saved()).toBeDefined())
     expect(saved()?.[hidden]).toBeUndefined()
   })
+
+  // The fields follow both fuels, so the receipt gate above follows them too.
+  const acceptReceipt = async (vehicle: TestVehicle, draft: Record<string, unknown>): Promise<void> => {
+    mockReceipt(vehicle, draft)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('receipt_text')).not.toBeNull())
+    fireEvent.change(control('receipt_text')!, { target: { value: 'a receipt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+  }
+
+  it('a range-extender EV shows litres and kWh, and saves both from a receipt', async () => {
+    // Primary electric, secondary petrol (an i3 REx): litres used to be hidden, so the petrol never landed.
+    await acceptReceipt(mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'gasoline' }), { liters: 30, kwh: 12, cost: 50 })
+    expect(control('liters')).not.toBeNull()
+    expect(control('kwh')).not.toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()).toMatchObject({ liters: 30, kwh: 12 })
+  })
+
+  it('a petrol plug-in with electric as its second fuel shows kWh and saves it from a receipt', async () => {
+    await acceptReceipt(mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric' }), { kwh: 12, cost: 5 })
+    expect(control('kwh')).not.toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()).toMatchObject({ kwh: 12 })
+  })
+
+  it('a petrol car with no second fuel still hides kWh', async () => {
+    await acceptReceipt(mockVehicle({ fuel_type: 'gasoline' }), { liters: 40, kwh: 12, cost: 60 })
+    expect(control('liters')).not.toBeNull()
+    expect(control('kwh')).toBeNull()
+  })
 })

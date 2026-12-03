@@ -94,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An OBC trip duration over 10,000 hours is refused under its field; one past about 596,000 hours used to fail to save on PostgreSQL.
 - A save error on a field in a fuel record's closed More details panel opens the panel and shows the message; the save used to do nothing on screen.
 - A bad amount under folded « more coverages » on a policy opens the list and keeps it open while you fix it; the save used to do nothing on screen.
-- A fuel receipt read fills only the fields the vehicle shows, so a stray litres or kWh number can't block the save from a hidden field.
+- A fuel record on a range-extender EV has a litres box and one on a petrol plug-in with electric as its second fuel has a kWh box, and a receipt read fills only the boxes the vehicle shows.
 
 ## [3.11.3] - 2026-11-23
 
