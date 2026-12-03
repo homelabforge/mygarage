@@ -792,6 +792,46 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(field('liters').value).toBe('30')
   })
 
+  it('a price typed while a receipt waits totals the litres that land', async () => {
+    // It totalled the 25 L typed before the accept, and the receipt's 30 L then landed under it.
+    await heldReceipt(
+      () => fireEvent.change(field('price_per_unit'), { target: { value: '2' } }),
+      () => fireEvent.change(field('liters'), { target: { value: '25' } })
+    )
+    expect(field('liters').value).toBe('30')
+    expect(field('cost').value).toBe('60')
+  })
+
+  it.each([
+    ['rebate', '1', '59'],
+    ['price_basis', 'per_volume', '60'],
+  ])('a %s typed while a receipt waits totals the litres that land', async (id, value, cost) => {
+    await heldReceipt(
+      () => fireEvent.change(field(id), { target: { value } }),
+      () => {
+        fireEvent.change(field('liters'), { target: { value: '25' } })
+        fireEvent.change(field('price_per_unit'), { target: { value: '2' } })
+      }
+    )
+    expect(field('cost').value).toBe(cost)
+  })
+
+  it('a cost typed by hand while a receipt waits stays when the litres land', async () => {
+    await heldReceipt(() => {
+      fireEvent.change(field('price_per_unit'), { target: { value: '2' } })
+      fireEvent.change(field('cost'), { target: { value: '70' } })
+    })
+    expect(field('liters').value).toBe('30')
+    expect(field('cost').value).toBe('70')
+  })
+
+  it('a price typed before the accept leaves the receipt total when the litres land', async () => {
+    // An accept after load lands the receipt's total over the box and nothing re-totals it.
+    await heldReceipt(() => {}, () => fireEvent.change(field('price_per_unit'), { target: { value: '2' } }))
+    expect(field('liters').value).toBe('30')
+    expect(field('cost').value).toBe('54')
+  })
+
   it('a receipt fuel type accepted before the vehicle loads stays', async () => {
     // The vehicle GET used to put the primary fuel back over it.
     receipt.draft = { odometer_km: 1000, liters: 30, cost: 54, fuel_type_used: 'e85' }
