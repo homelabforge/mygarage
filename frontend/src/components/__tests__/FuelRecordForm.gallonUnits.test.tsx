@@ -19,7 +19,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { IMPERIAL_UNITS, UK_IMPERIAL_UNITS } from '../../__tests__/factories'
+import { IMPERIAL_UNITS, METRIC_UNITS, UK_IMPERIAL_UNITS } from '../../__tests__/factories'
 import { UnitFormatter } from '../../utils/units'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
@@ -592,6 +592,71 @@ describe('FuelRecordForm: the price basis follows the vehicle and the receipt', 
 
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
     expect(postedPayload().price_basis).toBe('per_tank')
+  })
+
+  // On create the basis follows what's filled until the user picks one: litres mean per
+  // volume, kWh alone means per kWh. Keyed on the vehicle, a REx petrol fill typed by
+  // hand saved per kWh and a plug-in hybrid's charge saved per volume.
+  const phev = { ...vehicle, fuel_type: 'plugin_hybrid' } as Vehicle
+  const accounts = [
+    ['litre', METRIC_UNITS],
+    ['US gallon', IMPERIAL_UNITS],
+    ['UK gallon', UK_IMPERIAL_UNITS],
+  ] as const
+  /** Create on `v`, fill `amounts` and `price` by hand, save, and hand back the payload. */
+  async function fillByHand(v: Vehicle, amounts: Record<string, string>, price: string): Promise<Record<string, unknown>> {
+    serveVehicle(v)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    for (const [id, value] of Object.entries(amounts)) fireEvent.change(field(id), { target: { value } })
+    fireEvent.change(field('price_per_unit'), { target: { value: price } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    return postedPayload()
+  }
+
+  // 30 L at $1.80/L, typed in each account's own units.
+  it.each([
+    [...accounts[0], '30', '1.80'],
+    [...accounts[1], '7.925', '6.814'],
+    [...accounts[2], '6.599', '8.183'],
+  ] as const)('a range-extender petrol fill typed by hand saves per volume (%s account)', async (_name, units, liters, price) => {
+    unitPrefMock.units = units
+    const payload = await fillByHand(rex, { liters }, price)
+    expect(payload.price_basis).toBe('per_volume')
+    expect(payload.price_per_unit).toBeCloseTo(1.8, 3)
+    expect(priceLabel()).not.toBe('fuel.pricePerKwh')
+  })
+
+  it.each(accounts)('a plug-in hybrid charge of 10 kWh at 0.15 saves per kWh (%s account)', async (_name, units) => {
+    unitPrefMock.units = units
+    const payload = await fillByHand(phev, { kwh: '10' }, '0.15')
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15, kwh: 10 })
+    expect(priceLabel()).toBe('fuel.pricePerKwh')
+  })
+
+  it.each(accounts)('a pure EV charge still saves per kWh (%s account)', async (_name, units) => {
+    unitPrefMock.units = units
+    const payload = await fillByHand(ev, { kwh: '40' }, '0.35')
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35 })
+  })
+
+  it('the basis the user picks wins over what is filled', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(rex)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('price_basis'), { target: { value: 'per_tank' } })
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.change(field('liters'), { target: { value: '7.925' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '55' } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: 'per_tank', price_per_unit: 55 })
   })
 
   it('an edit keeps the stored basis', async () => {

@@ -459,13 +459,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // vehicles, so for everyone else this is what puts a fuel type on the
         // record at all. Guarded on the enum: a vehicle carrying a legacy
         // off-vocabulary value would otherwise fail the form's own validation.
-        // A new record's price basis follows the vehicle: per kWh for an EV, per volume
-        // for the rest. The select mounts before the vehicle loads, so a default on it never took.
-        if (!record && !basisChosenRef.current) {
-          const electric = (vehicleData.fuel_type || '').toLowerCase().includes('electric')
-          setValue('price_basis', electric ? 'per_kwh' : 'per_volume')
-        }
-
         if (!record && vehicleData.fuel_type) {
           const primary = vehicleData.fuel_type as FuelRecordFormData['fuel_type_used']
           if (FUEL_TYPE_VALUES.includes(primary as (typeof FUEL_TYPE_VALUES)[number])) {
@@ -1214,6 +1207,22 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const current = getValues('fuel_grade')
     if (current && !allowedGrades.includes(current)) setValue('fuel_grade', undefined)
   }, [showFuelGrade, allowedGrades, getValues, setValue])
+
+  // A new record's price basis follows what's filled until the user picks one: litres or
+  // propane mean per volume, kWh alone means per kWh, and with nothing filled yet an EV
+  // starts on per kWh and the rest on per volume. Keyed on the vehicle alone, a REx petrol
+  // fill saved per kWh and a plug-in hybrid's charge saved per volume.
+  const [filledLiters, filledKwh, filledPropane] = watch(['liters', 'kwh', 'propane_liters'])
+  useEffect(() => {
+    if (record || basisChosenRef.current) return
+    const has = (value: unknown): boolean => readNumber(value) !== undefined
+    const basis = has(filledLiters) || has(filledPropane)
+      ? 'per_volume'
+      : has(filledKwh) || isElectric
+        ? 'per_kwh'
+        : 'per_volume'
+    if (getValues('price_basis') !== basis) setValue('price_basis', basis)
+  }, [record, filledLiters, filledKwh, filledPropane, isElectric, getValues, setValue])
 
   // Dynamic labels. The denominator follows the PRICE BASIS, not the volume
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved
