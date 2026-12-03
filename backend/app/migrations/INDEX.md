@@ -177,3 +177,4 @@ migrations must swallow their own operational errors.
 | `165_categorize_percentage_parameters` | Give percentage parameters a real category instead of other (B-9). |
 | `166_reading_owner_columns` | **FATAL**: Give odometer and hours rows a FK column per owner table. |
 | `167_backfill_reading_owners` | **FATAL**: Fill the reading owner columns from the sync markers, and drop the markers. |
+| `168_repair_kwh_price_basis` | Repair EV charges saved on the per volume price basis. |
