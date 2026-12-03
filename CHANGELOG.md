@@ -92,6 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A policy link opens history only for a policy that has expired, checked against fresh lists, and a later link to a current policy doesn't keep it on.
 - A photo Pillow refuses as too large says so, and a little-endian BigTIFF fuel receipt is read.
 - An OBC trip duration over 10,000 hours is refused under its field; one past about 596,000 hours used to fail to save on PostgreSQL.
+- A save error on a field in a fuel record's closed More details panel opens the panel and shows the message; the save used to do nothing on screen.
+- A bad amount under folded « more coverages » on a policy opens the list and keeps it open while you fix it; the save used to do nothing on screen.
+- A fuel receipt read fills only the fields the vehicle shows, so a stray litres or kWh number can't block the save from a hidden field.
 
 ## [3.11.3] - 2026-11-23
 
