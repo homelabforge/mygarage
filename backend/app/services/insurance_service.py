@@ -996,14 +996,14 @@ class InsuranceService:
             )
         if data.end_old_on is not None and not (old.start_date <= data.end_old_on <= old.end_date):
             raise HTTPException(
-                status_code=422, detail="end_old_on must fall within the old policy's term"
+                status_code=422, detail="The old policy can only end on a date within its term."
             )
         switch_date = data.end_old_on or old.end_date
         if data.start_date < switch_date:
             raise HTTPException(
                 status_code=422,
                 detail="The new policy starts before the old one ends. For a mid-term switch, "
-                "set the date the old policy ends (end_old_on)",
+                "set the date the old policy ends.",
             )
 
         # A vehicle whose cover ended earlier in the term is not on the policy

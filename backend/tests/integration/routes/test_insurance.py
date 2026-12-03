@@ -461,6 +461,49 @@ class TestRenewReplaceAndHistory:
         # The shared boundary day: the successor has started, so the old one is over.
         assert ended["status"] == "expired"
 
+    @pytest.mark.parametrize(
+        ("end_old_in_days", "start_in_days", "said"),
+        [
+            pytest.param(
+                5000, 5000, "The old policy can only end on a date within its term.", id="outside"
+            ),
+            pytest.param(
+                None,
+                0,
+                "The new policy starts before the old one ends. For a mid-term switch, "
+                "set the date the old policy ends.",
+                id="overlap",
+            ),
+        ],
+    )
+    async def test_a_switch_date_problem_reads_in_plain_words(
+        self,
+        client,
+        owner_headers,
+        owned_vehicle,
+        end_old_in_days: int | None,
+        start_in_days: int,
+        said: str,
+    ):
+        """The form shows these as they come, so no field names."""
+        old = await _create(client, owner_headers, [_on(owned_vehicle.vin)])
+        today = household_today()
+        switch = {
+            "provider": "GEICO",
+            "policy_number": "G-9",
+            "start_date": (today + timedelta(days=start_in_days)).isoformat(),
+            "end_date": (today + timedelta(days=start_in_days + 180)).isoformat(),
+        }
+        if end_old_in_days is not None:
+            switch["end_old_on"] = (today + timedelta(days=end_old_in_days)).isoformat()
+
+        response = await client.post(
+            f"{API}/{old['id']}/replace", json=switch, headers=owner_headers
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == said
+
     async def test_history_is_the_whole_chain_with_the_premium_change(
         self, client, owner_headers, owned_vehicle
     ):
