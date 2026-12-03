@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Amber and teal progress bars are darker in light mode so they stay readable, Garage Analytics spend bars fill with the accent colour, and its category bars are shaded in light mode.
 - Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, read within 60 seconds (30 for a policy scan with AI reading on, so the model keeps its share), and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
 - PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker upload then says the sticker on file was kept and offers the retry.
-- A scanned policy that runs out of OCR time, or finds the PDF reader busy, goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't, and a busy reader still says to try again.
+- A scanned policy that runs out of OCR time, or finds the PDF reader busy while rendering it, goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't. A reader busy before the scan is read, or with AI reading off, still says to try again.
 - A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
 - CSV imports read column names in any case or spacing, and refuse a file with two columns for one name.
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.

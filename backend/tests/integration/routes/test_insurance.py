@@ -1638,16 +1638,21 @@ class TestPolicyPhotosWithoutAi:
         return renders
 
     async def test_with_ai_on_a_busy_reader_during_the_short_render_wait_goes_to_the_model(
-        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+        self,
+        client: AsyncClient,
+        auth_headers,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
     ):
         """The scan's render only waits what's left of the OCR's share, but the
         vision read waits its own full turn, so contention there isn't a 503.
         And the render our scan gave up on was dropped from the queue, so the
-        vision render never waits behind our own leftover. Scaled down: 1.5 s of
+        vision render never waits behind our own leftover. Scaled down: 2 s of
         OCR time (a render needs at least 1 s left), another upload holding the
-        reader 3 s."""
-        monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
-        renders = self._another_upload_takes_the_reader_after_our_text_read(monkeypatch, 3.0)
+        reader 3.5 s."""
+        monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 2.0)
+        renders = self._another_upload_takes_the_reader_after_our_text_read(monkeypatch, 3.5)
 
         async def _vision(_db: Any, **kwargs: Any) -> DocumentReadResult:
             # The real vision render, so it really queues on the reader.
@@ -1659,7 +1664,12 @@ class TestPolicyPhotosWithoutAi:
 
         reader = AsyncMock(side_effect=_vision)
         try:
-            with _reading(True), patch(READ_DOCUMENT, new=reader):
+            with (
+                caplog_only(document_ocr.__name__),
+                caplog.at_level(logging.INFO, logger=document_ocr.__name__),
+                _reading(True),
+                patch(READ_DOCUMENT, new=reader),
+            ):
                 response = await client.post(
                     "/api/insurance/parse-pdf", files=_scan_upload(), headers=auth_headers
                 )
@@ -1670,6 +1680,9 @@ class TestPolicyPhotosWithoutAi:
         reader.assert_awaited_once()
         # Only the vision render ran: the scan's queued one never did.
         assert renders == [1]
+        # The render really found the reader busy. A slow runner that skipped the
+        # render for want of time would get here too, without this line.
+        assert any("the reader was busy" in r.getMessage() for r in caplog.records)
 
     async def test_with_ai_off_a_busy_reader_during_the_render_is_still_a_503(
         self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
