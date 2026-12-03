@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import { IMPERIAL_UNITS, METRIC_UNITS, UK_IMPERIAL_UNITS } from '../../__tests__/factories'
 import { UnitFormatter } from '../../utils/units'
@@ -82,6 +82,12 @@ const vehicle = { vin: VIN, nickname: 'Test Car', vehicle_type: 'Car', year: 202
 const propaneVehicle = { ...vehicle, fuel_type: 'propane_lpg' } as Vehicle
 
 const field = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement
+/**
+ * Let the effects of the render that showed a box run. waitFor can see the box before
+ * them, and the auto total's handler still holds the pre-load vehicle until they do.
+ * React's scheduler queues them with setImmediate, so one more setImmediate runs after.
+ */
+const settle = (): Promise<void> => act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)) })
 
 /**
  * The body of the CREATE call, found by URL.
@@ -608,6 +614,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     serveVehicle(v)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('kwh')).not.toBeNull())
+    await settle()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     for (const [id, value] of Object.entries(amounts)) fireEvent.change(field(id), { target: { value } })
     fireEvent.change(field('price_per_unit'), { target: { value: price } })
@@ -699,6 +706,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
     release()
     await waitFor(() => expect(field('kwh')).not.toBeNull())
+    await settle()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
@@ -756,6 +764,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     release()
     // The octane box only shows once the petrol car has loaded.
     await waitFor(() => expect(field('octane')).not.toBeNull())
+    await settle()
   }
 
   it('a receipt held for the vehicle leaves what the user typed after accepting', async () => {
@@ -807,6 +816,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.change(field('liters'), { target: { value: liters } })
     release()
     await waitFor(() => expect(field('kwh')).not.toBeNull())
+    await settle()
     expect(field('liters')).toBeNull()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
   }
@@ -876,6 +886,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     serveVehicle(rex)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('kwh')).not.toBeNull())
+    await settle()
     fireEvent.change(field('price_per_unit'), { target: { value: '6.814' } })
     fireEvent.change(field('liters'), { target: { value: '7.925' } })
     expect(field('cost').value).toBe('54')
@@ -906,6 +917,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('kwh')).not.toBeNull())
     await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    await settle()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     fireEvent.change(field('propane_liters'), { target: { value: '2.642' } })
     fireEvent.change(field('kwh'), { target: { value: '5' } })
@@ -938,6 +950,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     serveVehicle(v)
     render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 7, vin: VIN, date: '2026-01-05', odometer_km: 1000, ...stored } as never} />)
     await waitFor(() => expect(field(box)).not.toBeNull())
+    await settle()
     return async () => {
       fireEvent.submit(drawerForm())
       await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
@@ -950,6 +963,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     serveVehicle(lpg)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    await settle()
     fireEvent.change(field('price_basis'), { target: { value: basis } })
     fireEvent.change(field('cost'), { target: { value: '25' } })
     fireEvent.change(field('propane_liters'), { target: { value: '5.283' } })
@@ -1023,6 +1037,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     serveVehicle(lpg)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    await settle()
     fireEvent.change(field('price_per_unit'), { target: { value: '3' } })
     fireEvent.change(field('propane_liters'), { target: { value: '10' } })
     expect(field('cost').value).toBe('30')
