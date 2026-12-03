@@ -1072,6 +1072,14 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((await submit()).cost).toBe(4)
   })
 
+  it('a stray propane value in a hidden box does not stop an EV row re-totalling', async () => {
+    // The guard reads the propane box only when the vehicle shows it.
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(ev, { kwh: 10, propane_liters: 20, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'kwh')
+    fireEvent.change(field('price_per_unit'), { target: { value: '3' } })
+    expect((await submit()).cost).toBe(30)
+  })
+
   it('a bi-fuel propane row with litres still re-totals on its litres', async () => {
     unitPrefMock.units = METRIC_UNITS
     const submit = await editRow(lpg, { liters: 10, propane_liters: 20, price_per_unit: 1, price_basis: 'per_volume', cost: 31 }, 'propane_liters')
