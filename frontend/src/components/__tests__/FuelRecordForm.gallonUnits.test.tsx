@@ -825,6 +825,19 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(field('cost').value).toBe('70')
   })
 
+  it('a price typed after a hand-typed cost while a receipt waits totals the litres that land', async () => {
+    // The price re-totalled over the 70 on the 25 L, and the typed cost then kept that 50.
+    await heldReceipt(
+      () => {
+        fireEvent.change(field('cost'), { target: { value: '70' } })
+        fireEvent.change(field('price_per_unit'), { target: { value: '2' } })
+      },
+      () => fireEvent.change(field('liters'), { target: { value: '25' } })
+    )
+    expect(field('liters').value).toBe('30')
+    expect(field('cost').value).toBe('60')
+  })
+
   it('a price typed before the accept leaves the receipt total when the litres land', async () => {
     // An accept after load lands the receipt's total over the box and nothing re-totals it.
     await heldReceipt(() => {}, () => fireEvent.change(field('price_per_unit'), { target: { value: '2' } }))
@@ -1128,6 +1141,62 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.change(field('price_per_unit'), { target: { value: '3' } })
     fireEvent.change(field('propane_liters'), { target: { value: '10' } })
     expect(field('cost').value).toBe('30')
+  })
+
+  /** Run `before`, accept `draft`, run `between`, with the GET held or after load; read the form back. */
+  async function receiptRun(v: Vehicle, draft: Record<string, unknown>, held: boolean, before: () => void, between: () => void): Promise<string> {
+    unitPrefMock.units = METRIC_UNITS
+    receipt.draft = draft
+    let release = (): void => {}
+    serveVehicle(v, held ? new Promise<void>((resolve) => { release = resolve }) : undefined)
+    const view = render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    const loadedBox = (): HTMLInputElement | null => field('octane') ?? field('kwh') ?? field('propane_liters')
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    if (!held) {
+      await waitFor(() => expect(loadedBox()).not.toBeNull())
+      await settle()
+    }
+    before()
+    fireEvent.change(field('receipt_text'), { target: { value: 'receipt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    await settle()
+    between()
+    release()
+    await waitFor(() => expect(loadedBox()).not.toBeNull())
+    await settle()
+    const out = ['liters', 'kwh', 'price_per_unit', 'rebate', 'price_basis', 'cost'].map((id) => `${id}=${field(id)?.value ?? '-'}`).join(' ')
+    view.unmount()
+    return out
+  }
+  const type = (id: string, value: string) => (): void => { fireEvent.change(field(id), { target: { value } }) }
+  const inOrder = (...steps: Array<() => void>) => (): void => { for (const step of steps) step() }
+  const none = (): void => {}
+  const draft = { odometer_km: 1000, liters: 30, cost: 54 }
+
+  // Each sequence ends the same whether the receipt waited for the vehicle or came after it.
+  it.each([
+    ['price', vehicle, draft, type('liters', '25'), type('price_per_unit', '2')],
+    ['cost then price', vehicle, draft, type('liters', '25'), inOrder(type('cost', '70'), type('price_per_unit', '2'))],
+    ['price then cost', vehicle, draft, type('liters', '25'), inOrder(type('price_per_unit', '2'), type('cost', '70'))],
+    ['cost then rebate', vehicle, draft, inOrder(type('liters', '25'), type('price_per_unit', '2')), inOrder(type('cost', '70'), type('rebate', '1'))],
+    ['cost then basis', vehicle, draft, inOrder(type('liters', '25'), type('price_per_unit', '2')), inOrder(type('cost', '70'), type('price_basis', 'per_kwh'))],
+    ['basis per tank', vehicle, draft, inOrder(type('liters', '25'), type('price_per_unit', '2')), type('price_basis', 'per_tank')],
+    ['basis per kWh', vehicle, draft, inOrder(type('liters', '25'), type('price_per_unit', '2')), type('price_basis', 'per_kwh')],
+    ['rebate on a priced draft', vehicle, { ...draft, price_per_unit: 1.8 }, none, type('rebate', '1')],
+    ['price on a draft with no cost', vehicle, { odometer_km: 1000, liters: 30 }, none, type('price_per_unit', '2')],
+    ['price then litres', vehicle, draft, none, inOrder(type('price_per_unit', '2'), type('liters', '31'))],
+    ['litres alone', vehicle, draft, none, type('liters', '31')],
+    ['price before the accept', vehicle, draft, type('price_per_unit', '2'), none],
+    ['price before, rebate after', vehicle, draft, type('price_per_unit', '2'), type('rebate', '1')],
+    ['an EV charge priced after', ev, { kwh: 40, cost: 20 }, none, type('price_per_unit', '0.3')],
+    ['a REx fill priced after', rex, { liters: 30, kwh: 40, cost: 54 }, none, type('price_per_unit', '2')],
+    ['an LPG fill priced after', lpg, { liters: 30, cost: 54 }, none, type('price_per_unit', '2')],
+    ['cost, price, cost', vehicle, draft, type('liters', '25'), inOrder(type('cost', '70'), type('price_per_unit', '2'), type('cost', '80'))],
+  ] as const)('a held receipt ends as one accepted after load: %s', async (_name, v, d, before, between) => {
+    const held = await receiptRun(v as Vehicle, d, true, before, between)
+    const loaded = await receiptRun(v as Vehicle, d, false, before, between)
+    expect(held).toBe(loaded)
   })
 
   it('an edit keeps the stored basis', async () => {

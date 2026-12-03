@@ -834,10 +834,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   // Boxes typed in after a receipt is accepted, which its held odometer and litres then leave
   // alone. The kWh box never shows before load, so it can't be typed in while one waits. The
-  // price, rebate, basis and cost tell the held landing whether to total again.
+  // price, rebate, basis and cost tell the held landing whether to total again: a cost typed
+  // after them stays, and one typed before them doesn't.
   const typedSinceReceiptRef = useRef(new Set<string>())
   useOnUserEdit(subscribe, ['odometer_km', 'liters', 'price_per_unit', 'rebate', 'price_basis', 'cost'], (_values, name) => {
-    typedSinceReceiptRef.current.add(name)
+    // A price, rebate or basis typed after the cost re-totals over it, so the cost mark goes.
+    const typed = typedSinceReceiptRef.current
+    if (name === 'price_per_unit' || name === 'rebate' || name === 'price_basis') typed.delete('cost')
+    typed.add(name)
   })
 
   const acceptReceiptDraft = () => {
@@ -1180,7 +1184,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       setValue('kwh', Number(pendingReceipt.kwh), { shouldValidate: true })
     }
     // A price, rebate or basis typed while the receipt waited totalled the old amounts, so total
-    // again now they've landed, as an accept after load would. A cost typed by hand stays.
+    // again now they've landed, as an accept after load would. A cost typed after them stays.
     if (['price_per_unit', 'rebate', 'price_basis'].some((name) => typed.has(name)) && !typed.has('cost')) {
       const total = totalFor(getValues())
       if (total !== undefined) setValue('cost', total)
