@@ -2058,6 +2058,50 @@ class TestGlobalSearch:
         assert "Notes Policy Co" in titles
         assert "Link Notes Co" not in titles
 
+    @pytest.mark.parametrize("needle", ["étoile", "ÉTOILE", "évry"])
+    async def test_an_accented_name_matches_whatever_the_case(
+        self, client, owner_headers, owned_vehicle, needle: str
+    ):
+        """SQLite's LIKE only folds ASCII, so Étoile and étoile never met there."""
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="Étoile Assurances",
+            notes="Garé à Évry",
+        )
+
+        hits = _policy_hits(await client.get(SEARCH, params={"q": needle}, headers=owner_headers))
+
+        assert [hit["title"] for hit in hits] == ["Étoile Assurances"]
+
+    async def test_unreadable_accented_matches_dont_hide_a_readable_one(
+        self, client, owner_headers, reader_headers, owned_vehicle, second_vehicle
+    ):
+        for number in range(3):
+            await _create(
+                client,
+                owner_headers,
+                [_on(SECOND_VIN)],
+                provider="Mutuelle Éole",
+                policy_number=f"EOLE-HIDDEN-{number}",
+                **_span(-30, 300 + number),
+            )
+        await _create(
+            client,
+            owner_headers,
+            [_on(owned_vehicle.vin)],
+            provider="Mutuelle Éole",
+            policy_number="EOLE-SHARED",
+            **_span(-30, 100),
+        )
+
+        response = await client.get(
+            SEARCH, params={"q": "éole", "limit": 1}, headers=reader_headers
+        )
+
+        assert [hit["subtitle"] for hit in _policy_hits(response)] == ["EOLE-SHARED"]
+
     async def test_a_percent_in_the_query_is_literal(self, client, owner_headers, owned_vehicle):
         await _create(client, owner_headers, [_on(owned_vehicle.vin)], provider="Rate 50% Mutual")
         await _create(client, owner_headers, [_on(owned_vehicle.vin)], provider="Rate 5050 Mutual")

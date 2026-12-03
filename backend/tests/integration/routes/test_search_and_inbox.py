@@ -127,6 +127,23 @@ class TestGlobalSearch:
         assert should_match in titles
         assert should_not_match not in titles
 
+    async def test_an_accented_reminder_matches_whatever_the_case(
+        self, client: AsyncClient, auth_headers, test_user, db_session
+    ):
+        """Same folding as the vehicles and policies: SQLite's LIKE would only fold ASCII."""
+        vin = "SEARCHACCENT00001"
+        await _vehicle(db_session, test_user, vin)
+        db_session.add(
+            Reminder(vin=vin, title="Échappement annuel", reminder_type="date", status="pending")
+        )
+        await db_session.commit()
+
+        response = await client.get("/api/search?q=échappement", headers=auth_headers)
+
+        assert response.status_code == 200
+        titles = [hit["title"] for hit in response.json()["results"]]
+        assert "Échappement annuel" in titles
+
 
 def _own_items(response, vin: str) -> dict:
     """The inbox items for ``vin``, by title. The inbox spans every vehicle the

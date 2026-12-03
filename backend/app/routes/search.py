@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -19,13 +19,14 @@ from app.services.insurance_service import InsuranceService
 router = APIRouter(prefix="/api/search", tags=["Search"])
 
 
-def _escape_like(value: str) -> str:
-    """Escape LIKE wildcards so a literal % or _ in the query stays literal.
+def _folded(text: str | None) -> str:
+    """Text the way search compares it: Unicode case-folded, both sides.
 
-    Without this, searching "50%" matches every reminder and "a_b" matches "axb".
-    The backslash escape is declared on the ilike() call below.
+    Matching happens here, not in SQL: SQLite's LIKE only folds ASCII, so
+    Étoile and étoile never met there, while PostgreSQL's ILIKE did. A % or _
+    in the query is just text this way, too.
     """
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return (text or "").casefold()
 
 
 class SearchHit(BaseModel):
@@ -62,8 +63,7 @@ async def global_search(
     vehicles = await accessible_vehicles(db, current_user)
     vins = [v.vin for v in vehicles]
     vin_lookup = {v.vin: v for v in vehicles}
-    needle = query.lower()
-    pattern = f"%{_escape_like(needle)}%"
+    needle = _folded(query)
 
     results: list[SearchHit] = []
 
@@ -78,7 +78,7 @@ async def global_search(
             vehicle.model or "",
             f"{vehicle.year or ''} {vehicle.make or ''} {vehicle.model or ''}".strip(),
         ]
-        if any(needle in (h or "").lower() for h in haystacks):
+        if any(needle in _folded(h) for h in haystacks):
             label = vehicle.nickname or vehicle.identifier or vehicle.vin
             subtitle_parts = [
                 str(vehicle.year) if vehicle.year else None,
@@ -101,19 +101,19 @@ async def global_search(
     # Policies go before reminders so a pile of reminder hits can't bury them.
     # Expired ones count too, the Insurance page opens them from the link. No
     # LIMIT here: the read rule runs in Python, so a LIMITed page of policies
-    # this caller can't read would hide the one they can.
+    # this caller can't read would hide the one they can. A household has a
+    # handful, so they're all read and matched here.
     policy_result = await db.execute(
-        select(InsurancePolicy)
-        .where(
-            or_(
-                InsurancePolicy.provider.ilike(pattern, escape="\\"),
-                InsurancePolicy.policy_number.ilike(pattern, escape="\\"),
-                InsurancePolicy.notes.ilike(pattern, escape="\\"),
-            )
-        )
-        .order_by(InsurancePolicy.end_date.desc(), InsurancePolicy.id.desc())
+        select(InsurancePolicy).order_by(InsurancePolicy.end_date.desc(), InsurancePolicy.id.desc())
     )
-    policies = policy_result.scalars().all()
+    policies = [
+        policy
+        for policy in policy_result.scalars().all()
+        if any(
+            needle in _folded(text)
+            for text in (policy.provider, policy.policy_number, policy.notes)
+        )
+    ]
     # Access costs a couple of queries, so only pay for it when something matched.
     access = await InsuranceService(db).access_for(current_user) if policies else None
     for policy in policies:
@@ -132,23 +132,17 @@ async def global_search(
             return SearchResponse(query=query, results=results[:limit])
 
     if vins:
-        # Match in SQL, not in Python after the fact. Filtering a LIMITed page
-        # meant a reminder outside the newest `limit` rows could never be found,
-        # so a real match reported "no results".
+        # Every pending reminder is matched, with no LIMIT first: filtering a
+        # LIMITed page meant one outside the newest `limit` rows could never
+        # be found, so a real match reported "no results".
         reminder_result = await db.execute(
             select(Reminder)
-            .where(
-                Reminder.vin.in_(vins),
-                Reminder.status == "pending",
-                or_(
-                    Reminder.title.ilike(pattern, escape="\\"),
-                    Reminder.notes.ilike(pattern, escape="\\"),
-                ),
-            )
+            .where(Reminder.vin.in_(vins), Reminder.status == "pending")
             .order_by(Reminder.created_at.desc())
-            .limit(limit)
         )
         for reminder in reminder_result.scalars().all():
+            if not any(needle in _folded(text) for text in (reminder.title, reminder.notes)):
+                continue
             vehicle = vin_lookup.get(reminder.vin)
             results.append(
                 SearchHit(
