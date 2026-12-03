@@ -64,9 +64,9 @@ class RecurrenceSpec(BaseModel):
             and self.interval_days is None
             and self.interval_hours is None
         ):
-            raise ValueError("recurrence needs at least one interval")
+            raise ValueError("A repeating reminder needs at least one interval")
         if self.interval_km is not None and self.interval_hours is not None:
-            raise ValueError("recurrence may use a distance or an hours interval, not both")
+            raise ValueError("A repeating reminder repeats by distance or by engine hours, not both")
         return self
 
 
@@ -225,7 +225,7 @@ class AnchorChoice(BaseModel):
     def validate_choice(self) -> AnchorChoice:
         """Exactly one of the two."""
         if (self.line_item_id is None) == (not self.done_today):
-            raise ValueError("choose either line_item_id or done_today")
+            raise ValueError("Pick one: the service it was done at, or done today")
         return self
 
 

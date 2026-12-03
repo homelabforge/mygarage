@@ -153,12 +153,12 @@ class CoverageEntry(BaseModel):
                 continue
             slot = slots.get(name)
             if slot is None:
-                raise ValueError(f"{self.coverage_key} has no {name}")
+                raise ValueError("A coverage was given an amount it doesn't have")
             # A count slot is a number of days, not money. Accepting 30.5 here
             # would store what the flat exports, which write counts whole,
             # cannot render back.
             if slot.kind == "count" and value != value.to_integral_value():
-                raise ValueError(f"{self.coverage_key} {name} must be a whole number")
+                raise ValueError("A coverage's number of days has to be a whole number")
         return self
 
 

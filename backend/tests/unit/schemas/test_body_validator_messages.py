@@ -1,10 +1,12 @@
-"""A whole-body validator's message is plain words, since the form's banner shows it as is.
+"""A body validator's message is plain words, since the form's banner shows it as is.
 
-A model validator on a request body answers 422 at loc ["body"], and the
-frontend puts that message straight into the form's banner. So it can't name
-a field the way code does (`due_mileage_km`, `end_date`): the user never sees
-those names. This reads every model validator on every JSON request body the
-API publishes, wherever the model lives, and checks the message of every
+A model validator on a request body answers 422 at loc ["body"], and one on a
+model the body holds (a line item, a policy vehicle's coverage) at that
+model's own loc. The frontend puts either message straight into the form's
+banner when no field takes it. So it can't name a field the way code does
+(`due_mileage_km`, `end_date`): the user never sees those names. This reads
+every model validator on every JSON request body the API publishes and on every
+model nested in one, wherever the model lives, and checks the message of every
 exception each one raises or builds (an error factory too), following the
 app code it calls, plus every assert's message. For an app exception with its
 own `__init__`, it also reads the message that `__init__` writes (see
@@ -20,6 +22,7 @@ import inspect
 import re
 import sys
 import textwrap
+import typing
 from collections.abc import Callable, Iterator
 from types import ModuleType
 from typing import Any, ClassVar, Self, cast
@@ -362,6 +365,31 @@ def _raised_texts(func: Callable[..., Any], owner: type, seen: set[object]) -> I
                 yield f"<unreadable raise {exc}>"
 
 
+def _annotation_models(annotation: object) -> Iterator[type[BaseModel]]:
+    """The models a field's type names, through Optional, list and the like."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        yield annotation
+        return
+    for arg in typing.get_args(annotation):
+        yield from _annotation_models(arg)
+
+
+def _nested_models(bodies: dict[str, type[BaseModel]]) -> dict[str, type[BaseModel]]:
+    """Every model a body holds in a field, at any depth, that isn't a body itself."""
+    found: dict[str, type[BaseModel]] = {}
+    queue = list(bodies.values())
+    while queue:
+        model = queue.pop()
+        for field in model.model_fields.values():
+            for held in _annotation_models(field.annotation):
+                if held in bodies.values() or held in found.values():
+                    continue
+                kept = found.setdefault(held.__name__, held)
+                assert kept is held, f"two nested models named {held.__name__}: {kept} and {held}"
+                queue.append(held)
+    return found
+
+
 def _texts_of(model: type[BaseModel]) -> list[str]:
     texts: list[str] = []
     for decorator in model.__pydantic_decorators__.model_validators.values():
@@ -370,9 +398,9 @@ def _texts_of(model: type[BaseModel]) -> list[str]:
 
 
 def _messages() -> list[tuple[str, str]]:
-    return [
-        (name, text) for name, model in sorted(_body_models().items()) for text in _texts_of(model)
-    ]
+    bodies = _body_models()
+    models = {**_nested_models(bodies), **bodies}
+    return [(name, text) for name, model in sorted(models.items()) for text in _texts_of(model)]
 
 
 def test_the_sweep_sees_the_validators_it_is_about() -> None:
@@ -391,6 +419,8 @@ def test_the_sweep_sees_the_validators_it_is_about() -> None:
     } <= found
     models = {name for name, _ in found}
     assert {"ReminderCreate", "InsurancePolicyCreate", "VehicleCreate"} <= models
+    # Nested only: a coverage under a policy vehicle, a reminder's recurrence.
+    assert {"CoverageEntry", "RecurrenceSpec", "BrakeMeasurementCorner"} <= models
     # A body model that lives outside app.schemas (the fuel webhook's).
     assert "WebhookFuelPayload" in models
 
