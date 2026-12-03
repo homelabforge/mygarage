@@ -258,7 +258,7 @@ def test_a_row_without_evidence_follows_its_vehicle_then_the_instance(
 
 
 @_BOTH
-def test_a_vehicle_with_no_evidence_follows_the_instance_when_it_agrees(
+def test_a_vehicle_with_no_evidence_is_left_when_the_instance_disagrees(
     engine_for_migration,
 ) -> None:
     _dialect, engine, _url = engine_for_migration
@@ -269,7 +269,13 @@ def test_a_vehicle_with_no_evidence_follows_the_instance_when_it_agrees(
     _upgrade(engine)
     assert _row(engine, 3) == _volume("0.0343")
 
-    _run(engine, "DELETE FROM fuel_records")
+
+@_BOTH
+def test_a_vehicle_with_no_evidence_follows_the_instance_when_it_agrees(
+    engine_for_migration,
+) -> None:
+    _dialect, engine, _url = engine_for_migration
+    _garage(engine)
     _fill(engine, 1, _EV, kwh="40", cost="5.20", price="0.0343")
     _fill(engine, 2, _EV2, kwh="40", cost="5.20", price="0.0343")
     _fill(engine, 3, _EV3, kwh="20", price="0.0660")  # everyone says US
