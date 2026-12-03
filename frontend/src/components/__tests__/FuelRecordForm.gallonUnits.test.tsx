@@ -685,6 +685,61 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(postedPayload().price_per_unit).toBeCloseTo(1.8, 3)
   })
 
+  /** Accept `draft` from the receipt panel on a pure EV, before or after it loads, and save. */
+  async function evReceipt(draft: Record<string, unknown>, early: boolean): Promise<Record<string, unknown>> {
+    unitPrefMock.units = IMPERIAL_UNITS
+    receipt.draft = draft
+    let release = (): void => {}
+    serveVehicle(ev, early ? new Promise<void>((resolve) => { release = resolve }) : undefined)
+    const view = render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    if (!early) await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'charge' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    release()
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    const payload = postedPayload()
+    view.unmount()
+    mockedApiPost.mockClear()
+    return payload
+  }
+
+  it('a pure EV receipt accepted before the vehicle loads keeps its kWh', async () => {
+    // Before load the form shows litres and no kWh box, so the kWh used to be dropped.
+    const payload = await evReceipt({ odometer_km: 1000, kwh: 40, cost: 14 }, true)
+    expect(payload).toMatchObject({ kwh: 40, price_basis: 'per_kwh', cost: 14, odometer_km: 1000 })
+  })
+
+  it('a receipt accepted before the vehicle loads saves what it would after', async () => {
+    // A receipt price is per litre whenever it comes, so it sets per volume either way.
+    const draft = { odometer_km: 1000, kwh: 40, price_per_unit: 0.35, cost: 14 }
+    const early = await evReceipt(draft, true)
+    const late = await evReceipt(draft, false)
+    expect(early).toEqual(late)
+    expect(late).toMatchObject({ kwh: 40, price_basis: 'per_volume' })
+  })
+
+  it('a receipt still fills the litres box when the vehicle GET fails', async () => {
+    // A failed GET leaves the default layout, so the receipt mustn't wait for a load that never comes.
+    unitPrefMock.units = METRIC_UNITS
+    receipt.draft = { liters: 30, cost: 54 }
+    mockedApiGet.mockImplementation(async (url: string) => {
+      if (url.includes('/settings/public')) return { data: { settings: [{ key: 'llm_receipt_parse_enabled', value: 'true' }] } }
+      if (url === `/vehicles/${VIN}`) throw new Error('offline')
+      return { data: { records: [] } }
+    })
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: '30 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    await waitFor(() => expect(field('liters').value).toBe('30'))
+  })
+
   it('a per-tank basis labels the price box per tank', async () => {
     unitPrefMock.units = IMPERIAL_UNITS
     serveVehicle(vehicle)

@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -236,6 +236,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [receiptDraft, setReceiptDraft] = useState<FuelReceiptDraft | null>(null)
   const [receiptMessage, setReceiptMessage] = useState<string | null>(null)
   const [receiptText, setReceiptText] = useState('')
+  // An accepted receipt's odometer and amounts, waiting to land in the boxes the vehicle shows.
+  const [pendingReceipt, setPendingReceipt] = useState<FuelReceiptDraft | null>(null)
   const receiptFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -726,7 +728,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
    * @param canonical The value in canonical units, or undefined for none.
    * @param quantity The formatter for that field's quantity.
    */
-  const acceptUnitField = (
+  const acceptUnitField = useCallback((
     name: 'odometer_km' | 'obc_l_per_100km' | 'obc_avg_speed_kmh' | 'liters' | 'propane_liters',
     canonical: number | undefined,
     quantity: QuantityFormat
@@ -736,7 +738,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     if (display === undefined) return
     setValue(name, display, { shouldValidate: true })
     setUnitOrigins((prev) => ({ ...prev, [name]: origin }))
-  }
+  }, [setValue])
 
   /**
    * Seed the price field from a canonical price that arrived after mount.
@@ -830,26 +832,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   const acceptReceiptDraft = () => {
     if (!receiptDraft) return
-    // Only into fields this vehicle shows. A hidden one would still be posted, and a bad
-    // number in it blocks the save with nothing on screen to fix.
     if (receiptDraft.date) setValue('date', receiptDraft.date, { shouldValidate: true })
-    // Through the SAME adapter and the same presentation the seed uses, so an
-    // accepted draft lands the value a seeded field would have shown. This
-    // used to be an inline copy of that, and the copy set the value without
-    // moving the ORIGIN, so a draft odometer between two whole miles came back
-    // rounded on save: 72420.5 km shows as 45000 mi and re-converts to
-    // 72420.3. Both of Task 2's surviving mutants lived in this function, and
-    // it is now the same call the OBC suggestion makes.
-    if (tracksDistance) acceptUnitField('odometer_km', readNumber(receiptDraft.odometer_km), u.distance)
-    // Through `acceptUnitField` for the same reason the odometer is: the draft's
-    // litres are CANONICAL, so landing them is a second SEED and needs a fresh
-    // origin as well as a converted value. This used to be an inline copy that
-    // set the value alone, which left the load-time origin behind and made the
-    // next submit reconvert the display it had just written.
-    if (showGallons) acceptUnitField('liters', readNumber(receiptDraft.liters), u.volume)
-    if (showKwh && receiptDraft.kwh != null) {
-      setValue('kwh', Number(receiptDraft.kwh), { shouldValidate: true })
-    }
+    // The odometer and amounts go in once the vehicle has loaded (see the effect below).
+    setPendingReceipt(receiptDraft)
     if (receiptDraft.cost != null) {
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
     }
@@ -1145,6 +1130,31 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     usage_unit: vehicleUsageUnit,
     secondary_usage_enabled: vehicleSecondaryUsageEnabled,
   })
+
+  // A receipt's odometer and amounts go only into boxes the vehicle shows, and before it
+  // loads those are a guess, so they wait for it. A pure EV receipt accepted early kept
+  // its litres and dropped its kWh.
+  useEffect(() => {
+    if (!vehicleLoaded || !pendingReceipt) return
+    // Through the SAME adapter and the same presentation the seed uses, so an
+    // accepted draft lands the value a seeded field would have shown. This
+    // used to be an inline copy of that, and the copy set the value without
+    // moving the ORIGIN, so a draft odometer between two whole miles came back
+    // rounded on save: 72420.5 km shows as 45000 mi and re-converts to
+    // 72420.3. Both of Task 2's surviving mutants lived in the receipt accept,
+    // and it is now the same call the OBC suggestion makes.
+    if (tracksDistance) acceptUnitField('odometer_km', readNumber(pendingReceipt.odometer_km), u.distance)
+    // Through `acceptUnitField` for the same reason the odometer is: the draft's
+    // litres are CANONICAL, so landing them is a second SEED and needs a fresh
+    // origin as well as a converted value. This used to be an inline copy that
+    // set the value alone, which left the load-time origin behind and made the
+    // next submit reconvert the display it had just written.
+    if (showGallons) acceptUnitField('liters', readNumber(pendingReceipt.liters), u.volume)
+    if (showKwh && pendingReceipt.kwh != null) {
+      setValue('kwh', Number(pendingReceipt.kwh), { shouldValidate: true })
+    }
+    setPendingReceipt(null)
+  }, [vehicleLoaded, pendingReceipt, tracksDistance, showGallons, showKwh, acceptUnitField, setValue, u.distance, u.volume])
 
   // #164 — grade fields follow the fuel DISPENSED when one is chosen, else
   // the vehicle's primary type: a flex vehicle filling E85 rates an octane,
