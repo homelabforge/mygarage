@@ -7,6 +7,9 @@ import {
   makeOptionalCurrencySchema,
   makeCurrencySchema,
   makeOptionalVolumeSchema,
+  makeOdometerSchema,
+  makeOptionalOdometerSchema,
+  ODOMETER_KM_MAX,
   moneyError,
   moneyTextError,
 } from '@/schemas/shared'
@@ -132,5 +135,32 @@ describe('moneyTextError (a typed amount)', () => {
     expect(moneyTextError(t, '10000000000')).toBe('common:validation.amount.tooLarge')
     expect(moneyTextError(t, '-5')).toBe('common:validation.amount.negative')
     expect(moneyTextError(t, 'abc')).toBe('common:validation.amount.invalid')
+  })
+})
+
+describe('the odometer cap never drops silently', () => {
+  // A distance that can't convert used to give the box no cap at all. It falls
+  // back to the server's own km bound instead, so a broken adapter reads as a wrong number.
+  const tWithBound = ((key: string, values?: { bound?: string }) =>
+    values?.bound ? `${key} ${values.bound}` : key) as unknown as Parameters<typeof makeOptionalOdometerSchema>[0]
+  const broken = {
+    unit: 'km',
+    label: 'km',
+    precision: 0,
+    toDisplay: () => null,
+    toCanonical: () => null,
+    toInputValue: () => '',
+  } as unknown as Parameters<typeof makeOptionalOdometerSchema>[1]
+
+  it.each([
+    ['optional', z.object({ odometer_km: makeOptionalOdometerSchema(tWithBound, broken) })],
+    ['required', z.object({ odometer_km: makeOdometerSchema(tWithBound, broken) })],
+  ])('the %s factory refuses a reading past the server bound', (_kind, schema) => {
+    expect(schema.safeParse({ odometer_km: ODOMETER_KM_MAX }).success).toBe(true)
+    const result = schema.safeParse({ odometer_km: 100_000_000 })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe('common:httpError.bound.atMost 99,999,999.99 km')
+    }
   })
 })

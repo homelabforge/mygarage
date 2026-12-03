@@ -4,7 +4,7 @@ import { getActiveLocale } from '@/constants/i18n'
 import type { UnitSet } from '@/types/units'
 import { parseDecimalInput } from '@/utils/decimalInput'
 import { priceOverCanonicalMax, type PriceBasis } from '@/utils/decimalSafe'
-import { boundInUnit, type QuantityFormat } from '@/utils/unitFormat'
+import { boundInUnit, formatAtPrecision, withUnitLabel, type QuantityFormat } from '@/utils/unitFormat'
 
 /**
  * Shared validation schemas for common field types across the application.
@@ -124,8 +124,12 @@ export const ODOMETER_KM_MAX = 99_999_999.99
  * cap means the same distance for a km user and a miles user.
  */
 const odometerCap = (distance: QuantityFormat): { max: number; messageValues: Record<string, string> } => {
-  const atMost = boundInUnit(ODOMETER_KM_MAX, distance, true, true)
-  if (atMost === null) return { max: Infinity, messageValues: {} }
+  // A unit that can't convert falls back to the server's own km bound, so a broken
+  // adapter shows up as a wrong number instead of no cap at all.
+  const atMost = boundInUnit(ODOMETER_KM_MAX, distance, true, true) ?? {
+    value: ODOMETER_KM_MAX,
+    text: withUnitLabel(formatAtPrecision(ODOMETER_KM_MAX, 2), 'km'),
+  }
   // A stored maximum seeds a whole-km box as 100,000,000, one step past the floored
   // bound, so that step passes too and the server has the last word on it.
   const seeded = Number(distance.toInputValue(ODOMETER_KM_MAX))
