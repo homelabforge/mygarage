@@ -31,7 +31,7 @@ import { parseOptionalDecimal } from '../utils/decimalInput'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
-import { applyControlledFieldErrors, pastBaseline } from '../utils/apiFormErrors'
+import { applyControlledFieldErrors, pastBaseline, type DisplayUnit } from '../utils/apiFormErrors'
 import { getActiveLocale } from '@/constants/i18n'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -63,6 +63,13 @@ export const REMINDER_TYPE_DEFS: Record<ReminderType, { labelKey: string; descri
 
 // The reminder types that carry a due date (the backend's rule too).
 const DATED_TYPES = new Set<string>(['date', 'both', 'smart'])
+
+// Engine hours aren't converted; the field reads to the tenth the server keeps.
+const ENGINE_HOURS: DisplayUnit = {
+  label: 'hr', // i18n-exempt: the unit symbol every hours field shows
+  precision: 1,
+  toDisplay: (hours) => hours ?? null,
+}
 
 function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, onSuccess }: ReminderFormProps) {
   const { t } = useTranslation('forms')
@@ -347,12 +354,6 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
       setError(t('reminder.distanceRequired'))
       return
     }
-    // A negative interval puts the target behind the baseline, and the
-    // server's "more than" bound would read as a negative distance.
-    if (needsMileageField && !mileageUntouched && mileageInterval != null && mileageInterval < 0) {
-      setError(t('reminder.distanceNegative'))
-      return
-    }
 
     if (needsMileageField && mileageFromLast) {
       if (lastDoneMileage == null || lastDoneMileage <= 0) {
@@ -367,10 +368,6 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
 
     if (needsHoursField && !hoursInterval && !hoursUntouched) {
       setError(t('reminder.hoursRequired'))
-      return
-    }
-    if (needsHoursField && !hoursUntouched && hoursInterval != null && hoursInterval < 0) {
-      setError(t('reminder.hoursNegative'))
       return
     }
 
@@ -420,16 +417,32 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
 
     // due_hours mirrors due_mileage_km's baseline + interval conversion.
     let due_hours: number | undefined
+    let hoursBaseline = 0
     if (needsHoursField && hoursUntouched) {
       due_hours = readNumber(reminder?.due_hours) ?? undefined
+      hoursBaseline = currentHours ?? 0
     } else if (needsHoursField) {
       if (hoursFromLast && lastDoneHours != null && hoursInterval != null) {
         due_hours = lastDoneHours + hoursInterval
+        hoursBaseline = lastDoneHours
       } else if (hasHours && hoursInterval != null && !hoursFromLast) {
         due_hours = currentHours! + hoursInterval
+        hoursBaseline = currentHours!
       } else {
         due_hours = hoursInterval ?? undefined
       }
+    }
+
+    // A negative interval is fine (a mark already passed) as long as the
+    // target it lands on is above zero, which is all the server asks.
+    if (needsMileageField && !mileageUntouched && due_mileage_km != null && due_mileage_km <= 0) {
+      setError(t('reminder.distanceTargetNotPositive'))
+      return
+    }
+    // The server keeps a tenth of an hour, so 0.04 h counts as zero there too.
+    if (needsHoursField && !hoursUntouched && due_hours != null && Math.round(due_hours * 10) <= 0) {
+      setError(t('reminder.hoursTargetNotPositive'))
+      return
     }
 
     setSubmitting(true)
@@ -476,7 +489,10 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
         'due_mileage_km',
         'due_hours',
         'notes',
-      ], { due_mileage_km: pastBaseline(u.distance, mileageBaselineKm) })
+      ], {
+        due_mileage_km: pastBaseline(u.distance, mileageBaselineKm),
+        due_hours: pastBaseline(ENGINE_HOURS, hoursBaseline),
+      })
       if (attached.length > 0) {
         setFieldErrors(errorsByField)
       }

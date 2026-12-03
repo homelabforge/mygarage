@@ -313,7 +313,8 @@ describe('ReminderForm — from last service mileage baseline', () => {
     )
   })
 
-  it('refuses a negative distance before it reaches the server', async () => {
+  it('a negative distance that still leaves a target above zero saves, as it did before', async () => {
+    // A reminder for a mark already passed: 241363.99 km less 500 mi (804.672 km).
     render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
 
@@ -322,7 +323,21 @@ describe('ReminderForm — from last service mileage baseline', () => {
     fireEvent.change(screen.getByLabelText('reminder.distanceUntilDue * (mi)'), { target: { value: '-500' } })
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
 
-    expect(await screen.findByText('reminder.distanceNegative')).toBeInTheDocument()
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].due_mileage_km).toBeCloseTo(240559.32, 2)
+  })
+
+  it('refuses a distance that puts the target at zero or below before it reaches the server', async () => {
+    // 241363.99 km is 149,977 mi, so 150,000 mi back is below zero.
+    render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Oil change' } })
+    typeMileage()
+    fireEvent.change(screen.getByLabelText('reminder.distanceUntilDue * (mi)'), { target: { value: '-150000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    expect(await screen.findByText('reminder.distanceTargetNotPositive')).toBeInTheDocument()
     expect(createMock).not.toHaveBeenCalled()
   })
 
