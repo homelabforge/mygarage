@@ -337,3 +337,40 @@ describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
   })
 })
+
+// More details closes by default and unmounts its fields, but they stay
+// registered: an error on one used to land on a field nobody could see.
+describe('FuelRecordForm: an error on a More details field opens the panel', () => {
+  const toggle = (): HTMLElement => screen.getByRole('button', { name: /fuel\.moreDetails/ })
+
+  it('a server 422 on a closed panel field opens it and shows the message', async () => {
+    mockGets(mockVehicle())
+    mockedApiPost.mockRejectedValueOnce(validationError({ obc_avg_speed_kmh: 'Too fast for a fill-up' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('obc_avg_speed_kmh-error')).not.toBeNull())
+    expect(control('obc_avg_speed_kmh-error')).toHaveTextContent('Too fast for a fill-up')
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('the client check on a closed panel field opens it, shows the message and names no field by code', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('obc_trip_duration_s')!, { target: { value: '36000001' } })
+    fireEvent.click(toggle())
+    expect(control('obc_trip_duration_s')).toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('obc_trip_duration_s-error')).not.toBeNull())
+    expect(control('obc_trip_duration_s-error')).toHaveTextContent('common:httpError.bound.atMost')
+    expect(mockedApiPost).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain('obc_trip_duration_s')
+  })
+})

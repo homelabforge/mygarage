@@ -51,7 +51,8 @@ interface CoverageEditorProps {
  * index for every vehicle; what changes with the country is only which rows
  * are shown first. With a profile, its coverages come first and the others
  * sit behind a « more coverages » button, opened on its own when one of them
- * is carried (a parsed North American page on a French account, say).
+ * is carried (a parsed North American page on a French account, say), and kept
+ * open while one of them has an error.
  */
 export default function CoverageEditor({
   control,
@@ -75,6 +76,12 @@ export default function CoverageEditor({
   useEffect(() => {
     if (hiddenCarried > 0) setShowMore(true)
   }, [hiddenCarried])
+  // Folded away, a row's error would land on nothing, so a row with one keeps the list open.
+  const hiddenError = more.some((key) => {
+    const position = positionOf.get(key)
+    return position !== undefined && Object.keys(errors?.[position] ?? {}).length > 0
+  })
+  const moreOpen = showMore || hiddenError
 
   const renderRow = (key: CoverageKey) => {
     const position = positionOf.get(key)
@@ -143,14 +150,14 @@ export default function CoverageEditor({
             type="button"
             variant="ghost"
             size="sm"
-            aria-expanded={showMore}
-            onClick={() => setShowMore((open) => !open)}
+            aria-expanded={moreOpen}
+            onClick={() => setShowMore(!moreOpen)}
           >
-            {showMore
+            {moreOpen
               ? t('insuranceCoverages.lessCoverages')
               : t('insuranceCoverages.moreCoverages', { count: more.length })}
           </Button>
-          {showMore && <div className="space-y-1 mt-1">{more.map(renderRow)}</div>}
+          {moreOpen && <div className="space-y-1 mt-1">{more.map(renderRow)}</div>}
         </div>
       )}
     </fieldset>

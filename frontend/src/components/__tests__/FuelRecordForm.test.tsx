@@ -479,7 +479,7 @@ describe('FuelRecordForm — cost field on NumberInput (Task 8)', () => {
     await user.type(costInput, 'abc')
     fireEvent.submit(drawerForm())
 
-    await waitFor(() => expect(screen.getByText('common:checkFields')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('common:httpError.actionFailedCheckInput')).toBeInTheDocument())
     expect(mockedApiPost).not.toHaveBeenCalled()
   })
 })

@@ -67,6 +67,20 @@ import { parseDecimalInput } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 
 const MORE_DETAILS_KEY = 'fuel_form:more_details_expanded'
+// The form fields inside More details. Closed, the panel unmounts them, so an
+// error on one opens it or the message lands on nothing.
+const MORE_DETAILS_FIELDS: ReadonlySet<string> = new Set([
+  'station_name_freetext',
+  'station_address_book_id',
+  'one_time_visit',
+  'driver_name_freetext',
+  'payment_method',
+  'trip_type',
+  'outside_temp_c',
+  'obc_l_per_100km',
+  'obc_avg_speed_kmh',
+  'obc_trip_duration_s',
+])
 
 /**
  * The volume and price EXAMPLES each volume token gets, as ONE physical fill.
@@ -188,6 +202,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       }
       return next
     })
+  }
+
+  // Opened for an error, not by the user, so the saved preference stays as it was.
+  const openMoreDetailsFor = (fields: readonly string[]): void => {
+    if (fields.some((field) => MORE_DETAILS_FIELDS.has(field))) setMoreDetailsOpen(true)
   }
 
   // OBC suggestion state — populated when the user clicks "Auto-fill from
@@ -1031,6 +1050,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         obc_avg_speed_kmh: u.speed,
         obc_trip_duration_s: OBC_TRIP_SECONDS,
       })
+      openMoreDetailsFor(attached.map((problem) => problem.field))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('fuel.saveAction')))
       }
@@ -1197,8 +1217,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       }
     >
         <form id="fuel-record-form" noValidate onSubmit={handleSubmit(onSubmit, (validationErrors) => {
-          const fields = Object.keys(validationErrors).join(', ')
-          setError(t('common:checkFields', { fields }))
+          // Each message shows under its field, so the banner names none of them.
+          openMoreDetailsFor(Object.keys(validationErrors))
+          setError(t('common:httpError.actionFailedCheckInput', { action: t('fuel.saveAction') }))
         })} className="space-y-4">
           {error && (
             <div className="bg-danger/10 border border-danger rounded-lg p-3">

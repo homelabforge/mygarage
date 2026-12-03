@@ -307,7 +307,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Рассчитано автоматически",
   "characters": "символов",
-  "checkFields": "Проверьте эти поля: {{fields}}",
   "clear": "Очистить",
   "create": "Создать",
   "dashboard": "Панель управления",

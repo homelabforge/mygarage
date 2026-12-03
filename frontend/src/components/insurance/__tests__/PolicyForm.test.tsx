@@ -689,6 +689,25 @@ describe('PolicyForm — Europe (#211)', () => {
     expect(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' })).toBeInTheDocument()
   })
 
+  it('a bad amount under « more coverages » opens the list again when a save fails on it', async () => {
+    // Folded away, the row's error landed on nothing and the save did nothing.
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" initialVin={RAM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await fillPolicy(user)
+    await user.selectOptions(screen.getAllByLabelText('insurance.policyType *')[0], 'Full Coverage')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.moreCoverages' }))
+    await user.click(screen.getByLabelText('forms:insuranceCoverages.collision'))
+    const deductible = '#vehicle-0-coverage-collision-deductible'
+    await user.type(screen.getByLabelText('forms:insurance.deductible', { selector: deductible }), '-1')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' }))
+    expect(document.querySelector(deductible)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(document.querySelector(deductible)).not.toBeNull())
+    expect(document.querySelector(deductible)).toHaveAttribute('aria-invalid', 'true')
+    expect(createMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('a vehicle a French document named by its plate is attached with the document’s class and coverages', async () => {
     const user = userEvent.setup()
     cannedParse = {
