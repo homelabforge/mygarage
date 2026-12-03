@@ -1228,12 +1228,17 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved
   // MASS token, and a label that says "/gal" over a $/lb value is the
   // same-screen disagreement this change exists to remove. `per_kwh` and
-  // `per_tank` convert nothing in either direction. The per-kWh label follows the
-  // basis too, not the vehicle, so a REx petrol fill reads per gallon.
+  // `per_tank` convert nothing in either direction, and each says its own word, so a
+  // REx petrol fill reads per gallon and a tank price reads per tank.
   const priceBasis = watch('price_basis')
   const priceDenominator =
     priceBasis === 'per_weight' ? UnitFormatter.getMassUnit(units) : UnitFormatter.getVolumeUnit(units)
-  const priceLabel = priceBasis === 'per_kwh' ? t('fuel.pricePerKwh') : `${t('fuel.pricePer')} ${priceDenominator}`
+  const priceLabel =
+    priceBasis === 'per_kwh'
+      ? t('fuel.pricePerKwh')
+      : priceBasis === 'per_tank'
+        ? t('fuel.pricePerTank')
+        : `${t('fuel.pricePer')} ${priceDenominator}`
 
   return (
     <FormModalWrapper

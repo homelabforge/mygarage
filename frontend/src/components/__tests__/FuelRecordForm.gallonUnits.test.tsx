@@ -683,6 +683,15 @@ describe('FuelRecordForm: the price basis follows the vehicle and the receipt', 
     expect(postedPayload().price_per_unit).toBeCloseTo(1.8, 3)
   })
 
+  it('a per-tank basis labels the price box per tank', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(vehicle)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    fireEvent.change(field('price_basis'), { target: { value: 'per_tank' } })
+    expect(priceLabel()).toBe('fuel.pricePerTank')
+  })
+
   it('an edit keeps the stored basis', async () => {
     serveVehicle(ev)
     const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }

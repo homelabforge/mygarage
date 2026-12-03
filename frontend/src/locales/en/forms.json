@@ -33,6 +33,7 @@
     "mpgTip": "Fuel economy ({{unit}}) is only calculated for full tank fill-ups. Check \"Full Tank Fill-up\" to enable it.",
     "pricePer": "Price per",
     "pricePerKwh": "Price per kWh",
+    "pricePerTank": "Price per tank",
     "propane": "Propane",
     "towingHaulingLoad": "Towing/Hauling Load",
     "towPairHint": "This vehicle has linked trailers. Consider marking hauling if you were towing.",
