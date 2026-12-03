@@ -183,9 +183,9 @@ def no_repeated_coverage(entries: list[CoverageEntry] | None) -> list[CoverageEn
     """Reject a vehicle carrying the same coverage twice.
 
     The database's UNIQUE would catch it as a 409 at commit time, after the
-    premium arithmetic has already run; this says which key, before anything
-    is written. The message can't say which one: the coverage names live in the
-    frontend. A plain function attached per schema, the way the reminder and
+    premium arithmetic has already run; this refuses it before anything is
+    written. The message can't say which coverage: the coverage names live in
+    the frontend. A plain function attached per schema, the way the reminder and
     maintenance schemas share their validators, so the check names the field it
     guards instead of riding on a base class a schema can forget to inherit.
     """
