@@ -279,6 +279,40 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The temperature formatter lets the outside temp's range read in the user's unit.
   const schema = useMemo(() => makeFuelRecordSchema(t, units, u.temperature, u.distance), [t, units, u.temperature, u.distance])
 
+  // Conditional field visibility based on fuel_type
+  const isElectric = vehicleFuelType?.toLowerCase().includes('electric')
+  const isPropane = vehicleFuelType?.toLowerCase().includes('propane')
+
+  const isDiesel = isDieselFuelType(vehicleFuelType)
+  // Litres and kWh follow both fuels, so a range-extender EV (electric + petrol) gets
+  // a litres box and a petrol + electric plug-in gets a kWh one. The rest stays on the primary.
+  const fuels = [vehicleFuelType.toLowerCase(), ...(vehicleFuelTypeSecondary ? [vehicleFuelTypeSecondary.toLowerCase()] : [])]
+  const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
+  const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
+  const showPropane = isPropane
+  const showFullTankCheckbox = !isElectric
+  const showHaulingCheckbox = !isElectric
+  const showDefLevel = isDiesel
+
+  // On a new record a box the vehicle doesn't show is left out before validation, so a bad
+  // number left in it can't block the save with nothing on screen, and it never posts or
+  // counts as the amount. An edit checks and sends what it loaded.
+  const resolver = useMemo<Resolver<FuelRecordFormData>>(() => {
+    const validate = zodResolver(schema) as Resolver<FuelRecordFormData>
+    if (record) return validate
+    return (values, context, options) =>
+      validate(
+        {
+          ...values,
+          liters: showGallons ? values.liters : undefined,
+          kwh: showKwh ? values.kwh : undefined,
+          propane_liters: showPropane ? values.propane_liters : undefined,
+        },
+        context,
+        options
+      )
+  }, [schema, record, showGallons, showKwh, showPropane])
+
   /**
    * The canonical origin of each unit-bearing field this form seeds.
    *
@@ -365,7 +399,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setError: setFieldError,
     clearErrors,
   } = useForm<FuelRecordFormData>({
-    resolver: zodResolver(schema) as Resolver<FuelRecordFormData>,
+    resolver,
     defaultValues: {
       date: formatDateForInput(record?.date),
       // Immediately overwritten by the sub-field mirror effect below once
@@ -855,18 +889,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setValue('cost', parseFloat(Math.max(0, net).toFixed(2)))
   })
 
-  const onSubmit = async (submitted: FuelRecordFormData) => {
+  // On create the resolver has already left out amount boxes the vehicle doesn't show.
+  const onSubmit = async (data: FuelRecordFormData) => {
     setError(null)
-    // On a new record an amount box the vehicle doesn't show stays out, so litres typed
-    // before an EV loaded don't post beside its kWh. An edit sends what it loaded.
-    const data: FuelRecordFormData = isEdit
-      ? submitted
-      : {
-          ...submitted,
-          liters: showGallons ? submitted.liters : undefined,
-          kwh: showKwh ? submitted.kwh : undefined,
-          propane_liters: showPropane ? submitted.propane_liters : undefined,
-        }
     // Authoritative recompute — independent of blur/Enter having fired (#109).
     const rawTime = filledTime.trim()
     const normTime = normalizeTime(filledTime, timeFormat)
@@ -1120,21 +1145,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     usage_unit: vehicleUsageUnit,
     secondary_usage_enabled: vehicleSecondaryUsageEnabled,
   })
-
-  // Conditional field visibility based on fuel_type
-  const isElectric = vehicleFuelType?.toLowerCase().includes('electric')
-  const isPropane = vehicleFuelType?.toLowerCase().includes('propane')
-
-  const isDiesel = isDieselFuelType(vehicleFuelType)
-  // Litres and kWh follow both fuels, so a range-extender EV (electric + petrol) gets
-  // a litres box and a petrol + electric plug-in gets a kWh one. The rest stays on the primary.
-  const fuels = [vehicleFuelType.toLowerCase(), ...(vehicleFuelTypeSecondary ? [vehicleFuelTypeSecondary.toLowerCase()] : [])]
-  const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
-  const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
-  const showPropane = isPropane
-  const showFullTankCheckbox = !isElectric
-  const showHaulingCheckbox = !isElectric
-  const showDefLevel = isDiesel
 
   // #164 — grade fields follow the fuel DISPENSED when one is chosen, else
   // the vehicle's primary type: a flex vehicle filling E85 rates an octane,

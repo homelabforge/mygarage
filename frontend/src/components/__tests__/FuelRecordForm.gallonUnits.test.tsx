@@ -696,17 +696,23 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
 
   // Probe A: litres typed into the pre-load layout stay in the form after a pure EV loads
   // and its litres box goes away. They used to price the charge per volume and post beside it.
-  async function chargeAfterLateLitres(): Promise<Record<string, unknown>> {
+  /** Type `liters` into the pre-load litres box of a pure EV, then let it load. */
+  async function evAfterLateLitres(liters: string): Promise<void> {
     unitPrefMock.units = IMPERIAL_UNITS
     let release = (): void => {}
     serveVehicle(ev, new Promise<void>((resolve) => { release = resolve }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('liters')).not.toBeNull())
-    fireEvent.change(field('liters'), { target: { value: '7.925' } })
+    fireEvent.change(field('liters'), { target: { value: liters } })
     release()
     await waitFor(() => expect(field('kwh')).not.toBeNull())
     expect(field('liters')).toBeNull()
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+  }
+  const fuelPosted = (): boolean => mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))
+
+  async function chargeAfterLateLitres(): Promise<Record<string, unknown>> {
+    await evAfterLateLitres('7.925')
     fireEvent.change(field('kwh'), { target: { value: '40' } })
     fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
     fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
@@ -722,6 +728,19 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
 
   it('litres a pure EV no longer shows stay out of a new record', async () => {
     expect((await chargeAfterLateLitres()).liters).toBeUndefined()
+  })
+
+  it('a bad number left in the litres box a pure EV hides does not block the save', async () => {
+    // The box is gone after load, so its error had nowhere to show and the save did nothing.
+    await evAfterLateLitres('-5')
+    fireEvent.change(field('kwh'), { target: { value: '40' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(fuelPosted()).toBe(true))
+    expect(postedPayload()).toMatchObject({ kwh: 40, price_basis: 'per_kwh' })
+    expect(postedPayload().liters).toBeUndefined()
   })
 
   it('a 0 in the litres box of a range-extender charge still prices per kWh', async () => {
