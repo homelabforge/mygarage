@@ -332,6 +332,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [priceOrigin, setPriceOrigin] = useState<PriceFieldOrigin>(() =>
     seedPriceField(record?.price_per_unit, units, record?.price_basis)
   )
+  // Set once the basis is picked by the user or by a price that arrives with one, so the
+  // vehicle loading late can't overwrite it.
+  const basisChosenRef = useRef(false)
 
   const {
     register,
@@ -456,6 +459,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // vehicles, so for everyone else this is what puts a fuel type on the
         // record at all. Guarded on the enum: a vehicle carrying a legacy
         // off-vocabulary value would otherwise fail the form's own validation.
+        // A new record's price basis follows the vehicle: per kWh for an EV, per volume
+        // for the rest. The select mounts before the vehicle loads, so a default on it never took.
+        if (!record && !basisChosenRef.current) {
+          const electric = (vehicleData.fuel_type || '').toLowerCase().includes('electric')
+          setValue('price_basis', electric ? 'per_kwh' : 'per_volume')
+        }
+
         if (!record && vehicleData.fuel_type) {
           const primary = vehicleData.fuel_type as FuelRecordFormData['fuel_type_used']
           if (FUEL_TYPE_VALUES.includes(primary as (typeof FUEL_TYPE_VALUES)[number])) {
@@ -697,6 +707,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const origin = seedPriceField(canonical, units, 'per_volume')
     const display = readNumber(origin.display)
     if (display === undefined) return
+    // The price is per litre, so the basis says so. Left on an EV's per kWh, the
+    // submit would read the per-gallon number as a per-kWh price.
+    basisChosenRef.current = true
+    setValue('price_basis', 'per_volume', { shouldValidate: true })
     setValue('price_per_unit', display, { shouldValidate: true })
     setPriceOrigin(origin)
   }
@@ -706,7 +720,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const acceptStationPrice = (price: FuelPrice) => {
     const amount = Number(price.price)
     if (!Number.isFinite(amount)) return
-    setValue('price_basis', 'per_volume', { shouldValidate: true })
     acceptPriceField(amount)
   }
 
@@ -1192,11 +1205,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved
   // MASS token, and a label that says "/gal" over a $/lb value is the
   // same-screen disagreement this change exists to remove. `per_kwh` and
-  // `per_tank` convert nothing in either direction and are left as they were.
+  // `per_tank` convert nothing in either direction. The per-kWh label follows the
+  // basis too, not the vehicle, so a REx petrol fill reads per gallon.
   const priceBasis = watch('price_basis')
   const priceDenominator =
     priceBasis === 'per_weight' ? UnitFormatter.getMassUnit(units) : UnitFormatter.getVolumeUnit(units)
-  const priceLabel = isElectric ? t('fuel.pricePerKwh') : `${t('fuel.pricePer')} ${priceDenominator}`
+  const priceLabel = priceBasis === 'per_kwh' ? t('fuel.pricePerKwh') : `${t('fuel.pricePer')} ${priceDenominator}`
 
   return (
     <FormModalWrapper
@@ -1379,7 +1393,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               <CurrencyInput
                 id="price_per_unit"
                 {...registerDecimal(register, 'price_per_unit')}
-                placeholder={isElectric ? '0.130' : VOLUME_EXAMPLES[units.volume].price}
+                placeholder={priceBasis === 'per_kwh' ? '0.130' : VOLUME_EXAMPLES[units.volume].price}
                 invalid={!!errors.price_per_unit}
                 disabled={isSubmitting}
               />
@@ -1447,10 +1461,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                 per issue #69. */}
             <Select
               id="price_basis"
-              {...register('price_basis')}
+              {...register('price_basis', {
+                onChange: () => {
+                  basisChosenRef.current = true
+                },
+              })}
               disabled={isSubmitting}
               invalid={!!errors.price_basis}
-              defaultValue={isElectric ? 'per_kwh' : 'per_volume'}
               options={[
                 { value: 'per_volume', label: t('fuel.priceBasisPerVolume', { unit: UnitFormatter.getVolumeUnit(units) }) },
                 { value: 'per_weight', label: t('fuel.priceBasisPerWeight', { unit: UnitFormatter.getMassUnit(units) }) },

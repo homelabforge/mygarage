@@ -520,3 +520,89 @@ describe('FuelRecordForm: the price cap is in $/L or $/kg, as the basis select s
     expect(postedPayload().price_per_unit).toBeCloseTo(453_592_370 / 3.785411784, 2)
   })
 })
+
+// The basis select's per-kWh default never took: the vehicle loads after the select
+// mounts, so an EV charge was saved as a per-volume price, divided by 3.785 for a
+// gallon user. The basis now follows the vehicle on create, and a receipt's price,
+// which is always per litre, sets per volume.
+describe('FuelRecordForm: the price basis follows the vehicle and the receipt', () => {
+  const ev = { ...vehicle, fuel_type: 'electric' } as Vehicle
+  const rex = { ...vehicle, fuel_type: 'electric', fuel_type_secondary: 'gasoline' } as Vehicle
+  /** Serve `v` as the vehicle, after `gate` resolves when one is given. */
+  function serveVehicle(v: Vehicle, gate?: Promise<void>): void {
+    mockedApiGet.mockImplementation(async (url: string) => {
+      if (url.includes('/settings/public')) {
+        return { data: { settings: [{ key: 'llm_receipt_parse_enabled', value: receipt.draft ? 'true' : 'false' }] } }
+      }
+      if (url === `/vehicles/${VIN}` && gate) await gate
+      return { data: v }
+    })
+  }
+  const priceLabel = (): string => document.querySelector('label[for="price_per_unit"]')?.textContent ?? ''
+
+  it('a pure EV on a US-gallon account saves 0.35 per kWh', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(ev)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.change(field('kwh'), { target: { value: '40' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.35' } })
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35, kwh: 40 })
+    expect(priceLabel()).toBe('fuel.pricePerKwh')
+  })
+
+  it('a range-extender receipt at $1.80/L saves per volume, under a per-gallon label', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    receipt.draft = { liters: 30, price_per_unit: 1.8, cost: 54 }
+    serveVehicle(rex)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: '30 L at 1.80' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    expect(priceLabel()).toBe(`fuel.pricePer ${UnitFormatter.getVolumeUnit(IMPERIAL_UNITS)}`)
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload().price_basis).toBe('per_volume')
+    expect(postedPayload().price_per_unit).toBeCloseTo(1.8, 6)
+  })
+
+  it('keeps a basis the user picked before the vehicle loaded', async () => {
+    let release = (): void => {}
+    serveVehicle(ev, new Promise<void>((resolve) => { release = resolve }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('price_basis')).not.toBeNull())
+    fireEvent.change(field('price_basis'), { target: { value: 'per_tank' } })
+    release()
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    expect(field('price_basis').value).toBe('per_tank')
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '12' } })
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    expect(postedPayload().price_basis).toBe('per_tank')
+  })
+
+  it('an edit keeps the stored basis', async () => {
+    serveVehicle(ev)
+    const stored = { id: 4, vin: VIN, date: '2026-01-05', kwh: 40, price_per_unit: 0.35, price_basis: 'per_tank', odometer_km: 1000 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    expect(field('price_basis').value).toBe('per_tank')
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ price_basis: 'per_tank', price_per_unit: 0.35 })
+  })
+})
