@@ -3,6 +3,7 @@
  * field with no banner, and anything else shows the banner. Plus the guard that
  * every field a 422 can name shows it somewhere.
  */
+import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
@@ -10,6 +11,21 @@ import { boundReads, registeredFieldNames, validationError, whereA422Lands, type
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
 import { fillReadingAndAmount } from '../../__tests__/fuelForm'
+
+// The global mock hands back the bare key, so a field name passed in as an
+// interpolation value never reaches the page. A test that checks no code name
+// leaks turns `interpolate` on and gets the values printed after the key.
+const i18nMock = vi.hoisted(() => ({ interpolate: false }))
+vi.mock('react-i18next', () => {
+  const t = (key: string, options?: Record<string, unknown>): string =>
+    i18nMock.interpolate && options ? `${key} ${JSON.stringify(options)}` : key
+  const i18n = { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() }
+  return {
+    useTranslation: () => ({ t, i18n }),
+    Trans: ({ children }: { children: ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
 
 const drawerForm = (): HTMLFormElement =>
   screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -80,6 +96,7 @@ const banner = (): HTMLElement | null => screen.queryByText(/^Failed to fuel\.sa
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  i18nMock.interpolate = false
 })
 
 // A rejection a failed test queued but never used mustn't reach the next one.
@@ -358,6 +375,7 @@ describe('FuelRecordForm: an error on a More details field opens the panel', () 
   })
 
   it('the client check on a closed panel field opens it, shows the message and names no field by code', async () => {
+    i18nMock.interpolate = true
     mockGets(mockVehicle())
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('octane')).not.toBeNull())
@@ -371,6 +389,7 @@ describe('FuelRecordForm: an error on a More details field opens the panel', () 
     await waitFor(() => expect(control('obc_trip_duration_s-error')).not.toBeNull())
     expect(control('obc_trip_duration_s-error')).toHaveTextContent('common:httpError.bound.atMost')
     expect(mockedApiPost).not.toHaveBeenCalled()
+    expect(screen.getByText(/^common:httpError\.actionFailedCheckInput /)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('obc_trip_duration_s')
   })
 })
