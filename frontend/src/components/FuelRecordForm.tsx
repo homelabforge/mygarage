@@ -879,7 +879,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
     // A price per tank or per lb isn't per the amount, so there's no total to work out.
     if (basis === 'per_tank' || basis === 'per_weight') return
-    // The basis's own amount, or the other one when that's empty (a row saved on the wrong basis).
+    // A propane plug-in's edit holds its amount in the propane box, so it doesn't fall back to the kWh.
+    if (record && basis !== 'per_kwh' && volume === undefined && shownAmount(showPropane, values.propane_liters) !== undefined) return
+    // The basis's own amount, or the other one when that's empty (on edit, a row saved on the wrong basis).
     const volumeNum = basis === 'per_kwh' ? (energy ?? volume) : (volume ?? energy)
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return
