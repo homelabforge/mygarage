@@ -45,7 +45,8 @@ export const OBC_TRIP_SECONDS: DisplayUnit = {
  * changes.
  *
  * `temperature` is the form's own formatter for the outside temperature, so
- * the range's message names the unit the user typed in.
+ * the range's message names the unit the user typed in. `distance` does the
+ * same for the odometer cap.
  */
 
 export const PRICE_BASIS_VALUES = ['per_volume', 'per_weight', 'per_kwh', 'per_tank'] as const
@@ -80,11 +81,16 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
 const OUTSIDE_TEMP_MIN_C = -60
 const OUTSIDE_TEMP_MAX_C = 70
 
-export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: QuantityFormat) =>
+export const makeFuelRecordSchema = (
+  t: TFunction,
+  units: UnitSet,
+  temperature: QuantityFormat,
+  distance: QuantityFormat
+) =>
   z.object({
     date: makeDateSchema(t),
     filled_at: z.string().optional(),
-    odometer_km: makeOptionalOdometerSchema(t),
+    odometer_km: makeOptionalOdometerSchema(t, distance),
     engine_hours: makeOptionalEngineHoursSchema(t),
     liters: makeOptionalVolumeSchema(t),
     propane_liters: makeOptionalVolumeSchema(t),

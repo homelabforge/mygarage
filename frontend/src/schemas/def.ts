@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { TFunction } from 'i18next'
 import type { UnitSet } from '@/types/units'
+import type { QuantityFormat } from '@/utils/unitFormat'
 
 import {
   checkUnitPriceCap,
@@ -29,13 +30,14 @@ import {
  *
  * `units` is the client's resolved set: the API caps `price_per_unit` in $/L,
  * and this form always posts `per_volume`, so the typed price converts through
- * the user's volume unit before the cap applies.
+ * the user's volume unit before the cap applies. `distance` is the formatter the
+ * odometer box is shown in, for its cap.
  */
 
-export const makeDefRecordSchema = (t: TFunction, units: UnitSet) =>
+export const makeDefRecordSchema = (t: TFunction, units: UnitSet, distance: QuantityFormat) =>
   z.object({
     date: makeDateSchema(t),
-    odometer_km: makeOptionalOdometerSchema(t),
+    odometer_km: makeOptionalOdometerSchema(t, distance),
     liters: makeOptionalVolumeSchema(t),
     price_per_unit: makeOptionalPricePerUnitSchema(t),
     cost: makeOptionalCurrencySchema(t),

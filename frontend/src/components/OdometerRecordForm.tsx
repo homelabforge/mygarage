@@ -77,7 +77,7 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
-  const schema = useMemo(() => makeOdometerRecordSchema(t), [t])
+  const schema = useMemo(() => makeOdometerRecordSchema(t, u.distance), [t, u.distance])
 
   const {
     register,

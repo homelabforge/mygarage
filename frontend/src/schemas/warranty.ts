@@ -28,12 +28,11 @@ export const WARRANTY_TYPES = [
  * instead of a translated message.
  *
  * `mileage_limit_km` is distance-shaped, so it reuses the odometer message
- * key family for text — but NOT the makeOptionalOdometerSchema factory
- * itself: that factory's 9,999,999 km ceiling is smaller than the backend's
- * actual limit (99,999,999.99, warranty.py), so borrowing it would reject
- * values the API accepts. This field had no upper bound before Task 8
- * either. Bespoke min:0/max:Infinity via the exported makeNumericField
- * preserves that exactly (review-response round 2 — see task-8-report.md).
+ * key family for text, but not the makeOptionalOdometerSchema factory. That
+ * factory's cap needs the formatter the box is shown in, and this schema takes
+ * none, so the field keeps no top of its own and the server's 99,999,999.99 km
+ * (warranty.py) answers under the field. It had no upper bound before Task 8
+ * either (review-response round 2, see task-8-report.md).
  */
 export const makeWarrantySchema = (t: TFunction) =>
   z.object({

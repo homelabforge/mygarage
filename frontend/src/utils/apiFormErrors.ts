@@ -2,7 +2,7 @@ import type { FieldValues, UseFormSetError, Path } from 'react-hook-form'
 import { parseApiError, tSafe, withUnplacedProblems } from './httpErrorHandler'
 import type { ParsedApiError } from './httpErrorHandler'
 import type { FieldProblem } from './apiValidation'
-import { formatAtPrecision, withUnitLabel, type QuantityFormat } from './unitFormat'
+import { boundInUnit, type QuantityFormat } from './unitFormat'
 
 /**
  * How a form shows one converted field. Pass the formatter the form already
@@ -55,9 +55,6 @@ const BOUND_COPY = {
   moreThan: ['httpError.bound.moreThan', 'Must be more than {{bound}}'],
 } as const
 
-// Float dust from a conversion shouldn't push a whole number over the next step.
-const ROUNDING_SLACK = 1e-9
-
 /** Whether a bigger canonical value reads smaller in this unit (MPG against L/100km). */
 function runsBackwards(unit: DisplayUnit): boolean {
   const one = unit.toDisplay(1)
@@ -76,23 +73,13 @@ function boundMessage(problem: FieldProblem, unit: DisplayUnit | undefined): str
   if (!unit || !rule) return null
   const bound = problem.ctx?.[rule.key]
   if (typeof bound !== 'number' || !Number.isFinite(bound)) return null
-  const display = unit.toDisplay(bound)
-  if (display === null || !Number.isFinite(display)) return null
-
   const upper = rule.upper !== runsBackwards(unit)
-  const step = 10 ** unit.precision
-  // "At most" floors and "at least" ceils, so the number is one it takes.
-  // "Less than" ceils and "more than" floors, so the next step in is one it takes.
-  const roundUp = upper !== rule.inclusive
-  const rounded = roundUp
-    ? Math.ceil(display * step - ROUNDING_SLACK) / step
-    : Math.floor(display * step + ROUNDING_SLACK) / step
-  // + 0 turns a -0 from the rounding into 0, or a zero bound reads "-0".
-  const text = withUnitLabel(formatAtPrecision(rounded + 0, unit.precision), unit.label)
+  const said = boundInUnit(bound, unit, upper, rule.inclusive)
+  if (said === null) return null
   const [key, fallback] = upper
     ? rule.inclusive ? BOUND_COPY.atMost : BOUND_COPY.lessThan
     : rule.inclusive ? BOUND_COPY.atLeast : BOUND_COPY.moreThan
-  return tSafe(key, fallback, { bound: text })
+  return tSafe(key, fallback, { bound: said.text })
 }
 
 interface FieldSplit {

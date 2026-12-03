@@ -353,6 +353,20 @@ describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
   })
+
+  it('saves an edit on an hours-only machine whose stored reading is past the old client cap', async () => {
+    // An imported 12,345,678 km is inside the server's bound, but the hidden odometer box
+    // held it against the old 9,999,999 cap and blocked the save with nothing marked.
+    mockGets(mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>))
+    const imported = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 12345678, engine_hours: 120 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={imported as never} />)
+    await waitFor(() => expect(control('engine_hours')).not.toBeNull())
+    expect(control('odometer_km')).toBeNull()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 12345678 })
+  })
 })
 
 // More details closes by default and unmounts its fields, but they stay

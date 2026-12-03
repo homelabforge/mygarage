@@ -259,7 +259,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // reset() — so a rebuild can't discard what the user typed. `units` is in
   // there too: the price cap converts the typed price to $/L or $/kg first.
   // The temperature formatter lets the outside temp's range read in the user's unit.
-  const schema = useMemo(() => makeFuelRecordSchema(t, units, u.temperature), [t, units, u.temperature])
+  const schema = useMemo(() => makeFuelRecordSchema(t, units, u.temperature, u.distance), [t, units, u.temperature, u.distance])
 
   /**
    * The canonical origin of each unit-bearing field this form seeds.

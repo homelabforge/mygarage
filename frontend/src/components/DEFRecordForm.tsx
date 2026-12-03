@@ -83,7 +83,7 @@ function DEFRecordForm({
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed. `units` is in
   // there too: the price cap converts the typed price to $/L or $/kg first.
-  const schema = useMemo(() => makeDefRecordSchema(t, units), [t, units])
+  const schema = useMemo(() => makeDefRecordSchema(t, units, u.distance), [t, units, u.distance])
 
   /**
    * The odometer's canonical origin.
