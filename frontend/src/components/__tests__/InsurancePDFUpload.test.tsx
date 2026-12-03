@@ -308,6 +308,57 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     })
   })
 
+  it('a consent asked for one file can never send a file picked while it was pending', async () => {
+    // The first parse is still out when the person picks another file. Its
+    // consent answer then lands: it was for the first file, so it's dropped.
+    const user = userEvent.setup()
+    let answerFirst: (reason: unknown) => void = () => {}
+    postMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { answerFirst = reject })
+    )
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    const first = new File(['%PDF-1.4 first'], 'first.pdf', { type: 'application/pdf' })
+    const second = new File(['%PDF-1.4 second'], 'second.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput(), first)
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await user.upload(fileInput(), second)
+
+    answerFirst({
+      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+    })
+    await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'visionConsent.send' })).not.toBeInTheDocument()
+    // Nothing went out with consent attached, the second file least of all.
+    const consented = postMock.mock.calls.filter(
+      ([, , opts]) => (opts as { params?: unknown } | undefined)?.params !== undefined
+    )
+    expect(consented).toEqual([])
+  })
+
+  it('confirming sends the file the consent was asked for', async () => {
+    const user = userEvent.setup()
+    postMock
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+      })
+      .mockResolvedValueOnce({
+        data: { success: true, source: 'llm', data: { ...emptyData, provider: 'MAIF' }, confidence: {}, vehicles: [], confidence_score: 60, parser_used: 'vision:llava', warnings: [] },
+      })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    const scan = new File(['%PDF-1.4 scan'], 'scan.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput(), scan)
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await screen.findByRole('alertdialog')
+    await user.click(screen.getByRole('button', { name: 'visionConsent.send' }))
+    await screen.findByText('MAIF')
+
+    const [, sent, opts] = postMock.mock.calls[1] as [string, FormData, Record<string, unknown>]
+    expect(sent.get('file')).toBe(scan)
+    expect(opts).toMatchObject({ params: { allow_external_vision: true } })
+  })
+
   it('cancelling the consent question sends nothing more', async () => {
     const user = userEvent.setup()
     postMock.mockRejectedValueOnce({

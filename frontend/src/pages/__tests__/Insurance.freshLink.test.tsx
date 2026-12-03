@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { fireEvent } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfirmProvider } from '../../components/ui/ConfirmDialog'
 import api from '../../services/api'
@@ -89,5 +90,96 @@ describe('Insurance: a link newer than the cached lists', () => {
       'false',
     )
     expect(getMock.mock.calls.map(([, config]) => config?.params?.status)).toEqual(['current'])
+  })
+})
+
+const FORMER = policy(30, 'Former Co', 'active')
+const FORMER_NOW = { ...FORMER, status: 'expired' as const, end_date: '2026-11-01' }
+
+/** The app's cache, fetched a moment ago: nothing is refetched on mount by itself. */
+async function warmClient(current: InsurancePolicy[], all: InsurancePolicy[]): Promise<QueryClient> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  client.setQueryData(['insurance', 'policies', 'current'], current)
+  client.setQueryData(['insurance', 'policies', 'all'], all)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  return client
+}
+
+function serverNow(current: InsurancePolicy[], all: InsurancePolicy[]): void {
+  getMock.mockImplementation(async (_url: string, config?: { params?: { status?: string } }) => ({
+    data: config?.params?.status === 'all' ? all : current,
+  }))
+}
+
+function JumpTo({ id }: { id: number }): React.JSX.Element {
+  const navigate = useNavigate()
+  return <button type="button" onClick={() => navigate(`/insurance?policy=${id}`)}>{`jump-${id}`}</button>
+}
+
+function renderAt(client: QueryClient, url: string): void {
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}>
+        <ConfirmProvider>
+          <Routes>
+            <Route
+              path="/insurance"
+              element={
+                <>
+                  <Insurance />
+                  <JumpTo id={5} />
+                </>
+              }
+            />
+          </Routes>
+        </ConfirmProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const historyButton = (): HTMLElement =>
+  screen.getByRole('button', { name: /insurancePolicies\.(show|hide)History/ })
+const statuses = (): unknown[] => getMock.mock.calls.map(([, config]) => config?.params?.status)
+
+describe('Insurance: a link resolved against fresh lists', () => {
+  it('a policy that was current when cached and has expired since opens history and lands', async () => {
+    const client = await warmClient([ACTIVE, FORMER], [ACTIVE, FORMER])
+    serverNow([ACTIVE], [ACTIVE, FORMER_NOW])
+
+    renderAt(client, '/insurance?policy=30')
+
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Former Co')))
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
+    expect(statuses()).toContain('current')
+    expect(statuses()).toContain('all')
+  })
+
+  it("a policy you can't see anywhere doesn't open history", async () => {
+    const client = await warmClient([ACTIVE], [ACTIVE, EXPIRED])
+    serverNow([ACTIVE], [ACTIVE, EXPIRED])
+
+    renderAt(client, '/insurance?policy=404')
+
+    // The full list was asked, and said no.
+    await waitFor(() => expect(statuses()).toContain('all'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByText('Expired Co')).toBeNull()
+  })
+
+  it("a link to a current policy after an expired one doesn't keep the history the first one opened", async () => {
+    const client = await warmClient([ACTIVE], [ACTIVE, EXPIRED])
+    serverNow([ACTIVE], [ACTIVE, EXPIRED])
+
+    renderAt(client, '/insurance?policy=9')
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Expired Co')))
+    expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'jump-5' }))
+
+    await waitFor(() => expect(document.activeElement).toBe(cardOf('Active Co')))
+    await waitFor(() => expect(historyButton()).toHaveAttribute('aria-pressed', 'false'))
+    expect(screen.queryByText('Expired Co')).toBeNull()
   })
 })

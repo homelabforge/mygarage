@@ -7,8 +7,8 @@ import { Button, PageContainer } from '@/components/ui'
 import { useInsurancePolicies } from '@/hooks/queries/useInsuranceRecords'
 import { useDownloadExport } from '@/hooks/useDownloadExport'
 
-/** One visit to a ?policy= link: when it began, and how far its look got. */
-type LinkCheck = { key: string; startedAt: number; forced: boolean; done: boolean }
+/** One visit to a ?policy= link: when it began, and whether its look is over. */
+type LinkCheck = { key: string; startedAt: number; done: boolean }
 
 /** The household's insurance in one place: each policy once, with every vehicle
  *  it covers listed beneath it. */
@@ -18,38 +18,94 @@ export default function Insurance() {
   const [searchParams] = useSearchParams()
   // A calendar renewal or a search hit links here with ?policy=.
   const linkedPolicy = Number(searchParams.get('policy')) || null
-  const [showHistory, setShowHistory] = useState(false)
-  const { data: policies = [], isLoading, isFetching, error, dataUpdatedAt, refetch } = useInsurancePolicies(
-    showHistory ? 'all' : 'current'
-  )
+  // Your own toggle, and history a link turned on by itself. Kept apart: each
+  // new link decides its own, so a link to a current policy doesn't inherit it.
+  const [historyToggled, setHistoryToggled] = useState(false)
+  const [historyForLink, setHistoryForLink] = useState(false)
+  const showHistory = historyToggled || historyForLink
+  const listStatus = showHistory ? 'all' : 'current'
+  const { data: policies = [], isLoading, isFetching, error, dataUpdatedAt, refetch } =
+    useInsurancePolicies(listStatus)
+  // Set while a link missing from the current list is looked up in all of them.
+  // Otherwise it's the same list as above, so it costs nothing.
+  const [probing, setProbing] = useState(false)
+  const probe = useInsurancePolicies(probing ? 'all' : listStatus)
 
-  // Each visit to a link gets one look. A list cached before the visit may
-  // predate the policy (made or renewed elsewhere), so it's asked again first.
-  // If it's not current, history comes on, once. After that the toggle is yours.
+  // Each visit to a link gets one look, at lists fetched since the visit began:
+  // a cached one may hold a policy that has expired or predate a new one. A
+  // policy missing from the current list turns history on only if the full
+  // list has it and it isn't current. After that the toggle is yours.
   const linkCheck = useRef<LinkCheck | null>(null)
+  // The visit whose look is over. The board lands on the card only then, not
+  // on a cached card a fresh list is about to take away.
+  const [settledKey, setSettledKey] = useState<string | null>(null)
   useEffect(() => {
     if (linkedPolicy == null) {
       // Back to this entry later is a new visit, not one already looked at.
       linkCheck.current = null
+      if (probing) setProbing(false)
       return
     }
     if (linkCheck.current?.key !== location.key) {
-      linkCheck.current = { key: location.key, startedAt: Date.now(), forced: false, done: false }
+      linkCheck.current = { key: location.key, startedAt: Date.now(), done: false }
+      if (probing || historyForLink) {
+        setProbing(false)
+        setHistoryForLink(false)
+        return
+      }
     }
     const check = linkCheck.current
-    if (check.done || isLoading || isFetching || error) return
-    if (policies.some((policy) => policy.id === linkedPolicy)) {
-      check.done = true
-    } else if (dataUpdatedAt < check.startedAt) {
-      void refetch()
-    } else if (!showHistory && !check.forced) {
-      check.forced = true
-      setShowHistory(true)
-    } else {
-      // Not even in history, or history already said no: nothing to land on.
-      check.done = true
+    if (check.done) return
+    if (!probing) {
+      if (isLoading || isFetching || error) return
+      if (dataUpdatedAt < check.startedAt) {
+        void refetch()
+      } else if (policies.some((policy) => policy.id === linkedPolicy) || showHistory) {
+        // On the page already, or not even among every policy you can read.
+        check.done = true
+        setSettledKey(check.key)
+      } else {
+        setProbing(true)
+      }
+      return
     }
-  }, [linkedPolicy, location.key, isLoading, isFetching, error, policies, dataUpdatedAt, refetch, showHistory])
+    if (probe.isLoading || probe.isFetching) return
+    if (probe.error) {
+      // Can't tell: history on shows the error and a way to retry.
+      setHistoryForLink(true)
+    } else if (probe.dataUpdatedAt < check.startedAt) {
+      void probe.refetch()
+      return
+    } else {
+      const found = probe.data?.find((policy) => policy.id === linkedPolicy)
+      if (found && found.status === 'expired') setHistoryForLink(true)
+    }
+    check.done = true
+    setSettledKey(check.key)
+    setProbing(false)
+  }, [
+    linkedPolicy,
+    location.key,
+    isLoading,
+    isFetching,
+    error,
+    policies,
+    dataUpdatedAt,
+    refetch,
+    showHistory,
+    probing,
+    probe,
+    historyForLink,
+  ])
+
+  const toggleHistory = (): void => {
+    if (showHistory) {
+      setHistoryToggled(false)
+      setHistoryForLink(false)
+    } else {
+      setHistoryToggled(true)
+    }
+  }
 
   // Every policy you can read, past ones too, whatever the history toggle shows.
   const { exporting, run: handleExportCSV } = useDownloadExport(
@@ -65,15 +121,10 @@ export default function Insurance() {
         isLoading={isLoading}
         error={error}
         linkedPolicyId={linkedPolicy}
-        linkKey={location.key}
+        linkKey={settledKey === location.key ? location.key : undefined}
         toolbar={
           <>
-            <Button
-              variant="ghost"
-              icon={History}
-              aria-pressed={showHistory}
-              onClick={() => setShowHistory((current) => !current)}
-            >
+            <Button variant="ghost" icon={History} aria-pressed={showHistory} onClick={toggleHistory}>
               {showHistory ? t('insurancePolicies.hideHistory') : t('insurancePolicies.showHistory')}
             </Button>
             <Button

@@ -85,8 +85,11 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
   const [readPhoto, setReadPhoto] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
-  // Set while the server waits for a yes before sending a scan to this host.
-  const [consentHost, setConsentHost] = useState<string | null>(null)
+  // Set while the server waits for a yes before sending a scan to this host,
+  // with the file it asked about: a yes only ever sends that one.
+  const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
+  // The file picked right now, for a request that answers after the pick changed.
+  const selectedRef = useRef<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const invalidTypeMessage = t('insurancePdfUpload.errorInvalidTypeAny')
 
@@ -108,9 +111,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const droppedFile = e.dataTransfer.files[0]
       if (acceptable(droppedFile)) {
-        setFile(droppedFile)
-        setError(null)
-        setConsentHost(null)
+        select(droppedFile)
       } else {
         setError(invalidTypeMessage)
       }
@@ -121,23 +122,31 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0]
       if (acceptable(selectedFile)) {
-        setFile(selectedFile)
-        setError(null)
-        setConsentHost(null)
+        select(selectedFile)
       } else {
         setError(invalidTypeMessage)
       }
     }
   }
 
-  const handleUpload = async (allowExternalVision = false) => {
-    if (!file) return
-    const submitted = file
+  // A new pick drops any consent asked about the old one.
+  const select = (picked: File): void => {
+    selectedRef.current = picked
+    setFile(picked)
+    setError(null)
+    setConsent(null)
+  }
+
+  const handleUpload = async (consented: File | null = null) => {
+    // With consent, only the file it was asked for, and only while it's still the pick.
+    const submitted = consented ?? file
+    if (!submitted || (consented !== null && consented !== selectedRef.current)) return
+    const allowExternalVision = consented !== null
 
     setUploading(true)
     setError(null)
     setParseResult(null)
-    setConsentHost(null)
+    setConsent(null)
 
     try {
       const formData = new FormData()
@@ -156,7 +165,8 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     } catch (err) {
       const host = visionConsentHost(err)
       if (host !== null) {
-        setConsentHost(host)
+        // Asked about a file that's no longer picked: the new pick parses on its own.
+        if (submitted === selectedRef.current) setConsent({ host, file: submitted })
       } else if (isPhotoUnreadable(err)) {
         setError(t('insurancePdfUpload.photoUnreadable'))
       } else if (isPhotoTooLarge(err)) {
@@ -253,7 +263,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
                 variant="secondary"
                 className="w-full"
                 loading={uploading}
-                disabled={consentHost !== null}
+                disabled={consent !== null}
                 onClick={() => void handleUpload()}
               >
                 {uploading ? t('insurancePdfUpload.parsing') : t('insurancePdfUpload.parse')}
@@ -261,12 +271,12 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
             </div>
           )}
 
-          {consentHost !== null && (
+          {consent !== null && (
             <div className="mt-4">
               <VisionConsentPrompt
-                host={consentHost}
-                onConfirm={() => void handleUpload(true)}
-                onCancel={() => setConsentHost(null)}
+                host={consent.host}
+                onConfirm={() => void handleUpload(consent.file)}
+                onCancel={() => setConsent(null)}
               />
             </div>
           )}
