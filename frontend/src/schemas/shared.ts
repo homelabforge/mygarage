@@ -131,9 +131,11 @@ const odometerCap = (distance: QuantityFormat): { max: number; messageValues: Re
     text: withUnitLabel(formatAtPrecision(ODOMETER_KM_MAX, 2), 'km'),
   }
   // A stored maximum seeds a whole-km box as 100,000,000, one step past the floored
-  // bound, so that step passes too and the server has the last word on it.
+  // bound, so that step passes too and the server has the last word on it. A seed that
+  // isn't a finite number can't widen the cap.
   const seeded = Number(distance.toInputValue(ODOMETER_KM_MAX))
-  return { max: Math.max(atMost.value, seeded), messageValues: { bound: atMost.text } }
+  const max = Number.isFinite(seeded) ? Math.max(atMost.value, seeded) : atMost.value
+  return { max, messageValues: { bound: atMost.text } }
 }
 
 // Numeric validators - required number fields

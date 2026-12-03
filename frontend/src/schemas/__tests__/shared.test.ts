@@ -139,25 +139,32 @@ describe('moneyTextError (a typed amount)', () => {
 })
 
 describe('the odometer cap never drops silently', () => {
-  // A distance that can't convert used to give the box no cap at all. It falls
-  // back to the server's own km bound instead, so a broken adapter reads as a wrong number.
+  // A distance that can't convert, or converts to Infinity or NaN, used to give the box no
+  // cap at all. It falls back to the server's own km bound, so a broken adapter reads as a wrong number.
   const tWithBound = ((key: string, values?: { bound?: string }) =>
     values?.bound ? `${key} ${values.bound}` : key) as unknown as Parameters<typeof makeOptionalOdometerSchema>[0]
-  const broken = {
-    unit: 'km',
-    label: 'km',
-    precision: 0,
-    toDisplay: () => null,
-    toCanonical: () => null,
-    toInputValue: () => '',
-  } as unknown as Parameters<typeof makeOptionalOdometerSchema>[1]
+  // A display that comes back null, Infinity or NaN, the way toInputValue's toFixed would seed it.
+  const brokenAs = (display: number | null) =>
+    ({
+      unit: 'km',
+      label: 'km',
+      precision: 0,
+      toDisplay: () => display,
+      toCanonical: () => null,
+      toInputValue: () => (display === null ? '' : display.toFixed(0)),
+    }) as unknown as Parameters<typeof makeOptionalOdometerSchema>[1]
 
   it.each([
-    ['optional', z.object({ odometer_km: makeOptionalOdometerSchema(tWithBound, broken) })],
-    ['required', z.object({ odometer_km: makeOdometerSchema(tWithBound, broken) })],
-  ])('the %s factory refuses a reading past the server bound', (_kind, schema) => {
+    ['optional', 'null', makeOptionalOdometerSchema, null],
+    ['required', 'null', makeOdometerSchema, null],
+    ['optional', 'Infinity', makeOptionalOdometerSchema, Infinity],
+    ['required', 'Infinity', makeOdometerSchema, Infinity],
+    ['optional', 'NaN', makeOptionalOdometerSchema, NaN],
+    ['required', 'NaN', makeOdometerSchema, NaN],
+  ] as const)('the %s factory with a %s display refuses a reading past the server bound', (_kind, _display, factory, display) => {
+    const schema = z.object({ odometer_km: factory(tWithBound, brokenAs(display)) })
     expect(schema.safeParse({ odometer_km: ODOMETER_KM_MAX }).success).toBe(true)
-    const result = schema.safeParse({ odometer_km: 100_000_000 })
+    const result = schema.safeParse({ odometer_km: 5e12 })
     expect(result.success).toBe(false)
     if (!result.success) {
       expect(result.error.issues[0]?.message).toBe('common:httpError.bound.atMost 99,999,999.99 km')
