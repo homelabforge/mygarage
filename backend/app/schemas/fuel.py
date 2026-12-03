@@ -183,7 +183,10 @@ def _parse_obc_trip_duration(v: object) -> int | None:
             raise ValueError(OBC_DURATION_FORMAT) from None
         if len(numbers) == 1:
             return numbers[0]
-        hours, minutes, seconds = [*numbers, 0][:3]
+        # Indexed, not unpacked: the body sweep can't prove an unpacking's length.
+        hours = numbers[0]
+        minutes = numbers[1]
+        seconds = numbers[2] if len(numbers) == 3 else 0
         if minutes >= 60 or seconds >= 60:
             raise ValueError("The trip duration's minutes and seconds have to be under 60")
         return hours * 3600 + minutes * 60 + seconds
