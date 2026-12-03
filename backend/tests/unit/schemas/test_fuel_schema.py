@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from app.schemas.fuel import (
     FILL_UP_NEEDS_AMOUNT,
     FILL_UP_NEEDS_READING,
+    OBC_DURATION_FORMAT,
     FuelRecordCreate,
     FuelRecordUpdate,
 )
@@ -215,6 +216,15 @@ def test_obc_trip_duration_rejects_malformed(raw):
 def test_obc_trip_duration_update_accepts_int_and_hhmm(raw, expected):
     """The edit form sends the same raw text as create, so update parses it the same way."""
     assert FuelRecordUpdate(obc_trip_duration_s=raw).obc_trip_duration_s == expected
+
+
+@pytest.mark.parametrize("raw", ["\u00b2", "1\u00b2:30", "02:3\u00b9"])
+def test_a_digit_int_cant_read_is_refused_in_plain_words(raw):
+    """A superscript passes isdigit() but not int(), whose own "invalid literal for
+    int()" would reach the form's banner as is."""
+    with pytest.raises(ValidationError) as raised:
+        FuelRecordUpdate(obc_trip_duration_s=raw)
+    assert [e["msg"] for e in raised.value.errors()] == [f"Value error, {OBC_DURATION_FORMAT}"]
 
 
 @pytest.mark.parametrize("raw", ["bad", "02:60", "02:15:30:01"])

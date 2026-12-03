@@ -11,11 +11,14 @@ After, Before, Plain or Wrap validator on every JSON request body the API
 publishes and on every model nested in one, wherever the model lives, and checks
 the message of every exception each one raises or builds (an error factory
 too), following the app code it calls, plus every assert's message. A field
-type that builds its own schema is refused, apart from `_PLAIN_LIBRARY_TYPES`. For an app exception with its
-own `__init__`, it also reads the message that `__init__` writes (see
-`_init_texts`). The probes at the bottom list each shape it reads through and
-each one it refuses, which fails the test. `_called` lists the call shapes it
-skips.
+type that builds its own schema is refused, apart from `_PLAIN_LIBRARY_TYPES`.
+For an app exception with its own `__init__`, it also reads the message that
+`__init__` writes (see `_init_texts`). A library or builtin call (`int(v)`,
+`date.fromisoformat(v)`) would put the library's own words in the 422, so one is
+refused unless it's in `_QUIET_CALLS`, takes only literals, or sits in a `try`
+that catches ValueError. The probes at the bottom list each shape it reads
+through and each one it refuses, which fails the test. `_called` lists the call
+shapes it doesn't follow.
 """
 
 import ast
@@ -23,14 +26,19 @@ import builtins
 import dataclasses
 import importlib
 import inspect
+import json
 import re
 import sys
 import textwrap
 import typing
+import uuid
 import warnings
 from collections.abc import Callable, Iterator
+from datetime import date, datetime
+from decimal import Decimal
 from types import ModuleType
 from typing import Annotated, Any, ClassVar, Self, TypeAliasType, TypedDict, cast, is_typeddict
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import (
@@ -96,8 +104,11 @@ def _body_models() -> dict[str, type[BaseModel]]:
 
 
 def _own_code(target: object) -> Callable[..., Any] | None:
-    """A function the sweep reads through, or None for code it doesn't own."""
+    """A function the sweep reads through, or None for code it doesn't own.
+    A cached one (`functools.cache`) is read through to the function it wraps."""
     func = getattr(target, "__func__", target)
+    if callable(func) and hasattr(func, "__wrapped__"):
+        func = inspect.unwrap(func)
     if inspect.isfunction(func) and _followed(func.__module__):
         return func
     return None
@@ -176,12 +187,13 @@ def _called(
     field's value (`self.x.y()`, even `self.vin.strip()`), `super().x()`, a
     local that hides an owned module or class, and a chain that stops
     resolving inside owned code or ends on something that isn't a function
-    (`module.Class()`). Skipped without a word: a bare-name class (`Thing()`;
-    an exception class's own `__init__` is read by `_init_texts` instead), a
-    method on any other local value (`data.get()`), a call on a subscript or another call's result
-    (`TABLE[key].method()`, `RULES[kind](self)`, `getattr(self, n)()`), a chain
-    through a module-level instance (`module.INSTANCE.method()`), and anything
-    rooted outside the app.
+    (`module.Class()`). Not followed here: a bare-name class (`Thing()`; an
+    exception class's own `__init__` is read by `_init_texts` instead), a method
+    on any other local value (`data.get()`), a call on a subscript or another
+    call's result (`TABLE[key].method()`, `RULES[kind](self)`), a chain through a
+    module-level instance (`module.INSTANCE.method()`), and anything rooted
+    outside the app. `_foreign_call` then names each of those for `_QUIET_CALLS`,
+    so none passes without a word.
     """
     target = node.func
     if isinstance(target, ast.Name):
@@ -226,6 +238,148 @@ def _called(
         if found is None:
             return f"<unreadable call {ast.unparse(target)}>"
     return _own_code(found) or f"<unreadable call {ast.unparse(target)}>"
+
+
+def _qualified(obj: object) -> str:
+    """A callable's dotted name, the key `_QUIET_CALLS` is looked up by."""
+    target = getattr(obj, "__func__", obj)
+    owner = getattr(target, "__self__", None)
+    module = getattr(target, "__module__", None) or getattr(owner, "__module__", None)
+    name = getattr(target, "__qualname__", None) or type(target).__qualname__
+    return f"{module or 'builtins'}.{name}"
+
+
+def _foreign_call(node: ast.Call, scope: dict[str, object], local: set[str]) -> str | None:
+    """A name for a call `_called` skips: a library's or a builtin's, a method on a
+    value the sweep can't type (".strip"), or a call on a computed callable. None
+    for app code and exception classes, which are read elsewhere."""
+    target = node.func
+    if isinstance(target, ast.Name):
+        if target.id in local:
+            return None  # _called refuses it
+        found = scope[target.id] if target.id in scope else getattr(builtins, target.id, None)
+    elif isinstance(target, ast.Attribute):
+        attrs: list[str] = []
+        root: ast.expr = target
+        while isinstance(root, ast.Attribute):
+            attrs.insert(0, root.attr)
+            root = root.value
+        if not isinstance(root, ast.Name):
+            return f".{target.attr}"  # on a literal, a subscript or another call's result
+        if root.id in ("self", "cls"):
+            return None  # _called reads it or refuses it
+        if root.id in local:
+            return f".{target.attr}"
+        found = scope[root.id] if root.id in scope else getattr(builtins, root.id, None)
+        for attr in attrs:
+            found = getattr(found, attr, None)
+    else:
+        return f"<call on {ast.unparse(target)}>"
+    if found is None:
+        return None  # _called refuses a name it can't find
+    if isinstance(found, type) and (issubclass(found, BaseException) or _owned(found)):
+        return None  # an exception is read by _init_texts; an app class is built, not called
+    if _own_code(found) is not None:
+        # App code _called didn't follow: through a module-level instance.
+        return f"app code through an instance, {_qualified(found)}"
+    return _qualified(found)
+
+
+def _fixed_arguments(node: ast.Call) -> bool:
+    """A call given only literals (or nothing): it can't fail on what a request sends,
+    and one that always failed would fail every test. Not for a method on a value,
+    whose receiver is the input (`v.index(":")`)."""
+    values = [*node.args, *(kw.value for kw in node.keywords)]
+    return all(isinstance(v, ast.Constant) for v in values)
+
+
+def _catches_value_error(handler: ast.ExceptHandler, scope: dict[str, object]) -> bool:
+    """Whether an except clause catches ValueError (or everything above it)."""
+    if handler.type is None:
+        return True
+    caught = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    for expr in caught:
+        names = ast.unparse(expr).split(".")
+        found = scope[names[0]] if names[0] in scope else getattr(builtins, names[0], None)
+        for attr in names[1:]:
+            found = getattr(found, attr, None)
+        if isinstance(found, type) and issubclass(ValueError, found):
+            return True
+    return False
+
+
+def _guarded_calls(tree: ast.AST, scope: dict[str, object]) -> set[int]:
+    """Calls inside a `try` that catches ValueError: its handler says what happened,
+    so the library's own message never reaches the response (the raise branch reads
+    the handler's, and refuses a bare re-raise)."""
+    guarded: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try | ast.TryStar) and any(
+            _catches_value_error(h, scope) for h in node.handlers
+        ):
+            for statement in node.body:
+                guarded.update(id(n) for n in ast.walk(statement))
+    return guarded
+
+
+#: Calls the sweep doesn't read through that can't put their own words in a 422:
+#: none of them raises ValueError on a value the request sends. A name that starts
+#: with a dot is a method on a value the sweep can't type, so it's allowed on any.
+_QUIET_CALLS: dict[str, str] = {
+    "builtins.all": "TypeError at worst",
+    "builtins.any": "TypeError at worst",
+    "builtins.bool": "calls __bool__; nothing here has one that raises",
+    "builtins.dict": "TypeError at worst",
+    "builtins.dict.fromkeys": "TypeError at worst",
+    "builtins.dict.get": "never raises on a hashable key",
+    "builtins.getattr": "AttributeError, not ValueError",
+    "builtins.isinstance": "TypeError at worst",
+    "builtins.iter": "TypeError at worst",
+    "builtins.len": "TypeError at worst",
+    "builtins.list": "TypeError at worst",
+    "builtins.next": "StopIteration, not ValueError",
+    "builtins.ord": "TypeError for anything but one character",
+    "builtins.set": "TypeError at worst",
+    "builtins.set.add": "TypeError at worst",
+    "builtins.str": "calls __str__; nothing here has one that raises",
+    "builtins.sum": "TypeError at worst",
+    "builtins.tuple": "TypeError at worst",
+    "datetime.datetime.now": "the server's clock, not the request",
+    "json.load": "reads the app's own bundled data file, not the request",
+    "logging.Logger.warning": "logging reports its own errors instead of raising",
+    "re.Pattern.fullmatch": "re.error, and only for a bad pattern",
+    "re.Pattern.split": "re.error, and only for a bad pattern",
+    "re.Pattern.sub": "re.error, and only for a bad pattern",
+    "re.fullmatch": "re.error, and only for a bad pattern",
+    "re.prefixmatch": "re.error, and only for a bad pattern",
+    "re.search": "re.error, and only for a bad pattern",
+    "re.sub": "re.error, and only for a bad pattern",
+    "typing.cast": "returns its argument",
+    "unicodedata.combining": "TypeError at worst",
+    "unicodedata.normalize": "ValueError only for an unknown form, and every form here is a literal",
+    ".add": "a set's add",
+    ".append": "a list's append",
+    ".astimezone": "a datetime's: OverflowError at the extremes, never ValueError",
+    ".casefold": "a string's",
+    ".date": "a datetime's",
+    ".get": "a dict's or a ContextVar's get",
+    ".isalpha": "a string's",
+    ".isdigit": "a string's",
+    ".items": "a dict's",
+    ".join": "a string's join: TypeError at worst",
+    ".lower": "a string's",
+    ".quantize": "a Decimal's: InvalidOperation is an ArithmeticError, not a ValueError",
+    ".register": "the LiveLink registry adding the app's own source modules",
+    ".replace": "a string's",
+    ".setdefault": "a dict's",
+    ".slots": "an insurance coverage's own slot list",
+    ".split": "a string's",
+    ".strip": "a string's",
+    ".to_integral_value": "a Decimal's: InvalidOperation is an ArithmeticError",
+    ".upper": "a string's",
+    ".valid_kinds": "the LiveLink registry's own list of kinds",
+    ".values": "a dict's",
+}
 
 
 def _message_texts(arg: ast.expr, scope: dict[str, object]) -> Iterator[str]:
@@ -361,6 +515,10 @@ def _raised_texts(
     local = _local_names(tree.body[0])
     # The raise branch reads these, so the call branch leaves them alone.
     raised = {id(n.exc) for n in ast.walk(tree) if isinstance(n, ast.Raise) and n.exc}
+    guarded = _guarded_calls(tree, scope)
+    # The decorators ran at import; only the body runs on a request.
+    head = cast("ast.FunctionDef", tree.body[0])
+    guarded.update(id(n) for d in head.decorator_list for n in ast.walk(d))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == handler:
@@ -370,6 +528,14 @@ def _raised_texts(
                 yield reached
             elif reached is not None:
                 yield from _raised_texts(reached, owner, seen)
+            elif id(node) not in guarded:
+                # A library's ValueError is a value_error too, in the library's words.
+                foreign = _foreign_call(node, scope, local)
+                fixed = (
+                    foreign is not None and not foreign.startswith(".") and _fixed_arguments(node)
+                )
+                if foreign is not None and not fixed and foreign not in _QUIET_CALLS:
+                    yield f"<unreadable call {foreign}: it can raise its own message>"
             # An exception built anywhere can be raised later (an error factory).
             error = _exception_class(node, scope, local)
             if error is not None:
@@ -1151,3 +1317,111 @@ def test_the_sweep_refuses_a_field_rule_it_cant_read(model: type[BaseModel]) -> 
 )
 def test_what_the_sweep_holds_a_message_to(text: str, problem: str | None) -> None:
     assert _problem(text) == problem
+
+
+# Library call probes: a parser's ValueError reaches the response in its own words
+# ("invalid literal for int() with base 10: 'x'") unless the validator catches it.
+
+
+class _ParsesWithInt(BaseModel):
+    """The mutant the brief names: int(v), uncaught."""
+
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return str(int(value))
+
+
+class _ParsesEverything(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        float(value)
+        Decimal(value)
+        date.fromisoformat(value)
+        datetime.strptime(value, "%Y")
+        json.loads(value)
+        uuid.UUID(value)
+        re.compile(value)
+        ZoneInfo(value)
+        value.index(":")
+        return value
+
+
+def test_an_uncaught_int_fails_the_sweep() -> None:
+    assert [_problem(text) for text in _texts_of(_ParsesWithInt)] == ["the sweep can't read it"]
+
+
+def test_the_sweep_refuses_every_parser_left_uncaught() -> None:
+    refused = sorted(t for t in _texts_of(_ParsesEverything) if t.startswith("<unreadable call"))
+    named = [t.removeprefix("<unreadable call ").split(":")[0] for t in refused]
+    assert sorted(named) == sorted(
+        [
+            "builtins.float",
+            "decimal.Decimal",
+            "datetime.date.fromisoformat",
+            "datetime.datetime.strptime",
+            "json.loads",
+            "uuid.UUID",
+            "re.compile",
+            "zoneinfo.ZoneInfo",
+            ".index",
+        ]
+    )
+
+
+class _CatchesItsParse(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            return str(int(value))
+        except TypeError, ValueError:
+            raise ValueError("Words from a caught parse") from None
+
+
+class _CatchesTheWrongError(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            return str(int(value))
+        except TypeError:
+            raise ValueError("Words that miss the ValueError") from None
+
+
+class _ParsesALiteral(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        if int("5") > len(value):
+            raise ValueError("Words after a literal parse")
+        return value
+
+
+@pytest.mark.parametrize(
+    ("model", "texts"),
+    [
+        pytest.param(_CatchesItsParse, ["Words from a caught parse"], id="caught"),
+        pytest.param(_ParsesALiteral, ["Words after a literal parse"], id="literal"),
+    ],
+)
+def test_a_parse_that_cant_reach_the_response_passes(
+    model: type[BaseModel], texts: list[str]
+) -> None:
+    assert _texts_of(model) == texts
+
+
+def test_a_parse_caught_as_the_wrong_error_still_fails() -> None:
+    texts = _texts_of(_CatchesTheWrongError)
+    assert any(t.startswith("<unreadable call builtins.int") for t in texts), texts

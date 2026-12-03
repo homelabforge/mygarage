@@ -169,17 +169,20 @@ def _parse_obc_trip_duration(v: object) -> int | None:
         s = v.strip()
         if not s:
             return None
-        if s.isdigit():
-            return int(s)
         parts = s.split(":")
-        if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
-            hours = int(parts[0])
-            minutes = int(parts[1])
-            seconds = int(parts[2]) if len(parts) == 3 else 0
-            if minutes >= 60 or seconds >= 60:
-                raise ValueError("The trip duration's minutes and seconds have to be under 60")
-            return hours * 3600 + minutes * 60 + seconds
-        raise ValueError(OBC_DURATION_FORMAT)
+        if len(parts) not in (1, 2, 3) or not all(p.isdigit() for p in parts):
+            raise ValueError(OBC_DURATION_FORMAT)
+        try:
+            numbers = [int(p) for p in parts]
+        except ValueError:
+            # A superscript passes isdigit() but int() refuses it, in its own words.
+            raise ValueError(OBC_DURATION_FORMAT) from None
+        if len(numbers) == 1:
+            return numbers[0]
+        hours, minutes, seconds = [*numbers, 0][:3]
+        if minutes >= 60 or seconds >= 60:
+            raise ValueError("The trip duration's minutes and seconds have to be under 60")
+        return hours * 3600 + minutes * 60 + seconds
     raise ValueError(OBC_DURATION_FORMAT)
 
 
