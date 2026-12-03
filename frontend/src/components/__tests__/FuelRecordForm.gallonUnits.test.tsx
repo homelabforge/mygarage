@@ -604,13 +604,15 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     ['UK gallon', UK_IMPERIAL_UNITS],
   ] as const
   /** Create on `v`, fill `amounts` and `price` by hand, save, and hand back the payload. */
-  async function fillByHand(v: Vehicle, amounts: Record<string, string>, price: string): Promise<Record<string, unknown>> {
+  async function fillByHand(v: Vehicle, amounts: Record<string, string>, price: string, basis?: string): Promise<Record<string, unknown>> {
     serveVehicle(v)
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(field('kwh')).not.toBeNull())
     fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
     for (const [id, value] of Object.entries(amounts)) fireEvent.change(field(id), { target: { value } })
     fireEvent.change(field('price_per_unit'), { target: { value: price } })
+    // Picked last, so the total has to follow the pick and not just the price.
+    if (basis) fireEvent.change(field('price_basis'), { target: { value: basis } })
     fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
@@ -714,7 +716,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
   }
 
   it('litres typed before a pure EV loads do not price its charge per volume', async () => {
-    expect(await chargeAfterLateLitres()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35, kwh: 40 })
+    // The total too: the hidden litres used to price it, 7.925 gal x 0.35 = 2.77 instead of 14.
+    expect(await chargeAfterLateLitres()).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.35, kwh: 40, cost: 14 })
   })
 
   it('litres a pure EV no longer shows stay out of a new record', async () => {
@@ -724,7 +727,27 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
   it('a 0 in the litres box of a range-extender charge still prices per kWh', async () => {
     unitPrefMock.units = IMPERIAL_UNITS
     const payload = await fillByHand(rex, { liters: '0', kwh: '10' }, '0.15')
-    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15 })
+    // The 0 used to be the amount the total was priced on, so the charge cost nothing.
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15, cost: 1.5 })
+  })
+
+  it('a range-extender with litres and kWh priced per kWh totals the kWh', async () => {
+    // 30 L and 10 kWh on one record, and the price is for the charge.
+    unitPrefMock.units = IMPERIAL_UNITS
+    const payload = await fillByHand(rex, { liters: '7.925', kwh: '10' }, '0.15', 'per_kwh')
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', price_per_unit: 0.15, kwh: 10, cost: 1.5 })
+  })
+
+  it('a range-extender price typed before its litres totals the litres', async () => {
+    // Nothing filled starts a REx on per kWh, and the litres move it to per volume after
+    // the total is worked out, so the total can't wait on the select.
+    unitPrefMock.units = IMPERIAL_UNITS
+    serveVehicle(rex)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('kwh')).not.toBeNull())
+    fireEvent.change(field('price_per_unit'), { target: { value: '6.814' } })
+    fireEvent.change(field('liters'), { target: { value: '7.925' } })
+    expect(field('cost').value).toBe('54')
   })
 
   it('a pure EV with nothing filled starts on per kWh and saves a missed session that way', async () => {

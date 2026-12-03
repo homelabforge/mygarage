@@ -108,6 +108,21 @@ const VOLUME_EXAMPLES: Readonly<Record<UnitSet['volume'], { volume: string; pric
   gal_uk: { volume: '10.409', price: '4.200' },
 }
 
+/** An amount counts only in a box the vehicle shows, and only above 0. */
+function shownAmount(shown: boolean, value: unknown): number | undefined {
+  const amount = shown ? readNumber(value) : undefined
+  return amount !== undefined && amount > 0 ? amount : undefined
+}
+
+/**
+ * The basis a new record's fill points at: litres or propane mean per volume, kWh alone
+ * means per kWh, and with nothing filled yet an EV starts on per kWh and the rest on per volume.
+ */
+function basisFromFill(volume: number | undefined, energy: number | undefined, isElectric: boolean): 'per_volume' | 'per_kwh' {
+  if (volume !== undefined) return 'per_volume'
+  return energy !== undefined || isElectric ? 'per_kwh' : 'per_volume'
+}
+
 /** Split a "YYYY-MM-DDTHH:mm" (or naive ISO) value into date + 24h time parts. */
 export function splitFilledAt(val: string | null | undefined): { date: string; time: string } {
   if (!val) return { date: '', time: '' }
@@ -819,8 +834,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // (see useOnUserEdit). Reopening a record must leave its stored total
   // alone: a receipt is often not exactly volume by price, because a car
   // wash or a bag of ice rode along on the same swipe.
-  useOnUserEdit(subscribe, ['liters', 'kwh', 'price_per_unit', 'rebate'], (values) => {
-    const volumeNum = readNumber(values.liters) ?? readNumber(values.kwh)
+  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate'], (values) => {
+    // Same amounts the basis counts, and the price goes on the one its basis names. A basis
+    // that still follows the fill is worked out here, since the effect that moves it runs later.
+    const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
+    const energy = shownAmount(showKwh, values.kwh)
+    const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
+    const volumeNum = basis === 'per_kwh' ? energy : basis === 'per_volume' ? volume : (volume ?? energy)
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return
 
@@ -1227,12 +1247,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     if (record || basisChosenRef.current) return
     // Only a box the vehicle shows counts, and only with a number above 0, so litres left
     // from the pre-load layout or a stray 0 can't flip a charge to per volume.
-    const has = (value: unknown): boolean => (readNumber(value) ?? 0) > 0
-    const basis = (showGallons && has(filledLiters)) || (showPropane && has(filledPropane))
-      ? 'per_volume'
-      : (showKwh && has(filledKwh)) || isElectric
-        ? 'per_kwh'
-        : 'per_volume'
+    const volume = shownAmount(showGallons, filledLiters) ?? shownAmount(showPropane, filledPropane)
+    const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
   }, [record, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, getValues, setValue])
 
