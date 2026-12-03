@@ -2263,9 +2263,12 @@ export interface paths {
          *     to the vision model when document reading is on (#211). With it off, a
          *     photo goes through Tesseract and the same parsers, and one it can't read
          *     is 422 `photo_unreadable`; a scan nothing reads offline is 409
-         *     `ai_reading_not_configured`. A photo over the pixel budget is 422
-         *     `photo_too_large` on either path, and a PDF reader still busy with
-         *     other uploads is a 503 with Retry-After. A read that runs out of its
+         *     `ai_reading_not_configured`. A scan the OCR clock stopped before its
+         *     last page goes to the model when reading is on; with it off, what was
+         *     read comes back with a warning that some pages weren't. A photo over
+         *     the pixel budget is 422 `photo_too_large` on either path, and a PDF
+         *     reader still busy with other uploads is a 503 with Retry-After (code
+         *     `pdf_busy`). A read that runs out of its
          *     90 s budget is 422 `read_timed_out`. `source` says which path read it.
          *     A vision model outside the household's network answers 409
          *     `vision_consent_required` first, until the request carries
