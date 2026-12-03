@@ -285,6 +285,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
               }}
               onSelectEntry={handleAddressBookSelect}
               placeholder={t('spotRentalForm.locationNamePlaceholder')}
+              invalid={!!errors.location_name}
               className={`ui-focus-input ui-motion w-full rounded-control border bg-surface-2 px-3 py-2 text-sm text-text ${
                 errors.location_name ? 'border-danger' : 'border-border'
               }`}
