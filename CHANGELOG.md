@@ -36,9 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Migration 097 no longer promises a later reminder check: a check it skipped stays off, and writes are still validated.
 - On-track reminder bars warm toward yellow once they're past half full.
 - Amber and teal progress bars are darker in light mode so they stay readable, Garage Analytics spend bars fill with the accent colour, and its category bars are shaded in light mode.
-- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, read within 60 seconds (30 with AI reading on, so the model keeps its share), and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
+- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, read within 60 seconds (30 for a policy scan with AI reading on, so the model keeps its share), and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
 - PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker upload then says the sticker on file was kept and offers the retry.
-- A scanned policy that runs out of OCR time goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't.
+- A scanned policy that runs out of OCR time, or finds the PDF reader busy, goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't, and a busy reader still says to try again.
 - A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
 - CSV imports read column names in any case or spacing, and refuse a file with two columns for one name.
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
@@ -84,13 +84,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sideways window sticker photo is turned upright before it's read.
 - The API schema now describes the 422 body the server sends: `{error, message, details}` for a validation error, `{detail}` for anything else.
 - A server limit on a number shows under its field in your units (miles, gallons, °F), at the precision the field takes.
-- A rule the server checks across the form, or on a line item or coverage, shows its own words in the form's banner instead of "check your input".
+- A rule the server checks, across the form, on a line item or coverage or on one field, shows its own words in the form's banner or toast instead of "check your input", and those words never name a field the way code does.
 - The warranty, engine hours, note and odometer forms show the server's message under the field it's about.
 - A new fill-up says it needs a reading and an amount before it's sent.
 - A reminder's interval can be negative for a mark already passed, as long as the target stays above zero; one at zero or below is refused before saving.
-- Agreeing to send a policy scan to an outside vision model sends only the file you agreed for.
+- Agreeing to send a policy scan to an outside vision model sends only the file you agreed for, and a policy read that answers after you picked another file is dropped.
 - A policy link opens history only for a policy that has expired, checked against fresh lists, and a later link to a current policy doesn't keep it on.
-- A photo Pillow refuses as too large says so, and a BigTIFF fuel receipt is read.
+- A photo Pillow refuses as too large says so, and a little-endian BigTIFF fuel receipt is read.
 
 ## [3.11.3] - 2026-11-23
 
