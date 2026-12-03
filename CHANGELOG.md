@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agreeing to send a policy scan to an outside vision model sends only the file you agreed for, and a policy read that answers after you picked another file is dropped.
 - A policy link opens history only for a policy that has expired, checked against fresh lists, and a later link to a current policy doesn't keep it on.
 - A photo Pillow refuses as too large says so, and a little-endian BigTIFF fuel receipt is read.
+- An OBC trip duration over 10,000 hours is refused under its field instead of failing to save on PostgreSQL.
 
 ## [3.11.3] - 2026-11-23
 
