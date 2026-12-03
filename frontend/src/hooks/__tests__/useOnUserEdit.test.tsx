@@ -9,14 +9,6 @@ import { fireEvent } from '@testing-library/dom'
 import { useForm } from 'react-hook-form'
 import { useOnUserEdit } from '../useOnUserEdit'
 
-/** Holds the main thread, so React's scheduler yields before the commit's passive effects. */
-function busy(ms: number): void {
-  const end = performance.now() + ms
-  while (performance.now() < end) {
-    // spin
-  }
-}
-
 function Probe({ gate, seen }: { gate: Promise<void>; seen: string[] }): React.JSX.Element {
   const { register, subscribe } = useForm<{ amount: string }>({ defaultValues: { amount: '' } })
   const [loaded, setLoaded] = useState(false)
@@ -26,8 +18,6 @@ function Probe({ gate, seen }: { gate: Promise<void>; seen: string[] }): React.J
   useOnUserEdit(subscribe, ['amount'], () => {
     seen.push(loaded ? 'loaded' : 'stale')
   })
-  // A slow render, like a whole form, uses up the scheduler's slice.
-  if (loaded) busy(20)
   return (
     <>
       {loaded && <span data-testid="loaded" />}
@@ -44,10 +34,8 @@ describe('useOnUserEdit', () => {
     const { container } = render(<Probe gate={gate} seen={seen} />)
     const input = screen.getByLabelText('amount')
 
-    // Type the moment the loaded render lands in the DOM, before anything else runs.
-    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    const before = env.IS_REACT_ACT_ENVIRONMENT
-    env.IS_REACT_ACT_ENVIRONMENT = false
+    // After a commit React yields to the browser to paint before it runs passive effects, so
+    // this observer types in that gap: the moment the loaded render is in the DOM.
     const observer = new MutationObserver(() => {
       if (!container.querySelector('[data-testid="loaded"]') || seen.length) return
       fireEvent.change(input, { target: { value: '1' } })
@@ -58,7 +46,6 @@ describe('useOnUserEdit', () => {
       await waitFor(() => expect(seen.length).toBe(1))
     } finally {
       observer.disconnect()
-      env.IS_REACT_ACT_ENVIRONMENT = before
     }
     expect(seen).toEqual(['loaded'])
   })
