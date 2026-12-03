@@ -3761,8 +3761,8 @@
     {
       "path": "src/hooks/useOnUserEdit.ts",
       "disposition": "no unit behaviour",
-      "digest": "f1d9f41de59a2c0e769ec44ac25dcf6bb0759e027cc91ccf6fe9ebf7567c5cdb",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 2 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity."
+      "digest": "fb056131bc964914341188ea255be877a6a48e9a60791ee022a509b2890d7ca2",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 2 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. 2026-12-03 (small-wins): the handler ref syncs in a layout effect instead of a passive one, so a keystroke right after a commit gets that render's handler. No unit behaviour."
     },
     {
       "path": "src/hooks/useOnlineStatus.ts",
