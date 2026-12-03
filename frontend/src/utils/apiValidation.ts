@@ -41,11 +41,6 @@ export function isRule(problem: FieldProblem): boolean {
   return RULE_TYPES.has(problem.type)
 }
 
-/** Whether a problem is one of the form's own rules about the whole body, said in words. */
-export function isFormRule(problem: FieldProblem): boolean {
-  return problem.field === FORM_LEVEL && isRule(problem)
-}
-
 /** A loc is a path, so only names and list indexes belong in it. */
 const isLocSegment = (segment: unknown): segment is string | number =>
   typeof segment === 'string' || typeof segment === 'number'
