@@ -582,6 +582,14 @@ def _bindings(
                 add(name, node)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             add(node.id, node)
+        elif (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Store)
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.slice, ast.Constant)
+        ):
+            # `body["detail"] = ...` gives a dict its key after it's built.
+            add(_item_key(node.value.id, node.slice.value), node)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             add(node.name, node)
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
@@ -929,14 +937,24 @@ def _raised_or_422(call: ast.Call, raised: bool, returned: bool, scope: _Scope) 
     return any(_fixed_status(arg) == 422 for arg in call.args)
 
 
+def _item_key(name: str, key: object) -> str:
+    """How `_bindings` files an item a function stores into a local: `body['detail']`."""
+    return f"{name}[{key!r}]"
+
+
 def _detail_mapping(node: ast.expr, scope: _Scope, depth: int = 0) -> bool:
-    """A `{"detail": ...}` dict, written in place, assigned to a local, or held by a
-    module-level name."""
+    """A mapping with a `detail` key: `{"detail": ...}` or `dict(detail=...)` written
+    in place, assigned to a local (or given the key after it's built), or held by
+    a module-level name."""
     if depth > 10:
         return False
     if isinstance(node, ast.Dict):
         return any(isinstance(k, ast.Constant) and k.value == "detail" for k in node.keys)
+    if isinstance(node, ast.Call) and scope.resolve(node.func) is dict:
+        return any(kw.arg == "detail" for kw in node.keywords)
     if isinstance(node, ast.Name):
+        if scope.local(_item_key(node.id, "detail")) is not None:
+            return True
         assigned = scope.assigned(node.id)
         if assigned is not None:
             return _detail_mapping(assigned[0], assigned[1], depth + 1)
@@ -1415,6 +1433,15 @@ def test_a_nested_conditional_alias_is_judged_on_every_arm() -> None:
             id="an aliased detail dict",
         ),
         pytest.param("return responder.reply(ERRORS, status)", id="a module-level detail dict"),
+        pytest.param("return responder.reply(dict(detail=[1]), status)", id="dict(detail=...)"),
+        pytest.param(
+            "body = dict(detail=[1])\n    return responder.reply(body, status)",
+            id="an aliased dict(detail=...)",
+        ),
+        pytest.param(
+            "body = {}\n    body['detail'] = [1]\n    return responder.reply(body, status)",
+            id="a detail key given after",
+        ),
     ],
 )
 def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
@@ -1441,6 +1468,11 @@ def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
         ),
         pytest.param("return self.query(*conditions)", id="a splat"),
         pytest.param("return self.reply(OTHER, code)", id="a module dict without a detail"),
+        pytest.param("return self.reply(dict(error=1), code)", id="dict() without a detail"),
+        pytest.param(
+            "payload = {}\n    payload['error'] = 1\n    return self.reply(payload, code)",
+            id="a key that isn't detail, given after",
+        ),
     ],
 )
 def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
