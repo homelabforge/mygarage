@@ -1588,6 +1588,44 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((await submit()).cost).toBe(60)
   })
 
+  it.each([
+    ['2', 60],
+    ['3', 90],
+  ] as const)('litres typed before load and cleared after the propane hand the total to the propane (price %s)', async (price, cost) => {
+    // The previous litres have to be kept while the edit waits for the vehicle, or the clear can't tell.
+    unitPrefMock.units = METRIC_UNITS
+    let release = (): void => {}
+    serveVehicle(lpg, new Promise<void>((resolve) => { release = resolve }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 7, vin: VIN, date: '2026-01-05', odometer_km: 1000, price_per_unit: Number(price), price_basis: 'per_volume', cost: 99 } as never} />)
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    typeIn('liters', '10')
+    release()
+    await waitFor(() => expect(field('propane_liters')).not.toBeNull())
+    await settle()
+    typeIn('propane_liters', '30')
+    typeIn('liters', '')
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect((mockedApiPut.mock.calls[0][1] as Record<string, unknown>).cost).toBe(cost)
+  })
+
+  it('litres typed and cleared on a row priced by its stored kWh keep the cost', async () => {
+    // A wrong-basis propane plug-in row is priced on its kWh, so the litres aren't its amount.
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpgPlug, { kwh: 10, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'kwh')
+    typeIn('liters', '30')
+    typeIn('liters', '')
+    expect((await submit()).cost).toBe(99)
+  })
+
+  it('a 0 in the litres of a stored propane row keeps a typed cost', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpg, { propane_liters: 30, price_per_unit: 2, price_basis: 'per_volume', cost: 54 }, 'propane_liters')
+    typeIn('cost', '55')
+    typeIn('liters', '0')
+    expect((await submit()).cost).toBe(55)
+  })
+
   it('a 0 in the litres of an empty LPG row leaves the pricing to the propane', async () => {
     unitPrefMock.units = METRIC_UNITS
     const submit = await editRow(lpg, { price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'propane_liters')
