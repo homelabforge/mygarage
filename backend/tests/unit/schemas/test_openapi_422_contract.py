@@ -590,6 +590,13 @@ def _bindings(
         ):
             # `body["detail"] = ...` gives a dict its key after it's built.
             add(_item_key(node.value.id, node.slice.value), node)
+        elif isinstance(node, ast.Call):
+            # `body.update(detail=...)`, `.update({"detail": ...})`, `.setdefault("detail", ...)`.
+            for key in _keys_written(node):
+                add(
+                    _item_key(cast("ast.Name", cast("ast.Attribute", node.func).value).id, key),
+                    node,
+                )
         elif isinstance(node, ast.ExceptHandler) and node.name:
             add(node.name, node)
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
@@ -932,9 +939,57 @@ def _raised_or_422(call: ast.Call, raised: bool, returned: bool, scope: _Scope) 
         return True
     if returned and any(kw.arg in ("detail", "content") for kw in call.keywords):
         return True
-    if returned and any(_detail_mapping(arg, scope) for arg in call.args):
+    if returned and any(_detail_mapping(arg, scope, call.lineno) for arg in call.args):
         return True
     return any(_fixed_status(arg) == 422 for arg in call.args)
+
+
+def _keys_written(call: ast.Call) -> list[object]:
+    """The keys a dict method call on a local gives it, if it's one that writes them."""
+    func = call.func
+    if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
+        return []
+    if func.attr == "setdefault" and call.args and isinstance(call.args[0], ast.Constant):
+        return [call.args[0].value]
+    if func.attr != "update":
+        return []
+    keys: list[object] = [kw.arg for kw in call.keywords if kw.arg is not None]
+    for arg in call.args:
+        if isinstance(arg, ast.Dict):
+            keys.extend(k.value for k in arg.keys if isinstance(k, ast.Constant))
+    return keys
+
+
+def _tied(name: str, frame: dict[str, list[ast.AST]]) -> set[str]:
+    """`name` and every local tied to it by a plain `alias = name` (either way)."""
+    edges: dict[str, set[str]] = {}
+    for bound, how in frame.items():
+        for statement in how:
+            if isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Name):
+                edges.setdefault(bound, set()).add(statement.value.id)
+                edges.setdefault(statement.value.id, set()).add(bound)
+    found, queue = {name}, [name]
+    while queue:
+        for other in edges.get(queue.pop(), set()) - found:
+            found.add(other)
+            queue.append(other)
+    return found
+
+
+def _given_detail(name: str, scope: _Scope, line: int) -> bool:
+    """Whether `name`, or a local tied to it, is given a `detail` key before `line`
+    with no rebinding of `name` between that write and `line`."""
+    found = scope.local(name)
+    if found is None:
+        return False
+    frame = found[1].frames[-1]
+    rebinds = [getattr(how, "lineno", 0) for how in frame.get(name, [])]
+    for tied in _tied(name, frame):
+        for write in frame.get(_item_key(tied, "detail"), []):
+            at = getattr(write, "lineno", 0)
+            if at < line and not any(at < again < line for again in rebinds):
+                return True
+    return False
 
 
 def _item_key(name: str, key: object) -> str:
@@ -942,9 +997,10 @@ def _item_key(name: str, key: object) -> str:
     return f"{name}[{key!r}]"
 
 
-def _detail_mapping(node: ast.expr, scope: _Scope, depth: int = 0) -> bool:
+def _detail_mapping(node: ast.expr, scope: _Scope, line: int, depth: int = 0) -> bool:
     """A mapping with a `detail` key: `{"detail": ...}` or `dict(detail=...)` written
-    in place, assigned to a local (or given the key after it's built), or held by
+    in place, assigned to a local (or given the key after it's built, through an
+    item store, `update` or `setdefault`, on it or a local tied to it), or held by
     a module-level name."""
     if depth > 10:
         return False
@@ -953,11 +1009,11 @@ def _detail_mapping(node: ast.expr, scope: _Scope, depth: int = 0) -> bool:
     if isinstance(node, ast.Call) and scope.resolve(node.func) is dict:
         return any(kw.arg == "detail" for kw in node.keywords)
     if isinstance(node, ast.Name):
-        if scope.local(_item_key(node.id, "detail")) is not None:
+        if _given_detail(node.id, scope, line):
             return True
         assigned = scope.assigned(node.id)
         if assigned is not None:
-            return _detail_mapping(assigned[0], assigned[1], depth + 1)
+            return _detail_mapping(assigned[0], assigned[1], line, depth + 1)
         found = scope.resolve(node)
         return isinstance(found, dict) and "detail" in cast("dict[object, object]", found)
     return False
@@ -1442,6 +1498,38 @@ def test_a_nested_conditional_alias_is_judged_on_every_arm() -> None:
             "body = {}\n    body['detail'] = [1]\n    return responder.reply(body, status)",
             id="a detail key given after",
         ),
+        pytest.param(
+            "body = {}\n    alias = body\n    alias['detail'] = [1]\n"
+            "    return responder.reply(body, status)",
+            id="a detail key given through an alias",
+        ),
+        pytest.param(
+            "body = {}\n    body.update(detail=[1])\n    return responder.reply(body, status)",
+            id="update(detail=...)",
+        ),
+        pytest.param(
+            "body = {}\n    body.update({'detail': [1]})\n    return responder.reply(body, status)",
+            id="update({'detail': ...})",
+        ),
+        pytest.param(
+            "body = {}\n    body.setdefault('detail', [1])\n    return responder.reply(body, status)",
+            id="setdefault('detail', ...)",
+        ),
+        pytest.param(
+            "body = {}\n    alias = body\n    body['detail'] = [1]\n"
+            "    return responder.reply(alias, status)",
+            id="written on the original, returned through the alias",
+        ),
+        pytest.param(
+            "body = {}\n    alias = None\n    alias = body\n    body['detail'] = [1]\n"
+            "    return responder.reply(alias, status)",
+            id="an alias bound twice, written on the original",
+        ),
+        pytest.param(
+            "body = {}\n    first = body\n    second = first\n    second['detail'] = [1]\n"
+            "    return responder.reply(body, status)",
+            id="written through an alias of an alias",
+        ),
     ],
 )
 def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
@@ -1473,6 +1561,37 @@ def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
             "payload = {}\n    payload['error'] = 1\n    return self.reply(payload, code)",
             id="a key that isn't detail, given after",
         ),
+        pytest.param(
+            "payload = {}\n    payload.update(error=1)\n    return self.reply(payload, code)",
+            id="update(error=...)",
+        ),
+        pytest.param(
+            "payload = {}\n    payload.update({'error': 1})\n    return self.reply(payload, code)",
+            id="update({'error': ...})",
+        ),
+        pytest.param(
+            "payload = {}\n    payload.setdefault('error', 1)\n    return self.reply(payload, code)",
+            id="setdefault('error', ...)",
+        ),
+        pytest.param(
+            "payload = {}\n    payload['detail'] = [1]\n    payload = {}\n"
+            "    return self.reply(payload, code)",
+            id="reassigned before the return",
+        ),
+        pytest.param(
+            "payload = {}\n    other = payload\n    other['error'] = 1\n"
+            "    return self.reply(payload, code)",
+            id="another key through an alias",
+        ),
+        pytest.param(
+            "payload = {}\n    payload.get('x', {'detail': [1]})\n    return self.reply(payload, code)",
+            id="a method that doesn't write",
+        ),
+        pytest.param(
+            "payload = {}\n    if code:\n        return self.reply(payload, code)\n"
+            "    payload['detail'] = [1]\n    return payload",
+            id="a detail written after the return",
+        ),
     ],
 )
 def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
@@ -1481,3 +1600,12 @@ def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
     assert detail_violations(
         f"def f(self, url, body, value, code, conditions):\n    {source}\n", "planted.py", module
     ) == (0, [])
+
+
+def test_a_dict_name_that_isnt_dict_gives_no_detail_mapping() -> None:
+    """`dict(detail=...)` counts only when `dict` is the builtin; here the module's
+    own `dict` is a helper, so the call is opaque and stays out."""
+    module = ModuleType("planted")
+    vars(module).update(dict=_harmless_helper)
+    source = "def f(self, code):\n    return self.reply(dict(detail=[1]), code)\n"
+    assert detail_violations(source, "planted.py", module) == (0, [])
