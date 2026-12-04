@@ -893,9 +893,10 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> s
         and scope.resolve(root) is UNRESOLVED
     )
     # A local value's method (`self.error(...)`) can't be resolved either. It's
-    # everywhere, so only a raise, a status keyword or a literal 422 makes it a site.
+    # everywhere, so it's a site only when it's raised, given a status keyword or a
+    # literal 422, or returned with a detail or content.
     local_chain = not free and isinstance(call.func, ast.Attribute)
-    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised):
+    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised, returned):
         return "unresolved"
     shape = (call, name, raised, returned, free)
     if isinstance(target, _Either):
@@ -913,10 +914,12 @@ def _options(target: _Either) -> Iterator[object]:
             yield option
 
 
-def _raised_or_422(call: ast.Call, raised: bool) -> bool:
+def _raised_or_422(call: ast.Call, raised: bool, returned: bool) -> bool:
     if raised:
         return True
     if any(kw.arg == "status_code" for kw in call.keywords):
+        return True
+    if returned and any(kw.arg in ("detail", "content") for kw in call.keywords):
         return True
     return any(_fixed_status(arg) == 422 for arg in call.args)
 
@@ -1383,6 +1386,8 @@ def test_a_nested_conditional_alias_is_judged_on_every_arm() -> None:
         pytest.param("raise self.error(code, {'a': 1})", id="raised"),
         pytest.param("return self.reply({'detail': [1]}, status_code=code)", id="a status keyword"),
         pytest.param("return self.reply({'detail': [1]}, 422)", id="a literal 422"),
+        pytest.param("return self.reply(detail=[1])", id="returned with a detail"),
+        pytest.param("return self.reply(content={'detail': [1]})", id="returned with content"),
     ],
 )
 def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
@@ -1395,7 +1400,8 @@ def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        pytest.param("return self.client.post(url, content=body)", id="content alone"),
+        pytest.param("self.client.post(url, content=body)", id="content, not returned"),
+        pytest.param("response = self.client.post(url, detail=body)", id="detail, assigned"),
         pytest.param("return self.helper(value, code)", id="a variable argument"),
         pytest.param("return self.query(*conditions)", id="a splat"),
     ],
