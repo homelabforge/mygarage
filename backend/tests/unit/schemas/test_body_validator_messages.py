@@ -794,8 +794,10 @@ def _app_classes_named(names: set[str]) -> list[type]:
 
 #: The dunders a piece of syntax calls on a value the sweep can't type.
 _TRUTH = ("__bool__", "__len__")
-_ITERATION = ("__iter__", "__next__", "__getitem__", "__len__")
+_ITERATION = ("__iter__", "__next__", "__getitem__", "__len__", "__length_hint__")
 _HASH = ("__hash__",)
+#: A key or member looked up: hashed, then compared on a collision.
+_KEYED = ("__hash__", "__eq__")
 _TEXT = ("__format__", "__str__", "__repr__")
 _COMPARED: dict[type[ast.cmpop], tuple[str, ...]] = {
     ast.Eq: ("__eq__",),
@@ -804,8 +806,8 @@ _COMPARED: dict[type[ast.cmpop], tuple[str, ...]] = {
     ast.LtE: ("__le__", "__ge__"),
     ast.Gt: ("__gt__", "__lt__"),
     ast.GtE: ("__ge__", "__le__"),
-    ast.In: ("__contains__", *_ITERATION),
-    ast.NotIn: ("__contains__", *_ITERATION),
+    ast.In: ("__contains__", *_ITERATION, *_KEYED),
+    ast.NotIn: ("__contains__", *_ITERATION, *_KEYED),
     ast.Is: (),
     ast.IsNot: (),
 }
@@ -928,6 +930,79 @@ _LIBRARY_CALLBACKS: dict[str, tuple[str, ...]] = {
     "_pickle.dump": (*_REDUCE, "items", "__iter__"),
     "_pickle.dumps": (*_REDUCE, "items", "__iter__"),
 }
+#: The dunders a builtin type's method calls on what it's handed (the items of an
+#: iterable it's handed too). Every public method of the containers is here (a
+#: meta-test checks); `str`, `bytes` and number methods only use their arguments'
+#: text or value, so they index at most (`_builtin_dunders`).
+_BUILTIN_METHOD_DUNDERS: dict[str, tuple[str, ...]] = {
+    **{f"builtins.list.{m}": () for m in ("append", "clear", "copy", "reverse")},
+    **{f"builtins.list.{m}": ("__index__",) for m in ("insert", "pop")},
+    "builtins.list.extend": _ITERATION,
+    **{
+        f"builtins.{t}.{m}": ("__eq__", "__index__")
+        for t in ("list", "tuple")
+        for m in ("index", "count")
+    },
+    "builtins.list.remove": ("__eq__",),
+    "builtins.list.sort": _ORDER,
+    **{
+        f"builtins.dict.{m}": _KEYED
+        for m in ("get", "setdefault", "pop", "__contains__", "__getitem__")
+    },
+    "builtins.dict.update": (*_ITERATION, "keys", "__getitem__", *_KEYED),
+    **{f"builtins.dict.{m}": () for m in ("keys", "values", "items", "copy", "clear", "popitem")},
+    **{f"builtins.set.{m}": _KEYED for m in ("add", "discard", "remove", "__contains__")},
+    **{f"builtins.set.{m}": () for m in ("pop", "clear", "copy")},
+    **{
+        f"builtins.{t}.{m}": (*_ITERATION, *_KEYED)
+        for t in ("set", "frozenset")
+        for m in (
+            "update",
+            "union",
+            "intersection",
+            "difference",
+            "symmetric_difference",
+            "issubset",
+            "issuperset",
+            "isdisjoint",
+            "intersection_update",
+            "difference_update",
+            "symmetric_difference_update",
+        )
+        if hasattr(set if t == "set" else frozenset, m)
+    },
+    "builtins.frozenset.copy": (),
+    "builtins.frozenset.__contains__": _KEYED,
+    "builtins.str.format": (*_TEXT, "__getattr__", "__getattribute__", "__getitem__", "__index__"),
+    "builtins.str.format_map": ("__getitem__", "__missing__", *_TEXT, "__getattr__", "__getitem__"),
+    "builtins.bytes.join": ("__buffer__",),
+    "builtins.bytearray.join": ("__buffer__",),
+}
+#: Untyped receivers: the builtin a dotted name on `_QUIET_CALLS` stands for.
+_DOTTED_DUNDERS: dict[str, tuple[str, ...]] = {
+    ".add": _KEYED,
+    ".get": _KEYED,
+    ".setdefault": _KEYED,
+}
+#: Builtin types whose methods only read their arguments' text or value.
+_PLAIN_BUILTIN_TYPES = ("str", "bytes", "bytearray", "int", "float", "complex", "bool")
+
+
+def _builtin_dunders(name: str) -> tuple[str, ...] | None:
+    """The dunders a builtin (a function, a class, or a builtin type's method) calls
+    on what it's handed, or None for one nobody sorted."""
+    if name in _BUILTIN_DUNDERS:
+        return _BUILTIN_DUNDERS[name]
+    if name in _BUILTIN_METHOD_DUNDERS:
+        return _BUILTIN_METHOD_DUNDERS[name]
+    if name in _NO_DUNDERS:
+        return ()
+    parts = name.split(".")
+    if len(parts) == 3 and parts[0] == "builtins" and parts[1] in _PLAIN_BUILTIN_TYPES:
+        return ("__index__",)
+    return None
+
+
 #: Builtins that call no dunder of what they're given (or run code the walker judges
 #: as a whole: `eval`, `exec`, `compile`, `open`, `__import__`).
 _NO_DUNDERS = frozenset(
@@ -1219,11 +1294,14 @@ class _Walker:
                 if isinstance(config, dict) and config.get("validate_assignment"):
                     self.refuse(target, "assigning to a field validates it, in pydantic's words")
             self.dunders(("__setattr__",))
+            for kind, stored in self.having(target.value, target.attr):
+                self.data_descriptor(target, kind, stored)
         elif isinstance(target, ast.Subscript):
             self.expr(target.value)
             self.expr(target.slice)
-            self.dunders(("__setitem__",))
+            self.dunders(("__setitem__", *_KEYED, "__index__"))
         elif isinstance(target, ast.Tuple | ast.List):
+            self.dunders(_ITERATION)  # unpacking iterates the value
             starred = any(isinstance(item, ast.Starred) for item in target.elts)
             if not starred and not self.unpacks(value, len(target.elts), each):
                 if not self.catches(how, ValueError):
@@ -1233,6 +1311,24 @@ class _Walker:
         else:
             # A starred name (`a, *rest = value`) raises when there's too little to fill.
             self.refuse(target, "a starred unpacking can raise 'not enough values to unpack'")
+
+    def data_descriptor(self, node: ast.AST, kind: type, stored: object) -> None:
+        """Assigning to an attribute that's an app data descriptor runs its `__set__`
+        (looked up through its class's MRO), and a property runs its setter. A library
+        descriptor (a slot, pydantic's) runs nothing of the app's."""
+        if isinstance(stored, property):
+            setter = _own_code(stored.fset) if stored.fset is not None else None
+            if setter is not None:
+                self.read(setter, kind)
+            return
+        definer = next((k for k in type(stored).__mro__ if "__set__" in vars(k)), None)
+        if definer is None or not _owned(type(stored)):
+            return
+        code = _own_code(vars(definer)["__set__"])
+        if code is not None:
+            self.read(code, type(stored))
+        else:
+            self.refuse(node, f"{definer.__name__}.__set__ can't be read")
 
     def unpacks(self, value: ast.expr | None, size: int, each: bool) -> bool:
         """Whether `value` (or each item of it, in a loop) holds exactly `size` things."""
@@ -1275,6 +1371,7 @@ class _Walker:
     def expr(self, node: ast.expr | None, raised: bool = False) -> None:
         if isinstance(node, ast.Name):
             self.static(node)  # a module-level value tells which app classes can turn up
+            self.receiver_types(node)  # and a typed one's class runs the syntax around it
             return
         if node is None or isinstance(node, ast.Constant):
             return
@@ -1287,7 +1384,7 @@ class _Walker:
             for item in node.elts:
                 self.expr(item)
             if isinstance(node, ast.Set):
-                self.dunders(_HASH)
+                self.dunders(_KEYED)
         elif isinstance(node, ast.Starred):
             self.expr(node.value)
             self.dunders(_ITERATION)
@@ -1297,7 +1394,7 @@ class _Walker:
                     self.dunders(("keys", "__getitem__"))
                 self.expr(key)
                 self.expr(value)
-            self.dunders(_HASH)
+            self.dunders(_KEYED)
         elif isinstance(node, ast.BoolOp):
             for value in node.values:
                 self.truth(value)
@@ -1322,11 +1419,12 @@ class _Walker:
         elif isinstance(node, ast.Subscript):
             self.expr(node.value)
             self.expr(node.slice)
-            self.dunders(("__getitem__", "__class_getitem__", "__missing__"))
+            # The key is hashed (a mapping) or indexed (a sequence) on the way.
+            self.dunders(("__getitem__", "__class_getitem__", "__missing__", *_KEYED, "__index__"))
         elif isinstance(node, ast.Slice):
             self.expr(node.lower)
             self.expr(node.upper)
-            self.expr(node.step)
+            self.expr(node.step)  # its bounds are indexed by the subscript it sits in
         elif isinstance(node, ast.Call):
             self.call(node, raised)
         elif isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp):
@@ -1384,6 +1482,8 @@ class _Walker:
                 if not self.catches(node, OverflowError):
                     self.refuse(node, "date arithmetic can overflow on the date it's given")
             return
+        if isinstance(op, ast.Mod):
+            self.dunders(_TEXT)  # a str on the left formats what's on the right
         if isinstance(op, ast.Mod) and (
             isinstance(left, ast.JoinedStr)
             or (isinstance(left, ast.Constant) and isinstance(left.value, str))
@@ -1447,10 +1547,13 @@ class _Walker:
         return False
 
     def attribute(self, node: ast.Attribute) -> None:
-        """An attribute read: a property's getter runs, so the app's are read."""
+        """An attribute read: a property's getter runs, so the app's are read, and so
+        does a class's own `__getattribute__`, whatever the attribute."""
         receiver = node.value
         self.expr(receiver)
         self.static(node)
+        self.receiver_types(node)  # a typed value's class runs the syntax around it
+        self.dunders(("__getattribute__",))
         if isinstance(receiver, ast.Name) and receiver.id in ("self", "cls"):
             stored = inspect.getattr_static(self.owner, node.attr, _UNKNOWN)
             if stored is _UNKNOWN:
@@ -1799,9 +1902,21 @@ class _Walker:
             name = _qualified(target)
             if call is not None and not guarded:
                 self.judge(name, call, fixed_ok=True)
-            self.dunders(_BUILTIN_DUNDERS.get(name, ()))
+            self.builtin_or_handed(node, name, call)
+
+    def builtin_or_handed(self, node: ast.AST, name: str, call: ast.Call | None) -> None:
+        """Library code met with what it's handed: a builtin asks the dunders it calls
+        (`_builtin_dunders`; one nobody sorted is refused when it's handed an app
+        object), and anything else goes through `handed`."""
+        if not name.startswith("builtins."):
             if call is not None:
                 self.handed(node, name, call)
+            return
+        asked = _builtin_dunders(name)
+        if asked is not None:
+            self.dunders(asked)
+        elif call is not None and self.app_arguments(call)[0]:
+            self.refuse(node, f"{name} is handed an app object and isn't sorted")
 
     def handed(self, node: ast.AST, name: str, call: ast.Call) -> None:
         """A library function (not a builtin) handed an app object can call back into
@@ -1887,9 +2002,8 @@ class _Walker:
         name = _qualified(built)
         if call is not None and not guarded:
             self.judge(name, call, fixed_ok=True)
-        self.dunders(_BUILTIN_DUNDERS.get(name, ()))
-        if call is not None and not _owned(built):
-            self.handed(node, name, call)
+        if not _owned(built):
+            self.builtin_or_handed(node, name, call)
 
     def read_called(self, node: ast.AST, kind: type) -> None:
         """An app object called like a function runs its class's `__call__`, with the
@@ -1961,9 +2075,12 @@ class _Walker:
             # A module-level object's own attribute: nothing binds it to the object.
             self.invoke(node, held, node, guarded)
             return
+        self.dunders(("__getattribute__",))
         if not having:
-            # It could be any app object with this method, or a library one.
+            # It could be any app object with this method, or a library one; what a
+            # builtin of that name would call on what it's handed is asked too.
             self.ctx.asked.add(("method", func.attr, None))
+            self.dunders(_DOTTED_DUNDERS.get(f".{func.attr}", ()))
             if not guarded:
                 self.judge(_foreign_call(node, self.scope, self.local), node, fixed_ok=False)
             return
@@ -1988,7 +2105,7 @@ class _Walker:
                 self.refuse(node, f"{kind.__name__} has a serializer of its own")
                 continue
             if not _owned(definer):
-                self.handed(node, qualified, node)
+                self.builtin_or_handed(node, qualified, node)
             if fixed or guarded:
                 continue
             if qualified not in _QUIET_CALLS:
@@ -2113,7 +2230,14 @@ class _Walker:
             return None
 
     def receiver_types(self, node: ast.expr) -> list[type] | None:
-        """The classes a value can be, or None when the sweep can't tell."""
+        """The classes a value can be, or None when the sweep can't tell. Each one is
+        noted, so the dunders syntax runs on it are read through its MRO."""
+        kinds = self.types_of(node)
+        for kind in kinds or []:
+            self.ctx.note(kind)
+        return kinds
+
+    def types_of(self, node: ast.expr) -> list[type] | None:
         if isinstance(node, ast.Name) and node.id in ("self", "cls"):
             return [self.owner] if node.id == "self" else None
         values = self.statics(node)
@@ -8889,3 +9013,437 @@ def test_each_fix_round_seven_b_rule_holds(
     model: type[BaseModel], expected: list[str] | str
 ) -> None:
     _assert_texts(_texts_of(model), expected)
+
+
+# Fix 7c: every way code runs an app dunder without naming it. Each probe hands a
+# typed app object to one path under a ValueError `try`; a guard does the same with
+# a str, an int or an untyped value.
+
+
+class _Keyed:
+    def __hash__(self) -> int:
+        raise AssertionError("Words from __hash__")
+
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError("Words from __eq__")
+
+
+class _Indexed:
+    def __index__(self) -> int:
+        raise AssertionError("Words from __index__")
+
+
+class _Texty:
+    def __format__(self, spec: str) -> str:
+        raise AssertionError("Words from __format__")
+
+
+class _Iterated:
+    def __iter__(self) -> Iterator[object]:
+        raise AssertionError("Words from __iter__")
+
+
+class _LengthHinted:
+    def __length_hint__(self) -> int:
+        raise AssertionError("Words from __length_hint__")
+
+
+class _Guarded:
+    name = "guarded"
+
+    def __getattribute__(self, name: str) -> object:
+        raise AssertionError("Words from __getattribute__")
+
+    def helper(self) -> object:
+        return self
+
+
+class _AppSetter:
+    def __get__(self, instance: object, owner: type | None = None) -> object:
+        return self
+
+    def __set__(self, instance: object, value: object) -> None:
+        raise AssertionError("Words from __set__")
+
+
+class _HasASetter:
+    x = _AppSetter()
+
+
+class _HasAPropertySetter:
+    @property
+    def x(self) -> int:
+        return 1
+
+    @x.setter
+    def x(self, value: int) -> None:
+        raise AssertionError("Words from a property's setter")
+
+
+class _OpaqueSetter:
+    """A data descriptor whose `__set__` isn't app code the sweep can read."""
+
+    __set__ = staticmethod(setattr)
+
+
+class _HasAnOpaqueSetter:
+    x = _OpaqueSetter()
+
+
+class _AppSetterChild(_AppSetter):
+    """Its `__set__` comes from its base: found through the MRO."""
+
+
+class _HasAnInheritedSetter:
+    x = _AppSetterChild()
+
+
+class _Part7c:
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError("Words from a part's __eq__")
+
+
+class _Outer7c(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    part: _Part7c | None = None
+
+
+def _compares_a_part(outer: _Outer7c, other: object) -> bool:
+    try:
+        return outer.part == other
+    except ValueError:
+        return False
+
+
+def _make_a_bag():  # noqa: ANN202  # no hint on purpose: the sweep can't type what it returns
+    return set()
+
+
+def _t_set_add(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        seen: set[object] = set()
+        seen.add(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_set_update(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        seen: set[object] = set()
+        seen.update([operand])
+    except ValueError:
+        return value
+    return value
+
+
+def _t_list_index(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[object] = []
+        items.index(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_list_sort(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[object] = [operand]
+        items.sort()  # pyright: ignore[reportCallIssue]  # the shape under test
+    except ValueError:
+        return value
+    return value
+
+
+def _t_list_append(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[object] = []
+        items.append(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_dict_get(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        table: dict[object, int] = dict()  # noqa: C408  # a literal asks the key dunders itself
+        table.get(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_str_join(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        ", ".join([operand])
+    except ValueError:
+        return value
+    return value
+
+
+def _t_str_format(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        "{0}".format(operand)  # noqa: UP030, UP032  # the shape under test
+    except ValueError:
+        return value
+    return value
+
+
+def _t_str_method(cls: Any, value: str, operand: Any) -> object:
+    try:
+        value.startswith(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_unsorted_method(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[object] = []
+        items.__eq__(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_untyped_receiver(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        bag = _make_a_bag()
+        bag.add(operand)
+    except ValueError:
+        return value
+    return value
+
+
+def _t_membership(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return operand in [1]
+    except ValueError:
+        return value
+
+
+def _t_percent(cls: Any, value: str, operand: Any) -> object:
+    try:
+        template = value
+        return template % operand
+    except ValueError, ArithmeticError:
+        return value
+
+
+def _t_unpacking(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        first, second = operand
+    except ValueError:
+        return value
+    return first, second
+
+
+def _t_list_of(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return list(operand)
+    except ValueError:
+        return value
+
+
+def _t_mapping_key(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        table: dict[object, int] = dict()  # noqa: C408  # a literal asks the key dunders itself
+        return table[operand]
+    except ValueError, KeyError:
+        return value
+
+
+def _t_sequence_index(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[int] = [1]
+        return items[operand]
+    except ValueError, IndexError:
+        return value
+
+
+def _t_slice_bound(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        items: list[int] = [1]
+        return items[operand:]
+    except ValueError:
+        return value
+
+
+def _t_literal_key(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return {operand: 1}
+    except ValueError:
+        return value
+
+
+def _t_attribute(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return operand.name
+    except ValueError:
+        return value
+
+
+def _t_descriptor_store(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        operand.x = 1
+    except ValueError:
+        return value
+    return value
+
+
+def _t_mapping_store(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        table: dict[object, int] = dict()  # noqa: C408  # a literal asks the key dunders itself
+        table[operand] = 1
+    except ValueError:
+        return value
+    return value
+
+
+def _t_method_call(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return operand.helper()
+    except ValueError:
+        return value
+
+
+def _t_comparison(cls: Any, value: Any, operand: Any) -> object:
+    try:
+        return operand == 1
+    except ValueError:
+        return value
+
+
+#: Each path (the inventory's row), the app class its operand is typed as, and what
+#: has to be read; with a str, an int or no type at all, nothing may change.
+_FIX7C_PATHS: dict[str, tuple[Callable[..., object], type, list[str] | str]] = {
+    "m1 set.add": (_t_set_add, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "m2 set.update": (_t_set_update, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "m3 list.index": (_t_list_index, _Keyed, ["Words from __eq__"]),
+    "m4 list.sort": (_t_list_sort, _Ordered, ["Words from an ordering"]),
+    "m5 list.append": (_t_list_append, _Keyed, []),
+    "m6 dict.get": (_t_dict_get, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "m9 str.join": (_t_str_join, _Keyed, []),
+    "m10 str.format": (_t_str_format, _Texty, ["Words from __format__"]),
+    "m11 a str method": (_t_str_method, _Indexed, ["Words from __index__"]),
+    "m12 an unsorted method": (
+        _t_unsorted_method,
+        _Keyed,
+        "builtins.list.__eq__ is handed an app object",
+    ),
+    "m13 an untyped receiver's .add": (
+        _t_untyped_receiver,
+        _Keyed,
+        ["Words from __eq__", "Words from __hash__"],
+    ),
+    "s1 a comparison": (_t_comparison, _Keyed, ["Words from __eq__"]),
+    "s2 in": (_t_membership, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "s6 % with a str on the left": (_t_percent, _Texty, ["Words from __format__"]),
+    "s11 unpacking": (_t_unpacking, _Iterated, ["Words from __iter__"]),
+    "s12 list()": (_t_list_of, _LengthHinted, ["Words from __length_hint__"]),
+    "s14 a mapping key": (_t_mapping_key, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "s14 a sequence index": (_t_sequence_index, _Indexed, ["Words from __index__"]),
+    "s14 a slice bound": (_t_slice_bound, _Indexed, ["Words from __index__"]),
+    "s14 a mapping key stored": (
+        _t_mapping_store,
+        _Keyed,
+        ["Words from __eq__", "Words from __hash__"],
+    ),
+    "s15 a literal key": (_t_literal_key, _Keyed, ["Words from __eq__", "Words from __hash__"]),
+    "s18 a method it has": (_t_method_call, _Guarded, ["Words from __getattribute__"]),
+    "s19 an inherited data descriptor": (
+        _t_descriptor_store,
+        _HasAnInheritedSetter,
+        ["Words from __set__"],
+    ),
+    "s19 a setter that can't be read": (
+        _t_descriptor_store,
+        _HasAnOpaqueSetter,
+        "_OpaqueSetter.__set__ can't be read",
+    ),
+    "s19 a property's setter": (
+        _t_descriptor_store,
+        _HasAPropertySetter,
+        ["Words from a property's setter"],
+    ),
+    "s18 an attribute it has": (_t_attribute, _Guarded, ["Words from __getattribute__"]),
+    "s19 a data descriptor": (_t_descriptor_store, _HasASetter, ["Words from __set__"]),
+}
+
+
+def _fix7c_texts(template: Callable[..., object], operand: type | None) -> list[str]:
+    func = types.FunctionType(template.__code__, template.__globals__, template.__name__)
+    hints = {k: v for k, v in typing.get_type_hints(template).items() if k != "operand"}
+    func.__annotations__ = hints if operand is None else {**hints, "operand": operand}
+    ctx = _Context(set())
+    return [*_raised_texts(func, _MOwner, ctx), *ctx.settle()]
+
+
+@pytest.mark.parametrize("path", list(_FIX7C_PATHS))
+def test_every_implicit_dunder_path_reads_a_typed_app_operand(path: str) -> None:
+    template, operand, expected = _FIX7C_PATHS[path]
+    _assert_texts(_fix7c_texts(template, operand), expected)
+
+
+@pytest.mark.parametrize("operand", [str, int, None], ids=["a str", "an int", "untyped"])
+@pytest.mark.parametrize("path", list(_FIX7C_PATHS))
+def test_every_implicit_dunder_path_leaves_other_operands_alone(
+    path: str, operand: type | None
+) -> None:
+    template, _, _ = _FIX7C_PATHS[path]
+    assert _fix7c_texts(template, operand) == []
+
+
+class _ComparesAFieldOfAField(BaseModel):
+    """s25: `outer.part` is typed by `_Outer7c`'s field, so its class's `__eq__` is read."""
+
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        _compares_a_part(_Outer7c(), value)
+        return value
+
+
+def _cast_then_compares(value: object) -> bool:
+    thing = cast("_Keyed", value)
+    try:
+        return thing in [1]
+    except ValueError:
+        return False
+
+
+class _ComparesACastValue(BaseModel):
+    """s25: a local typed by a cast is typed, so its class's dunders are read."""
+
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        _cast_then_compares(value)
+        return value
+
+
+def test_a_local_typed_by_a_cast_is_read() -> None:
+    assert sorted(set(_texts_of(_ComparesACastValue))) == [
+        "Words from __eq__",
+        "Words from __hash__",
+    ]
+
+
+def test_a_field_of_a_typed_value_is_read() -> None:
+    assert sorted(set(_texts_of(_ComparesAFieldOfAField))) == ["Words from a part's __eq__"]
+
+
+def test_every_container_method_says_which_dunders_it_calls() -> None:
+    """A container method nobody sorted would be refused whenever it's handed an app object."""
+    missing = [
+        f"builtins.{kind.__name__}.{name}"
+        for kind in (list, tuple, dict, set, frozenset)
+        for name in vars(kind)
+        if not name.startswith("_") and _builtin_dunders(f"builtins.{kind.__name__}.{name}") is None
+    ]
+    assert missing == []
