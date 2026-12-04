@@ -1194,8 +1194,11 @@ class _Walker:
         if depth > 10:
             return False
         if isinstance(node, ast.BinOp):
-            if isinstance(node.op, ast.Sub) and self.dated(node.left) and self.dated(node.right):
-                return True  # one date less another is a timedelta
+            if self.dated(node.left) or self.dated(node.right):
+                # A date less a date is a timedelta, a date plus or minus a timedelta
+                # is a date, and an app date's own operator can hand back either:
+                # whatever it is, what it feeds is date arithmetic.
+                return True
             return self.timedelta_like(node.left, depth + 1) or self.timedelta_like(
                 node.right, depth + 1
             )
@@ -1372,10 +1375,21 @@ class _Walker:
             if isinstance(arg.value, ast.Name) and arg.value.id in ("self", "cls"):
                 target = inspect.getattr_static(self.owner, arg.attr, _UNKNOWN)
         while isinstance(target, functools.partial):
+            self.read_bound(target)
             target = target.func  # a partial calls what it wraps
         code = _own_code(target) if target is not _UNKNOWN else None
         if code is not None:
             self.read(code, self.owner)
+
+    def read_bound(self, partial: functools.partial[Any]) -> None:
+        """App code bound into a partial (a key, a callback) runs when it's called."""
+        for value in [*partial.args, *partial.keywords.values()]:
+            while isinstance(value, functools.partial):
+                self.read_bound(value)
+                value = value.func
+            code = _own_code(value)
+            if code is not None:
+                self.read(code, self.owner)
 
     def chained_super(self, node: ast.Call) -> bool:
         """`super().__init__(...)` (or `Base.__init__(self, ...)`) inside that same
@@ -1408,14 +1422,15 @@ class _Walker:
         target = self.static(func)
         if isinstance(target, functools.partial):
             # A partial runs what it wraps: app code is read, anything else judged
-            # as that library call (its bound arguments are module-level).
+            # as that library call, with what the partial was built with.
+            self.read_bound(target)
             code = _own_code(target.func)
             if code is not None:
                 self.read(code, self.owner)
                 return
             name = _qualified(target.func)
             if not guarded:
-                self.judge(name, node, fixed_ok=True)
+                self.judge(name, _with_bound(target, node), fixed_ok=True)
             self.dunders(_BUILTIN_DUNDERS.get(name, ()))
             return
         if _owned(type(target)) and not isinstance(target, type) and callable(target):
@@ -1826,6 +1841,29 @@ _QUIET_WHEN: dict[str, Callable[[ast.Call, ast.AST, dict[str, object]], bool]] =
     "unicodedata.normalize": _literal_form,
     "json.load": _module_path_handle,
 }
+
+
+def _bound_value(value: object) -> ast.expr:
+    """A partial's bound argument as source: a literal as itself, anything else as
+    a name, which no quiet shape takes for a literal."""
+    if value is None or isinstance(value, str | bytes | int | float | bool):
+        return ast.Constant(value)
+    return ast.Name(id="_bound", ctx=ast.Load())
+
+
+def _with_bound(partial: functools.partial[Any], node: ast.Call) -> ast.Call:
+    """The call a partial makes: its bound positional arguments, then the call's;
+    its bound keywords, updated by the call's."""
+    keywords: dict[str | None, ast.expr] = {
+        name: _bound_value(value) for name, value in partial.keywords.items()
+    }
+    for kw in node.keywords:
+        keywords[kw.arg] = kw.value  # a splat stays a splat, which no quiet shape takes
+    return ast.Call(
+        func=node.func,
+        args=[*(_bound_value(value) for value in partial.args), *node.args],
+        keywords=[ast.keyword(arg=name, value=value) for name, value in keywords.items()],
+    )
 
 
 def _quiet(foreign: str, node: ast.Call, tree: ast.AST, scope: dict[str, object]) -> bool:
@@ -5535,4 +5573,227 @@ _FIX3_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
     [pytest.param(model, expected, id=row) for row, model, expected in _FIX3_ROWS],
 )
 def test_each_fix_round_three_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
+    _assert_texts(_texts_of(model), expected)
+
+
+# Fix round 4 probes: a called library partial is judged with what it was built
+# with, and a date span with one fixed operand the sweep can't type.
+
+_ZIP_STRICT = functools.partial(zip, strict=True)
+_ZIP_LOOSE = functools.partial(zip)
+_DECODE = functools.partial(str, encoding="utf-8")
+_ENUMERATE = functools.partial(enumerate)
+
+
+def _bound_key(value: str) -> str:
+    assert value, "Words from a bound callback"
+    return value
+
+
+_SORT = functools.partial(sorted, key=_bound_key)
+
+
+class _ZipsWithABoundStrict(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        return [str(pair) for pair in _ZIP_STRICT(value, value)]
+
+
+class _ZipsWithAPlainPartial(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        return [str(pair) for pair in _ZIP_LOOSE(value, value)]
+
+
+class _DecodesWithABoundEncoding(BaseModel):
+    x: bytes = b""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: bytes) -> bytes:
+        _DECODE(value)
+        return value
+
+
+class _SortsWithABoundCallback(BaseModel):
+    """Fable's Q1: a library partial with app code bound in, under a guard."""
+
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return _SORT(value)
+        except ValueError:
+            return value
+
+
+class _EnumeratesThroughAPartial(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _ENUMERATE(_find_iterable())
+        return self
+
+
+_FAR_DAY = date(9999, 12, 30)
+
+
+def _unhinted_day():  # noqa: ANN202  # no hint on purpose: the sweep can't type what it returns
+    return date(2020, 1, 1)
+
+
+class _ShiftsByAFixedSpanWithAnUntypedSide(BaseModel):
+    """Fable's Q2: `when + (_FAR_DAY - _unhinted_day())`, both span operands fixed."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        when = cast("Any", value)
+        return when + (_FAR_DAY - _unhinted_day())
+
+
+class _ShiftsByAFixedDatePlusAnUntypedValue(BaseModel):
+    """`when + (_FAR_DAY + _untyped_step())`: the inner sum is a date."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        when = cast("Any", value)
+        return when + (_FAR_DAY + _untyped_step())
+
+
+class _SortsWithABoundCallbackAsAKey(BaseModel):
+    """A partial with app code bound in, handed on as a callback."""
+
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=_SORT)
+        except ValueError:
+            return value
+
+
+class _IndexTwo:
+    """Not a literal, so a partial bound to it can't count as fixed."""
+
+    def __index__(self) -> int:
+        return 2
+
+
+_DECIMAL_TWO = Decimal(2)
+_INT_BASE = functools.partial(int, base=_IndexTwo())
+_INT_FROM_OBJECT = functools.partial(int, _DECIMAL_TWO)
+_NORMALIZE = functools.partial(unicodedata.normalize, "NFKD")
+
+
+class _OverridesABoundKeywordWithALiteral(BaseModel):
+    """The call's literal keyword replaces the bound one, so the call is fixed."""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _INT_BASE("10", base=2)
+        return self
+
+
+class _CallsAPartialBoundToAnObject(BaseModel):
+    """A bound value that isn't a literal can't make the call fixed."""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _INT_FROM_OBJECT()
+        return self
+
+
+class _NormalizesThroughABoundForm(BaseModel):
+    """The bound literal form goes first, so it's the literal form normalize needs."""
+
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return _NORMALIZE(value)
+
+
+class _ScaledDate(date):
+    """An app date with an operator of its own, read as a dunder."""
+
+    def __mul__(self, times: object) -> _ScaledDate:
+        return self
+
+
+_SCALED = _ScaledDate(2026, 1, 1)
+
+
+class _ShiftsByAnAppDateProduct(BaseModel):
+    """`when + (_SCALED * step)`: an app date's operator hands back a date."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        when = cast("Any", value)
+        step = _untyped_step()
+        return when + (_SCALED * step)
+
+
+class _ScalesAnAppDate(BaseModel):
+    """`_SCALED * step` alone runs the app's __mul__, which is read: nothing to refuse."""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        step = _untyped_step()
+        _ = _SCALED * step
+        return self
+
+
+_FIX4_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    ("an app date's product, added on", _ShiftsByAnAppDateProduct, "date arithmetic"),
+    ("an app date's product alone", _ScalesAnAppDate, []),
+    (
+        "a fixed date plus an untyped value, added on",
+        _ShiftsByAFixedDatePlusAnUntypedValue,
+        "date arithmetic",
+    ),
+    (
+        "a bound callback handed on as a key",
+        _SortsWithABoundCallbackAsAKey,
+        ["Words from a bound callback"],
+    ),
+    ("a bound keyword overridden by a literal", _OverridesABoundKeywordWithALiteral, []),
+    ("a bound value that isn't a literal", _CallsAPartialBoundToAnObject, "builtins.int"),
+    ("a bound positional goes first", _NormalizesThroughABoundForm, []),
+    ("a partial of zip with strict bound in", _ZipsWithABoundStrict, "builtins.zip"),
+    ("a partial of zip with nothing bound", _ZipsWithAPlainPartial, []),
+    ("a partial of str with an encoding bound in", _DecodesWithABoundEncoding, "builtins.str"),
+    (
+        "a library partial with an app callback bound in",
+        _SortsWithABoundCallback,
+        ["Words from a bound callback"],
+    ),
+    ("a library partial's dunders", _EnumeratesThroughAPartial, ["Words from __iter__"]),
+    ("a fixed span with an untyped side", _ShiftsByAFixedSpanWithAnUntypedSide, "date arithmetic"),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX4_ROWS],
+)
+def test_each_fix_round_four_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
     _assert_texts(_texts_of(model), expected)
