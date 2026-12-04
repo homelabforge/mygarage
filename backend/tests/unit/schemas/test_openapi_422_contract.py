@@ -896,7 +896,7 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> s
     # everywhere, so it's a site only when it's raised, given a status keyword or a
     # literal 422, or returned with a detail or content.
     local_chain = not free and isinstance(call.func, ast.Attribute)
-    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised, returned):
+    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised, returned, scope):
         return "unresolved"
     shape = (call, name, raised, returned, free)
     if isinstance(target, _Either):
@@ -914,14 +914,35 @@ def _options(target: _Either) -> Iterator[object]:
             yield option
 
 
-def _raised_or_422(call: ast.Call, raised: bool, returned: bool) -> bool:
+def _raised_or_422(call: ast.Call, raised: bool, returned: bool, scope: _Scope) -> bool:
+    """Whether a local value's method looks like it sends a 422: raised, given a
+    status keyword or a literal 422, or returned with a detail (as a keyword,
+    content, or a positional `{"detail": ...}`, written there or in a name)."""
     if raised:
         return True
     if any(kw.arg == "status_code" for kw in call.keywords):
         return True
     if returned and any(kw.arg in ("detail", "content") for kw in call.keywords):
         return True
+    if returned and any(_detail_mapping(arg, scope) for arg in call.args):
+        return True
     return any(_fixed_status(arg) == 422 for arg in call.args)
+
+
+def _detail_mapping(node: ast.expr, scope: _Scope, depth: int = 0) -> bool:
+    """A `{"detail": ...}` dict, written in place, assigned to a local, or held by a
+    module-level name."""
+    if depth > 10:
+        return False
+    if isinstance(node, ast.Dict):
+        return any(isinstance(k, ast.Constant) and k.value == "detail" for k in node.keys)
+    if isinstance(node, ast.Name):
+        assigned = scope.assigned(node.id)
+        if assigned is not None:
+            return _detail_mapping(assigned[0], assigned[1], depth + 1)
+        found = scope.resolve(node)
+        return isinstance(found, dict) and "detail" in cast("dict[object, object]", found)
+    return False
 
 
 def _call_kind_of(
@@ -1384,17 +1405,27 @@ def test_a_nested_conditional_alias_is_judged_on_every_arm() -> None:
     "source",
     [
         pytest.param("raise self.error(code, {'a': 1})", id="raised"),
-        pytest.param("return self.reply({'detail': [1]}, status_code=code)", id="a status keyword"),
-        pytest.param("return self.reply({'detail': [1]}, 422)", id="a literal 422"),
+        pytest.param("return self.reply(payload, status_code=code)", id="a status keyword"),
+        pytest.param("return self.reply(payload, 422)", id="a literal 422"),
         pytest.param("return self.reply(detail=[1])", id="returned with a detail"),
         pytest.param("return self.reply(content={'detail': [1]})", id="returned with content"),
+        pytest.param("return responder.reply({'detail': [1]}, status)", id="a detail dict, status"),
+        pytest.param(
+            "body = {'detail': [1]}\n    return responder.reply(body, status)",
+            id="an aliased detail dict",
+        ),
+        pytest.param("return responder.reply(ERRORS, status)", id="a module-level detail dict"),
     ],
 )
 def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
-    checked, bad = detail_violations(f"def f(self, code):\n    {source}\n", "planted.py", None)
+    module = ModuleType("planted")
+    vars(module).update(ERRORS={"detail": [1]})
+    checked, bad = detail_violations(
+        f"def f(self, code, responder, status, payload):\n    {source}\n", "planted.py", module
+    )
     assert checked == 1
     assert len(bad) == 1
-    assert "can't resolve self." in bad[0]
+    assert "can't resolve self." in bad[0] or "can't resolve responder." in bad[0]
 
 
 @pytest.mark.parametrize(
@@ -1403,10 +1434,18 @@ def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
         pytest.param("self.client.post(url, content=body)", id="content, not returned"),
         pytest.param("response = self.client.post(url, detail=body)", id="detail, assigned"),
         pytest.param("return self.helper(value, code)", id="a variable argument"),
+        pytest.param("return self.helper({'error': 1}, code)", id="a dict without a detail"),
+        pytest.param(
+            "payload = {'detail': [1]}\n    self.reply(payload, code)",
+            id="a detail dict, not returned",
+        ),
         pytest.param("return self.query(*conditions)", id="a splat"),
+        pytest.param("return self.reply(OTHER, code)", id="a module dict without a detail"),
     ],
 )
 def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
+    module = ModuleType("planted")
+    vars(module).update(OTHER={"error": 1})
     assert detail_violations(
-        f"def f(self, url, body, value, code, conditions):\n    {source}\n", "planted.py", None
+        f"def f(self, url, body, value, code, conditions):\n    {source}\n", "planted.py", module
     ) == (0, [])
