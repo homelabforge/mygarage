@@ -892,11 +892,33 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> s
         and scope.local(root.id) is None
         and scope.resolve(root) is UNRESOLVED
     )
+    # A local value's method (`self.error(...)`) can't be resolved either. It's
+    # everywhere, so only a raise, a status keyword or a literal 422 makes it a site.
+    local_chain = not free and isinstance(call.func, ast.Attribute)
+    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised):
+        return "unresolved"
     shape = (call, name, raised, returned, free)
     if isinstance(target, _Either):
-        kinds = {_call_kind_of(option, *shape) for option in target.options}
+        kinds = {_call_kind_of(option, *shape) for option in _options(target)}
         return None if kinds == {None} else "unresolved"
     return _call_kind_of(target, *shape)
+
+
+def _options(target: _Either) -> Iterator[object]:
+    """Every object a (nested) conditional alias can name."""
+    for option in target.options:
+        if isinstance(option, _Either):
+            yield from _options(option)
+        else:
+            yield option
+
+
+def _raised_or_422(call: ast.Call, raised: bool) -> bool:
+    if raised:
+        return True
+    if any(kw.arg == "status_code" for kw in call.keywords):
+        return True
+    return any(_fixed_status(arg) == 422 for arg in call.args)
 
 
 def _call_kind_of(
@@ -1339,3 +1361,46 @@ def test_the_new_rules_leave_a_plain_call_alone(source: str) -> None:
         0,
         [],
     )
+
+
+def test_a_nested_conditional_alias_is_judged_on_every_arm() -> None:
+    """`dict if a else (JSONResponse if b else dict)`: the inner arm builds a response."""
+    module = ModuleType("planted")
+    vars(module).update(JSONResponse=StarletteJSONResponse)
+    source = (
+        "def f(a, b):\n"
+        "    make = dict if a else (JSONResponse if b else dict)\n"
+        "    return make({'detail': [1]}, status_code=422)\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert bad == ["planted.py:3 can't resolve make, so it might send a 422"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("raise self.error(code, {'a': 1})", id="raised"),
+        pytest.param("return self.reply({'detail': [1]}, status_code=code)", id="a status keyword"),
+        pytest.param("return self.reply({'detail': [1]}, 422)", id="a literal 422"),
+    ],
+)
+def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
+    checked, bad = detail_violations(f"def f(self, code):\n    {source}\n", "planted.py", None)
+    assert checked == 1
+    assert len(bad) == 1
+    assert "can't resolve self." in bad[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("return self.client.post(url, content=body)", id="content alone"),
+        pytest.param("return self.helper(value, code)", id="a variable argument"),
+        pytest.param("return self.query(*conditions)", id="a splat"),
+    ],
+)
+def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
+    assert detail_violations(
+        f"def f(self, url, body, value, code, conditions):\n    {source}\n", "planted.py", None
+    ) == (0, [])
