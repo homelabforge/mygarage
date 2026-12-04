@@ -1162,8 +1162,11 @@ class _Walker:
         name = _OPERATED[type(op)]
         self.dunders((f"__{name}__", f"__r{name}__", f"__i{name}__"))
         if isinstance(op, _PLAIN_OPERATORS):
-            # Date arithmetic overflows at the calendar's ends, so a shift has to be fixed.
+            # Date arithmetic overflows at the calendar's ends, so a shift has to be
+            # fixed. A date plus or minus something untyped could be a shift too.
             dated = self.timedelta_like(left) or self.timedelta_like(right)
+            if isinstance(op, ast.Add | ast.Sub):
+                dated = dated or self.dated_and_untyped(left, right)
             if dated and not (self.fixed(left) and self.fixed(right)):
                 if not self.catches(node, OverflowError):
                     self.refuse(node, "date arithmetic can overflow on the date it's given")
@@ -1200,6 +1203,12 @@ class _Walker:
         if value is not None and self.timedelta_like(value, depth + 1):
             return True
         return timedelta in (self.receiver_types(node) or [])
+
+    def dated_and_untyped(self, left: ast.expr, right: ast.expr) -> bool:
+        """A date on one side and a value the sweep can't type on the other."""
+        return (self.dated(left) and self.receiver_types(right) is None) or (
+            self.dated(right) and self.receiver_types(left) is None
+        )
 
     def dated(self, node: ast.expr) -> bool:
         """Whether a value is typed as a date or datetime."""
@@ -1362,6 +1371,8 @@ class _Walker:
         if target is _UNKNOWN and isinstance(arg, ast.Attribute):
             if isinstance(arg.value, ast.Name) and arg.value.id in ("self", "cls"):
                 target = inspect.getattr_static(self.owner, arg.attr, _UNKNOWN)
+        while isinstance(target, functools.partial):
+            target = target.func  # a partial calls what it wraps
         code = _own_code(target) if target is not _UNKNOWN else None
         if code is not None:
             self.read(code, self.owner)
@@ -1396,11 +1407,17 @@ class _Walker:
                 return
         target = self.static(func)
         if isinstance(target, functools.partial):
-            # A partial runs what it wraps: app code is read, anything else judged.
+            # A partial runs what it wraps: app code is read, anything else judged
+            # as that library call (its bound arguments are module-level).
             code = _own_code(target.func)
             if code is not None:
                 self.read(code, self.owner)
                 return
+            name = _qualified(target.func)
+            if not guarded:
+                self.judge(name, node, fixed_ok=True)
+            self.dunders(_BUILTIN_DUNDERS.get(name, ()))
+            return
         if _owned(type(target)) and not isinstance(target, type) and callable(target):
             # An app object called like a function runs its class's __call__: the
             # object is right there, so it's the one its class has.
@@ -1674,6 +1691,8 @@ _QUIET_CALLS: dict[str, str] = {
     "builtins.bool": "calls __bool__; nothing here has one that raises",
     "builtins.dict.fromkeys": "TypeError at worst",
     "builtins.dict.get": "never raises on a hashable key",
+    "functools.partial": "builds a partial and runs nothing; what it wraps is read or judged "
+    "where it's called or handed on",
     "builtins.enumerate": "TypeError at worst",
     "builtins.zip": "TypeError at worst; with strict=True it raises ValueError, so that's refused",
     "pydantic.main.BaseModel.model_dump": "the model's own validated fields; a model with a "
@@ -5330,4 +5349,190 @@ _FIX2_MORE_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
 def test_each_last_fix_round_two_rule_holds(
     model: type[BaseModel], expected: list[str] | str
 ) -> None:
+    _assert_texts(_texts_of(model), expected)
+
+
+# Fix round 3 probes: partials wherever app code is read, and a date shifted by
+# a value the sweep can't type.
+
+
+def _asserting_key(prefix: str, value: str) -> str:
+    assert value, "Words from a partial sort key"
+    return prefix + value
+
+
+_PARTIAL_KEY = functools.partial(_asserting_key, "x")
+_INT_PARTIAL = functools.partial(int, base=10)
+
+
+class _SortsWithAnInlinePartialKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=functools.partial(_asserting_key, "x"))
+        except ValueError:
+            return value
+
+
+class _SortsWithAModulePartialKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=_PARTIAL_KEY)
+        except ValueError:
+            return value
+
+
+class _CallsALibraryPartialOnInput(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return str(_INT_PARTIAL(value))
+
+
+def _untyped_step():  # noqa: ANN202  # no hint on purpose: the sweep can't type what it returns
+    return timedelta(days=1)
+
+
+class _ShiftsByAnUntypedValue(BaseModel):
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        step = _untyped_step()
+        return None if value is None else value + step
+
+
+class _SubtractsTwoDates(BaseModel):
+    """One date less another is a span, which can't overflow: quiet."""
+
+    start: date | None = None
+    end: date | None = None
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        if self.start is not None and self.end is not None and (self.end - self.start).days < 0:
+            raise ValueError("Words for an end before the start")
+        return self
+
+
+def _quiet_two(prefix: str, value: str) -> str:
+    return prefix + value
+
+
+class _BuildsAPartial(BaseModel):
+    """Building a partial runs nothing; what it wraps is read where it's used."""
+
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        functools.partial(_quiet_two, value)
+        return value
+
+
+class _GuardsALibraryPartial(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            return str(_INT_PARTIAL(value))
+        except ValueError:
+            raise ValueError("Words for a number that isn't one") from None
+
+
+class _ShiftsAnUntypedValueByADate(BaseModel):
+    """The date on the right, the untyped value on the left."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        step = _untyped_step()
+        return None if value is None else step + value
+
+
+class _ShiftsAnUntypedValueByAProduct(BaseModel):
+    """Neither side typed as a date: the product of a timedelta makes it date arithmetic."""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        start = _untyped_step()
+        _ = start + timedelta(days=1) * 2
+        return self
+
+
+class _ShiftsAnUntypedValueByAnAssignedProduct(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        start = _untyped_step()
+        delta = timedelta(days=1) * 2
+        _ = start + delta
+        return self
+
+
+class _ShiftsAnUntypedValueByADateSpan(BaseModel):
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        start = _untyped_step()
+        _ = None if value is None else start + (value - date(2020, 1, 1))
+        return value
+
+
+_FIX3_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    ("building a partial", _BuildsAPartial, []),
+    (
+        "a library partial under a ValueError guard",
+        _GuardsALibraryPartial,
+        ["Words for a number that isn't one"],
+    ),
+    ("an untyped value plus a date", _ShiftsAnUntypedValueByADate, "date arithmetic"),
+    (
+        "an untyped value plus a timedelta product",
+        _ShiftsAnUntypedValueByAProduct,
+        "date arithmetic",
+    ),
+    (
+        "an untyped value plus an assigned product",
+        _ShiftsAnUntypedValueByAnAssignedProduct,
+        "date arithmetic",
+    ),
+    ("an untyped value plus a date span", _ShiftsAnUntypedValueByADateSpan, "date arithmetic"),
+    (
+        "an inline partial sort key under a guard",
+        _SortsWithAnInlinePartialKey,
+        ["Words from a partial sort key"],
+    ),
+    (
+        "a module-level partial sort key under a guard",
+        _SortsWithAModulePartialKey,
+        ["Words from a partial sort key"],
+    ),
+    ("a library partial called with input", _CallsALibraryPartialOnInput, "builtins.int"),
+    ("a date shifted by an untyped value", _ShiftsByAnUntypedValue, "date arithmetic"),
+    ("one date less another", _SubtractsTwoDates, ["Words for an end before the start"]),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX3_ROWS],
+)
+def test_each_fix_round_three_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
     _assert_texts(_texts_of(model), expected)
