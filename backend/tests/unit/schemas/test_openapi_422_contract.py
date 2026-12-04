@@ -741,7 +741,8 @@ class _Calls(ast.NodeVisitor):
     returned (a response has to be returned to be sent): `returned` is the return
     value itself, awaited or not; `leaves` is any way its result leaves the
     function, for the local-value rule. `pin` is the status an exception handler
-    is registered for with an int (its response's status), else None."""
+    is registered for with an int, with the name of its exception parameter (the
+    status a call takes from that exception is the registered one), else None."""
 
     def __init__(
         self,
@@ -754,11 +755,13 @@ class _Calls(ast.NodeVisitor):
         self.registered = registered or {}
         self.owner = ""
         self.frames: list[_Frame] = []
-        self.pins: list[int | None] = []
+        self.pins: list[tuple[int, str | None] | None] = []
         self.raised: set[int] = set()
         self.returned: set[int] = set()
         self.leaves: set[int] = set()
-        self.found: list[tuple[str, ast.Call, _Scope, bool, bool, bool, int | None]] = []
+        self.found: list[
+            tuple[str, ast.Call, _Scope, bool, bool, bool, tuple[int, str | None] | None]
+        ] = []
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         for outside in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]:
@@ -767,7 +770,8 @@ class _Calls(ast.NodeVisitor):
         outer, self.owner = self.owner, node.name
         frame = _bindings(node)
         self.frames.append(frame)
-        self.pins.append(_handler_status(node, self.registered))
+        status = _handler_status(node, self.registered)
+        self.pins.append(None if status is None else (status, _exception_parameter(node)))
         # Marked up front: a call assigned to a name is visited before its `return`.
         for each in _own_nodes(node):
             if isinstance(each, ast.Return | ast.Yield | ast.YieldFrom):
@@ -835,8 +839,8 @@ def _handler_status(
     func: ast.FunctionDef | ast.AsyncFunctionDef, registered: dict[str, int]
 ) -> int | None:
     """The status an exception handler is registered for with an int literal
-    (`@app.exception_handler(404)`), which its response carries; None for any
-    other function, or one registered for an exception class."""
+    (`@app.exception_handler(404)`), which is the status of every exception it
+    gets; None for any other function, or one registered for an exception class."""
     for decorator in func.decorator_list:
         if (
             isinstance(decorator, ast.Call)
@@ -846,6 +850,39 @@ def _handler_status(
         ):
             return _int_literal(decorator.args[0])
     return registered.get(func.name)
+
+
+def _exception_parameter(func: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """The name a handler's exception comes in as: its second parameter (`request, exc`)."""
+    params = [*func.args.posonlyargs, *func.args.args]
+    return params[1].arg if len(params) > 1 else None
+
+
+def _the_exceptions_status(node: ast.expr, exc: str) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "status_code"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == exc
+    )
+
+
+def _takes_the_exceptions_status(call: ast.Call, exc: str | None) -> bool:
+    """Whether a call's status is the handled exception's, so the handler's registered
+    one: `status_code=exc.status_code`, or the exception handed to a builder that
+    reads its status (`http_exception_handler(request, exc)`). A status spelled out,
+    or a call that isn't handed the exception, is judged like anywhere else."""
+    if exc is None:
+        return False
+    statuses = [kw.value for kw in call.keywords if kw.arg == "status_code"]
+    if statuses:
+        return all(_the_exceptions_status(value, exc) for value in statuses)
+    if any(_the_exceptions_status(arg, exc) for arg in call.args):
+        return True
+    if any(_int_literal(arg) is not None for arg in call.args):
+        return False
+    values = [*call.args, *(kw.value for kw in call.keywords)]
+    return any(isinstance(value, ast.Name) and value.id == exc for value in values)
 
 
 def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
@@ -1333,8 +1370,9 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
     for owner, node, scope, raised, returned, leaves, pin in calls.found:
         if (path, owner) in ENVELOPE_SITES | passthrough_bodies:
             continue
-        if pin is not None and pin != 422 and (returned or leaves):
-            continue  # a handler registered for another status: that's its response's status
+        if pin is not None and pin[0] != 422 and (returned or leaves):
+            if _takes_the_exceptions_status(node, pin[1]):
+                continue  # its status is the exception's, the one the handler is registered for
         func = ast.unparse(node.func)
         name = func.rsplit(".", 1)[-1]
         kind = _call_kind(node, scope, raised, returned, leaves)
@@ -2658,23 +2696,92 @@ def test_add_exception_handler_for_a_status_returns_that_status() -> None:
 
 
 @pytest.mark.parametrize(
-    ("decorator", "judged"),
+    ("decorator", "statement", "judged"),
     [
-        pytest.param("@app.exception_handler(404)", True, id="raised in a 404 handler"),
-        pytest.param("@app.exception_handler(True)", True, id="returned, registered for a bool"),
+        pytest.param(
+            "@app.exception_handler(404)",
+            "raise responder.fail(detail=payload)",
+            True,
+            id="raised in a 404 handler",
+        ),
+        pytest.param(
+            "@app.exception_handler(404)",
+            "return responder.fail(detail=payload)",
+            True,
+            id="returned without the exception",
+        ),
+        pytest.param(
+            "@app.exception_handler(404)",
+            "return responder.fail(exc, detail=payload)",
+            False,
+            id="returned, handed the exception",
+        ),
+        pytest.param(
+            "@app.exception_handler(404)",
+            "raise responder.fail(exc, detail=payload)",
+            True,
+            id="raised, handed the exception",
+        ),
+        pytest.param(
+            "@app.exception_handler(404)",
+            "return responder.fail(exc, 422, detail=payload)",
+            True,
+            id="handed the exception and a 422",
+        ),
+        pytest.param(
+            "@app.exception_handler(True)",
+            "return responder.fail(exc, detail=payload)",
+            True,
+            id="handed the exception, registered for a bool",
+        ),
     ],
 )
-def test_what_a_status_pin_leaves_judged(decorator: str, judged: bool) -> None:
-    """A raise escapes the handler, so its pin doesn't cover it; and a bool isn't an int literal."""
-    verb = "raise" if "404" in decorator else "return"
+def test_what_a_status_pin_leaves_judged(decorator: str, statement: str, judged: bool) -> None:
+    """The pin is the exception's status: a raise escapes the handler, a call not handed
+    the exception picks its own status, and a bool isn't an int literal."""
     source = (
         "def setup(app, responder, payload):\n"
         f"    {decorator}\n"
         "    async def handler(request, exc):\n"
-        f"        {verb} responder.fail(detail=payload)\n"
+        f"        {statement}\n"
     )
     _, bad = detail_violations(source, "planted.py", None)
     assert any("can't resolve responder.fail" in text for text in bad) is judged
+
+
+@pytest.mark.parametrize(
+    ("status", "site"),
+    [
+        pytest.param("status_code=422", True, id="an explicit 422"),
+        pytest.param("status_code=code", True, id="a status in a name"),
+        pytest.param("status_code=exc.status_code", False, id="the exception's status"),
+        pytest.param("exc.status_code", False, id="the exception's status, positional"),
+        pytest.param("status_code=request.status_code", True, id="another parameter's status"),
+    ],
+)
+def test_a_404_handlers_response_keeps_a_status_it_spells_out(status: str, site: bool) -> None:
+    """Starlette picks the handler by the exception's status; the response can carry any."""
+    source = (
+        "from fastapi.responses import JSONResponse\n"
+        "def setup(app, code):\n"
+        "    @app.exception_handler(404)\n"
+        "    async def handler(request, exc):\n"
+        f"        return JSONResponse({{'detail': [1]}}, {status})\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", None)
+    assert (checked, bool(bad)) == ((1, True) if site else (0, False))
+
+
+def test_a_handler_without_an_exception_parameter_is_judged() -> None:
+    """No parameter to take a status from, so nothing it returns is pinned."""
+    source = (
+        "def setup(app, responder, payload):\n"
+        "    @app.exception_handler(404)\n"
+        "    async def handler(request):\n"
+        "        return responder.fail(request, detail=payload)\n"
+    )
+    _, bad = detail_violations(source, "planted.py", None)
+    assert any("can't resolve responder.fail" in text for text in bad)
 
 
 def test_a_returned_call_given_content_is_a_site() -> None:
