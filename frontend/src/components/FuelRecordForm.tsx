@@ -292,6 +292,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
   const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
   const showPropane = isPropane
+  // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
+  // always shows litres too), per tank and per weight always, and an edit keeps its stored one.
+  // Before that every basis is, since the boxes are only a guess.
+  const basisOffered = useCallback((basis: unknown): boolean =>
+    !vehicleLoaded || basis === 'per_tank' || basis === 'per_weight' || (record != null && basis === record.price_basis) ||
+    (basis === 'per_volume' ? showGallons : basis === 'per_kwh' && showKwh), [vehicleLoaded, record, showGallons, showKwh])
   const showFullTankCheckbox = !isElectric
   const showHaulingCheckbox = !isElectric
   const showDefLevel = isDiesel
@@ -390,6 +396,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // Set once the basis is picked by the user or by a price that arrives with one, so the
   // fill rule and a late vehicle can't overwrite it.
   const basisChosenRef = useRef(false)
+  // Set when the user picks one in the select, which a vehicle loading later may not offer.
+  const basisPickedRef = useRef(false)
 
   const {
     register,
@@ -754,14 +762,16 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
    *
    * @param canonical The price in canonical $/L, or undefined for none.
    */
-  const acceptPriceField = (canonical: number | undefined) => {
-    const origin = seedPriceField(canonical, units, 'per_volume')
+  const acceptPriceField = (canonical: number | undefined, basis: 'per_volume' | 'per_kwh' = 'per_volume') => {
+    const origin = seedPriceField(canonical, units, basis)
     const display = readNumber(origin.display)
     if (display === undefined) return
-    // The price is per litre, so the basis says so. Left on an EV's per kWh, the
-    // submit would read the per-gallon number as a per-kWh price.
+    // The basis says what the price is per. Left on an EV's per kWh, the submit would
+    // read a per-gallon number as a per-kWh price.
     basisChosenRef.current = true
-    setValue('price_basis', 'per_volume', { shouldValidate: true })
+    // It isn't a pick a late vehicle can take back: the price is quoted per this basis.
+    basisPickedRef.current = false
+    setValue('price_basis', basis, { shouldValidate: true })
     setValue('price_per_unit', display, { shouldValidate: true })
     setPriceOrigin(origin)
   }
@@ -853,7 +863,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     if (receiptDraft.cost != null) {
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
     }
-    acceptPriceField(readNumber(receiptDraft.price_per_unit))
+    // A charge receipt's price is per kWh, and the rest are per litre.
+    acceptPriceField(readNumber(receiptDraft.price_per_unit), receiptDraft.price_basis === 'per_kwh' ? 'per_kwh' : 'per_volume')
     if (isFuelType(receiptDraft.fuel_type_used)) {
       setValue('fuel_type_used', receiptDraft.fuel_type_used, { shouldValidate: true })
     }
@@ -869,19 +880,41 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setReceiptText('')
   }
 
+  // The box an edit's total is priced on, read from the stored row so editing another box
+  // can't move it: the stored basis's own amount, or the other one for a row saved on the
+  // wrong basis. A row that stored neither goes the same way over the boxes the vehicle shows.
+  // None per tank or weight.
+  const editPricedBox = useMemo((): 'liters' | 'propane_liters' | 'kwh' | undefined => {
+    if (!record || record.price_basis === 'per_tank' || record.price_basis === 'per_weight') return undefined
+    const volumeBox = shownAmount(showGallons, record.liters) !== undefined
+      ? 'liters'
+      : shownAmount(showPropane, record.propane_liters) !== undefined ? 'propane_liters' : undefined
+    const kwhBox = shownAmount(showKwh, record.kwh) !== undefined ? 'kwh' : undefined
+    const perKwh = record.price_basis === 'per_kwh'
+    const stored = perKwh ? (kwhBox ?? volumeBox) : (volumeBox ?? kwhBox)
+    if (stored) return stored
+    const volumeShown = showGallons ? 'liters' : showPropane ? 'propane_liters' : undefined
+    const kwhShown = showKwh ? 'kwh' : undefined
+    return perKwh ? (kwhShown ?? volumeShown) : (volumeShown ?? kwhShown)
+  }, [record, showGallons, showPropane, showKwh])
+
   // The auto total for these values, or undefined when there's none to work out.
   const totalFor = useCallback((values: FuelRecordFormData): number | undefined => {
-    // Same amounts the basis counts. A basis that still follows the fill is worked out here,
-    // since the effect that moves it runs later.
-    const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
-    const energy = shownAmount(showKwh, values.kwh)
-    const basis = record || basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
-    // A price per tank or per lb isn't per the amount, so there's no total to work out.
-    if (basis === 'per_tank' || basis === 'per_weight') return undefined
-    // The basis's own amount. Only an edit falls back to the other one, for a row saved on the
-    // wrong basis; a create with the basis's own box empty is refused at submit instead.
-    const own = basis === 'per_kwh' ? energy : volume
-    const volumeNum = own ?? (record ? (basis === 'per_kwh' ? volume : energy) : undefined)
+    let volumeNum: number | undefined
+    if (record) {
+      // A cleared or 0 priced box leaves the cost alone.
+      volumeNum = editPricedBox ? shownAmount(true, values[editPricedBox]) : undefined
+    } else {
+      // Same amounts the basis counts. A basis that still follows the fill is worked out here,
+      // since the effect that moves it runs later.
+      const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
+      const energy = shownAmount(showKwh, values.kwh)
+      const basis = basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
+      // A price per tank or per lb isn't per the amount, so there's no total to work out.
+      if (basis === 'per_tank' || basis === 'per_weight') return undefined
+      // Only the basis's own amount; with that box empty the submit says so instead.
+      volumeNum = basis === 'per_kwh' ? energy : volume
+    }
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return undefined
 
@@ -889,19 +922,40 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // rebate/points. Clamp at 0 so an over-large rebate can't go negative.
     const net = volumeNum * priceNum - (readNumber(values.rebate) ?? 0)
     return parseFloat(Math.max(0, net).toFixed(2))
-  }, [record, showGallons, showPropane, showKwh, isElectric])
+  }, [record, editPricedBox, showGallons, showPropane, showKwh, isElectric])
 
   // Total cost follows volume/energy, price and rebate on user edits only
   // (see useOnUserEdit). Reopening a record must leave its stored total
   // alone: a receipt is often not exactly volume by price, because a car
   // wash or a bag of ice rode along on the same swipe.
-  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate'], (values, name) => {
-    // A basis switch on an edit would just replace a stored total.
-    if (record && name === 'price_basis') return
-    // And a propane change on an edit only re-totals a total priced on the propane, so a row
-    // priced on its litres or its kWh keeps what it stored.
-    if (record && name === 'propane_liters' && (shownAmount(showGallons, values.liters) !== undefined || (values.price_basis === 'per_kwh' && shownAmount(showKwh, values.kwh) !== undefined))) return
+  // An edit made before the vehicle loads, kept with the values it left, since the priced box
+  // depends on what the vehicle shows.
+  const earlyEditsRef = useRef<Array<{ name: string; values: FuelRecordFormData }>>([])
+  const editTotals = (name: string): boolean => name === 'price_per_unit' || name === 'rebate' || name === editPricedBox
+  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate', 'cost'], (values, name) => {
+    if (record && !vehicleLoaded) {
+      earlyEditsRef.current.push({ name, values: { ...values } })
+      return
+    }
+    // An edit re-totals only on its priced box, the price and the rebate.
+    if (name === 'cost' || (record && !editTotals(name))) return
     const total = totalFor(values)
+    if (total !== undefined) setValue('cost', total)
+  })
+
+  // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
+  useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
+
+  // Once the vehicle loads, those early edits play out as they would have after it, and a
+  // cost typed after the last one that totals stays.
+  useEffect(() => {
+    if (!record || !vehicleLoaded || earlyEditsRef.current.length === 0) return
+    let total: number | undefined
+    for (const { name, values } of earlyEditsRef.current) {
+      if (name === 'cost') total = undefined
+      else if (editTotals(name)) total = totalFor(values) ?? total
+    }
+    earlyEditsRef.current = []
     if (total !== undefined) setValue('cost', total)
   })
 
@@ -930,18 +984,22 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         setError(t('fuel.needsReading'))
         return
       }
-      if (!data.missed_fillup && !hasLiquid && !hasPropane) {
+      // An amount counts above 0 here, as it does for the total.
+      const litres = shownAmount(true, data.liters)
+      const kwh = shownAmount(true, data.kwh)
+      const propane = shownAmount(true, data.propane_liters)
+      if (!data.missed_fillup && litres === undefined && kwh === undefined && propane === undefined) {
         // Names the box the user has to check, which reads differently on an EV.
         setError(t('fuel.needsAmount', { missed: isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
       }
       // A basis whose own box is empty would price the other amount, so say so under the basis.
-      // A missed fill-up and a tank refill have nothing to price, and per tank or weight isn't per the amount.
-      if (!data.missed_fillup && !tankRefill) {
+      // A missed fill-up has nothing to price, and per tank or weight isn't per the amount.
+      if (!data.missed_fillup) {
         const basisNeeds =
-          data.price_basis === 'per_kwh' && readNumber(data.kwh) == null
+          data.price_basis === 'per_kwh' && kwh === undefined
             ? t('fuel.priceBasisNeedsKwh')
-            : data.price_basis === 'per_volume' && readNumber(data.liters) == null && !hasPropane
+            : data.price_basis === 'per_volume' && litres === undefined && propane === undefined
               ? t('fuel.priceBasisNeedsVolume', { unit: UnitFormatter.getVolumeUnit(units) })
               : undefined
         if (basisNeeds) {
@@ -1321,14 +1379,27 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // fill saved per kWh and a plug-in hybrid's charge saved per volume.
   const [filledLiters, filledKwh, filledPropane] = watch(['liters', 'kwh', 'propane_liters'])
   useEffect(() => {
-    if (record || basisChosenRef.current) return
+    if (record) return
+    let fellBack = false
+    if (basisChosenRef.current) {
+      // A basis picked before load that the loaded vehicle doesn't offer goes back to the fill rule.
+      if (!vehicleLoaded || !basisPickedRef.current || basisOffered(getValues('price_basis'))) return
+      basisChosenRef.current = false
+      basisPickedRef.current = false
+      fellBack = true
+    }
     // Only a box the vehicle shows counts, and only with a number above 0, so litres left
     // from the pre-load layout or a stray 0 can't flip a charge to per volume. Only litres
     // can be hidden with a value; the kWh and propane checks are there for symmetry.
     const volume = shownAmount(showGallons, filledLiters) ?? shownAmount(showPropane, filledPropane)
     const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
-  }, [record, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, getValues, setValue])
+    // The pick it replaced had no total to give, so an empty cost box gets this basis's one.
+    if (fellBack && readNumber(getValues('cost')) === undefined) {
+      const total = totalFor(getValues())
+      if (total !== undefined) setValue('cost', total)
+    }
+  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, getValues, setValue, totalFor])
 
   // Dynamic labels. The denominator follows the PRICE BASIS, not the volume
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved
@@ -1607,16 +1678,18 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               {...register('price_basis', {
                 onChange: () => {
                   basisChosenRef.current = true
+                  basisPickedRef.current = true
                 },
               })}
               disabled={isSubmitting}
               invalid={!!errors.price_basis}
+              // The one already set stays listed, so the select always shows it.
               options={[
                 { value: 'per_volume', label: t('fuel.priceBasisPerVolume', { unit: UnitFormatter.getVolumeUnit(units) }) },
                 { value: 'per_weight', label: t('fuel.priceBasisPerWeight', { unit: UnitFormatter.getMassUnit(units) }) },
                 { value: 'per_kwh', label: t('fuel.priceBasisPerKwh') },
                 { value: 'per_tank', label: t('fuel.priceBasisPerTank') },
-              ]}
+              ].filter((option) => basisOffered(option.value) || option.value === priceBasis)}
             />
           </Field>
 
