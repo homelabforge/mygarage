@@ -1548,6 +1548,54 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((await submit()).cost).toBe(3.5)
   })
 
+  // A litres edit that hands per volume's pricing from the litres to the propane (or back) re-totals.
+  const lpgPlug = { ...vehicle, fuel_type: 'propane_lpg', fuel_type_secondary: 'electric' } as Vehicle
+  const typeIn = (id: string, value: string): void => { fireEvent.change(field(id), { target: { value } }) }
+
+  it('clearing the litres on a switched propane plug-in row re-totals on the propane', async () => {
+    // It kept the litres' 60 with only 20 L of propane left on the row.
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpgPlug, { kwh: 10, price_per_unit: 0.3, price_basis: 'per_kwh', cost: 3 }, 'kwh')
+    typeIn('price_basis', 'per_volume')
+    typeIn('propane_liters', '20')
+    typeIn('liters', '30')
+    typeIn('price_per_unit', '2')
+    expect(field('cost').value).toBe('60')
+    typeIn('liters', '')
+    expect((await submit()).cost).toBe(40)
+  })
+
+  it('clearing stray litres on an empty LPG row re-totals on the propane', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpg, { price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'propane_liters')
+    typeIn('propane_liters', '30')
+    expect(field('cost').value).toBe('60')
+    typeIn('liters', '10')
+    expect(field('cost').value).toBe('20')
+    typeIn('liters', '')
+    expect((await submit()).cost).toBe(60)
+  })
+
+  it.each([
+    ['a petrol row with no propane box', vehicle, 'liters'],
+    ['an LPG row with an empty propane box', lpg, 'propane_liters'],
+  ] as const)('clearing the litres with nothing to fall to keeps the cost: %s', async (_name, v, box) => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(v, { price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, box)
+    typeIn('liters', '30')
+    expect(field('cost').value).toBe('60')
+    typeIn('liters', '')
+    expect((await submit()).cost).toBe(60)
+  })
+
+  it('a 0 in the litres of an empty LPG row leaves the pricing to the propane', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(lpg, { price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'propane_liters')
+    typeIn('liters', '0')
+    typeIn('propane_liters', '30')
+    expect((await submit()).cost).toBe(60)
+  })
+
   it('a plug-in hybrid charge stored per volume re-totals on the kWh it holds', async () => {
     // Its litres box is empty, so the wrong basis falls back to the kWh, not the empty litres.
     unitPrefMock.units = METRIC_UNITS

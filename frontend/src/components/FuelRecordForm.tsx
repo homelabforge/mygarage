@@ -949,18 +949,25 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const earlyEditsRef = useRef<Array<{ name: string; values: FuelRecordFormData }>>([])
   const editReadyRef = useRef(!record)
   const [editReady, setEditReady] = useState(!record)
-  const editTotals = useCallback((name: string, values: FuelRecordFormData): boolean =>
-    name === 'price_per_unit' || name === 'rebate' || name === editPricedBox(values.price_basis, values), [editPricedBox])
+  // A litres edit can move per volume's priced box between the litres and the propane, so an edit
+  // totals when its box was the priced one before the change or is after it. Only the litres-first
+  // leg reads the litres, and only on a row whose stored litres don't count, so it starts empty.
+  const litresBeforeRef = useRef<FuelRecordFormData['liters']>(undefined)
+  const editTotals = useCallback((name: string, values: FuelRecordFormData, before: FuelRecordFormData = values): boolean =>
+    name === 'price_per_unit' || name === 'rebate' ||
+    name === editPricedBox(values.price_basis, values) || name === editPricedBox(before.price_basis, before), [editPricedBox])
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate', 'cost'], (values, name) => {
     // A retyped price is the user's, whatever basis it ends up under. Cleared here, before this
     // edit can total, since totalFor holds back an accepted price that's off its basis.
     if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
+    const before = name === 'liters' ? { ...values, liters: litresBeforeRef.current } : values
+    if (name === 'liters') litresBeforeRef.current = values.liters
     if (!editReadyRef.current) {
       earlyEditsRef.current.push({ name, values: { ...values } })
       return
     }
     // An edit re-totals only on its priced box, the price and the rebate.
-    if (name === 'cost' || (record && !editTotals(name, values))) return
+    if (name === 'cost' || (record && !editTotals(name, values, before))) return
     const total = totalFor(values)
     if (total !== undefined) setValue('cost', total)
   })
@@ -973,6 +980,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useEffect(() => {
     if (editReadyRef.current || !vehicleLoaded) return
     let total: number | undefined
+    // Before load the propane box isn't shown, so a queued litres edit can't move the pricing.
     for (const { name, values } of earlyEditsRef.current) {
       if (name === 'cost') total = undefined
       else if (editTotals(name, values)) total = totalFor(values) ?? total
