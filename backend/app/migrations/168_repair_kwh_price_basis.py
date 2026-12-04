@@ -16,7 +16,9 @@ evidence in the data:
   within the rounding the stored numbers carry: half a cent on the total plus
   half the price's last place times ``kwh * f``. f = 1 means the price was
   never divided, so it's only relabelled; a gallon gives back what was typed,
-  ``(cost + rebate) / kwh``.
+  ``(cost + rebate) / kwh``. A total that fits more than one factor (a few
+  cents can fit both gallons) is no evidence at all: it isn't repaired on it
+  and doesn't vote.
 - A row without its own evidence (no cost, or one that fits no factor)
   follows its vehicle when at least two of that vehicle's rows have their own
   evidence and all of them agree. Otherwise it's left whole and logged.
@@ -85,17 +87,19 @@ def _row_unit(
     The paid total is rounded to the cent and the stored price to 4 places, so
     they can only agree to within half a cent plus half a price step times
     ``kwh * f``. A wider band lets a coincidence (a fee, a hand-typed total) in.
+    A total that fits two factors says nothing about which one it was.
     """
     if cost is None:
         return None
     paid = cost + (rebate or Decimal(0))
     if paid <= 0:
         return None
-    for unit, factor in _FACTORS.items():
-        slack = _HALF_CENT + kwh * factor * _HALF_PRICE_STEP
-        if abs(paid - kwh * price * factor) <= slack:
-            return unit
-    return None
+    fits = [
+        unit
+        for unit, factor in _FACTORS.items()
+        if abs(paid - kwh * price * factor) <= _HALF_CENT + kwh * factor * _HALF_PRICE_STEP
+    ]
+    return fits[0] if len(fits) == 1 else None
 
 
 def _round(value: Decimal) -> Decimal:

@@ -243,13 +243,18 @@ def test_a_row_without_evidence_follows_two_agreeing_rows_of_its_vehicle(
 def test_a_row_with_litres_is_left_and_doesnt_vote(engine_for_migration, caplog) -> None:
     _dialect, engine, _url = engine_for_migration
     _table(engine)
-    _fill(engine, 1, _A, kwh="40", cost="5.20", price="0.0343")  # one US voter
+    # _A has one US voter; its second US row has litres, so it can't make two.
+    _fill(engine, 1, _A, kwh="40", cost="5.20", price="0.0343")
     # Litres beside the kWh: a 30 L fill at 1.20 that fits 30 kWh x 1.20 too.
-    _fill(engine, 2, _A, kwh="30", liters="30", cost="36.00", price="1.2000")
+    _fill(engine, 2, _D, kwh="30", liters="30", cost="36.00", price="1.2000")
     _fill(engine, 3, _A, kwh="40", liters="12.5", cost="5.20", price="0.0343")
     _fill(engine, 4, _A, kwh="40", liters="12.5", cost="5.20", price="0")
-    _fill(engine, 5, _A, kwh="40", price="0.0343")  # one voter, the litres rows don't count
+    _fill(engine, 5, _A, kwh="40", price="0.0343")  # one voter, the litres row doesn't count
     _fill(engine, 6, _B, kwh="40", liters="0", cost="5.20", price="0.0343")  # 0 L is no litres
+    _fill(engine, 15, _B, kwh="40", propane="0", cost="5.20", price="0.0343")  # 0 propane: none
+    # A paid total of 0 is no evidence, even where it would fit litres alone.
+    _fill(engine, 16, _D, kwh="50", cost="0.00", price="0.0001")
+    _fill(engine, 17, _D, kwh="10", liters="5", cost="1.00", price="0.1000")  # left, after 16
     # Never touched, even where the cost (or _C's two US votes) would fit: per kWh
     # already, per tank, propane alone or beside kWh, petrol, no kWh.
     _fill(engine, 7, _C, kwh="40", cost="5.20", price="0.0343", basis="per_kwh")
@@ -275,9 +280,18 @@ def test_a_row_with_litres_is_left_and_doesnt_vote(engine_for_migration, caplog)
         _volume("0.0343"),
         ("per_tank", Decimal("0.0343"), None),
     ]
+    assert _rows(engine, range(15, 18)) == [
+        _kwh("0.1300"),
+        _volume("0.0001"),
+        _volume("0.1000", "5"),
+    ]
+    lines = _lines(caplog)
     assert "168: fuel record 2 left as is, litres beside the kWh, its price can be per litre" in (
-        _lines(caplog)
+        lines
     )
+    # Left rows are logged in id order, whichever pass left them.
+    left = [int(line.split()[3]) for line in lines if "left as is" in line]
+    assert left == [2, 3, 4, 5, 16, 17]
 
 
 @_BOTH
@@ -347,3 +361,60 @@ def test_a_database_without_the_table_is_left_alone(migration_db) -> None:
             assert conn.execute(text("SELECT COUNT(*) FROM sqlite_master")).scalar_one() == 0
     finally:
         engine.dispose()
+
+
+@_BOTH
+def test_a_total_that_fits_two_factors_is_no_evidence(engine_for_migration, caplog) -> None:
+    """A few cents can fit both gallons. Such a row isn't repaired on its cost and
+    doesn't vote, but it follows a vote like any row without evidence."""
+    _dialect, engine, _url = engine_for_migration
+    _table(engine)
+    # Codex's case: 20 kWh at 0.0001 paying 0.01 fits US (0.0076) and UK (0.0091).
+    _fill(engine, 1, _A, kwh="20", cost="0.01", price="0.0001")
+    _fill(engine, 2, _A, kwh="20", cost="0.01", price="0.0001")
+    _fill(engine, 3, _A, kwh="40", price="0.0660")  # typed 0.30 on a UK gallon
+    # Fable's UK account: two 0.02 sessions at 0.0099 fit both gallons.
+    _fill(engine, 4, _B, kwh="0.5", cost="0.02", price="0.0099")
+    _fill(engine, 5, _B, kwh="0.4", cost="0.02", price="0.0099")
+    _fill(engine, 6, _B, kwh="40", price="0.0660")
+    # _C: two clear US rows, and an ambiguous one that follows them.
+    _fill(engine, 7, _C, kwh="40", cost="5.20", price="0.0343")
+    _fill(engine, 8, _C, kwh="20", cost="2.60", price="0.0343")
+    _fill(engine, 9, _C, kwh="20", cost="0.01", price="0.0001")
+    with caplog.at_level(logging.INFO, logger=_load().__name__):
+        _upgrade(engine)
+    assert _rows(engine, range(1, 10)) == [
+        _volume("0.0001"),
+        _volume("0.0001"),
+        _volume("0.0660"),
+        _volume("0.0099"),
+        _volume("0.0099"),
+        _volume("0.0660"),
+        _kwh("0.1300"),
+        _kwh("0.1300"),
+        _kwh("0.0004"),  # 0.0001 x 3.785411784, the vehicle's unit
+    ]
+    assert "168: fuel record 3 left as is, no evidence" in _lines(caplog)
+
+
+@_BOTH
+def test_a_price_at_the_columns_maximum_fits(engine_for_migration) -> None:
+    """NUMERIC(13, 4) holds 999999999.9999. A litres row (own cost or vote) keeps
+    its price, so one stored at the maximum is relabelled. A voted US price lands
+    on 999999999.9998 (fits) or 1000000000.0002 (left): with a 4-place price and
+    these factors, no price restores to exactly the maximum or one step over."""
+    _dialect, engine, _url = engine_for_migration
+    _table(engine)
+    _fill(engine, 1, _A, kwh="0.001", cost="1000000.00", price="999999999.9999")  # own: litres
+    _fill(engine, 2, _B, kwh="30", cost="7.50", price="0.2500")
+    _fill(engine, 3, _B, kwh="20", cost="5.00", price="0.2500")
+    _fill(engine, 4, _B, kwh="1", price="999999999.9999")  # voted litres
+    _fill(engine, 5, _C, kwh="40", cost="5.20", price="0.0343")
+    _fill(engine, 6, _C, kwh="20", cost="2.60", price="0.0343")
+    _fill(engine, 7, _C, kwh="1", price="264172052.3581")  # voted US: 999999999.9998
+    _fill(engine, 8, _C, kwh="1", price="264172052.3582")  # voted US: 1000000000.0002
+    _upgrade(engine)
+    assert _row(engine, 1) == _kwh("999999999.9999")
+    assert _row(engine, 4) == _kwh("999999999.9999")
+    assert _row(engine, 7) == _kwh("999999999.9998")
+    assert _row(engine, 8) == _volume("264172052.3582")
