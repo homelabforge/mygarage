@@ -738,18 +738,27 @@ def _arg(call: ast.Call, keyword: str, position: int) -> ast.expr | None:
 
 class _Calls(ast.NodeVisitor):
     """Every call, with the function it sits in, its scope and whether it's raised or
-    returned (a response has to be returned to be sent)."""
+    returned (a response has to be returned to be sent): `returned` is the return
+    value itself, awaited or not; `leaves` is any way its result leaves the
+    function, for the local-value rule. `pin` is the status an exception handler
+    is registered for with an int (its response's status), else None."""
 
     def __init__(
-        self, module: ModuleType | None, assigns: dict[str, list[ast.stmt]] | None = None
+        self,
+        module: ModuleType | None,
+        assigns: dict[str, list[ast.stmt]] | None = None,
+        registered: dict[str, int] | None = None,
     ) -> None:
         self.module = module
         self.assigns = assigns or {}
+        self.registered = registered or {}
         self.owner = ""
         self.frames: list[_Frame] = []
+        self.pins: list[int | None] = []
         self.raised: set[int] = set()
         self.returned: set[int] = set()
-        self.found: list[tuple[str, ast.Call, _Scope, bool, bool]] = []
+        self.leaves: set[int] = set()
+        self.found: list[tuple[str, ast.Call, _Scope, bool, bool, bool, int | None]] = []
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         for outside in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]:
@@ -758,12 +767,18 @@ class _Calls(ast.NodeVisitor):
         outer, self.owner = self.owner, node.name
         frame = _bindings(node)
         self.frames.append(frame)
+        self.pins.append(_handler_status(node, self.registered))
         # Marked up front: a call assigned to a name is visited before its `return`.
         for each in _own_nodes(node):
+            if isinstance(each, ast.Return | ast.Yield | ast.YieldFrom):
+                self.leaves.update(id(value) for value in _returned_values(each.value, frame))
             if isinstance(each, ast.Return):
-                self.returned.update(id(value) for value in _returned_values(each.value, frame))
+                value = each.value.value if isinstance(each.value, ast.Await) else each.value
+                if isinstance(value, ast.Call):
+                    self.returned.add(id(value))
         for statement in node.body:
             self.visit(statement)
+        self.pins.pop()
         self.frames.pop()
         self.owner = outer
 
@@ -771,8 +786,13 @@ class _Calls(ast.NodeVisitor):
         self.visit_FunctionDef(node)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self.frames.append(_bindings(node))
+        frame = _bindings(node)
+        self.frames.append(frame)
+        self.pins.append(None)
+        # A lambda hands its body back, like a `return`.
+        self.leaves.update(id(value) for value in _returned_values(node.body, frame))
         self.visit(node.body)
+        self.pins.pop()
         self.frames.pop()
 
     def visit_Raise(self, node: ast.Raise) -> None:
@@ -783,8 +803,49 @@ class _Calls(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         scope = _Scope(self.module, list(self.frames), self.assigns)
         raised, returned = id(node) in self.raised, id(node) in self.returned
-        self.found.append((self.owner, node, scope, raised, returned))
+        pin = self.pins[-1] if self.pins else None
+        self.found.append((self.owner, node, scope, raised, returned, id(node) in self.leaves, pin))
         self.generic_visit(node)
+
+
+def _int_literal(node: ast.expr | None) -> int | None:
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    return None
+
+
+def _registered_statuses(tree: ast.AST) -> dict[str, int]:
+    """Functions registered as exception handlers for an int status:
+    `add_exception_handler(404, handler)`."""
+    found: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_exception_handler"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Name)
+            and (status := _int_literal(node.args[0])) is not None
+        ):
+            found[node.args[1].id] = status
+    return found
+
+
+def _handler_status(
+    func: ast.FunctionDef | ast.AsyncFunctionDef, registered: dict[str, int]
+) -> int | None:
+    """The status an exception handler is registered for with an int literal
+    (`@app.exception_handler(404)`), which its response carries; None for any
+    other function, or one registered for an exception class."""
+    for decorator in func.decorator_list:
+        if (
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Attribute)
+            and decorator.func.attr == "exception_handler"
+            and decorator.args
+        ):
+            return _int_literal(decorator.args[0])
+    return registered.get(func.name)
 
 
 def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
@@ -798,9 +859,12 @@ def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST
 
 
 def _returned_values(value: ast.expr | None, frame: _Frame | None) -> Iterator[ast.Call]:
-    """The calls a `return` hands back: the value itself, either arm of a conditional
-    or `or`, or a call assigned to the local name it returns."""
-    if isinstance(value, ast.Call):
+    """The calls whose result leaves a function through `value` (returned, yielded, a
+    lambda's body): the value itself, awaited or not, any arm of a conditional or
+    `or`, an item of a container, or a call assigned to the local name it hands back."""
+    if isinstance(value, ast.Await | ast.Starred | ast.NamedExpr):
+        yield from _returned_values(value.value, frame)
+    elif isinstance(value, ast.Call):
         yield value
     elif isinstance(value, ast.IfExp):
         yield from _returned_values(value.body, frame)
@@ -808,12 +872,16 @@ def _returned_values(value: ast.expr | None, frame: _Frame | None) -> Iterator[a
     elif isinstance(value, ast.BoolOp):
         for each in value.values:
             yield from _returned_values(each, frame)
-    elif isinstance(value, ast.NamedExpr):
-        yield from _returned_values(value.value, frame)
+    elif isinstance(value, ast.Tuple | ast.List | ast.Set):
+        for each in value.elts:
+            yield from _returned_values(each, frame)
+    elif isinstance(value, ast.Dict):
+        for each in [*value.keys, *value.values]:
+            yield from _returned_values(each, frame)
     elif isinstance(value, ast.Name) and frame is not None:
         for how in frame.get(value.id, []):
-            if isinstance(how, ast.Assign | ast.AnnAssign) and isinstance(how.value, ast.Call):
-                yield how.value
+            if isinstance(how, ast.Assign | ast.AnnAssign):
+                yield from _returned_values(how.value, None)
 
 
 def _is_detail_body(content: ast.expr | None, scope: _Scope) -> bool:
@@ -915,7 +983,9 @@ def _library_sends_no_bad_422(target: object) -> bool:
     return not bad
 
 
-def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> str | None:
+def _call_kind(
+    call: ast.Call, scope: _Scope, raised: bool, returned: bool, leaves: bool
+) -> str | None:
     """Whether a call builds an HTTP exception, a JSON response or a plain one.
 
     A target that resolves (on its module, or through a local import or
@@ -930,7 +1000,7 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> s
         if isinstance(bound, type) and issubclass(
             bound, StarletteHTTPException | StarletteResponse
         ):
-            return "unresolved"  # its bound status and detail aren't in the source
+            return "unproven"  # its bound status and detail aren't in the source
         return None
     if isinstance(target, type):
         return _call_kind_of_class(target)
@@ -949,12 +1019,12 @@ def _call_kind(call: ast.Call, scope: _Scope, raised: bool, returned: bool) -> s
     # everywhere, so it's a site only when it's raised, given a status keyword or a
     # literal 422, or returned with a detail or content.
     local_chain = not free and isinstance(call.func, ast.Attribute)
-    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised, returned, scope):
+    if local_chain and target is UNRESOLVED and _raised_or_422(call, raised, leaves, scope):
         return "unresolved"
     shape = (call, name, raised, returned, free)
     if isinstance(target, _Either):
         kinds = {_call_kind_of(option, *shape) for option in _options(target)}
-        return None if kinds == {None} else "unresolved"
+        return None if kinds == {None} else "unresolved"  # one of the names it could be
     return _call_kind_of(target, *shape)
 
 
@@ -968,19 +1038,21 @@ def _options(target: _Either) -> Iterator[object]:
 
 
 def _raised_or_422(call: ast.Call, raised: bool, returned: bool, scope: _Scope) -> bool:
-    """Whether a local value's method looks like it sends a 422: raised, given a
-    status keyword or a literal 422, or returned with a detail (as a keyword or
-    content, a literal mapping with a `detail` key, or any argument that isn't a
-    literal in a function that mentions `detail` at all)."""
+    """Whether a call on a local value looks like it sends a 422: raised, given a
+    status keyword or a literal 422, or its result leaves the function with a detail
+    (as a keyword or content, a literal mapping with a `detail` key, or any argument
+    that isn't a literal, positional, keyword or splat, in a function that mentions
+    `detail` at all)."""
     if raised:
         return True
     if any(kw.arg == "status_code" for kw in call.keywords):
         return True
     if returned and any(kw.arg in ("detail", "content") for kw in call.keywords):
         return True
-    if returned and any(_detail_literal(arg) for arg in call.args):
+    values = [*call.args, *(kw.value for kw in call.keywords)]
+    if returned and any(_detail_literal(value) for value in values):
         return True
-    if returned and any(not _literal(arg) for arg in call.args) and _mentions_detail_at(scope):
+    if returned and any(not _literal(value) for value in values) and _mentions_detail_at(scope):
         return True
     return any(_fixed_status(arg) == 422 for arg in call.args)
 
@@ -1000,16 +1072,131 @@ def _detail_literal(node: ast.expr) -> bool:
 
 
 def _module_assigns(tree: ast.Module) -> dict[str, list[ast.stmt]]:
-    """A module's top-level assignments, by the names they bind."""
+    """A module's top-level statements that bind, store into or mutate each name: an
+    assignment to it or into it, a call on it, a def, a class or an import."""
     found: dict[str, list[ast.stmt]] = {}
     for statement in tree.body:
-        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign):
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            for target in targets:
-                for name in ast.walk(target):
-                    if isinstance(name, ast.Name):
-                        found.setdefault(name.id, []).append(statement)
+        names: set[str] = set()
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(statement.name)
+        elif isinstance(statement, ast.Import | ast.ImportFrom):
+            names.update(alias.asname or alias.name.split(".")[0] for alias in statement.names)
+        else:
+            for node in ast.walk(statement):
+                root = node
+                if isinstance(node, ast.Call):
+                    root = node.func  # `NAME.update(...)`: mutated by a method
+                while isinstance(root, ast.Attribute | ast.Subscript):
+                    root = root.value
+                stored = isinstance(getattr(node, "ctx", None), ast.Store | ast.Del)
+                if isinstance(root, ast.Name) and (stored or isinstance(node, ast.Call)):
+                    names.add(root.id)
+        for name in names:
+            found.setdefault(name, []).append(statement)
     return found
+
+
+_MODULE_FACTS: dict[str, tuple[ast.Module, dict[str, list[ast.stmt]]] | None] = {}
+
+
+def _module_facts(module: ModuleType) -> tuple[ast.Module, dict[str, list[ast.stmt]]] | None:
+    """An app module's parsed source and its top-level bindings, or None without source."""
+    name = module.__name__
+    if name not in _MODULE_FACTS:
+        try:
+            tree = ast.parse(inspect.getsource(module))
+        except OSError, TypeError, SyntaxError:
+            _MODULE_FACTS[name] = None
+        else:
+            _MODULE_FACTS[name] = (tree, _module_assigns(tree))
+    return _MODULE_FACTS[name]
+
+
+def _class_mentions_detail(klass: ast.ClassDef, scope: _Scope) -> bool:
+    """A class body (its methods aside: a helper is judged where it builds a mapping)
+    that mentions `detail`, or a field named `detail`, which a dump makes a key."""
+    for statement in klass.body:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        targets = (
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else [statement.target]
+            if isinstance(statement, ast.AnnAssign)
+            else []
+        )
+        if any(isinstance(t, ast.Name) and t.id == "detail" for t in targets):
+            return True
+        if _mentions_detail(statement, scope):
+            return True
+    return False
+
+
+def _defined_with_detail(
+    name: str,
+    bindings: dict[str, list[ast.stmt]],
+    scope: _Scope,
+    seen: set[tuple[str, str]],
+) -> bool:
+    """Whether the module statements that define `name` mention `detail`, following an
+    import into the app module it comes from. A function is judged where it's
+    written (B2), so its own body doesn't count here."""
+    for statement in bindings.get(name, []):
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if isinstance(statement, ast.ClassDef):
+            if _class_mentions_detail(statement, scope):
+                return True
+            continue
+        if isinstance(statement, ast.ImportFrom) and statement.module and not statement.level:
+            alias = next(a for a in statement.names if (a.asname or a.name) == name)
+            if _app_definition_mentions(statement.module, alias.name, scope, seen):
+                return True
+            continue
+        if isinstance(statement, ast.Import):
+            continue  # a module itself: what's read off it is followed as an attribute
+        if _mentions_detail(statement, scope):
+            return True
+    return False
+
+
+def _app_definition_mentions(
+    module_name: str, name: str, scope: _Scope, seen: set[tuple[str, str]]
+) -> bool:
+    """`name` as an app module defines it (through its own imports too); a library's
+    or a test's by what it holds."""
+    if (module_name, name) in seen:
+        return False
+    seen.add((module_name, name))
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return False
+    facts = _module_facts(module) if module_name.startswith("app") else None
+    if facts is None:
+        return _value_mentions_detail(getattr(module, name, None))
+    return _defined_with_detail(name, facts[1], scope, seen)
+
+
+def _object_mentions_detail(found: object, scope: _Scope, seen: set[tuple[str, str]]) -> bool:
+    """What a resolved name or chain holds: a class by its body, data by its contents."""
+    if isinstance(found, type):
+        try:
+            tree = ast.parse(textwrap.dedent(inspect.getsource(found)))
+        except OSError, TypeError, SyntaxError:
+            return False
+        head = tree.body[0] if tree.body else None
+        return isinstance(head, ast.ClassDef) and _class_mentions_detail(head, scope)
+    return _value_mentions_detail(found)
+
+
+def _chain(node: ast.expr) -> tuple[str, tuple[str, ...]] | None:
+    """`a.b.c` as its root name and the attributes read off it."""
+    attrs: list[str] = []
+    while isinstance(node, ast.Attribute):
+        attrs.insert(0, node.attr)
+        node = node.value
+    return (node.id, tuple(attrs)) if isinstance(node, ast.Name) else None
 
 
 def _http_exception(call: ast.Call, scope: _Scope) -> bool:
@@ -1053,29 +1240,45 @@ def _value_mentions_detail(value: object, seen: set[int] | None = None) -> bool:
 
 
 def _mentions_detail_at(scope: _Scope) -> bool:
-    """Whether the function a call sits in mentions `detail`: anywhere in its whole
-    def (defaults, decorators, nested functions and lambdas too), or in the
-    assignment of a name it reads, in an enclosing function or the module."""
+    """Whether the function a call sits in mentions `detail`: anywhere in its whole def
+    (defaults, decorators, nested functions and lambdas too) or in the whole body of
+    an enclosing function, or in the definition of a name or chain it reads: the
+    module statements that bind, store into or mutate it (through an import into
+    the app module that defines it), or a class's body."""
     if not scope.frames:
         return False
-    frame = scope.frames[-1]
-    if _mentions_detail(frame.node, scope):
+    if any(_mentions_detail(frame.node, scope) for frame in scope.frames):
         return True
-    read = {n.id for n in ast.walk(frame.node) if isinstance(n, ast.Name)}
-    for name in sorted(read):
-        found = scope.local(name)
-        if found is not None:
-            how, where = found
-            outside = where.frames[-1] is not frame
-            if outside and any(_mentions_detail(statement, where) for statement in how):
+    frame = scope.frames[-1]
+    seen: set[tuple[str, str]] = set()
+    chains = {
+        chain
+        for node in ast.walk(frame.node)
+        if isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load)
+        if (chain := _chain(node)) is not None
+    }
+    roots = sorted({root for root, _ in chains})
+    for root in roots:
+        if scope.local(root) is not None:
+            continue  # a local is defined in the functions checked above
+        if root in scope.assigns:
+            if _defined_with_detail(root, scope.assigns, scope, seen):
                 return True
-            continue
-        statements = scope.assigns.get(name)
-        if statements is not None:
-            if any(_mentions_detail(statement, scope) for statement in statements):
-                return True
-        elif _value_mentions_detail(scope.resolve(ast.Name(id=name, ctx=ast.Load()))):
+        elif _object_mentions_detail(scope.resolve(ast.Name(id=root, ctx=ast.Load())), scope, seen):
             return True
+    for root, attrs in sorted(chains):
+        if not attrs or scope.local(root) is not None:
+            continue
+        found = scope.resolve(ast.Name(id=root, ctx=ast.Load()))
+        for attr in attrs:
+            if isinstance(found, ModuleType) and _module_facts(found) is not None:
+                if _app_definition_mentions(found.__name__, attr, scope, seen):
+                    return True
+            elif isinstance(found, type):
+                break  # a class: its body was read with the root (or the chain before it)
+            found = getattr(found, attr, None)
+            if _object_mentions_detail(found, scope, seen):
+                return True
     return False
 
 
@@ -1093,7 +1296,7 @@ def _call_kind_of(
             and _may_be_a_site(call, raised, returned)
             and not _library_sends_no_bad_422(target)
         ):
-            return "unresolved"
+            return "unproven"
         return None
     if name.endswith("HTTPException"):
         return "exception"
@@ -1123,16 +1326,18 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
     every bare name it can't resolve that's raised or called like a response.
     """
     tree = ast.parse(source)
-    calls = _Calls(module, _module_assigns(tree))
+    calls = _Calls(module, _module_assigns(tree), _registered_statuses(tree))
     calls.visit(tree)
     passthrough_bodies = {(home, name) for name, (home, *_) in STATUS_PASSTHROUGH.items()}
     checked, bad = 0, []
-    for owner, node, scope, raised, returned in calls.found:
+    for owner, node, scope, raised, returned, leaves, pin in calls.found:
         if (path, owner) in ENVELOPE_SITES | passthrough_bodies:
             continue
+        if pin is not None and pin != 422 and (returned or leaves):
+            continue  # a handler registered for another status: that's its response's status
         func = ast.unparse(node.func)
         name = func.rsplit(".", 1)[-1]
-        kind = _call_kind(node, scope, raised, returned)
+        kind = _call_kind(node, scope, raised, returned, leaves)
         where = f"{path}:{node.lineno}"
         if name in STATUS_PASSTHROUGH:
             _, keyword, position, default = STATUS_PASSTHROUGH[name]
@@ -1142,6 +1347,9 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
         elif kind == "unresolved":
             checked += 1
             bad.append(f"{where} can't resolve {func}, so it might send a 422")
+        elif kind == "unproven":
+            checked += 1
+            bad.append(f"{where} {func} builds a response whose status or detail can't be proven")
         elif kind == "exception":
             if _has_splat(node):
                 checked += 1
@@ -2043,14 +2251,19 @@ def _fix6_violations(source: str) -> tuple[int, list[str]]:
     )
 
 
+#: Forms with more than the one site: a lambda's own call leaves the lambda (fix 8).
+_FORM_SITES = {"w11 written in a lambda": 2}
+
+
 @pytest.mark.parametrize(
-    "source", [pytest.param(src, id=form) for form, src in [*_DETAIL_FORMS, *_FIX7_FORMS]]
+    ("form", "source"),
+    [pytest.param(form, src, id=form) for form, src in [*_DETAIL_FORMS, *_FIX7_FORMS]],
 )
-def test_a_detail_key_given_any_way_makes_a_site(source: str) -> None:
+def test_a_detail_key_given_any_way_makes_a_site(form: str, source: str) -> None:
     checked, bad = _fix6_violations(source)
-    assert checked == 1
-    assert len(bad) == 1
-    assert "can't resolve responder.reply" in bad[0]
+    assert checked == _FORM_SITES.get(form, 1)
+    assert len(bad) == checked
+    assert any("can't resolve responder.reply" in text for text in bad)
 
 
 @pytest.mark.parametrize(
@@ -2251,5 +2464,245 @@ def test_a_module_assignment_mentions_detail() -> None:
         "    return responder.reply(TEMPLATE, status)\n"
     )
     checked, bad = detail_violations(source, "planted.py", None)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+# Fix 8: what leaves the function, the mention scope, exception handlers.
+
+#: Ruling 1: a call on a local value whose result leaves the function, with any
+#: argument that isn't a literal, in a function that mentions `detail`.
+_LEAVES_FORMS: list[tuple[str, str]] = [
+    ("H-1 return await", "body = {'detail': [1]}\n    return await responder.reply(body, status)"),
+    (
+        "a keyword argument",
+        "body = {'detail': [1]}\n    return responder.reply(payload=body, code=status)",
+    ),
+    ("a keyword splat", "body = {'detail': [1]}\n    return responder.reply(**{'payload': body})"),
+    ("a star splat", "body = {'detail': [1]}\n    return responder.reply(*[body, status])"),
+    ("in a returned tuple", "body = {'detail': [1]}\n    return responder.reply(body, status), 1"),
+    ("yielded", "body = {'detail': [1]}\n    yield responder.reply(body, status)"),
+    ("yielded from", "body = {'detail': [1]}\n    yield from responder.reply(body, status)"),
+    (
+        "a lambda's body",
+        "body = {'detail': [1]}\n    send = lambda: responder.reply(body, status)\n    return send()",
+    ),
+    (
+        "assigned, awaited, returned",
+        "body = {'detail': [1]}\n    sent = await responder.reply(body, status)\n    return sent",
+    ),
+]
+
+
+@pytest.mark.parametrize("source", [pytest.param(src, id=form) for form, src in _LEAVES_FORMS])
+def test_a_call_whose_result_leaves_the_function_is_judged(source: str) -> None:
+    kind = "async def" if "await" in source else "def"
+    checked, bad = detail_violations(
+        f"{kind} f(self, responder, status):\n    {source}\n", "planted.py", _fix6_module()
+    )
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_a_bare_names_result_in_a_returned_tuple_is_not_a_response() -> None:
+    """Ruling A, modelled on vehicle_json.py: a converter bound off a parameter, its
+    result returned in a tuple. The bare-name rule judges only the return value."""
+    source = (
+        "def f(run, data):\n"
+        "    convert = run.convert\n"
+        "    def inner(row):\n"
+        "        value = convert(data)\n"
+        "        return row, value\n"
+        "    return inner\n"
+    )
+    assert detail_violations(source, "planted.py", None) == (0, [])
+
+
+def test_a_bare_names_awaited_return_is_judged() -> None:
+    """The bare-name rule still sees the return value through an `await`."""
+    source = "async def f(make, status):\n    return await make(status)\n"
+    checked, bad = detail_violations(source, "planted.py", None)
+    assert checked == 1
+    assert "can't resolve make" in bad[0]
+
+
+#: Ruling 2: the mention scope follows definitions. Each module source defines
+#: something with `detail` in it; the function only reads it.
+_DEFINED_HEAD = (
+    "import enum\n"
+    "from pydantic import BaseModel\n"
+    "KEY = 'detail'\n"
+    "class Keys:\n"
+    "    DETAIL = 'detail'\n"
+    "class EKeys(enum.Enum):\n"
+    "    DETAIL = 'detail'\n"
+    "class ErrorBody(BaseModel):\n"
+    "    detail: list[int] = []\n"
+    "ERRS = {}\n"
+    "ERRS['detail'] = [1]\n"
+    "def build(code):\n"
+    "    return {'detail': [code]}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("payload = {KEY: [1]}", id="a module constant's key"),
+        pytest.param("payload = {Keys.DETAIL: [1]}", id="H-2 a class attribute's key"),
+        pytest.param("payload = {EKeys.DETAIL.value: [1]}", id="H-2 an enum member's value"),
+        pytest.param(
+            "payload = ErrorBody(**data).model_dump()", id="H-3 a model with a detail field"
+        ),
+        pytest.param("payload = ERRS", id="a module dict filled at module level"),
+    ],
+)
+def test_a_definition_the_function_reads_mentions_detail(body: str) -> None:
+    module = ModuleType("planted")
+    exec(_DEFINED_HEAD, vars(module))  # noqa: S102  # the module the source defines
+    source = (
+        _DEFINED_HEAD
+        + f"def f(self, responder, status, data):\n    {body}\n    return responder.reply(payload, status)\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_an_imported_modules_mapping_mentions_detail() -> None:
+    """R2-M16: `cfg.PAYLOAD` read off an imported module, flagged at 4ae2c31a and
+    lost when fix 7 deleted the tie logic."""
+    cfg = ModuleType("cfg")
+    vars(cfg).update(PAYLOAD={"detail": [1]})
+    module = ModuleType("planted")
+    vars(module).update(cfg=cfg)
+    source = "def f(self, responder, status):\n    return responder.reply(cfg.PAYLOAD, status)\n"
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_an_enclosing_functions_body_mentions_detail() -> None:
+    """H-2: the outer function writes the key; the inner one returns the call."""
+    source = (
+        "def outer(responder, status):\n"
+        "    body = {}\n"
+        "    body['detail'] = [1]\n"
+        "    def inner():\n"
+        "        return responder.reply(body, status)\n"
+        "    return inner\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", None)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            _DEFINED_HEAD + "def f(self, responder, status):\n    payload = build(status)\n"
+            "    return responder.reply(payload, status)\n",
+            id="B2 a helper's return",
+        ),
+        pytest.param(
+            "def f(self, responder, status, payload):\n    return responder.reply(payload, status)\n",
+            id="B2 a parameter mapping",
+        ),
+    ],
+)
+def test_a_mapping_that_crosses_a_function_boundary_stays_out(source: str) -> None:
+    """B2: a mapping is judged in the function that builds it."""
+    module = ModuleType("planted")
+    exec(_DEFINED_HEAD, vars(module))  # noqa: S102  # the module the source defines
+    assert detail_violations(source, "planted.py", module) == (0, [])
+
+
+#: Ruling B: an exception handler registered for an int pins its response's status.
+_HANDLER_BODY = (
+    "    from fastapi.exception_handlers import http_exception_handler\n"
+    "    {decorator}\n"
+    "    async def handler(request, exc):\n"
+    "        return await http_exception_handler(request, exc)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("decorator", "judged"),
+    [
+        pytest.param("@app.exception_handler(404)", False, id="registered for 404"),
+        pytest.param("@app.exception_handler(422)", True, id="registered for 422"),
+        pytest.param("@app.exception_handler(HTTPException)", True, id="registered for a class"),
+        pytest.param("@app.exception_handler(code)", True, id="registered for a name"),
+    ],
+)
+def test_an_exception_handler_registered_for_a_status_returns_that_status(
+    decorator: str, judged: bool
+) -> None:
+    """(`app.exception_handler(422)` is a site of its own: a local value's method given 422.)"""
+    source = "def setup(app, code):\n" + _HANDLER_BODY.format(decorator=decorator)
+    _, bad = detail_violations(source, "planted.py", None)
+    reason = "http_exception_handler builds a response whose status or detail can't be proven"
+    assert any(reason in text for text in bad) is judged
+
+
+def test_add_exception_handler_for_a_status_returns_that_status() -> None:
+    source = (
+        "from fastapi.exception_handlers import http_exception_handler\n"
+        "async def handler(request, exc):\n"
+        "    return await http_exception_handler(request, exc)\n"
+        "def setup(app):\n"
+        "    app.add_exception_handler(404, handler)\n"
+    )
+    assert detail_violations(source, "planted.py", None) == (0, [])
+
+
+@pytest.mark.parametrize(
+    ("decorator", "judged"),
+    [
+        pytest.param("@app.exception_handler(404)", True, id="raised in a 404 handler"),
+        pytest.param("@app.exception_handler(True)", True, id="returned, registered for a bool"),
+    ],
+)
+def test_what_a_status_pin_leaves_judged(decorator: str, judged: bool) -> None:
+    """A raise escapes the handler, so its pin doesn't cover it; and a bool isn't an int literal."""
+    verb = "raise" if "404" in decorator else "return"
+    source = (
+        "def setup(app, responder, payload):\n"
+        f"    {decorator}\n"
+        "    async def handler(request, exc):\n"
+        f"        {verb} responder.fail(detail=payload)\n"
+    )
+    _, bad = detail_violations(source, "planted.py", None)
+    assert any("can't resolve responder.fail" in text for text in bad) is judged
+
+
+def test_a_returned_call_given_content_is_a_site() -> None:
+    """The literal holds no `detail` and nothing mentions it: the `content` keyword alone counts."""
+    source = "def f(responder):\n    return responder.reply(content={'errors': [1]})\n"
+    checked, bad = detail_violations(source, "planted.py", None)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+@pytest.mark.parametrize(
+    ("planted", "argument"),
+    [
+        pytest.param(
+            {"SETTINGS": types.SimpleNamespace(inner=types.SimpleNamespace(key="detail"))},
+            "SETTINGS",
+            id="an attribute of an object's attribute",
+        ),
+        pytest.param({"KEYS": {"error": "detail"}}, "{KEYS['error']: [1]}", id="a mapping's value"),
+    ],
+)
+def test_a_value_read_without_a_statement_is_searched(
+    planted: dict[str, object], argument: str
+) -> None:
+    """A name with no statement in the module (planted, or set from elsewhere) is read by value."""
+    module = ModuleType("planted")
+    vars(module).update(planted)
+    source = f"def f(self, responder, status):\n    return responder.reply({argument}, status)\n"
+    checked, bad = detail_violations(source, "planted.py", module)
     assert checked == 1
     assert "can't resolve responder.reply" in bad[0]
