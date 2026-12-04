@@ -116,6 +116,8 @@ const receipt = { draft: null as Record<string, unknown> | null }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // A fake-timer test that failed part way can't leave its clock behind.
+  vi.useRealTimers()
   // Discriminated by URL: the form fetches the vehicle AND /settings/public
   // (which is what gates the receipt panel), and posts to two endpoints.
   mockedApiGet.mockImplementation((url: string) =>
@@ -676,7 +678,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
   })
 
   /** Accept `draft` on `v` with its GET held or after load, and let it land. */
-  async function acceptOn(v: Vehicle, box: string, draft: Record<string, unknown>, held: boolean): Promise<void> {
+  async function acceptOn(v: Vehicle, box: string, draft: Record<string, unknown>, held: boolean, between?: () => void): Promise<void> {
     receipt.draft = draft
     let release = (): void => {}
     serveVehicle(v, held ? new Promise<void>((resolve) => { release = resolve }) : undefined)
@@ -686,10 +688,76 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.change(field('receipt_text'), { target: { value: 'receipt' } })
     fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
     fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    if (between) {
+      await settle()
+      between()
+    }
     release()
     await waitFor(() => expect(field(box)).not.toBeNull())
     await settle()
   }
+
+  // A receipt price is quoted per its basis, so it goes when the basis moves off it and stays gone.
+  const pick = (basis: string) => (): void => { fireEvent.change(field('price_basis'), { target: { value: basis } }) }
+  /** Save the form as it stands, with a date, and hand back the payload. */
+  async function saveNew(): Promise<Record<string, unknown>> {
+    fireEvent.change(field('date'), { target: { value: '2026-02-10' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(fuelPosted()).toBe(true))
+    return postedPayload()
+  }
+
+  it('per kWh picked while a per-litre receipt waits for a pure EV leaves no gallon price', async () => {
+    // It used to post the per-gallon 6.81 as dollars per kWh.
+    unitPrefMock.units = IMPERIAL_UNITS
+    await acceptOn(ev, 'kwh', { odometer_km: 1000, liters: 30, kwh: 40, price_per_unit: 1.8, price_basis: 'per_volume', cost: 14 }, true, pick('per_kwh'))
+    expect(field('price_basis').value).toBe('per_kwh')
+    expect(field('price_per_unit').value).toBe('')
+    expect(field('cost').value).toBe('14')
+    const payload = await saveNew()
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', kwh: 40, cost: 14 })
+    expect(payload.price_per_unit).toBeUndefined()
+  })
+
+  it('per tank and back to per volume while a receipt waits for a pure EV leaves no price', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    await acceptOn(ev, 'kwh', { odometer_km: 1000, liters: 30, kwh: 40, price_per_unit: 1.8, price_basis: 'per_volume', cost: 14 }, true, () => {
+      pick('per_tank')()
+      pick('per_volume')()
+    })
+    expect(field('price_per_unit').value).toBe('')
+    const payload = await saveNew()
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', cost: 14 })
+    expect(payload.price_per_unit).toBeUndefined()
+  })
+
+  it('per tank picked while a receipt waits for a pure EV stays per tank', async () => {
+    // The pick is the user's, so the load doesn't hand the basis to the fill rule.
+    unitPrefMock.units = IMPERIAL_UNITS
+    await acceptOn(ev, 'kwh', { odometer_km: 1000, liters: 30, kwh: 40, price_per_unit: 1.8, price_basis: 'per_volume', cost: 14 }, true, pick('per_tank'))
+    expect(field('price_basis').value).toBe('per_tank')
+    expect(field('price_per_unit').value).toBe('')
+  })
+
+  it('a plug-in hybrid receipt switched to per kWh after load drops its per-volume price', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    await acceptOn(phev, 'kwh', { odometer_km: 1000, liters: 30, kwh: 10, price_per_unit: 1.8, price_basis: 'per_volume', cost: 54 }, false)
+    expect(field('price_per_unit').value).toBe('1.8')
+    pick('per_kwh')()
+    expect(field('price_per_unit').value).toBe('')
+    expect(field('cost').value).toBe('54')
+    // Back to per volume, it stays gone.
+    pick('per_volume')()
+    expect(field('price_per_unit').value).toBe('')
+  })
+
+  it('a receipt price retyped before a switch stays', async () => {
+    unitPrefMock.units = METRIC_UNITS
+    await acceptOn(phev, 'kwh', { odometer_km: 1000, liters: 30, kwh: 10, price_per_unit: 1.8, price_basis: 'per_volume', cost: 54 }, false)
+    fireEvent.change(field('price_per_unit'), { target: { value: '0.3' } })
+    pick('per_kwh')()
+    expect(field('price_per_unit').value).toBe('0.3')
+  })
 
   it.each([true, false])('a per-volume receipt price on a pure EV is dropped (held: %s)', async (held) => {
     // A pure EV has no litres box, so the price is left for the per-kWh one; the cost stays.
@@ -1542,6 +1610,38 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((mockedApiPut.mock.calls[0][1] as Record<string, unknown>).cost).toBe(20)
   })
 
+  it('a vehicle GET that never answers times out after 15 s and lets Update save', async () => {
+    // The mock stands in for axios: a request with a timeout rejects once it runs out.
+    unitPrefMock.units = METRIC_UNITS
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      mockedApiGet.mockImplementation((url: string, config?: { timeout?: number }) => {
+        if (url.includes('/settings/public')) return Promise.resolve({ data: { settings: [] } })
+        if (url === `/vehicles/${VIN}`) {
+          return new Promise((_resolve, reject) => {
+            if (config?.timeout) setTimeout(() => reject(new Error('timeout of 15000ms exceeded')), config.timeout)
+          })
+        }
+        return Promise.resolve({ data: { records: [] } })
+      })
+      // RTL's waitFor waits on a setTimeout, so this part flushes with act instead.
+      render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 7, vin: VIN, date: '2026-01-05', odometer_km: 1000, ...lpgPerVolume } as never} />)
+      await act(async () => {})
+      fireEvent.change(field('price_per_unit'), { target: { value: '1' } })
+      await act(async () => { vi.advanceTimersByTime(14_999) })
+      expect(updateButton().disabled).toBe(true)
+      await act(async () => { vi.advanceTimersByTime(1) })
+      await act(async () => {})
+      expect(updateButton().disabled).toBe(false)
+      expect(field('cost').value).toBe('20')
+    } finally {
+      vi.useRealTimers()
+    }
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect((mockedApiPut.mock.calls[0][1] as Record<string, unknown>).cost).toBe(20)
+  })
+
   it('a rebate typed before the vehicle loads replays', async () => {
     unitPrefMock.units = METRIC_UNITS
     const put = await editBeforeLoad(vehicle, { liters: 30, price_per_unit: 2, price_basis: 'per_volume', cost: 61 }, 'octane', () => fireEvent.change(field('rebate'), { target: { value: '4' } }))
@@ -1564,6 +1664,22 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     fireEvent.change(field('price_per_unit'), { target: { value: '25' } })
     // It used to price the 30 L at the tank price, 750.
     expect(await submit()).toMatchObject({ price_basis: 'per_tank', cost: 54 })
+  })
+
+  // After a switch the new basis's own box is priced, even when the row didn't hold that amount.
+  it.each([
+    ['a REx litres row to per kWh', rex, { liters: 30, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'liters', 'per_kwh', 'kwh', '10', '0.3', 3],
+    ['a PHEV litres row to per kWh', phev, { liters: 30, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'liters', 'per_kwh', 'kwh', '12', '3', 36],
+    ['a PHEV kWh row to per volume', phev, { kwh: 10, price_per_unit: 0.3, price_basis: 'per_kwh', cost: 99 }, 'kwh', 'per_volume', 'liters', '40', '3', 120],
+    ['a propane plug-in propane row to per kWh', { ...vehicle, fuel_type: 'propane_lpg', fuel_type_secondary: 'electric' } as Vehicle, { propane_liters: 20, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'propane_liters', 'per_kwh', 'kwh', '12', '3', 36],
+  ] as const)('a switch prices the new basis box: %s', async (_name, v, stored, box, basis, newBox, amount, price, cost) => {
+    // The stored amount used to be priced at the new basis's price (9, 90, 30, 60).
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(v as Vehicle, stored, box)
+    fireEvent.change(field('price_basis'), { target: { value: basis } })
+    fireEvent.change(field(newBox), { target: { value: amount } })
+    fireEvent.change(field('price_per_unit'), { target: { value: price } })
+    expect((await submit()).cost).toBe(cost)
   })
 
   it('a switch to per kWh prices the kWh', async () => {

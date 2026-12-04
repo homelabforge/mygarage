@@ -400,6 +400,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const basisChosenRef = useRef(false)
   // Set when the user picks one in the select, which a vehicle loading later may not offer.
   const basisPickedRef = useRef(false)
+  // The basis an accepted receipt or station price is quoted per, until the price is retyped.
+  const acceptedPriceBasisRef = useRef<string | null>(null)
 
   const {
     register,
@@ -508,7 +510,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useEffect(() => {
     const fetchVehicle = async () => {
       try {
-        const response = await api.get(`/vehicles/${vin}`)
+        // A GET that never answers would hold an edit's Update for good, so it times out as a failure.
+        const response = await api.get(`/vehicles/${vin}`, { timeout: 15_000 })
         const vehicleData: Vehicle & { fuel_type_secondary?: string | null } = response.data
 
         // Store fuel_type for conditional rendering
@@ -772,6 +775,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // The basis says what the price is per. Left on an EV's per kWh, the submit would
     // read a per-gallon number as a per-kWh price.
     basisChosenRef.current = true
+    acceptedPriceBasisRef.current = basis
     setValue('price_basis', basis, { shouldValidate: true })
     setValue('price_per_unit', display, { shouldValidate: true })
     setPriceOrigin(origin)
@@ -853,6 +857,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const typed = typedSinceReceiptRef.current
     if (name === 'price_per_unit' || name === 'rebate' || name === 'price_basis') typed.delete('cost')
     typed.add(name)
+    // A retyped price is the user's, whatever basis it ends up under.
+    if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
   })
 
   const acceptReceiptDraft = () => {
@@ -885,9 +891,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   // The box an edit's total is priced on for `basis`, read from the stored row so editing another
   // box can't move it: the basis's own stored amount, the other one it holds on a row saved on the
-  // wrong basis, or its own box on a row that stored none. None per tank or weight. A switch to the
-  // other basis lands on the box this fallback already names, so it needs no check of its own.
-  // After a failed GET every stored amount counts as shown.
+  // wrong basis, or its own box on a row that stored none. None per tank or weight. After a failed
+  // GET every stored amount counts as shown.
   const editPricedBox = useCallback((basis: unknown): 'liters' | 'propane_liters' | 'kwh' | undefined => {
     if (!record || basis === 'per_tank' || basis === 'per_weight') return undefined
     const seen = (shown: boolean): boolean => shown || vehicleFailed
@@ -898,8 +903,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const perKwh = basis === 'per_kwh'
     const own = perKwh ? kwhBox : volumeBox
     if (own) return own
+    // A row saved on the wrong basis is priced on the other amount it holds, but only while that
+    // basis is still on screen (a stored null opens as per volume). After a switch it's the new one's box.
     const other = perKwh ? volumeBox : kwhBox
-    if (other) return other
+    if (other && (basis ?? 'per_volume') === (record.price_basis ?? 'per_volume')) return other
     if (perKwh) return seen(showKwh) ? 'kwh' : undefined
     return seen(showGallons) ? 'liters' : undefined
   }, [record, vehicleFailed, showGallons, showPropane, showKwh])
@@ -943,6 +950,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const editTotals = useCallback((name: string, values: FuelRecordFormData): boolean =>
     name === 'price_per_unit' || name === 'rebate' || name === editPricedBox(values.price_basis), [editPricedBox])
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate', 'cost'], (values, name) => {
+    // A pick off an accepted price's basis takes the price with it (see the effect by the label),
+    // here so the old price can't total under the new basis first.
+    if (name === 'price_basis' && acceptedPriceBasisRef.current !== null && values.price_basis !== acceptedPriceBasisRef.current) {
+      setValue('price_per_unit', undefined, { shouldValidate: true })
+      return
+    }
     if (!editReadyRef.current) {
       earlyEditsRef.current.push({ name, values: { ...values } })
       return
@@ -1271,11 +1284,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     if (showKwh && pendingReceipt.kwh != null) {
       setValue('kwh', Number(pendingReceipt.kwh), { shouldValidate: true })
     }
-    // A price it landed before load on a basis this vehicle has no box for goes, unless retyped,
-    // and the basis goes back to the fill rule (the effect below runs after this one).
+    // A basis it set before load that this vehicle has no box for goes back to the fill rule (the
+    // effect below runs after this one), unless a basis was picked since; its price goes with it.
     const receiptBasis = pendingReceipt.price_basis === 'per_kwh' ? 'per_kwh' : 'per_volume'
     if (readNumber(pendingReceipt.price_per_unit) !== undefined && !basisOffered(receiptBasis) && !typed.has('price_basis')) {
-      if (!typed.has('price_per_unit')) setValue('price_per_unit', undefined, { shouldValidate: true })
       basisChosenRef.current = false
     }
     // A price, rebate or basis typed while the receipt waited totalled the old amounts, so total
@@ -1429,6 +1441,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // `per_tank` convert nothing in either direction, and each says its own word, so a
   // REx petrol fill reads per gallon and a tank price reads per tank.
   const priceBasis = watch('price_basis')
+  // An accepted price is quoted per its basis, so once the basis moves off it, by a pick or the fill
+  // rule, the price goes (the cost stays). Nothing puts it back if the basis returns.
+  useEffect(() => {
+    if (acceptedPriceBasisRef.current === null || priceBasis === acceptedPriceBasisRef.current) return
+    setValue('price_per_unit', undefined, { shouldValidate: true })
+  }, [priceBasis, setValue])
   const priceDenominator =
     priceBasis === 'per_weight' ? UnitFormatter.getMassUnit(units) : UnitFormatter.getVolumeUnit(units)
   const priceLabel =

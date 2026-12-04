@@ -103,6 +103,21 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ price_basis: 'per_volume', price_per_unit: 1.8 })
   })
 
+  it('a pump price goes when the basis moves off per volume', async () => {
+    // It's a price per litre; under per kWh the per-litre number would read as a kWh rate.
+    const stored = {
+      id: 3, vin: VIN, date: '2026-01-05', odometer_km: 1000, liters: 30, kwh: 10,
+      price_per_unit: 0.4, price_basis: 'per_kwh', cost: 4, station_address_book_id: 5, station_name: 'Station',
+    }
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.pricesUseThisPrice' }))
+    const price = document.getElementById('price_per_unit') as HTMLInputElement
+    expect(price.value).not.toBe('')
+    fireEvent.change(document.getElementById('price_basis') as HTMLSelectElement, { target: { value: 'per_kwh' } })
+    expect(price.value).toBe('')
+  })
+
   it('a pure EV gets no pump price', async () => {
     // A per-litre pump price on a charge is what saved per volume before; no litres box, no hint.
     served = ev
