@@ -31,7 +31,9 @@ probes at the bottom list each shape it reads through and each one it refuses.
 import annotationlib
 import ast
 import builtins
+import collections
 import contextlib
+import copy
 import dataclasses
 import enum
 import functools
@@ -39,6 +41,8 @@ import importlib
 import inspect
 import json
 import operator
+import pickle
+import pprint
 import re
 import sys
 import textwrap
@@ -887,6 +891,42 @@ _BUILTIN_DUNDERS: dict[str, tuple[str, ...]] = {
     "builtins.sum": (*_ITERATION, "__add__", "__radd__"),
     "builtins.tuple": _ITERATION,
     "builtins.zip": _ITERATION,
+}
+_REDUCE = (
+    "__reduce_ex__",
+    "__reduce__",
+    "__getstate__",
+    "__getnewargs_ex__",
+    "__getnewargs__",
+)
+#: What a library function (not a builtin) calls on an app object it's handed, read
+#: from the stdlib source: `copy` asks `__copy__` or `__deepcopy__`, else the reduce
+#: family, and rebuilds through `__new__`, `__setstate__`, `__setattr__`, `append` and
+#: `__setitem__`; `json` reads a mapping's `items` (and sorts keys); `pickle` reduces.
+#: A library function handed an app object that isn't here is refused.
+_LIBRARY_CALLBACKS: dict[str, tuple[str, ...]] = {
+    "copy.copy": (
+        "__copy__",
+        *_REDUCE,
+        "__new__",
+        "__setstate__",
+        "__setattr__",
+        "append",
+        "__setitem__",
+    ),
+    "copy.deepcopy": (
+        "__deepcopy__",
+        *_REDUCE,
+        "__new__",
+        "__setstate__",
+        "__setattr__",
+        "append",
+        "__setitem__",
+    ),
+    "json.dump": ("items", "__lt__"),
+    "json.dumps": ("items", "__lt__"),
+    "_pickle.dump": (*_REDUCE, "items", "__iter__"),
+    "_pickle.dumps": (*_REDUCE, "items", "__iter__"),
 }
 #: Builtins that call no dunder of what they're given (or run code the walker judges
 #: as a whole: `eval`, `exec`, `compile`, `open`, `__import__`).
@@ -1760,6 +1800,54 @@ class _Walker:
             if call is not None and not guarded:
                 self.judge(name, call, fixed_ok=True)
             self.dunders(_BUILTIN_DUNDERS.get(name, ()))
+            if call is not None:
+                self.handed(node, name, call)
+
+    def handed(self, node: ast.AST, name: str, call: ast.Call) -> None:
+        """A library function (not a builtin) handed an app object can call back into
+        its class, guarded or not: the hooks `_LIBRARY_CALLBACKS` names are read
+        through the MRO, and a function that isn't listed is refused. An untyped
+        argument is B1's."""
+        if name.startswith("builtins."):
+            return
+        handed, kinds = self.app_arguments(call)
+        hooks = _LIBRARY_CALLBACKS.get(name)
+        if hooks is None:
+            if handed:
+                self.refuse(node, f"{name} is handed an app object and can call back into it")
+            return
+        for kind in kinds:
+            for hook in hooks:
+                for found, owner in _defined(kind, hook, "method"):
+                    if isinstance(found, str):
+                        self.refuse(node, f"{owner.__name__}.{hook}: {found}")
+                    else:
+                        self.read(found, kind)
+                self.ctx.asked.add(("method", hook, kind))  # its app subclasses too
+
+    def app_arguments(self, call: ast.Call) -> tuple[bool, list[type]]:
+        """Whether a call hands on an app object or an app class, and the classes whose
+        hooks run on them (an app class's own metaclass, if that's the app's). An app
+        callable object is read as a callable (ruling 2), so on its own it doesn't
+        count as handed, though a listed function still reads its hooks."""
+        handed = False
+        kinds: list[type] = []
+        for value in [*call.args, *(kw.value for kw in call.keywords)]:
+            static = self.static(value)
+            if isinstance(static, type):
+                if _owned(static):
+                    handed = True
+                    if _owned(type(static)):
+                        kinds.append(type(static))
+                continue
+            for kind in self.receiver_types(value) or []:
+                if _owned(kind):
+                    callable_object = any(
+                        "__call__" in vars(k) for k in kind.__mro__ if k is not object
+                    )
+                    handed = handed or not callable_object
+                    kinds.append(kind)
+        return handed, list(dict.fromkeys(kinds))
 
     def plain_read(
         self, node: ast.AST, stored: object, owner: type | None, read_off: object
@@ -1800,6 +1888,8 @@ class _Walker:
         if call is not None and not guarded:
             self.judge(name, call, fixed_ok=True)
         self.dunders(_BUILTIN_DUNDERS.get(name, ()))
+        if call is not None and not _owned(built):
+            self.handed(node, name, call)
 
     def read_called(self, node: ast.AST, kind: type) -> None:
         """An app object called like a function runs its class's `__call__`, with the
@@ -1897,6 +1987,8 @@ class _Walker:
                 # App code runs in the dump, so a ValueError `try` doesn't cover it.
                 self.refuse(node, f"{kind.__name__} has a serializer of its own")
                 continue
+            if not _owned(definer):
+                self.handed(node, qualified, node)
             if fixed or guarded:
                 continue
             if qualified not in _QUIET_CALLS:
@@ -8472,3 +8564,328 @@ def _ms_error_class(inherited: bool) -> type[BaseException]:
 def test_an_errors_metaclass_call_is_found_through_the_mro(inherited: bool) -> None:
     texts = list(_init_texts(_ms_error_class(inherited), _Context(set())))
     assert any("its metaclass has its own __call__" in text for text in texts), texts
+
+
+# Fix 7b: a library function (not a builtin) handed an app object reads the hooks
+# `_LIBRARY_CALLBACKS` lists for it, or is refused.
+
+
+class _Copyable:
+    def __copy__(self) -> Self:
+        raise AssertionError("Words from a __copy__")
+
+    def __deepcopy__(self, memo: object) -> Self:
+        raise AssertionError("Words from a __deepcopy__")
+
+    def __reduce__(self) -> str:
+        raise AssertionError("Words from a __reduce__")
+
+
+class _CopyableChild(_Copyable):
+    """Its hooks come from its base: found through the MRO."""
+
+
+class _CopyableOverride(_Copyable):
+    def __copy__(self) -> Self:
+        raise AssertionError("Words from an overriding __copy__")
+
+
+def _copies_one(item: _Copyable) -> object:
+    try:
+        return copy.copy(item)
+    except ValueError:
+        return item
+
+
+class _CopiesATypedValue(BaseModel):
+    """Typed as the base, it can be any app subclass: theirs are read too."""
+
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        _copies_one(_COPYABLE)
+        return value
+
+
+class _CopyBase:
+    def __copy__(self) -> object:
+        return self.words()
+
+    def words(self) -> object:
+        return self
+
+
+class _CopyChild(_CopyBase):
+    def words(self) -> object:
+        raise AssertionError("Words from the copied object's own class")
+
+
+_COPY_CHILD = _CopyChild()
+
+
+class _CopiesThroughAnInheritedHook(BaseModel):
+    """The base's `__copy__` runs with the object's own class as `self`."""
+
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            copy.copy(_COPY_CHILD)
+        except ValueError:
+            return value
+        return value
+
+
+class _AppMapping(dict[str, object]):
+    def items(self) -> Any:
+        raise AssertionError("Words from a mapping's items")
+
+
+def _app_default(value: object) -> object:
+    raise AssertionError("Words from a JSON default")
+
+
+_COPYABLE = _Copyable()
+_COPYABLE_CHILD = _CopyableChild()
+_APP_MAPPING = _AppMapping()
+_PRINTER = pprint.PrettyPrinter()
+
+
+class _CopiesAnAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            copy.copy(_COPYABLE)
+        except ValueError:
+            return value
+        return value
+
+
+class _CopiesAnInheritingAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            copy.copy(_COPYABLE_CHILD)
+        except ValueError:
+            return value
+        return value
+
+
+class _DeepCopiesAnAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            copy.deepcopy(_COPYABLE)
+        except ValueError:
+            return value
+        return value
+
+
+class _PicklesAnAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            pickle.dumps(_COPYABLE)
+        except ValueError:
+            return value
+        return value
+
+
+class _DumpsAnAppMapping(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            json.dumps(_APP_MAPPING)
+        except ValueError:
+            return value
+        return value
+
+
+class _DumpsWithAnAppDefault(BaseModel):
+    """`default` is read as a callable the call mentions (ruling 2)."""
+
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            json.dumps(value, default=_app_default)
+        except ValueError:
+            return value
+        return value
+
+
+class _FormatsAnAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            pprint.pformat(_COPYABLE)
+        except ValueError:
+            return value
+        return value
+
+
+class _FormatsAnAppClass(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            pprint.pformat(_Copyable)
+        except ValueError:
+            return value
+        return value
+
+
+class _FormatsThroughAPrinter(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            _PRINTER.pformat(_COPYABLE)
+        except ValueError:
+            return value
+        return value
+
+
+class _BuildsALibraryMappingFromAnAppObject(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        try:
+            collections.OrderedDict(_APP_MAPPING)
+        except ValueError:
+            return value
+        return value
+
+
+class _FormatsAString(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            pprint.pformat(value)
+        except ValueError:
+            return value
+        return value
+
+
+class _FormatsAnUntypedValue(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            pprint.pformat(_untyped_step())
+        except ValueError:
+            return value
+        return value
+
+
+class _CopiesAString(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            copy.copy(value)
+        except ValueError:
+            return value
+        return value
+
+
+_FIX7B_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    (
+        "copy.copy on an app object (its app subclasses' hooks too, as for any typed value)",
+        _CopiesAnAppObject,
+        ["Words from a __copy__", "Words from a __reduce__", "Words from an overriding __copy__"],
+    ),
+    (
+        "copy.copy on an object whose hooks it inherits",
+        _CopiesAnInheritingAppObject,
+        ["Words from a __copy__", "Words from a __reduce__"],
+    ),
+    (
+        "an inherited hook reads the object's own class",
+        _CopiesThroughAnInheritedHook,
+        ["Words from the copied object's own class"],
+    ),
+    (
+        "copy.deepcopy",
+        _DeepCopiesAnAppObject,
+        ["Words from a __deepcopy__", "Words from a __reduce__"],
+    ),
+    ("pickle.dumps", _PicklesAnAppObject, ["Words from a __reduce__"]),
+    (
+        "copy.copy on a typed value",
+        _CopiesATypedValue,
+        ["Words from a __copy__", "Words from a __reduce__", "Words from an overriding __copy__"],
+    ),
+    ("json.dumps on an app mapping", _DumpsAnAppMapping, ["Words from a mapping's items"]),
+    ("json.dumps with an app default", _DumpsWithAnAppDefault, ["Words from a JSON default"]),
+    (
+        "an unlisted function handed an app object",
+        _FormatsAnAppObject,
+        "pprint.pformat is handed an app object",
+    ),
+    (
+        "an unlisted function handed an app class",
+        _FormatsAnAppClass,
+        "pprint.pformat is handed an app object",
+    ),
+    (
+        "an unlisted method handed an app object",
+        _FormatsThroughAPrinter,
+        "pprint.PrettyPrinter.pformat is handed",
+    ),
+    (
+        "a library class built from an app object",
+        _BuildsALibraryMappingFromAnAppObject,
+        "OrderedDict is handed",
+    ),
+    ("the unlisted function handed a str", _FormatsAString, []),
+    ("the unlisted function handed an untyped value", _FormatsAnUntypedValue, []),
+    ("copy.copy on a str", _CopiesAString, []),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX7B_ROWS],
+)
+def test_each_fix_round_seven_b_rule_holds(
+    model: type[BaseModel], expected: list[str] | str
+) -> None:
+    _assert_texts(_texts_of(model), expected)
