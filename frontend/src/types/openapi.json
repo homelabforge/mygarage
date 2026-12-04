@@ -8600,6 +8600,18 @@
             ],
             "title": "Odometer Km"
           },
+          "price_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What price_per_unit is per: per_kwh on a charge receipt (kWh, no litres), else per_volume",
+            "title": "Price Basis"
+          },
           "price_per_unit": {
             "anyOf": [
               {

@@ -165,6 +165,7 @@ class TestReceiptParse:
         assert draft["odometer_km"] == 12345.0
         assert draft["liters"] == 45.4
         assert draft["price_per_unit"] == 1.147
+        assert draft["price_basis"] == "per_volume"
         assert draft["cost"] == 52.10
         assert draft["kwh"] is None
         assert draft["station_name"] == "Shell"
@@ -299,6 +300,52 @@ class TestReceiptParse:
         assert draft["station_name"] is None
         assert draft["date"] is None
         assert draft["notes"] == "pump 4"
+
+    @pytest.mark.parametrize("price_unit", [None, "kWh", "gal", "L"])
+    async def test_a_charge_receipt_prices_the_kwh_as_printed(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, price_unit
+    ):
+        # kWh and no litres: the price is per kWh whatever unit came with it, never per gallon.
+        draft, system = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {"kwh": 40, "price_per_unit": 0.35, "price_volume_unit": price_unit, "cost": 14},
+        )
+        assert (draft["kwh"], draft["price_per_unit"], draft["price_basis"]) == (
+            40.0,
+            0.35,
+            "per_kwh",
+        )
+        assert "kWh" in system
+
+    async def test_a_receipt_with_litres_and_kwh_prices_the_litres(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {
+                "volume": 10,
+                "volume_unit": "gal",
+                "kwh": 40,
+                "price_per_unit": 3.50,
+                "price_volume_unit": "gal",
+            },
+        )
+        assert (draft["price_per_unit"], draft["price_basis"]) == (0.9246, "per_volume")
+
+    async def test_a_receipt_with_no_price_has_no_basis(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        draft, _ = await _parse_with_llm(
+            client, auth_headers, test_vehicle["vin"], db_session, {"kwh": 40, "cost": 14}
+        )
+        assert draft["price_per_unit"] is None
+        assert draft["price_basis"] is None
 
     async def test_unit_from_the_wrong_family_nulls_that_value(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session

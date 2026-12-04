@@ -11538,6 +11538,11 @@ export interface components {
             octane?: number | null;
             /** Odometer Km */
             odometer_km?: number | null;
+            /**
+             * Price Basis
+             * @description What price_per_unit is per: per_kwh on a charge receipt (kWh, no litres), else per_volume
+             */
+            price_basis?: string | null;
             /** Price Per Unit */
             price_per_unit?: number | null;
             /** Station Name */

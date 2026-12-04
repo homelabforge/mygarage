@@ -194,17 +194,28 @@ def _non_negative(value: Decimal | None) -> Decimal | None:
 def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
     """Turn the LLM's as-printed reply into the canonical draft."""
     odometer = _converted(raw.get("odometer"), raw.get("odometer_unit"), ("km", "mi"))
-    liters = _converted(raw.get("volume"), raw.get("volume_unit"), ("L", "gal"))
-    price = _price_per_liter(raw.get("price_per_unit"), raw.get("price_volume_unit"))
+    liters = _positive(
+        _stored(_LITERS_COL, _converted(raw.get("volume"), raw.get("volume_unit"), ("L", "gal")))
+    )
+    kwh = _stored(_KWH_COL, _non_negative(_number(raw.get("kwh"))))
+    # A charge receipt (kWh and no litres) prices the kWh, so its price is read as printed.
+    per_kwh = kwh is not None and liters is None
+    price = (
+        _number(raw.get("price_per_unit"))
+        if per_kwh
+        else _price_per_liter(raw.get("price_per_unit"), raw.get("price_volume_unit"))
+    )
+    price_per_unit = _positive(_stored(_PRICE_COL, price))
     # A number where text belongs used to fail the response model with a 500.
     draft: dict[str, Any] = {
         key: value if isinstance(value := raw.get(key), str) else None for key in _TEXT_KEYS
     }
     draft.update(
         odometer_km=_positive(_stored(_ODOMETER_COL, odometer)),
-        liters=_positive(_stored(_LITERS_COL, liters)),
-        price_per_unit=_positive(_stored(_PRICE_COL, price)),
-        kwh=_stored(_KWH_COL, _non_negative(_number(raw.get("kwh")))),
+        liters=liters,
+        price_per_unit=price_per_unit,
+        price_basis=None if price_per_unit is None else ("per_kwh" if per_kwh else "per_volume"),
+        kwh=kwh,
         cost=_stored(_COST_COL, _non_negative(_number(raw.get("cost")))),
     )
     return draft
@@ -273,7 +284,7 @@ async def parse_receipt_draft(
         + ", ".join(_PROMPT_KEYS)
         + ". Give every number exactly as printed and never convert units. "
         "odometer_unit is km or mi, volume_unit is L or gal, and price_volume_unit "
-        "is the unit price_per_unit is per (L or gal). Gallons are US gallons. "
+        "is the unit price_per_unit is per (L, gal or kWh). Gallons are US gallons. "
         "Use null for anything the receipt doesn't say, including a unit."
     )
     content = await llm_client.chat_completion(

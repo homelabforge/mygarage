@@ -981,6 +981,13 @@ class FuelReceiptDraft(BaseModel):
     kwh: float | None = None
     cost: float | None = None
     price_per_unit: float | None = None
+    price_basis: str | None = Field(
+        default=None,
+        description=(
+            "What price_per_unit is per: per_kwh on a charge receipt (kWh, no litres), "
+            "else per_volume"
+        ),
+    )
     fuel_type_used: str | None = None
     octane: int | None = None
     notes: str | None = None
