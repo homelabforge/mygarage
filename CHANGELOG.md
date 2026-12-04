@@ -96,7 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bad amount under folded « more coverages » on a policy opens the list and keeps it open while you fix it; the save used to do nothing on screen.
 - A fuel record on a range-extender EV has a litres box and one on a petrol plug-in with electric as its second fuel has a kWh box, a receipt read fills only the boxes the vehicle shows, and a charge receipt (kWh, no litres) is priced per kWh as printed, a fill per volume.
 - A charge typed into the fuel form, on an EV, plug-in or range-extender, saves its price per kWh and a fuel fill per volume, the price basis offers only the amounts the vehicle has, and the total is worked out on the amount the price is for (none for a price per tank or per weight; an edit re-totals only when that amount, the price or the rebate changes; a new one priced on an empty or 0 amount asks for it before saving); a charge used to save as a per-volume price, divided by the gallon on gallon accounts.
-- Fuel records for EV charges saved per volume are repaired to per kWh by migration 168 where the record's own cost shows the price (restoring a price the form divided by the gallon); others are left as they are.
+- EV charges saved per volume move to per kWh in migration 168 when they have no price, or when their own cost or two of the vehicle's other charges prove the price, restoring one the form divided by the gallon; the rest are left as they are.
 - A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
 
