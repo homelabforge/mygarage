@@ -38,6 +38,7 @@ import functools
 import importlib
 import inspect
 import json
+import operator
 import re
 import sys
 import textwrap
@@ -837,12 +838,18 @@ class _Walker:
     """
 
     def __init__(
-        self, func: Callable[..., Any], owner: type, ctx: _Context, handler: str | None
+        self,
+        func: Callable[..., Any],
+        owner: type,
+        ctx: _Context,
+        handler: str | None,
+        value_hint: tuple[str, object] | None = None,
     ) -> None:
         self.func = func
         self.owner = owner
         self.ctx = ctx
         self.handler = handler
+        self.value_hint = value_hint
         self.out: list[str] = []
         # Filled in by run(), from the function's source.
         self.scope: dict[str, object] = {}
@@ -879,6 +886,9 @@ class _Walker:
             self.hints = typing.get_type_hints(self.func)
         except Exception:  # an annotation it can't evaluate leaves that parameter untyped
             self.hints = {}
+        if self.value_hint is not None and self.value_hint[0] not in self.hints:
+            # An after validator's value is the field's own type by then.
+            self.hints[self.value_hint[0]] = self.value_hint[1]
         for hint in self.hints.values():
             self.ctx.note_hint(hint)
         # Decorators, defaults and annotations ran at import; only the body runs on a request.
@@ -1374,22 +1384,43 @@ class _Walker:
         if target is _UNKNOWN and isinstance(arg, ast.Attribute):
             if isinstance(arg.value, ast.Name) and arg.value.id in ("self", "cls"):
                 target = inspect.getattr_static(self.owner, arg.attr, _UNKNOWN)
+        if target is _UNKNOWN and isinstance(arg, ast.Call):
+            built = self.static(arg.func)  # `Key()` built in place: an instance of Key
+            if isinstance(built, type) and _owned(built):
+                self.read_called(arg, built)
+                return
+        if target is not _UNKNOWN:
+            self.read_callable(arg, target)
+
+    def read_callable(self, node: ast.AST, target: object) -> None:
+        """Whatever app code calling `target` runs: a function, a partial's wrapped
+        function and bound app code, or an app object's `__call__`."""
         while isinstance(target, functools.partial):
-            self.read_bound(target)
+            self.read_bound(node, target)
             target = target.func  # a partial calls what it wraps
-        code = _own_code(target) if target is not _UNKNOWN else None
+        code = _own_code(target)
         if code is not None:
             self.read(code, self.owner)
+        elif _owned(type(target)) and not isinstance(target, type) and callable(target):
+            self.read_called(node, type(target))
 
-    def read_bound(self, partial: functools.partial[Any]) -> None:
-        """App code bound into a partial (a key, a callback) runs when it's called."""
+    def read_called(self, node: ast.AST, kind: type) -> None:
+        """An app object called like a function runs its class's `__call__`."""
+        klass = next((k for k in kind.__mro__ if "__call__" in vars(k)), None)
+        if klass is None:
+            return  # not callable at all: calling it is a TypeError
+        code = _own_code(vars(klass)["__call__"])
+        if code is not None:
+            self.read(code, klass)
+        else:
+            self.refuse(node, f"{klass.__name__}.__call__ can't be read")
+
+    def read_bound(self, node: ast.AST, partial: functools.partial[Any]) -> None:
+        """App code bound into a partial (a key, a callback, an app object) runs when
+        it's called, and each bound value keeps its class for the dunders it meets."""
         for value in [*partial.args, *partial.keywords.values()]:
-            while isinstance(value, functools.partial):
-                self.read_bound(value)
-                value = value.func
-            code = _own_code(value)
-            if code is not None:
-                self.read(code, self.owner)
+            self.ctx.note(value)
+            self.read_callable(node, value)
 
     def chained_super(self, node: ast.Call) -> bool:
         """`super().__init__(...)` (or `Base.__init__(self, ...)`) inside that same
@@ -1423,7 +1454,7 @@ class _Walker:
         if isinstance(target, functools.partial):
             # A partial runs what it wraps: app code is read, anything else judged
             # as that library call, with what the partial was built with.
-            self.read_bound(target)
+            self.read_bound(node, target)
             code = _own_code(target.func)
             if code is not None:
                 self.read(code, self.owner)
@@ -1436,13 +1467,7 @@ class _Walker:
         if _owned(type(target)) and not isinstance(target, type) and callable(target):
             # An app object called like a function runs its class's __call__: the
             # object is right there, so it's the one its class has.
-            kind: type = type(target)
-            klass = next(k for k in kind.__mro__ if "__call__" in vars(k))
-            code = _own_code(vars(klass)["__call__"])
-            if code is not None:
-                self.read(code, klass)
-            else:
-                self.refuse(node, f"{klass.__name__}.__call__ can't be read")
+            self.read_called(node, type(target))
             return
         name = _foreign_call(node, self.scope, self.local)
         if not guarded:
@@ -2046,17 +2071,22 @@ def _call_texts(
 
 
 def _raised_texts(
-    func: Callable[..., Any], owner: type, ctx: _Context, handler: str | None = None
+    func: Callable[..., Any],
+    owner: type,
+    ctx: _Context,
+    handler: str | None = None,
+    value_hint: tuple[str, object] | None = None,
 ) -> Iterator[str]:
     """The text of everything a validator can raise, read through the code it calls,
     and a reason for every piece of it the sweep can't read (see `_Walker`).
 
     `handler` is a wrap validator's inner-schema callable, which isn't read here.
+    `value_hint` types an after validator's unannotated value parameter.
     """
     if func in ctx.seen:
         return
     ctx.seen.add(func)
-    yield from _Walker(func, owner, ctx, handler).run()
+    yield from _Walker(func, owner, ctx, handler, value_hint).run()
 
 
 def _annotation_parts(annotation: object) -> Iterator[object]:
@@ -2135,7 +2165,28 @@ def _input_classes(model: type[BaseModel]) -> set[type]:
     return found
 
 
-def _validator_texts(func: object, mode: str, owner: type[BaseModel]) -> Iterator[str]:
+def _value_hint(
+    func: Callable[..., Any], mode: str, owner: type[BaseModel], fields: tuple[str, ...]
+) -> tuple[str, object] | None:
+    """An after-mode field validator's value parameter and the type of the field(s)
+    it validates (a union for several). A before, wrap or plain one gets raw input,
+    so it stays untyped."""
+    if mode != "after" or not fields:
+        return None
+    params = list(inspect.signature(func).parameters)
+    known = getattr(owner, "model_fields", {})
+    hints = [known[name].annotation for name in fields if name in known]
+    if not params or len(hints) != len(fields):
+        return None
+    try:
+        return params[0], functools.reduce(operator.or_, hints)
+    except TypeError:  # annotations that can't be joined leave it untyped
+        return None
+
+
+def _validator_texts(
+    func: object, mode: str, owner: type[BaseModel], fields: tuple[str, ...] = ()
+) -> Iterator[str]:
     """What one validator function can say, or why it can't be read."""
     own = _own_code(func)
     if own is None or own.__name__ == "<lambda>":
@@ -2143,7 +2194,8 @@ def _validator_texts(func: object, mode: str, owner: type[BaseModel]) -> Iterato
         return
     validator = cast("Callable[..., Any]", func)
     ctx = _Context(_input_classes(owner))
-    yield from _raised_texts(validator, owner, ctx, _handler_name(validator, mode))
+    hint = _value_hint(validator, mode, owner, fields)
+    yield from _raised_texts(validator, owner, ctx, _handler_name(validator, mode), hint)
     yield from ctx.settle()
 
 
@@ -2169,8 +2221,11 @@ def _texts_of(model: type[BaseModel]) -> list[str]:
     """Every message a model's validators can raise: model and field rules, Annotated ones too."""
     texts: list[str] = []
     decorators = model.__pydantic_decorators__
-    for decorator in [*decorators.model_validators.values(), *decorators.field_validators.values()]:
+    for decorator in decorators.model_validators.values():
         texts.extend(_validator_texts(decorator.func, decorator.info.mode, model))
+    for decorator in decorators.field_validators.values():
+        fields = tuple(decorator.info.fields)
+        texts.extend(_validator_texts(decorator.func, decorator.info.mode, model, fields))
     for old_style in [*decorators.validators, *decorators.root_validators]:
         texts.append(f"<unreadable pydantic v1 validator {old_style} on {model.__name__}>")
     post_init = next((k for k in model.__mro__ if "model_post_init" in vars(k)), None)
@@ -5796,4 +5851,239 @@ _FIX4_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
     [pytest.param(model, expected, id=row) for row, model, expected in _FIX4_ROWS],
 )
 def test_each_fix_round_four_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
+    _assert_texts(_texts_of(model), expected)
+
+
+# Fix round 5 probes: an app callable object wherever a callback is, a bound
+# value keeping its class, an after validator's value typed by its field, and
+# the three sub-rules the round 17a fix 4 re-review found unpinned.
+
+
+class _CallableKey:
+    def __call__(self, value: str) -> str:
+        assert value, "Words from a callable key"
+        return value
+
+
+_CALLABLE_KEY = _CallableKey()
+_SORT_BY_CALLABLE = functools.partial(sorted, key=_CALLABLE_KEY)
+_SORT_BY_BUILT_CALLABLE = functools.partial(sorted, key=_CallableKey())
+
+
+class _SortsWithACallableKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=_CALLABLE_KEY)
+        except ValueError:
+            return value
+
+
+class _SortsWithAKeyBuiltInPlace(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=_CallableKey())
+        except ValueError:
+            return value
+
+
+class _SortsWithABoundCallableKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return _SORT_BY_CALLABLE(value)
+        except ValueError:
+            return value
+
+
+class _SortsWithABoundBuiltCallableKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return _SORT_BY_BUILT_CALLABLE(value)
+        except ValueError:
+            return value
+
+
+class _BadString:
+    def __str__(self) -> str:
+        raise ValueError("Words from a bound value's __str__")
+
+
+_STR_OF_BAD = functools.partial(str, _BadString())
+
+
+class _StringifiesABoundValue(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _STR_OF_BAD()
+        return self
+
+
+def _span_unhinted():  # noqa: ANN202  # no hint on purpose: the sweep can't type what it returns
+    return timedelta(days=5)
+
+
+class _ShiftsAnUnannotatedValue(BaseModel):
+    """Fable's S6 in after mode: the value is the field's date by then."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value):  # noqa: ANN001, ANN206  # unannotated on purpose
+        return None if value is None else value + _span_unhinted()
+
+
+class _ShiftsTwoFieldsUnannotated(BaseModel):
+    """One validator for two fields: the value is either field's type."""
+
+    when: date | None = None
+    label: str = ""
+
+    @field_validator("when", "label")
+    @classmethod
+    def _rule(cls, value):  # noqa: ANN001, ANN206  # unannotated on purpose
+        return value if not value else value + _span_unhinted()
+
+
+class _ShiftsTwoFieldsDateSecond(BaseModel):
+    """The same, with the date field named second."""
+
+    label: str = ""
+    when: date | None = None
+
+    @field_validator("label", "when")
+    @classmethod
+    def _rule(cls, value):  # noqa: ANN001, ANN206  # unannotated on purpose
+        return value if not value else value + _span_unhinted()
+
+
+class _ShiftsARawValue(BaseModel):
+    """In before mode the value is raw input, so it stays untyped: not refused."""
+
+    x: date | None = None
+
+    @field_validator("x", mode="before")
+    @classmethod
+    def _rule(cls, value):  # noqa: ANN001, ANN206  # unannotated on purpose
+        return value if not value else value + _span_unhinted()
+
+
+class _ShiftsBySpanWithADateOnTheRight(BaseModel):
+    """`when + (_untyped_step() + _FAR_DAY)`: the date is on the right of the inner sum."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        when = cast("Any", value)
+        return when + (_untyped_step() + _FAR_DAY)
+
+
+def _asserting_mapper(value: str) -> str:
+    assert value, "Words from a positionally bound function"
+    return value
+
+
+_MAP_BOUND = functools.partial(map, _asserting_mapper)
+_SORT_BY_NESTED = functools.partial(sorted, key=functools.partial(_asserting_key, "x"))
+
+
+class _MapsWithAPositionallyBoundFunction(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return list(_MAP_BOUND(value))
+        except ValueError:
+            return value
+
+
+class _SortsWithANestedPartialKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return _SORT_BY_NESTED(value)
+        except ValueError:
+            return value
+
+
+class _ShiftsAnAnnotatedObjectValue(BaseModel):
+    """An annotated value keeps its annotation: `object` stays untyped, so an
+    untyped sum stays out (both sides can't be typed)."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: object) -> object:
+        return value if not value else value + _span_unhinted()  # pyright: ignore[reportOperatorIssue]  # the shape under test
+
+
+_FIX5_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    ("an annotated value keeps its annotation", _ShiftsAnAnnotatedObjectValue, []),
+    ("a callable object as a key", _SortsWithACallableKey, ["Words from a callable key"]),
+    (
+        "a callable object built in place as a key",
+        _SortsWithAKeyBuiltInPlace,
+        ["Words from a callable key"],
+    ),
+    (
+        "a callable object bound into a partial",
+        _SortsWithABoundCallableKey,
+        ["Words from a callable key"],
+    ),
+    (
+        "a callable object built into a partial",
+        _SortsWithABoundBuiltCallableKey,
+        ["Words from a callable key"],
+    ),
+    ("a bound value's dunder", _StringifiesABoundValue, ["Words from a bound value's __str__"]),
+    ("an unannotated after-mode value", _ShiftsAnUnannotatedValue, "date arithmetic"),
+    ("an unannotated value for two fields", _ShiftsTwoFieldsUnannotated, "date arithmetic"),
+    (
+        "an unannotated value for two fields, date second",
+        _ShiftsTwoFieldsDateSecond,
+        "date arithmetic",
+    ),
+    ("an unannotated before-mode value", _ShiftsARawValue, []),
+    ("a span with the date on the right", _ShiftsBySpanWithADateOnTheRight, "date arithmetic"),
+    (
+        "app code bound positionally",
+        _MapsWithAPositionallyBoundFunction,
+        ["Words from a positionally bound function"],
+    ),
+    (
+        "a partial bound into a partial",
+        _SortsWithANestedPartialKey,
+        ["Words from a partial sort key"],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX5_ROWS],
+)
+def test_each_fix_round_five_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
     _assert_texts(_texts_of(model), expected)
