@@ -707,6 +707,24 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     return postedPayload()
   }
 
+  it.each([
+    ['litre', METRIC_UNITS],
+    ['US gallon', IMPERIAL_UNITS],
+    ['UK gallon', UK_IMPERIAL_UNITS],
+  ] as const)('a rebate typed while a per-litre receipt waits for a pure EV never totals its price (%s account)', async (_name, units) => {
+    // The landing re-totalled 40 kWh at the per-gallon number before the price was cleared.
+    unitPrefMock.units = units
+    await acceptOn(ev, 'kwh', { odometer_km: 1000, kwh: 40, price_per_unit: 1.8, price_basis: 'per_volume', cost: 14 }, true, () => {
+      fireEvent.change(field('rebate'), { target: { value: '1' } })
+    })
+    expect(field('price_basis').value).toBe('per_kwh')
+    expect(field('price_per_unit').value).toBe('')
+    expect(field('cost').value).toBe('14')
+    const payload = await saveNew()
+    expect(payload).toMatchObject({ price_basis: 'per_kwh', kwh: 40, cost: 14 })
+    expect(payload.price_per_unit).toBeUndefined()
+  })
+
   it('per kWh picked while a per-litre receipt waits for a pure EV leaves no gallon price', async () => {
     // It used to post the per-gallon 6.81 as dollars per kWh.
     unitPrefMock.units = IMPERIAL_UNITS
@@ -1473,6 +1491,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     ['litres on a plug-in hybrid row stored per kWh', phev, 'per_kwh', 'liters', '30', 99],
     ['kWh on an EV row stored per volume', ev, 'per_volume', 'kwh', '10', 99],
     ['litres on a petrol row stored per kWh', vehicle, 'per_kwh', 'liters', '30', 99],
+    // With the litres empty, per volume prices the propane, as a create does.
+    ['propane on an LPG row', lpg, 'per_volume', 'propane_liters', '30', 60],
   ] as const)('a row that stored no amount prices only its basis box: %s', async (_name, v, basis, box, amount, cost) => {
     unitPrefMock.units = METRIC_UNITS
     const submit = await editRow(v, { price_per_unit: 2, price_basis: basis, cost: 99, missed_fillup: true }, box)
@@ -1672,6 +1692,9 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     ['a PHEV litres row to per kWh', phev, { liters: 30, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'liters', 'per_kwh', 'kwh', '12', '3', 36],
     ['a PHEV kWh row to per volume', phev, { kwh: 10, price_per_unit: 0.3, price_basis: 'per_kwh', cost: 99 }, 'kwh', 'per_volume', 'liters', '40', '3', 120],
     ['a propane plug-in propane row to per kWh', { ...vehicle, fuel_type: 'propane_lpg', fuel_type_secondary: 'electric' } as Vehicle, { propane_liters: 20, price_per_unit: 2, price_basis: 'per_volume', cost: 99 }, 'propane_liters', 'per_kwh', 'kwh', '12', '3', 36],
+    // Per volume's own box is the one create would price: litres when they hold an amount, else propane.
+    ['a propane plug-in kWh row to per volume, propane typed', { ...vehicle, fuel_type: 'propane_lpg', fuel_type_secondary: 'electric' } as Vehicle, { kwh: 10, price_per_unit: 0.3, price_basis: 'per_kwh', cost: 3 }, 'kwh', 'per_volume', 'propane_liters', '20', '2', 40],
+    ['a propane plug-in kWh row to per volume, litres typed', { ...vehicle, fuel_type: 'propane_lpg', fuel_type_secondary: 'electric' } as Vehicle, { kwh: 10, price_per_unit: 0.3, price_basis: 'per_kwh', cost: 3 }, 'kwh', 'per_volume', 'liters', '20', '2', 40],
   ] as const)('a switch prices the new basis box: %s', async (_name, v, stored, box, basis, newBox, amount, price, cost) => {
     // The stored amount used to be priced at the new basis's price (9, 90, 30, 60).
     unitPrefMock.units = METRIC_UNITS

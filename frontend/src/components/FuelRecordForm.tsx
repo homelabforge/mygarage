@@ -857,8 +857,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const typed = typedSinceReceiptRef.current
     if (name === 'price_per_unit' || name === 'rebate' || name === 'price_basis') typed.delete('cost')
     typed.add(name)
-    // A retyped price is the user's, whatever basis it ends up under.
-    if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
   })
 
   const acceptReceiptDraft = () => {
@@ -893,7 +891,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // box can't move it: the basis's own stored amount, the other one it holds on a row saved on the
   // wrong basis, or its own box on a row that stored none. None per tank or weight. After a failed
   // GET every stored amount counts as shown.
-  const editPricedBox = useCallback((basis: unknown): 'liters' | 'propane_liters' | 'kwh' | undefined => {
+  const editPricedBox = useCallback((basis: unknown, values: FuelRecordFormData): 'liters' | 'propane_liters' | 'kwh' | undefined => {
     if (!record || basis === 'per_tank' || basis === 'per_weight') return undefined
     const seen = (shown: boolean): boolean => shown || vehicleFailed
     const volumeBox = shownAmount(seen(showGallons), record.liters) !== undefined
@@ -908,7 +906,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const other = perKwh ? volumeBox : kwhBox
     if (other && (basis ?? 'per_volume') === (record.price_basis ?? 'per_volume')) return other
     if (perKwh) return seen(showKwh) ? 'kwh' : undefined
-    return seen(showGallons) ? 'liters' : undefined
+    // Per volume's own box is the one a create prices: the litres when they hold an amount, else the propane.
+    if (seen(showGallons) && shownAmount(true, values.liters) !== undefined) return 'liters'
+    return seen(showPropane) ? 'propane_liters' : undefined
   }, [record, vehicleFailed, showGallons, showPropane, showKwh])
 
   // The auto total for these values, or undefined when there's none to work out.
@@ -916,7 +916,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     let volumeNum: number | undefined
     if (record) {
       // A cleared or 0 priced box leaves the cost alone.
-      const box = editPricedBox(values.price_basis)
+      const box = editPricedBox(values.price_basis, values)
       volumeNum = box ? shownAmount(true, values[box]) : undefined
     } else {
       // Same amounts the basis counts. A basis that still follows the fill is worked out here,
@@ -924,8 +924,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const volume = shownAmount(showGallons, values.liters) ?? shownAmount(showPropane, values.propane_liters)
       const energy = shownAmount(showKwh, values.kwh)
       const basis = basisChosenRef.current ? values.price_basis : basisFromFill(volume, energy, isElectric)
-      // A price per tank or per lb isn't per the amount, so there's no total to work out.
-      if (basis === 'per_tank' || basis === 'per_weight') return undefined
+      // A price per tank or per lb isn't per the amount, so there's no total to work out. Nor is an
+      // accepted price that hasn't been retyped once the basis is off the one it was quoted per.
+      const accepted = acceptedPriceBasisRef.current
+      if (basis === 'per_tank' || basis === 'per_weight' || (accepted !== null && basis !== accepted)) return undefined
       // Only the basis's own amount; with that box empty the submit says so instead.
       volumeNum = basis === 'per_kwh' ? energy : volume
     }
@@ -948,14 +950,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const editReadyRef = useRef(!record)
   const [editReady, setEditReady] = useState(!record)
   const editTotals = useCallback((name: string, values: FuelRecordFormData): boolean =>
-    name === 'price_per_unit' || name === 'rebate' || name === editPricedBox(values.price_basis), [editPricedBox])
+    name === 'price_per_unit' || name === 'rebate' || name === editPricedBox(values.price_basis, values), [editPricedBox])
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'price_per_unit', 'price_basis', 'rebate', 'cost'], (values, name) => {
-    // A pick off an accepted price's basis takes the price with it (see the effect by the label),
-    // here so the old price can't total under the new basis first.
-    if (name === 'price_basis' && acceptedPriceBasisRef.current !== null && values.price_basis !== acceptedPriceBasisRef.current) {
-      setValue('price_per_unit', undefined, { shouldValidate: true })
-      return
-    }
+    // A retyped price is the user's, whatever basis it ends up under. Cleared here, before this
+    // edit can total, since totalFor holds back an accepted price that's off its basis.
+    if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
     if (!editReadyRef.current) {
       earlyEditsRef.current.push({ name, values: { ...values } })
       return
