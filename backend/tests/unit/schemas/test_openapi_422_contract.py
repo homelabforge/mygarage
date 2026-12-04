@@ -17,7 +17,7 @@ import copy
 import functools
 import importlib
 import inspect
-import itertools
+import json
 import operator
 import textwrap
 import types
@@ -546,13 +546,11 @@ def _local_function() -> None:
 
 
 class _Frame(dict[str, list[ast.AST]]):
-    """One function's bindings (`_bindings`), with the function they're in and what
-    it does with mappings (`_mapping_facts`, worked out once)."""
+    """One function's bindings (`_bindings`), with the function they're in."""
 
     def __init__(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
         super().__init__()
         self.node = node
-        self.facts: tuple[dict[str, set[str]], set[str]] | None = None
 
 
 def _bindings(
@@ -636,16 +634,24 @@ class _Either:
 class _Scope:
     """Name lookup at one call: the enclosing functions, the module, then builtins."""
 
-    def __init__(self, module: ModuleType | None, frames: list[_Frame]) -> None:
+    def __init__(
+        self,
+        module: ModuleType | None,
+        frames: list[_Frame],
+        assigns: dict[str, list[ast.stmt]] | None = None,
+    ) -> None:
         self.module = module
         self.frames = frames
+        # The module's own top-level assignments, by the name they bind.
+        self.assigns = assigns or {}
 
     def local(self, name: str) -> tuple[list[ast.AST], _Scope] | None:
         """How the nearest enclosing function binds `name`, and the scope that
         binding sees (its own function and the ones around it), or None."""
         for depth in range(len(self.frames) - 1, -1, -1):
             if name in self.frames[depth]:
-                return self.frames[depth][name], _Scope(self.module, self.frames[: depth + 1])
+                inner = _Scope(self.module, self.frames[: depth + 1], self.assigns)
+                return self.frames[depth][name], inner
         return None
 
     def assigned(self, name: str) -> tuple[ast.expr, _Scope] | None:
@@ -734,8 +740,11 @@ class _Calls(ast.NodeVisitor):
     """Every call, with the function it sits in, its scope and whether it's raised or
     returned (a response has to be returned to be sent)."""
 
-    def __init__(self, module: ModuleType | None) -> None:
+    def __init__(
+        self, module: ModuleType | None, assigns: dict[str, list[ast.stmt]] | None = None
+    ) -> None:
         self.module = module
+        self.assigns = assigns or {}
         self.owner = ""
         self.frames: list[_Frame] = []
         self.raised: set[int] = set()
@@ -747,7 +756,12 @@ class _Calls(ast.NodeVisitor):
             if outside is not None:
                 self.visit(outside)
         outer, self.owner = self.owner, node.name
-        self.frames.append(_bindings(node))
+        frame = _bindings(node)
+        self.frames.append(frame)
+        # Marked up front: a call assigned to a name is visited before its `return`.
+        for each in _own_nodes(node):
+            if isinstance(each, ast.Return):
+                self.returned.update(id(value) for value in _returned_values(each.value, frame))
         for statement in node.body:
             self.visit(statement)
         self.frames.pop()
@@ -766,16 +780,40 @@ class _Calls(ast.NodeVisitor):
             self.raised.add(id(node.exc))
         self.generic_visit(node)
 
-    def visit_Return(self, node: ast.Return) -> None:
-        if isinstance(node.value, ast.Call):
-            self.returned.add(id(node.value))
-        self.generic_visit(node)
-
     def visit_Call(self, node: ast.Call) -> None:
-        scope = _Scope(self.module, list(self.frames))
+        scope = _Scope(self.module, list(self.frames), self.assigns)
         raised, returned = id(node) in self.raised, id(node) in self.returned
         self.found.append((self.owner, node, scope, raised, returned))
         self.generic_visit(node)
+
+
+def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """A function's own nodes, not those of the functions and lambdas inside it."""
+    todo: list[ast.AST] = list(func.body)
+    while todo:
+        node = todo.pop()
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            todo.extend(ast.iter_child_nodes(node))
+
+
+def _returned_values(value: ast.expr | None, frame: _Frame | None) -> Iterator[ast.Call]:
+    """The calls a `return` hands back: the value itself, either arm of a conditional
+    or `or`, or a call assigned to the local name it returns."""
+    if isinstance(value, ast.Call):
+        yield value
+    elif isinstance(value, ast.IfExp):
+        yield from _returned_values(value.body, frame)
+        yield from _returned_values(value.orelse, frame)
+    elif isinstance(value, ast.BoolOp):
+        for each in value.values:
+            yield from _returned_values(each, frame)
+    elif isinstance(value, ast.NamedExpr):
+        yield from _returned_values(value.value, frame)
+    elif isinstance(value, ast.Name) and frame is not None:
+        for how in frame.get(value.id, []):
+            if isinstance(how, ast.Assign | ast.AnnAssign) and isinstance(how.value, ast.Call):
+                yield how.value
 
 
 def _is_detail_body(content: ast.expr | None, scope: _Scope) -> bool:
@@ -931,262 +969,114 @@ def _options(target: _Either) -> Iterator[object]:
 
 def _raised_or_422(call: ast.Call, raised: bool, returned: bool, scope: _Scope) -> bool:
     """Whether a local value's method looks like it sends a 422: raised, given a
-    status keyword or a literal 422, or returned with a detail (as a keyword,
-    content, or a positional `{"detail": ...}`, written there or in a name)."""
+    status keyword or a literal 422, or returned with a detail (as a keyword or
+    content, a literal mapping with a `detail` key, or any argument that isn't a
+    literal in a function that mentions `detail` at all)."""
     if raised:
         return True
     if any(kw.arg == "status_code" for kw in call.keywords):
         return True
     if returned and any(kw.arg in ("detail", "content") for kw in call.keywords):
         return True
-    if returned and any(_detail_mapping(arg, scope) for arg in call.args):
+    if returned and any(_detail_literal(arg) for arg in call.args):
+        return True
+    if returned and any(not _literal(arg) for arg in call.args) and _mentions_detail_at(scope):
         return True
     return any(_fixed_status(arg) == 422 for arg in call.args)
 
 
-def _detail_key(node: ast.expr | None, scope: _Scope, depth: int = 0) -> bool:
-    """Whether a key is `"detail"`: a literal, or a name or attribute holding it."""
-    if node is None or depth > 10:
+def _literal(node: ast.expr) -> bool:
+    try:
+        ast.literal_eval(node)
+    except ValueError, TypeError, SyntaxError, MemoryError, RecursionError:
         return False
-    if isinstance(node, ast.Constant):
-        return node.value == "detail"
-    if isinstance(node, ast.Name):
-        assigned = scope.assigned(node.id)
-        if assigned is not None:
-            return _detail_key(assigned[0], assigned[1], depth + 1)
-    if isinstance(node, ast.Name | ast.Attribute):
-        found = scope.resolve(node)
-        options = list(_options(found)) if isinstance(found, _Either) else [found]
-        return any(isinstance(option, str) and option == "detail" for option in options)
-    return False
+    return True
 
 
-def _literal_items(node: ast.expr) -> list[ast.expr]:
-    return list(node.elts) if isinstance(node, ast.List | ast.Tuple | ast.Set) else []
-
-
-def _pairs_with_detail(node: ast.expr, scope: _Scope) -> bool:
-    """Literal pairs with a `detail` key: `dict([("detail", ...)])`, `.update([...])`."""
-    return any(
-        isinstance(item, ast.Tuple | ast.List)
-        and len(item.elts) == 2
-        and _detail_key(item.elts[0], scope)
-        for item in _literal_items(node)
+def _detail_literal(node: ast.expr) -> bool:
+    return isinstance(node, ast.Dict) and any(
+        isinstance(key, ast.Constant) and key.value == "detail" for key in node.keys
     )
 
 
-def _builds_a_mapping(target: object) -> bool:
-    """`dict` or a subclass, a `ChainMap` or a `MappingProxyType`: called on a
-    mapping, it holds that mapping's keys."""
+def _module_assigns(tree: ast.Module) -> dict[str, list[ast.stmt]]:
+    """A module's top-level assignments, by the names they bind."""
+    found: dict[str, list[ast.stmt]] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            for target in targets:
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name):
+                        found.setdefault(name.id, []).append(statement)
+    return found
+
+
+def _http_exception(call: ast.Call, scope: _Scope) -> bool:
+    target = scope.resolve(call.func)
     options = list(_options(target)) if isinstance(target, _Either) else [target]
-    kinds = (dict, collections.ChainMap, types.MappingProxyType)
-    return any(isinstance(option, type) and issubclass(option, kinds) for option in options)
-
-
-def _merged(
-    args: list[ast.expr], keywords: list[ast.keyword], scope: _Scope, depth: int
-) -> tuple[set[str], bool]:
-    """What a mapping built or updated from these arguments holds: the locals it
-    takes keys from, and whether a `detail` key is given right there."""
-    names: set[str] = set()
-    detail = False
-    for arg in args:
-        if isinstance(arg, ast.Starred):
-            continue
-        more, given = _mapping_parts(arg, scope, depth + 1)
-        names |= more
-        detail = detail or given or _pairs_with_detail(arg, scope)
-    for kw in keywords:
-        if kw.arg is None:
-            more, given = _mapping_parts(kw.value, scope, depth + 1)
-            names |= more
-            detail = detail or given
-        elif kw.arg == "detail":
-            detail = True
-    return names, detail
-
-
-def _mapping_parts(node: ast.expr, scope: _Scope, depth: int = 0) -> tuple[set[str], bool]:
-    """What a mapping expression is built from: the names whose keys it holds (a
-    local, or a module-level mapping), and whether it gives a `detail` key itself.
-    A value from any other call (an app helper) is opaque: nothing, by ruling."""
-    if depth > 10:
-        return set(), False
-    if isinstance(node, ast.Name):
-        return {node.id}, False
-    if isinstance(node, ast.Dict):
-        names: set[str] = set()
-        detail = False
-        for key, value in zip(node.keys, node.values, strict=True):
-            if key is None:
-                more, given = _mapping_parts(value, scope, depth + 1)
-                names |= more
-                detail = detail or given
-            elif _detail_key(key, scope):
-                detail = True
-        return names, detail
-    if isinstance(node, ast.DictComp):
-        return set(), _detail_key(node.key, scope)
-    parts: list[ast.expr] = []
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        parts = [node.left, node.right]
-    elif isinstance(node, ast.IfExp):
-        parts = [node.body, node.orelse]
-    elif isinstance(node, ast.BoolOp):
-        parts = list(node.values)
-    elif isinstance(node, ast.NamedExpr):
-        parts = [node.value]
-    elif isinstance(node, ast.Call):
-        return _call_parts(node, scope, depth)
-    elif isinstance(node, ast.Attribute):
-        found = scope.resolve(node)
-        return set(), isinstance(found, dict) and "detail" in cast("dict[object, object]", found)
-    names, detail = set(), False
-    for part in parts:
-        more, given = _mapping_parts(part, scope, depth + 1)
-        names |= more
-        detail = detail or given
-    return names, detail
-
-
-def _call_parts(call: ast.Call, scope: _Scope, depth: int) -> tuple[set[str], bool]:
-    """`_mapping_parts` for a call: a copy, a cast, `dict(...)` and its kin, `fromkeys`."""
-    func = call.func
-    if isinstance(func, ast.Attribute):
-        if func.attr == "copy" and not call.args and not call.keywords:
-            return _mapping_parts(func.value, scope, depth + 1)
-        if func.attr == "fromkeys" and _builds_a_mapping(scope.resolve(func.value)):
-            keys = call.args[0] if call.args else None
-            given = keys is not None and any(_detail_key(k, scope) for k in _literal_items(keys))
-            return set(), given
-    target = scope.resolve(func)
-    if target in (copy.copy, copy.deepcopy) and call.args:
-        return _mapping_parts(call.args[0], scope, depth + 1)
-    if target is typing.cast and len(call.args) == 2:
-        return _mapping_parts(call.args[1], scope, depth + 1)
-    if _builds_a_mapping(target):
-        return _merged(list(call.args), list(call.keywords), scope, depth)
-    return set(), False
-
-
-def _mapping_facts(frame: _Frame, scope: _Scope) -> tuple[dict[str, set[str]], set[str]]:
-    """What a function does with mappings, anywhere in it (nested functions, lambdas
-    and comprehensions too): which names it ties together, and which ones it gives
-    a `detail` key. Order and rebinding don't count."""
-    if frame.facts is not None:
-        return frame.facts
-    edges: dict[str, set[str]] = {}
-    detailed: set[str] = set()
-
-    def tie(name: str, other: str) -> None:
-        edges.setdefault(name, set()).add(other)
-        edges.setdefault(other, set()).add(name)
-
-    def take(name: str, found: tuple[set[str], bool]) -> None:
-        for other in found[0]:
-            tie(name, other)
-        if found[1]:
-            detailed.add(name)
-
-    def keyed(name: str, key: ast.expr | None) -> None:
-        if _detail_key(key, scope):
-            detailed.add(name)
-
-    for node in ast.walk(frame.node):
-        if isinstance(node, ast.Assign):
-            bound = [t.id for t in node.targets if isinstance(t, ast.Name)]
-            for name in bound:
-                take(name, _mapping_parts(node.value, scope))
-            for name, other in itertools.pairwise(bound):
-                tie(name, other)  # `a = b = {}`
-            for target in node.targets:
-                if isinstance(target, ast.Tuple | ast.List):
-                    values = _literal_items(node.value)
-                    starred = any(isinstance(v, ast.Starred) for v in [*target.elts, *values])
-                    if len(values) == len(target.elts) and not starred:
-                        for each, value in zip(target.elts, values, strict=True):
-                            if isinstance(each, ast.Name):
-                                take(each.id, _mapping_parts(value, scope))
-        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and isinstance(node.target, ast.Name):
-            if node.value is not None:
-                take(node.target.id, _mapping_parts(node.value, scope))
-        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
-            if isinstance(node.target, ast.Name):
-                take(node.target.id, _mapping_parts(node.value, scope))
-        elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
-            if isinstance(node.target, ast.Name):
-                for item in _literal_items(node.iter):  # `for part in (body,):`
-                    take(node.target.id, _mapping_parts(item, scope))
-        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-            if isinstance(node.value, ast.Name):
-                keyed(node.value.id, node.slice)
-        elif isinstance(node, ast.Call):
-            _call_facts(node, scope, take, keyed)
-    frame.facts = (edges, detailed)
-    return frame.facts
-
-
-def _call_facts(
-    node: ast.Call,
-    scope: _Scope,
-    take: Callable[[str, tuple[set[str], bool]], None],
-    keyed: Callable[[str, ast.expr | None], None],
-) -> None:
-    """A call that writes keys into a local: its own `update`, `|=`, `setdefault` or
-    `__setitem__`, dict's unbound ones on it, or `operator.setitem` / `operator.ior`."""
-    func = node.func
-    args = list(node.args)
-    receiver: str | None = None
-    method = ""
-    if isinstance(func, ast.Attribute):
-        method = func.attr
-        if _builds_a_mapping(scope.resolve(func.value)):
-            # `dict.update(body, ...)`: the local is the first argument.
-            if args and isinstance(args[0], ast.Name):
-                receiver, args = args[0].id, args[1:]
-        elif isinstance(func.value, ast.Name):
-            receiver = func.value.id
-    target = scope.resolve(func)
-    if target in (operator.setitem, operator.ior) and args and isinstance(args[0], ast.Name):
-        receiver, args = args[0].id, args[1:]
-        method = "__setitem__" if target is operator.setitem else "update"
-    if receiver is None:
-        return
-    if method in ("update", "__ior__"):
-        take(receiver, _merged(args, list(node.keywords), scope, 0))
-    elif method in ("setdefault", "__setitem__"):
-        keyed(receiver, args[0] if args else None)
-
-
-def _has_detail(name: str, scope: _Scope, depth: int = 0) -> bool:
-    """Whether anything tied to `name` has a `detail` key: one the function gives it,
-    or a module-level (or outer function's) mapping it's tied to."""
-    if depth > 10:
-        return False
-    found = scope.local(name)
-    if found is None:
-        held = scope.resolve(ast.Name(id=name, ctx=ast.Load()))
-        return isinstance(held, dict) and "detail" in cast("dict[object, object]", held)
-    where = found[1]
-    frame = where.frames[-1]
-    edges, detailed = _mapping_facts(frame, where)
-    members, queue = {name}, [name]
-    while queue:
-        for other in edges.get(queue.pop(), set()) - members:
-            members.add(other)
-            queue.append(other)
-    if members & detailed:
+    if any(isinstance(o, type) and issubclass(o, StarletteHTTPException) for o in options):
         return True
-    # A tied name this function doesn't bind is a module's or an outer function's.
-    return any(_has_detail(m, where, depth + 1) for m in members if m not in frame)
+    return target is UNRESOLVED and ast.unparse(call.func).endswith("HTTPException")
 
 
-def _detail_mapping(node: ast.expr, scope: _Scope) -> bool:
-    """A mapping with a `detail` key: written in place (`{"detail": ...}`,
-    `dict(detail=...)`, a copy or merge of one), or a name whose tie set has one
-    anywhere in the function (see `_mapping_facts`), or a module-level one."""
-    names, detail = _mapping_parts(node, scope)
-    return detail or any(_has_detail(name, scope) for name in names)
+def _mentions_detail(node: ast.AST, scope: _Scope) -> bool:
+    """`"detail"` written as a string, or a `detail=` keyword on anything but an HTTP
+    exception, anywhere in `node`."""
+    for each in ast.walk(node):
+        if isinstance(each, ast.Constant) and each.value == "detail":
+            return True
+        if isinstance(each, ast.Call) and any(kw.arg == "detail" for kw in each.keywords):
+            if not _http_exception(each, scope):
+                return True
+    return False
+
+
+def _value_mentions_detail(value: object, seen: set[int] | None = None) -> bool:
+    """A value with no source to read (an import, a module built in a test) that
+    holds the string `"detail"` anywhere in its data or its attributes."""
+    seen = set() if seen is None else seen
+    if id(value) in seen:
+        return False
+    seen.add(id(value))
+    if isinstance(value, str):
+        return value == "detail"
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value).items()
+        return any(_value_mentions_detail(x, seen) for pair in items for x in pair)
+    if isinstance(value, list | tuple | set | frozenset):
+        return any(_value_mentions_detail(x, seen) for x in cast("list[object]", value))
+    if isinstance(value, ModuleType | type) or callable(value):
+        return False  # code, not data: a module, a class or a function has source of its own
+    attributes = getattr(value, "__dict__", None)
+    return isinstance(attributes, dict) and _value_mentions_detail(attributes, seen)
+
+
+def _mentions_detail_at(scope: _Scope) -> bool:
+    """Whether the function a call sits in mentions `detail`: anywhere in its whole
+    def (defaults, decorators, nested functions and lambdas too), or in the
+    assignment of a name it reads, in an enclosing function or the module."""
+    if not scope.frames:
+        return False
+    frame = scope.frames[-1]
+    if _mentions_detail(frame.node, scope):
+        return True
+    read = {n.id for n in ast.walk(frame.node) if isinstance(n, ast.Name)}
+    for name in sorted(read):
+        found = scope.local(name)
+        if found is not None:
+            how, where = found
+            outside = where.frames[-1] is not frame
+            if outside and any(_mentions_detail(statement, where) for statement in how):
+                return True
+            continue
+        statements = scope.assigns.get(name)
+        if statements is not None:
+            if any(_mentions_detail(statement, scope) for statement in statements):
+                return True
+        elif _value_mentions_detail(scope.resolve(ast.Name(id=name, ctx=ast.Load()))):
+            return True
+    return False
 
 
 def _call_kind_of(
@@ -1232,8 +1122,9 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
     pinned to another code, every call to a status pass-through helper, and
     every bare name it can't resolve that's raised or called like a response.
     """
-    calls = _Calls(module)
-    calls.visit(ast.parse(source))
+    tree = ast.parse(source)
+    calls = _Calls(module, _module_assigns(tree))
+    calls.visit(tree)
     passthrough_bodies = {(home, name) for name, (home, *_) in STATUS_PASSTHROUGH.items()}
     checked, bad = 0, []
     for owner, node, scope, raised, returned in calls.found:
@@ -1748,10 +1639,6 @@ def test_a_local_values_method_that_looks_like_a_422_fails(source: str) -> None:
             "    return self.reply(payload, code)",
             id="another key through an alias",
         ),
-        pytest.param(
-            "payload = {}\n    payload.get('x', {'detail': [1]})\n    return self.reply(payload, code)",
-            id="a method that doesn't write",
-        ),
     ],
 )
 def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
@@ -1762,20 +1649,35 @@ def test_a_local_values_ordinary_method_is_left_alone(source: str) -> None:
     ) == (0, [])
 
 
-def test_a_dict_name_that_isnt_dict_gives_no_detail_mapping() -> None:
-    """`dict(detail=...)` counts only when `dict` is the builtin; here the module's
-    own `dict` is a helper, so the call is opaque and stays out."""
+def test_a_detail_keyword_on_any_helper_is_a_mention() -> None:
+    """Fix 7: a `detail=` keyword counts on anything but an HTTP exception, even a
+    helper the module calls `dict`."""
     module = ModuleType("planted")
     vars(module).update(dict=_harmless_helper)
     source = "def f(self, code):\n    return self.reply(dict(detail=[1]), code)\n"
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert "can't resolve self.reply" in bad[0]
+
+
+def test_a_detail_keyword_on_an_http_exception_is_not_a_mention() -> None:
+    """The keyword on an HTTP exception is that exception's own detail, checked as one."""
+    module = ModuleType("planted")
+    vars(module).update(HTTPException=StarletteHTTPException)
+    source = (
+        "def f(self, value, code):\n"
+        "    if not value:\n"
+        "        raise HTTPException(status_code=404, detail='Not found')\n"
+        "    return self.reply(value, code)\n"
+    )
     assert detail_violations(source, "planted.py", module) == (0, [])
 
 
-# Fix 6, ruling 2: the detail mapping is order-blind within a function. A returned
-# local value's method is a site when a positional argument's tie set (`a = b`,
-# `.copy()`, `dict(b)`, `{**b}`, `|`, either way, transitively) has a `detail` key
-# anywhere in the function, however the mapping is built or written. Each form is
-# pinned as a site, and again with `error` in place of `detail` as a guard.
+# Fix 6 listed every way to build, write or tie a mapping with a `detail` key; fix 7
+# makes the rule blind to the form: a returned local value's method with an argument
+# that isn't a literal is a site in any function that mentions `detail` (see
+# `_mentions_detail_at`). Each form stays pinned as a site, and again with `error` in
+# place of `detail` as a guard.
 
 #: (form, source) for each way a returned argument can carry a `detail` key.
 _DETAIL_FORMS: list[tuple[str, str]] = [
@@ -1838,7 +1740,10 @@ _DETAIL_FORMS: list[tuple[str, str]] = [
         "body = copy.copy(ERRORS)\n    return responder.reply(body, status)",
     ),
     ("b17 a module mapping copied in place", "return responder.reply(ERRORS.copy(), status)"),
-    ("b17 a module mapping through an attribute", "return responder.reply(ns.ERRORS, status)"),
+    (
+        "b17 a module mapping through an attribute",
+        "return responder.reply(DETAILS_NS.ERRORS, status)",
+    ),
     (
         "b15 a key through a local",
         "name = 'detail'\n    body = {name: [1]}\n    return responder.reply(body, status)",
@@ -2026,6 +1931,79 @@ _DETAIL_FORMS: list[tuple[str, str]] = [
 ]
 
 
+#: Fable's G-2 forms and Codex's R2-M13 and R2-M14, which fix 6's list missed.
+_FIX7_FORMS: list[tuple[str, str]] = [
+    (
+        "g2 a defaultdict given the key by a read",
+        "body = defaultdict(list)\n    body['detail'].append(1)\n    return responder.reply(body, status)",
+    ),
+    (
+        "g2 dict of zip",
+        "body = dict(zip(['detail'], [[1]]))\n    return responder.reply(body, status)",
+    ),
+    (
+        "g2 a comprehension over pairs",
+        "body = {k: v for k, v in [('detail', [1])]}\n    return responder.reply(body, status)",
+    ),
+    (
+        "g2 a module dict written here",
+        "OTHER['detail'] = [1]\n    return responder.reply(OTHER, status)",
+    ),
+    (
+        "g2 a comprehension copy",
+        "body = {'detail': [1]}\n    alias = {k: v for k, v in body.items()}\n"
+        "    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 a comprehension copy as the argument",
+        "body = {'detail': [1]}\n    return responder.reply({k: v for k, v in body.items()}, status)",
+    ),
+    (
+        "g2 dict of its items",
+        "body = {'detail': [1]}\n    alias = dict(body.items())\n    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 its own type called on it",
+        "body = {'detail': [1]}\n    alias = type(body)(body)\n    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 __copy__",
+        "body = {'detail': [1]}\n    alias = body.__copy__()\n    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 a tuple's item",
+        "body = {'detail': [1]}\n    alias = (body,)[0]\n    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 a star unpack",
+        "body = {'detail': [1]}\n    alias, *rest = body, 1\n    return responder.reply(alias, status)",
+    ),
+    (
+        "g2 with ... as",
+        "body = {'detail': [1]}\n    with ctx(body) as alias:\n        return responder.reply(alias, status)",
+    ),
+    (
+        "g2 a loop over a list",
+        "body = {'detail': [1]}\n    parts = [body]\n    for alias in parts:\n"
+        "        return responder.reply(alias, status)",
+    ),
+    (
+        "g2 a JSON round trip",
+        "body = {'detail': [1]}\n    alias = json.loads(json.dumps(body))\n"
+        "    return responder.reply(alias, status)",
+    ),
+    (
+        "R2-M13 a nested function's own import",
+        "body = {}\n    def fill():\n        from operator import setitem as put\n"
+        "        put(body, 'detail', [1])\n    fill()\n    return responder.reply(body, status)",
+    ),
+    (
+        "R2-M14 fromkeys of a local key list",
+        "keys = ['detail']\n    return responder.reply(dict.fromkeys(keys, [1]), status)",
+    ),
+]
+
+
 def _as_error(source: str) -> str:
     """The same shape with `error` where `detail` was."""
     return (
@@ -2041,7 +2019,10 @@ def _fix6_module() -> ModuleType:
     vars(module).update(
         ERRORS={"detail": [1]},
         OTHER={"error": 1},
-        ns=types.SimpleNamespace(ERRORS={"detail": [1]}, OTHER={"error": 1}),
+        DETAILS_NS=types.SimpleNamespace(ERRORS={"detail": [1]}),
+        OTHER_NS=types.SimpleNamespace(OTHER={"error": 1}),
+        defaultdict=collections.defaultdict,
+        json=json,
         DETAIL="detail",
         ERROR="error",
         copy=copy,
@@ -2056,13 +2037,15 @@ def _fix6_module() -> ModuleType:
 
 def _fix6_violations(source: str) -> tuple[int, list[str]]:
     return detail_violations(
-        f"def f(self, code, responder, status, payload, key):\n    {source}\n",
+        f"def f(self, code, responder, status, payload, key, ctx, log):\n    {source}\n",
         "planted.py",
         _fix6_module(),
     )
 
 
-@pytest.mark.parametrize("source", [pytest.param(src, id=form) for form, src in _DETAIL_FORMS])
+@pytest.mark.parametrize(
+    "source", [pytest.param(src, id=form) for form, src in [*_DETAIL_FORMS, *_FIX7_FORMS]]
+)
 def test_a_detail_key_given_any_way_makes_a_site(source: str) -> None:
     checked, bad = _fix6_violations(source)
     assert checked == 1
@@ -2071,7 +2054,8 @@ def test_a_detail_key_given_any_way_makes_a_site(source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "source", [pytest.param(_as_error(src), id=form) for form, src in _DETAIL_FORMS]
+    "source",
+    [pytest.param(_as_error(src), id=form) for form, src in [*_DETAIL_FORMS, *_FIX7_FORMS]],
 )
 def test_the_same_shapes_with_another_key_are_left_alone(source: str) -> None:
     assert "detail" not in source
@@ -2083,41 +2067,189 @@ def test_the_same_shapes_with_another_key_are_left_alone(source: str) -> None:
     [
         pytest.param(
             "body = self.build(code)\n    return responder.reply(body, status)",
-            id="b19 a helper's return",
-        ),
-        pytest.param(
-            "body = {'error': {'detail': [1]}}\n    return responder.reply(body, status)",
-            id="b20 nested under another key",
-        ),
-        pytest.param(
-            "body = {key: [1]}\n    return responder.reply(body, status)", id="b18 an opaque key"
-        ),
-        pytest.param(
-            "body = {}\n    self.fill(body)\n    return responder.reply(body, status)",
-            id="w15 a helper writes it",
-        ),
-        pytest.param(
-            "body = {}\n    body.get('x', {'detail': [1]})\n    return responder.reply(body, status)",
-            id="w14 a method that doesn't write",
-        ),
-        pytest.param(
-            "body = {}\n    body.pop('detail', None)\n    return responder.reply(body, status)",
-            id="w14 a method given the key that doesn't write it",
-        ),
-        pytest.param(
-            "items = []\n    items += {'detail': [1]}\n    return responder.reply(items, status)",
-            id="t7 another augmented operator isn't a merge",
+            id="B2 a helper's return",
         ),
         pytest.param(
             "body = {}\n    alias = self.wrap(body)\n    alias['x'] = 1\n    return responder.reply(alias, status)",
-            id="t18 a helper's return",
+            id="B2 a helper's return, tied",
+        ),
+        pytest.param(
+            "body = {}\n    self.fill(body)\n    return responder.reply(body, status)",
+            id="B2 a helper writes it",
+        ),
+        pytest.param(
+            "body = {key: [1]}\n    return responder.reply(body, status)", id="an opaque key"
+        ),
+        pytest.param("return self.helper(payload, code)", id="no detail at all"),
+        pytest.param(
+            "body = {'detail': [1]}\n    self.reply(body, status)\n    return None",
+            id="not returned",
+        ),
+    ],
+)
+def test_a_function_that_doesnt_mention_detail_is_left_alone(source: str) -> None:
+    assert _fix6_violations(source) == (0, [])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "body = {'error': {'detail': [1]}}\n    return responder.reply(body, status)",
+            id="nested under another key",
+        ),
+        pytest.param(
+            "body = {}\n    body.get('x', {'detail': [1]})\n    return responder.reply(body, status)",
+            id="a method that doesn't write",
+        ),
+        pytest.param(
+            "body = {}\n    body.pop('detail', None)\n    return responder.reply(body, status)",
+            id="a method given the key that doesn't write it",
+        ),
+        pytest.param(
+            "items = []\n    items += {'detail': [1]}\n    return responder.reply(items, status)",
+            id="another augmented operator",
         ),
         pytest.param(
             "other = {'detail': [1]}\n    body = {}\n    return responder.reply(body, status)",
             id="an untied local has it",
         ),
-        pytest.param("return self.helper(payload, code)", id="no detail key at all"),
+        pytest.param(
+            "body = {}\n    x = body.get('detail')\n    return responder.reply(body, status)",
+            id="Fable's detail read only",
+        ),
+        pytest.param(
+            "other = {'detail': [1]}\n    body = {'ok': 1}\n    log(other)\n"
+            "    return responder.reply(body, status)",
+            id="Fable's other local has it",
+        ),
+        pytest.param(
+            "body = self.build(code, detail=True)\n    return responder.reply(body, status)",
+            id="B2 narrowed: a helper's return where detail is mentioned",
+        ),
     ],
 )
-def test_a_detail_key_outside_the_tie_set_is_left_alone(source: str) -> None:
-    assert _fix6_violations(source) == (0, [])
+def test_any_mention_of_detail_makes_a_site(source: str) -> None:
+    """Guards fix 6 and earlier kept out: they mention `detail`, so they're sites now."""
+    checked, bad = _fix6_violations(source)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param("'det' + 'ail'", id="concatenated"),
+        pytest.param("f'{DET}ail'", id="an f-string"),
+        pytest.param("''.join(['det', 'ail'])", id="joined"),
+        pytest.param("chr(100) + 'etail'", id="chr"),
+    ],
+)
+def test_a_detail_key_spelled_only_by_computation_stays_out(key: str) -> None:
+    """B4: nobody writes the key this way by accident."""
+    module = _fix6_module()
+    vars(module).update(DET="det")
+    source = f"def f(self, responder, status):\n    body = {{{key}: [1]}}\n    return responder.reply(body, status)\n"
+    assert detail_violations(source, "planted.py", module) == (0, [])
+
+
+def test_a_detail_key_parsed_from_a_string_stays_out() -> None:
+    """B4 too: the key is only inside a JSON string."""
+    source = (
+        "def f(self, responder, status):\n"
+        "    body = json.loads('{\"detail\": [1]}')\n"
+        "    return responder.reply(body, status)\n"
+    )
+    assert detail_violations(source, "planted.py", _fix6_module()) == (0, [])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "response = responder.reply(payload, status)\n    return response",
+            id="through a name",
+        ),
+        pytest.param("return None if code else responder.reply(payload, status)", id="an arm"),
+        pytest.param("return code or responder.reply(payload, status)", id="an or"),
+    ],
+)
+def test_a_call_returned_another_way_counts_as_returned(source: str) -> None:
+    """Fix 7: a call whose result is returned through a name or a conditional arm."""
+    checked, bad = _fix6_violations(f"x = 'detail'\n    {source}")
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+class _Templates:
+    """An imported object holding the key in an attribute, with no source to read."""
+
+    def __init__(self) -> None:
+        self.body = {"detail": [1]}
+
+
+def test_a_literal_detail_mapping_alone_is_a_site() -> None:
+    """Every argument a literal, so only the literal itself can make it a site."""
+    checked, bad = _fix6_violations("return responder.reply({'detail': [1]})")
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_only_literal_arguments_stay_out_even_where_detail_is_mentioned() -> None:
+    """A literal without a `detail` key can't carry one, whatever else the function says."""
+    assert _fix6_violations("x = 'detail'\n    return responder.reply({'error': 1}, 400)") == (
+        0,
+        [],
+    )
+
+
+def test_a_module_list_holding_a_detail_mapping_mentions_it() -> None:
+    module = ModuleType("planted")
+    vars(module).update(TEMPLATES=[{"detail": [1]}])
+    source = "def f(responder, status):\n    return responder.reply(TEMPLATES[0], status)\n"
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_a_parameter_default_mentions_detail() -> None:
+    """Fable's G-2 parameter default: the whole def counts, defaults too."""
+    source = "def f(self, responder, status, body={'detail': [1]}):\n    return responder.reply(body, status)\n"
+    checked, bad = detail_violations(source, "planted.py", _fix6_module())
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_an_enclosing_functions_assignment_mentions_detail() -> None:
+    """A name the function reads from an enclosing function counts by its assignment there."""
+    source = (
+        "def outer(responder, status):\n"
+        "    body = {'detail': [1]}\n"
+        "    def inner():\n"
+        "        return responder.reply(body, status)\n"
+        "    return inner\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", _fix6_module())
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_an_objects_attribute_mentions_detail() -> None:
+    module = ModuleType("planted")
+    vars(module).update(TEMPLATES=_Templates())
+    source = "def f(responder, status):\n    return responder.reply(TEMPLATES.body, status)\n"
+    checked, bad = detail_violations(source, "planted.py", module)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
+
+
+def test_a_module_assignment_mentions_detail() -> None:
+    """A module-level name the function reads counts by its assignment in the module."""
+    source = (
+        "TEMPLATE = dict(detail=[1])\n"
+        "def f(responder, status):\n"
+        "    return responder.reply(TEMPLATE, status)\n"
+    )
+    checked, bad = detail_violations(source, "planted.py", None)
+    assert checked == 1
+    assert "can't resolve responder.reply" in bad[0]
