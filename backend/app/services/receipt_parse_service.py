@@ -198,8 +198,8 @@ def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
         _stored(_LITERS_COL, _converted(raw.get("volume"), raw.get("volume_unit"), ("L", "gal")))
     )
     kwh = _stored(_KWH_COL, _non_negative(_number(raw.get("kwh"))))
-    # A charge receipt (kWh and no litres) prices the kWh, so its price is read as printed.
-    per_kwh = kwh is not None and liters is None
+    # A charge receipt (kWh above 0 and no litres) prices the kWh, so its price is read as printed.
+    per_kwh = kwh is not None and kwh > 0 and liters is None
     price = (
         _number(raw.get("price_per_unit"))
         if per_kwh

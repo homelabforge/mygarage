@@ -338,6 +338,26 @@ class TestReceiptParse:
         )
         assert (draft["price_per_unit"], draft["price_basis"]) == (0.9246, "per_volume")
 
+    async def test_a_zero_kwh_beside_an_unread_volume_is_not_a_charge(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        # The volume's unit didn't read, so there are no litres, but 0 kWh doesn't make it a charge.
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {
+                "volume": 10,
+                "volume_unit": "bananas",
+                "kwh": 0,
+                "price_per_unit": 3.50,
+                "price_volume_unit": "gal",
+            },
+        )
+        assert draft["liters"] is None
+        assert (draft["price_per_unit"], draft["price_basis"]) == (0.9246, "per_volume")
+
     async def test_a_receipt_with_no_price_has_no_basis(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
     ):
