@@ -334,12 +334,10 @@ def _resolved_types(expr: ast.expr, scope: dict[str, object]) -> list[type] | No
 
 
 def _eager(node: ast.AST) -> Iterator[ast.AST]:
-    """The nodes that run when `node` runs. A generator expression's body and a
-    lambda's run later, wherever they're consumed; only the first iterable is
-    evaluated on the spot."""
+    """The nodes that run when `node` runs. A generator expression's body runs
+    later, wherever it's consumed; only the first iterable is evaluated on the
+    spot. (A lambda's body would too, but the walker refuses any lambda.)"""
     yield node
-    if isinstance(node, ast.Lambda):
-        return
     if isinstance(node, ast.GeneratorExp):
         yield from _eager(node.generators[0].iter)
         return
@@ -506,7 +504,9 @@ def _attribute_code(stored: object) -> Callable[..., Any] | str | None:
     """What reading an attribute stored as `stored` runs: an app getter or an app
     descriptor's `__get__` to read, a reason it can't be read, or None for a
     read that runs nothing of the app's (a value, a method, a library getter)."""
-    if isinstance(stored, property | functools.cached_property) or hasattr(stored, "wrapped"):
+    # A computed field is a plain property on the class by then: pydantic unwraps
+    # its decorator proxy when it builds the model.
+    if isinstance(stored, property | functools.cached_property):
         return _getter(stored)
     if not hasattr(type(stored), "__get__"):
         return None
@@ -526,9 +526,6 @@ def _getter(stored: object) -> Callable[..., Any] | None:
         return _own_code(stored.fget)
     if isinstance(stored, functools.cached_property):
         return _own_code(stored.func)
-    wrapped = getattr(stored, "wrapped", None)  # pydantic's proxy for a computed field
-    if isinstance(wrapped, property | functools.cached_property):
-        return _getter(wrapped)
     return None
 
 
@@ -1194,6 +1191,8 @@ class _Walker:
         if depth > 10:
             return False
         if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Sub) and self.dated(node.left) and self.dated(node.right):
+                return True  # one date less another is a timedelta
             return self.timedelta_like(node.left, depth + 1) or self.timedelta_like(
                 node.right, depth + 1
             )
@@ -1201,6 +1200,10 @@ class _Walker:
         if value is not None and self.timedelta_like(value, depth + 1):
             return True
         return timedelta in (self.receiver_types(node) or [])
+
+    def dated(self, node: ast.expr) -> bool:
+        """Whether a value is typed as a date or datetime."""
+        return any(issubclass(kind, date) for kind in self.receiver_types(node) or [])
 
     def fixed(self, node: ast.expr) -> bool:
         """A literal, a module-level name, or a call given only those: not the request's."""
@@ -1259,10 +1262,15 @@ class _Walker:
             return {node.value}
         if not isinstance(node, ast.Name):
             return None
+        found = self.static(node)
+        if isinstance(found, str):
+            return {found}  # a module-level name holding a str
         how = self.bindings.get(node.id, [])
+        if len(how) != 1:
+            return None
         loops = [n for n in ast.walk(self.tree) if isinstance(n, ast.For | ast.comprehension)]
         sources = [loop for loop in loops if any(t is how[0] for t in ast.walk(loop.target))]
-        if len(how) != 1 or len(sources) != 1:
+        if len(sources) != 1:
             return None
         loop = sources[0]
         table = self.statics(loop.iter)
@@ -1313,6 +1321,7 @@ class _Walker:
     def call(self, node: ast.Call, raised: bool) -> None:
         for arg in [*node.args, *(kw.value for kw in node.keywords)]:
             self.expr(arg)
+            self.callback(arg)
         func = node.func
         if not isinstance(func, ast.Name | ast.Attribute):
             self.expr(func)  # a lambda, a subscript, another call's result
@@ -1346,6 +1355,17 @@ class _Walker:
                 self.out.extend(_call_texts(node, self.scope, self.bindings))
             self.out.extend(_init_texts(error, self.ctx))
 
+    def callback(self, arg: ast.expr) -> None:
+        """App code handed to a call can be called by it (`sorted(v, key=_app_key)`),
+        so it's read, whether or not a ValueError `try` is around it."""
+        target = self.static(arg)
+        if target is _UNKNOWN and isinstance(arg, ast.Attribute):
+            if isinstance(arg.value, ast.Name) and arg.value.id in ("self", "cls"):
+                target = inspect.getattr_static(self.owner, arg.attr, _UNKNOWN)
+        code = _own_code(target) if target is not _UNKNOWN else None
+        if code is not None:
+            self.read(code, self.owner)
+
     def chained_super(self, node: ast.Call) -> bool:
         """`super().__init__(...)` (or `Base.__init__(self, ...)`) inside that same
         method: the constructor readers read every app class up the chain."""
@@ -1375,6 +1395,12 @@ class _Walker:
                 self.method(node, func, receiver, guarded)
                 return
         target = self.static(func)
+        if isinstance(target, functools.partial):
+            # A partial runs what it wraps: app code is read, anything else judged.
+            code = _own_code(target.func)
+            if code is not None:
+                self.read(code, self.owner)
+                return
         if _owned(type(target)) and not isinstance(target, type) and callable(target):
             # An app object called like a function runs its class's __call__: the
             # object is right there, so it's the one its class has.
@@ -1411,12 +1437,13 @@ class _Walker:
             if code is not None:
                 self.read(code, kind)
                 continue
-            if fixed or guarded:
-                continue
             definer = next(k for k in kind.__mro__ if func.attr in vars(k))
             qualified = f"{definer.__module__}.{definer.__qualname__}.{func.attr}"
             if qualified == "pydantic.main.BaseModel.model_dump" and _serializes(kind):
+                # App code runs in the dump, so a ValueError `try` doesn't cover it.
                 self.refuse(node, f"{kind.__name__} has a serializer of its own")
+                continue
+            if fixed or guarded:
                 continue
             if qualified not in _QUIET_CALLS:
                 qualified = f".{func.attr}"
@@ -1569,6 +1596,10 @@ class _Walker:
             kinds = self.receiver_types(node.value)
             if kinds is None or len(kinds) != 1:
                 return None
+            fields = getattr(kinds[0], "model_fields", {})
+            if node.attr in fields:
+                # A pydantic field holds what its annotation says.
+                return _hint_types(fields[node.attr].annotation)
             stored = inspect.getattr_static(kinds[0], node.attr, None)
             getter = stored.fget if isinstance(stored, property) else None
             return _hint_types(_return_hint(getter)) if getter is not None else None
@@ -1602,11 +1633,13 @@ def _constructor_texts(built: type, ctx: _Context) -> Iterator[str]:
     """
     meta_call = vars(type(built)).get("__call__")
     if meta_call is not None and _owned(type(built)):
-        # A library __call__ on an app metaclass (`__call__ = type.__call__`) just
-        # builds the instance, which the rest of this reads.
+        # `__call__ = type.__call__` just builds the instance, which the rest of
+        # this reads; any other __call__ that isn't app code can't be read.
         code = _own_code(meta_call)
         if code is not None:
             yield from _raised_texts(code, type(built), ctx)
+        elif meta_call is not type.__call__:
+            yield f"<unreadable {type(built).__name__}.__call__>"
     for name in ("__new__", "__init__"):
         for owner in built.__mro__:
             if name not in vars(owner) or owner is object:
@@ -1711,9 +1744,10 @@ def _replace_shape(node: ast.Call, _tree: ast.AST, _scope: dict[str, object]) ->
 
 
 def _split_shape(node: ast.Call, _tree: ast.AST, _scope: dict[str, object]) -> bool:
-    """`.split()` or `.split(" ")`: a separator that isn't a non-empty literal can
-    be empty, and that's a ValueError ("empty separator")."""
-    if node.keywords or len(node.args) > 1:
+    """`.split()`, `.split(" ")` or `.split(" ", n)`: a separator that isn't a
+    non-empty literal can be empty, and that's a ValueError ("empty separator").
+    A maxsplit can only be a TypeError."""
+    if node.keywords or len(node.args) > 2:
         return False
     if not node.args:
         return True
@@ -4711,3 +4745,589 @@ class _DumpsAFieldWhoseSubclassSerializes(BaseModel):
 
 def test_model_dump_counts_a_nested_subclass_serializer() -> None:
     _assert_texts(_texts_of(_DumpsAFieldWhoseSubclassSerializes), "has a serializer")
+
+
+# Fix round 2 probes: one per rule the round 17a re-review found unpinned, and
+# the residues it found (R-3 to R-7, R-10).
+
+
+class _SplitsBySepKeyword(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return value.split(sep=value)[0]
+
+
+class _SplitsByInputWithAMax(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return value.split(value, 1)[0]
+
+
+class _SplitsOnAnEmptyBytes(BaseModel):
+    x: bytes = b""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: bytes) -> bytes:
+        return value.split(b"")[0]
+
+
+class _SplitsQuietly(BaseModel):
+    """`.split(":", 1)` can't raise: a non-empty literal separator, a max split."""
+
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return value.split(":", 1)[0]
+
+
+class _ZipsAStarredInput(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        return [str(pair) for pair in zip(*value)]  # noqa: B905  # the shape under test
+
+
+class _Propped:
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from a module instance's property")
+
+
+_PROPPED = _Propped()
+
+
+class _ReadsAModuleInstanceProperty(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _ = _PROPPED.loud
+        return self
+
+
+class _ReadsAComputedField(BaseModel):
+    @computed_field
+    @property
+    def doubled(self) -> int:
+        raise ValueError("Words from a computed field read in a validator")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _ = self.doubled
+        return self
+
+
+class _LibraryGetDescriptor:
+    __get__ = staticmethod(print)
+
+
+class _HoldsALibraryGet:
+    thing = _LibraryGetDescriptor()
+
+
+_HOLDS_LIBRARY_GET = _HoldsALibraryGet()
+
+
+class _ReadsALibraryGet(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _ = _HOLDS_LIBRARY_GET.thing
+        return self
+
+
+class _GetsOneProperty(BaseModel):
+    """A literal name reads that property, not the others."""
+
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from the named property")
+
+    @property
+    def other(self) -> str:
+        raise ValueError("Words from another property")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        getattr(self, "loud", None)
+        return self
+
+
+_MIXED_TABLE = (("loud", "x"), (3, "y"))
+
+
+class _GetsMixedTableNames(BaseModel):
+    """A table with a non-str name: any property could be read."""
+
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from the named property")
+
+    @property
+    def other(self) -> str:
+        raise ValueError("Words from another property")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        for name, _ in _MIXED_TABLE:
+            getattr(self, name)  # pyright: ignore[reportArgumentType]  # the shape under test
+        return self
+
+
+_LOUD_NAME = "loud"
+
+
+class _GetsAModuleNamedProperty(BaseModel):
+    """R-3: a module-level str as the name, in a function with a loop."""
+
+    x: list[str] = []
+
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from the named property")
+
+    @property
+    def other(self) -> str:
+        raise ValueError("Words from another property")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        for _ in self.x:
+            pass
+        getattr(self, _LOUD_NAME)
+        return self
+
+
+class _TypedDynamic:
+    def __getattr__(self, name: str) -> object:
+        raise ValueError("Words from a typed __getattr__")
+
+
+def _find_typed_dynamic() -> _TypedDynamic:
+    return _TypedDynamic()
+
+
+class _GetsFromATypedDynamic(BaseModel):
+    x: str = ""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        getattr(_find_typed_dynamic(), self.x)
+        return self
+
+
+class _GetsFromAnUntypedDynamic(BaseModel):
+    x: str = ""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        getattr(_find_dynamic(), self.x)
+        return self
+
+
+class _ShiftsAFixedDateByInput(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        return (date(2026, 1, 1) + timedelta(days=1) * value).day
+
+
+class _ShiftsAFixedDateByAFixedProduct(BaseModel):
+    x: int = 0
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: int) -> int:
+        return (date(2026, 1, 1) + timedelta(days=1) * 2).day + value
+
+
+class _Tree(BaseModel):
+    child: _Tree | None = None
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        self.model_dump()
+        return self
+
+
+class _GuardsALibraryMethod(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        try:
+            value.index(":")
+            cast("Any", value).index(":")
+        except ValueError:
+            raise ValueError("Words for a missing colon") from None
+        return value
+
+
+class _GuardsABuiltSpec(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        code = ord(value[:1] or " ")
+        try:
+            return f"{code:{value}}"
+        except ValueError:
+            raise ValueError("Words for a bad format") from None
+
+
+type _GhostAlias = _NotDefinedAnywhere  # noqa: F821  # pyright: ignore[reportUndefinedVariable]  # a TYPE_CHECKING-only name
+
+
+def _takes_a_ghost(thing: _GhostAlias) -> None:
+    if thing.anything:
+        return
+
+
+class _ReadsAGhostHint(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _takes_a_ghost(cast("Any", None))
+        return self
+
+
+class _UnrelatedChecker:
+    def check(self, value: str) -> None:
+        raise ValueError("Words from an unrelated check")
+
+
+class _CallsATypedCheckOnly(BaseModel):
+    """`check` on a typed value reads its class and subclasses, never _UnrelatedChecker's."""
+
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        _ = _UnrelatedChecker
+        _find_base().check(value)
+        return value
+
+
+class _ReadsAClassLevelDescriptor(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _ = _WithADescriptor.loud
+        return self
+
+
+class _LoudIterable:
+    def __iter__(self) -> Iterator[str]:
+        raise ValueError("Words from __iter__")
+
+
+def _find_iterable():  # noqa: ANN202  # no hint on purpose
+    return _LoudIterable()
+
+
+class _EnumeratesAnAppIterable(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        enumerate(_find_iterable())
+        return self
+
+
+class _ZipsAnAppIterable(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        zip(_find_iterable(), "ab")  # noqa: B905  # strict=True raises ValueError
+        return self
+
+
+class _LoudParent:
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from an inherited property")
+
+
+class _QuietChild(_LoudParent):
+    pass
+
+
+def _find_child():  # noqa: ANN202  # no hint on purpose
+    return _QuietChild()
+
+
+class _GetsAnInheritedProperty(BaseModel):
+    x: str = ""
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        getattr(_find_child(), self.x)
+        return self
+
+
+def _app_check(word: str) -> None:
+    raise ValueError("Words from a partial's function")
+
+
+_PART = functools.partial(_app_check, "x")
+
+
+class _CallsAPartial(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _PART()
+        return self
+
+
+class _AssertingComputed(BaseModel):
+    @computed_field
+    @property
+    def checked(self) -> int:
+        raise AssertionError("Words from an asserting computed field")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        try:
+            self.model_dump()
+        except ValueError:
+            pass
+        return self
+
+
+def _app_key(value: str) -> str:
+    assert value, "Words from a sort key"
+    return value
+
+
+class _SortsWithAnAppKey(BaseModel):
+    x: list[str] = []
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: list[str]) -> list[str]:
+        try:
+            return sorted(value, key=_app_key)
+        except ValueError:
+            return value
+
+
+class _ShiftsByAField(BaseModel):
+    when: date | None = None
+    step: timedelta = timedelta(days=1)
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        if self.when is not None:
+            _ = self.when + self.step
+        return self
+
+
+class _PartialMeta(type):
+    __call__ = functools.partialmethod(type.__call__)  # pyright: ignore[reportAssignmentType]  # the shape under test
+
+
+class _PartialMetaBuilt(metaclass=_PartialMeta):
+    pass
+
+
+class _TypeCallMeta(type):
+    __call__ = type.__call__
+
+
+class _TypeCallMetaBuilt(metaclass=_TypeCallMeta):
+    pass
+
+
+class _BuildsWithAPartialMetaclass(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _PartialMetaBuilt()
+        return self
+
+
+class _BuildsWithTypeCall(BaseModel):
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        _TypeCallMetaBuilt()
+        return self
+
+
+_FIX2_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    ("split with sep=", _SplitsBySepKeyword, ".split"),
+    ("split on input with a max", _SplitsByInputWithAMax, ".split"),
+    ("split on an empty bytes", _SplitsOnAnEmptyBytes, ".split"),
+    ("split on a literal with a max (R-10)", _SplitsQuietly, []),
+    ("zip of a starred input", _ZipsAStarredInput, "builtins.zip"),
+    (
+        "a module instance's property",
+        _ReadsAModuleInstanceProperty,
+        ["Words from a module instance's property"],
+    ),
+    (
+        "a computed field read in a validator",
+        _ReadsAComputedField,
+        ["Words from a computed field read in a validator"],
+    ),
+    ("a descriptor whose __get__ is a library one", _ReadsALibraryGet, "__get__ can't be read"),
+    ("getattr with a literal and a default", _GetsOneProperty, ["Words from the named property"]),
+    (
+        "getattr over a table with a non-str name",
+        _GetsMixedTableNames,
+        ["Words from the named property", "Words from another property"],
+    ),
+    (
+        "getattr with a module-level name (R-3)",
+        _GetsAModuleNamedProperty,
+        ["Words from the named property"],
+    ),
+    (
+        "getattr with a built name, typed __getattr__",
+        _GetsFromATypedDynamic,
+        ["Words from a typed __getattr__"],
+    ),
+    (
+        "getattr with a built name, untyped __getattr__",
+        _GetsFromAnUntypedDynamic,
+        ["Words from __getattr__"],
+    ),
+    ("a fixed date shifted by input", _ShiftsAFixedDateByInput, "date arithmetic"),
+    ("a fixed date shifted by a fixed product", _ShiftsAFixedDateByAFixedProduct, []),
+    ("model_dump on a model that holds itself", _Tree, []),
+    (
+        "library methods under a ValueError guard",
+        _GuardsALibraryMethod,
+        ["Words for a missing colon"],
+    ),
+    ("a built spec under a ValueError guard", _GuardsABuiltSpec, ["Words for a bad format"]),
+    ("a hint naming a TYPE_CHECKING-only class", _ReadsAGhostHint, []),
+    (
+        "a typed method reads only its own classes",
+        _CallsATypedCheckOnly,
+        ["Words from an override"],
+    ),
+    ("a class-level app descriptor", _ReadsAClassLevelDescriptor, ["Words from a descriptor"]),
+    ("enumerate of an app iterable", _EnumeratesAnAppIterable, ["Words from __iter__"]),
+    ("zip of an app iterable", _ZipsAnAppIterable, ["Words from __iter__"]),
+    (
+        "getattr with a built name reaches inherited properties",
+        _GetsAnInheritedProperty,
+        ["Words from an inherited property"],
+    ),
+    ("a partial of app code (R-4)", _CallsAPartial, ["Words from a partial's function"]),
+    (
+        "an asserting computed field under a guard (R-5)",
+        _AssertingComputed,
+        "has a serializer of its own",
+    ),
+    ("an app sort key under a guard (R-5)", _SortsWithAnAppKey, ["Words from a sort key"]),
+    ("a timedelta field (R-6)", _ShiftsByAField, "date arithmetic"),
+    (
+        "a metaclass __call__ that isn't readable (R-7)",
+        _BuildsWithAPartialMetaclass,
+        "_PartialMeta.__call__",
+    ),
+    ("a metaclass __call__ that's type's own (R-7)", _BuildsWithTypeCall, []),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX2_ROWS],
+)
+def test_each_fix_round_two_rule_holds(model: type[BaseModel], expected: list[str] | str) -> None:
+    _assert_texts(_texts_of(model), expected)
+
+
+class _SplitsThreeWays(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        return cast("Any", value).split(":", 1, 2)[0]
+
+
+class _UnshiftsByADateSpan(BaseModel):
+    """`date - (date - date)` is date arithmetic too: the inner difference is a timedelta."""
+
+    x: date | None = None
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: date | None) -> date | None:
+        return None if value is None else date(2026, 1, 1) - (value - date(2020, 1, 1))
+
+
+_ONLY_LOUD = ("loud",)
+_ONLY_OTHER = ("other",)
+
+
+class _GetsANameBoundTwice(BaseModel):
+    """A name two loops bind can't be pinned to one table: any property could run."""
+
+    @property
+    def loud(self) -> str:
+        raise ValueError("Words from the named property")
+
+    @property
+    def other(self) -> str:
+        raise ValueError("Words from another property")
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        for name in _ONLY_LOUD:
+            pass
+        for name in _ONLY_OTHER:  # noqa: B007  # the second binding is the point
+            pass
+        getattr(self, name)  # pyright: ignore[reportPossiblyUnboundVariable]  # the shape under test
+        return self
+
+
+class _SortsWithAMethodKey(BaseModel):
+    x: list[str] = []
+
+    def _key(self, value: str) -> str:
+        assert value, "Words from a method used as a sort key"
+        return value
+
+    @model_validator(mode="after")
+    def _rule(self) -> Self:
+        try:
+            sorted(self.x, key=self._key)
+        except ValueError:
+            pass
+        return self
+
+
+_FIX2_MORE_ROWS: list[tuple[str, type[BaseModel], list[str] | str]] = [
+    ("split with three arguments", _SplitsThreeWays, ".split"),
+    ("a date less a date span", _UnshiftsByADateSpan, "date arithmetic"),
+    (
+        "getattr with a name bound twice",
+        _GetsANameBoundTwice,
+        ["Words from the named property", "Words from another property"],
+    ),
+    (
+        "an app method used as a callback",
+        _SortsWithAMethodKey,
+        ["Words from a method used as a sort key"],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [pytest.param(model, expected, id=row) for row, model, expected in _FIX2_MORE_ROWS],
+)
+def test_each_last_fix_round_two_rule_holds(
+    model: type[BaseModel], expected: list[str] | str
+) -> None:
+    _assert_texts(_texts_of(model), expected)
