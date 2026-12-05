@@ -32,6 +32,7 @@ import annotationlib
 import ast
 import builtins
 import collections
+import collections.abc
 import contextlib
 import copy
 import dataclasses
@@ -67,6 +68,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     EmailStr,
+    Field,
     PlainSerializer,
     PlainValidator,
     PrivateAttr,
@@ -702,20 +704,30 @@ class _Context:
         for root in roots:
             self.note_hint(root)
 
-    def note(self, obj: object, depth: int = 0) -> None:
-        """Record the app classes a value is, or holds one level down."""
-        if isinstance(obj, type):
-            if _owned(obj):
-                self.classes.add(obj)
-            return
-        if isinstance(obj, ModuleType) or inspect.isroutine(obj):
-            return
-        if _owned(type(obj)):
-            self.classes.add(type(obj))
-        if depth < 2 and isinstance(obj, dict | list | tuple | set | frozenset):
-            items = cast("dict[object, object]", obj).values() if isinstance(obj, dict) else obj
-            for item in list(cast("Iterable[object]", items))[:500]:
-                self.note(item, depth + 1)
+    def note(self, obj: object) -> None:
+        """Record the app classes a value is, or holds in a mapping or a collection at any
+        depth (each visited once, by id). An app object's attributes are the over-read's
+        to follow when it's handed on; what an iterator yields comes out untyped (B1)."""
+        seen: set[int] = set()
+        todo: list[object] = [obj]
+        while todo:
+            each = todo.pop()
+            if id(each) in seen or isinstance(each, ModuleType) or inspect.isroutine(each):
+                continue
+            seen.add(id(each))
+            if isinstance(each, type):
+                if _owned(each):
+                    self.classes.add(each)
+                continue
+            if _owned(type(each)):
+                self.classes.add(type(each))
+            if isinstance(each, collections.abc.Mapping):
+                mapping = cast("collections.abc.Mapping[object, object]", each)
+                todo.extend([*mapping.keys(), *mapping.values()])
+            elif isinstance(each, collections.abc.Collection) and not isinstance(
+                each, (*_FLAT, collections.abc.Iterator)
+            ):
+                todo.extend(cast("collections.abc.Collection[object]", each))
 
     def note_hint(self, hint: object) -> None:
         """Record the app classes a type hint names, at any depth."""
@@ -1110,25 +1122,59 @@ def _hint_classes(hint: object, seen: set[int] | None = None) -> set[type]:
     return found
 
 
-def _object_classes(obj: object, depth: int = 0) -> set[type]:
-    """The app classes a value is or holds: an app class itself, an app object's class
-    and what its attributes hold, a container's items, at any depth."""
-    if depth > 4 or isinstance(obj, ModuleType) or inspect.isroutine(obj):
-        return set()
-    if isinstance(obj, type):
-        return {obj} if _owned(obj) else set()
+#: Collections that only hold characters, bytes or ints: nothing to look into.
+_FLAT = (str, bytes, bytearray, memoryview, range)
+
+
+def _held_values(value: object) -> list[object]:
+    """What a value holds: a mapping's keys and values, a collection's items, and for
+    an app object or a `SimpleNamespace` the attributes in its `vars()` and its slots.
+    A library object's own attributes aren't walked (B5): logging's registry, say,
+    holds every logger in the process and every filter on them."""
+    held: list[object] = []
+    if isinstance(value, collections.abc.Mapping):
+        mapping = cast("collections.abc.Mapping[object, object]", value)
+        held.extend([*mapping.keys(), *mapping.values()])
+    elif isinstance(value, collections.abc.Collection) and not isinstance(value, _FLAT):
+        held.extend(cast("collections.abc.Collection[object]", value))
+    if not (_owned(type(value)) or isinstance(value, types.SimpleNamespace)):
+        return held
+    held.extend(getattr(value, "__dict__", {}).values())
+    for klass in type(value).__mro__:
+        slots = vars(klass).get("__slots__", ())
+        for slot in [slots] if isinstance(slots, str) else slots:
+            if slot not in ("__dict__", "__weakref__") and hasattr(value, slot):
+                held.append(getattr(value, slot))
+    return held
+
+
+def _unreadable_iterator(value: object) -> str:
+    return f"a {type(value).__name__} can't be looked into without using it up"
+
+
+def _object_classes(obj: object, reasons: list[str]) -> set[type]:
+    """The app classes a value is or holds, at any depth: an app class itself, an
+    object's class, and whatever a mapping, a collection, an object's `vars()` or its
+    slots hold, each visited once (by id). A module or a function holds no data here.
+    An iterator can't be looked into without using it up: a reason is added."""
     found: set[type] = set()
-    items: list[object] = []
-    if _owned(type(obj)):
-        found.add(type(obj))
-        items = list(getattr(obj, "__dict__", {}).values())
-    elif isinstance(obj, dict):
-        mapping = cast("dict[object, object]", obj)
-        items = [*mapping.keys(), *mapping.values()]
-    elif isinstance(obj, list | tuple | set | frozenset):
-        items = list(cast("Iterable[object]", obj))
-    for item in items[:500]:
-        found |= _object_classes(item, depth + 1)
+    seen: set[int] = set()
+    todo: list[object] = [obj]
+    while todo:
+        each = todo.pop()
+        if id(each) in seen or isinstance(each, ModuleType) or inspect.isroutine(each):
+            continue
+        seen.add(id(each))
+        if isinstance(each, type):
+            if _owned(each):
+                found.add(each)
+            continue
+        if _owned(type(each)):
+            found.add(type(each))
+        if isinstance(each, collections.abc.Iterator):
+            reasons.append(_unreadable_iterator(each))
+        elif not isinstance(each, _FLAT):
+            todo.extend(_held_values(each))
     return found
 
 
@@ -1172,7 +1218,7 @@ def _body_writes(cls: type) -> frozenset[str]:
     return frozenset(names)
 
 
-def _closure(seeds: Iterable[type]) -> list[type]:
+def _closure(seeds: Iterable[type], reasons: list[str]) -> list[type]:
     """An app object's closure: its class, the classes its typed fields and attributes
     hold, what a class attribute holds (an app descriptor, a constant), its app
     metaclass and every app subclass, over and over."""
@@ -1192,10 +1238,12 @@ def _closure(seeds: Iterable[type]) -> list[type]:
                 todo.extend(_hint_classes(hint))
             written = _body_writes(owner)
             for name, stored in list(vars(owner).items()):
-                # A dunder the class machinery wrote (pydantic's core schema) isn't an
-                # attribute the object holds; one the class body writes itself is.
-                if not (name.startswith("__") and name.endswith("__")) or name in written:
-                    todo.extend(_object_classes(stored))
+                # A dunder the class machinery wrote as data (pydantic's core schema)
+                # isn't an attribute the object holds; one the class body writes is,
+                # and so is any callable one (a decorator's method).
+                dunder = name.startswith("__") and name.endswith("__")
+                if not dunder or name in written or callable(stored):
+                    todo.extend(_object_classes(stored, reasons))
     return sorted(found, key=lambda c: (c.__module__, c.__qualname__))
 
 
@@ -1236,7 +1284,10 @@ def _library_dunder(cls: type, name: str) -> bool:
     if not _owned(definer):
         return True
     stored = vars(definer)[name]
-    return _generated(definer, name, getattr(stored, "__func__", stored))
+    func = getattr(stored, "__func__", stored)
+    # One `dataclasses` wrote, or any other callable that isn't app code (a method a
+    # decorator like `functools.total_ordering` wrote onto the class).
+    return _generated(definer, name, func) or (callable(func) and _own_code(func) is None)
 
 
 class _Walker:
@@ -1352,21 +1403,26 @@ class _Walker:
         """Non-app code was handed these: it can call anything on an app object, so
         every app method in the closure of every app class among them is read."""
         seeds: set[type] = set()
+        reasons: list[str] = []
         for value in values:
             if value is not None:
-                seeds |= self.held(value)
+                seeds |= self.held(value, reasons)
         for obj in objects:
-            seeds |= _object_classes(obj)
-        for cls in _closure(seeds):
+            seeds |= _object_classes(obj, reasons)
+        for cls in _closure(seeds, reasons):
             for code, _ in _every_method(cls):
                 self.read(code, cls)
+        for reason in dict.fromkeys(reasons):
+            self.refuse(node, reason)
 
-    def held(self, node: ast.expr, following: frozenset[str] = frozenset()) -> set[type]:
+    def held(
+        self, node: ast.expr, reasons: list[str], following: frozenset[str] = frozenset()
+    ) -> set[type]:
         """The app classes a value can be or hold at any depth, as far as it's typed."""
         # A splat's items are what the call gets: unpacking it iterates the value, and
         # a library's `__iter__` (a list's) hands the value on there.
         if isinstance(node, ast.NamedExpr):
-            return self.held(node.value, following)
+            return self.held(node.value, reasons, following)
         parts: list[ast.expr] | None = None
         if isinstance(node, ast.Tuple | ast.List | ast.Set):
             parts = node.elts
@@ -1377,12 +1433,12 @@ class _Walker:
         elif isinstance(node, ast.BoolOp):
             parts = node.values
         if parts is not None:
-            return set().union(*(self.held(part, following) for part in parts))
+            return set().union(*(self.held(part, reasons, following) for part in parts))
         if isinstance(node, ast.Name) and node.id in ("self", "cls"):
             return {self.owner} if _owned(self.owner) else set()
         values = self.statics(node)
         if values is not None:
-            return set().union(*(_object_classes(value) for value in values))
+            return set().union(*(_object_classes(value, reasons) for value in values))
         found: set[type] = set()
         if isinstance(node, ast.Name):
             for how in self.bindings.get(node.id, []):
@@ -1392,7 +1448,7 @@ class _Walker:
                     found |= _hint_classes(self.type_expression(how.annotation))
             value = self.assigned(node)
             if value is not None and node.id not in following:
-                found |= self.held(value, following | {node.id})
+                found |= self.held(value, reasons, following | {node.id})
         elif isinstance(node, ast.Call):
             found |= _hint_classes(self.call_hint(node))
         elif isinstance(node, ast.Attribute):
@@ -1737,24 +1793,26 @@ class _Walker:
         if not safe and not self.catches(node, ArithmeticError, ValueError):
             self.refuse(node, "this operator can raise on the value it's given")
 
-    def timedelta_like(self, node: ast.expr, depth: int = 0) -> bool:
+    def timedelta_like(self, node: ast.expr, following: frozenset[str] = frozenset()) -> bool:
         """Whether a value is (or is built from) a timedelta: anything typed as one (a
         call to one, a module-level one, a parameter hinted as one), arithmetic on
-        one, or a local assigned such arithmetic."""
-        if depth > 10:
-            return True  # too deep to follow: count it as one
+        one, or a local assigned such arithmetic. A name that leads back to itself
+        counts as one."""
         if isinstance(node, ast.BinOp):
             if self.dated(node.left) or self.dated(node.right):
                 # A date less a date is a timedelta, a date plus or minus a timedelta
                 # is a date, and an app date's own operator can hand back either:
                 # whatever it is, what it feeds is date arithmetic.
                 return True
-            return self.timedelta_like(node.left, depth + 1) or self.timedelta_like(
-                node.right, depth + 1
+            return self.timedelta_like(node.left, following) or self.timedelta_like(
+                node.right, following
             )
         value = self.assigned(node)
-        if value is not None and self.timedelta_like(value, depth + 1):
-            return True
+        if value is not None and isinstance(node, ast.Name):
+            if node.id in following:
+                return True
+            if self.timedelta_like(value, following | {node.id}):
+                return True
         return timedelta in (self.receiver_types(node) or [])
 
     def dated_and_untyped(self, left: ast.expr, right: ast.expr) -> bool:
@@ -2010,19 +2068,23 @@ class _Walker:
         return targets
 
     def invoke_all(self, node: ast.AST, found: object, owner: type | None = None) -> None:
-        """`invoke` on what's mentioned, and on every item of a container (a table)."""
-        todo: list[tuple[object, int]] = [(found, 0)]
+        """`invoke` on what's mentioned, and on everything a table holds: a mapping's keys
+        and values, a collection's items, at any depth (each once, by id). An iterator
+        can't be looked into without using it up, so it's refused."""
+        todo: list[object] = [found]
         seen: set[int] = set()
         while todo:
-            value, depth = todo.pop()
+            value = todo.pop()
             if id(value) in seen:
                 continue
             seen.add(id(value))
-            if isinstance(value, dict) and depth < 3:
-                items = cast("dict[object, object]", value).values()
-                todo.extend((item, depth + 1) for item in list(items)[:500])
-            elif isinstance(value, list | tuple | set | frozenset) and depth < 3:
-                todo.extend((item, depth + 1) for item in list(cast("list[object]", value))[:500])
+            if isinstance(value, collections.abc.Iterator) and not callable(value):
+                self.refuse(node, _unreadable_iterator(value))
+            elif isinstance(value, collections.abc.Mapping):
+                mapping = cast("collections.abc.Mapping[object, object]", value)
+                todo.extend([*mapping.keys(), *mapping.values()])
+            elif isinstance(value, collections.abc.Collection) and not isinstance(value, _FLAT):
+                todo.extend(cast("collections.abc.Collection[object]", value))
             else:
                 self.invoke(
                     node, value, None, guarded=False, owner=owner if value is found else None
@@ -2133,6 +2195,7 @@ class _Walker:
             return  # data handed to a call, not something it calls
         via_partial = False
         bound_objects: list[object] = []
+        partial_values: list[object] = []
         while True:
             if inspect.ismethod(target):
                 bound = target.__self__
@@ -2147,13 +2210,19 @@ class _Walker:
                 if definer is not functools.partial:
                     self.read_called(node, type(target))
                 self.read_bound(node, target)
-                bound_objects.extend([*target.args, *target.keywords.values()])
+                partial_values.extend([*target.args, *target.keywords.values()])
                 if call is not None:
                     call = _with_bound(target, call)
                 target = target.func
                 via_partial = True
             else:
                 break
+        if partial_values:
+            # `functools.partial` itself is handed what it binds, whatever it calls.
+            self.received(node, [], partial_values)
+        if read_off is not None and _own_code(target) is None and callable(target):
+            # A method a decorator or library wrote onto an app class is handed the object.
+            bound_objects.append(owner if read_off is _AN_INSTANCE else read_off)
         code = _own_code(target)
         if code is not None:
             self.read(code, owner or self.owner)
@@ -2215,6 +2284,8 @@ class _Walker:
             if not _owned(built) or _library_dunder(built, "__init__"):
                 self.received(node, _arguments(call), [built] if _owned(built) else [])
             return
+        for factory in _default_factories(built):
+            self.invoke(node, factory, None, guarded=False)
         library_words = issubclass(built, enum.Enum | BaseModel) or is_pydantic_dataclass(built)
         if _owned(built) and not library_words:
             self.out.extend(_constructor_texts(built, self.ctx))
@@ -2241,10 +2312,10 @@ class _Walker:
             self.refuse(node, f"{klass.__name__}.__call__ can't be read")
 
     def read_bound(self, node: ast.AST, partial: functools.partial[Any]) -> None:
-        """What's bound into a partial is handed on to what it wraps: app code is read,
-        and each value keeps its class for the dunders it meets."""
+        """What's bound into a partial is handed on to what it wraps: app code is read.
+        (The partial itself is handed each value, so `received` reads every method of
+        its class, the dunders it meets among them.)"""
         for value in [*partial.args, *partial.keywords.values()]:
-            self.ctx.note(value)
             self.invoke(node, value, None, guarded=False)
 
     def chained_super(self, node: ast.Call) -> bool:
@@ -2330,7 +2401,8 @@ class _Walker:
                 # App code runs in the dump, so a ValueError `try` doesn't cover it.
                 self.refuse(node, f"{kind.__name__} has a serializer of its own")
                 continue
-            if not _owned(definer):
+            if not _owned(definer) or (callable(stored) and _own_code(stored) is None):
+                # A library's method, or one a decorator wrote onto an app class.
                 self.builtin(qualified)
                 self.received(node, [receiver, *_arguments(node)])
             if fixed or guarded:
@@ -2416,7 +2488,7 @@ class _Walker:
             return out
         return None
 
-    def call_hint(self, node: ast.expr | None) -> object:
+    def call_hint(self, node: ast.expr | None, following: frozenset[str] = frozenset()) -> object:
         """The return hint of the app function a call reaches, when it can be found."""
         if not isinstance(node, ast.Call):
             return None
@@ -2425,7 +2497,7 @@ class _Walker:
             return self.type_expression(node.args[0])
         target = self.static(func)
         if target is _UNKNOWN and isinstance(func, ast.Attribute):
-            kinds = self.receiver_types(func.value)
+            kinds = self.receiver_types(func.value, following)
             hints = {
                 repr(_return_hint(inspect.getattr_static(kind, func.attr, None)))
                 for kind in kinds or []
@@ -2456,15 +2528,20 @@ class _Walker:
         except Exception:  # a hint it can't build is just unknown
             return None
 
-    def receiver_types(self, node: ast.expr) -> list[type] | None:
+    def receiver_types(
+        self, node: ast.expr, following: frozenset[str] = frozenset()
+    ) -> list[type] | None:
         """The classes a value can be, or None when the sweep can't tell. Each one is
         noted, so the dunders syntax runs on it are read through its MRO."""
-        kinds = self.types_of(node)
+        kinds = self.types_of(node, following)
         for kind in kinds or []:
             self.ctx.note(kind)
         return kinds
 
-    def types_of(self, node: ast.expr) -> list[type] | None:
+    def types_of(
+        self, node: ast.expr, following: frozenset[str] = frozenset()
+    ) -> list[type] | None:
+        """`receiver_types` without noting. A name that leads back to itself is untyped."""
         if isinstance(node, ast.Name) and node.id in ("self", "cls"):
             return [self.owner] if node.id == "self" else None
         values = self.statics(node)
@@ -2476,7 +2553,9 @@ class _Walker:
             if len(how) == 1 and isinstance(how[0], ast.arg):
                 return _hint_types(self.hints.get(node.id))
             value = self.assigned(node)
-            return None if value is None else self.receiver_types(value)
+            if value is None or node.id in following:
+                return None
+            return self.receiver_types(value, following | {node.id})
         if isinstance(node, ast.Dict | ast.DictComp):
             return [dict]
         if isinstance(node, ast.List | ast.ListComp):
@@ -2488,9 +2567,9 @@ class _Walker:
         if isinstance(node, ast.Constant):
             return [type(node.value)]
         if isinstance(node, ast.Call):
-            return _hint_types(self.call_hint(node))
+            return _hint_types(self.call_hint(node, following))
         if isinstance(node, ast.Attribute):
-            kinds = self.receiver_types(node.value)
+            kinds = self.receiver_types(node.value, following)
             if kinds is None or len(kinds) != 1:
                 return None
             fields = getattr(kinds[0], "model_fields", {})
@@ -2501,6 +2580,19 @@ class _Walker:
             getter = stored.fget if isinstance(stored, property) else None
             return _hint_types(_return_hint(getter)) if getter is not None else None
         return None
+
+
+def _default_factories(built: type) -> list[Callable[..., object]]:
+    """The default factories building an app class runs: a dataclass's, a pydantic
+    model's or a pydantic dataclass's fields' `default_factory`."""
+    if not _owned(built):
+        return []
+    found: list[object] = []
+    if dataclasses.is_dataclass(built):
+        found.extend(f.default_factory for f in dataclasses.fields(built))
+    for fields in (getattr(built, "model_fields", {}), getattr(built, "__pydantic_fields__", {})):
+        found.extend(field.default_factory for field in cast("dict[str, Any]", fields).values())
+    return [factory for factory in dict.fromkeys(found) if callable(factory)]
 
 
 def _constructor_texts(built: type, ctx: _Context) -> Iterator[str]:
@@ -2798,12 +2890,13 @@ def _message_texts(
     arg: ast.expr,
     scope: dict[str, object],
     bindings: dict[str, list[ast.AST]] | None = None,
-    depth: int = 0,
+    following: frozenset[str] = frozenset(),
 ) -> Iterator[str]:
     """The text an exception's message argument can hold.
 
     A local name is followed to its one plain assignment; one bound any other
-    way (a parameter, a loop) can't be read. A module-level str is read as is.
+    way (a parameter, a loop), or one that leads back to itself, can't be read.
+    A module-level str is read as is.
     """
     local = bindings or {}
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
@@ -2818,10 +2911,14 @@ def _message_texts(
         )
     elif isinstance(arg, ast.Name) and arg.id in local:
         how = local[arg.id]
-        if depth < 10 and len(how) == 1 and isinstance(how[0], ast.Assign | ast.AnnAssign):
+        if (
+            arg.id not in following
+            and len(how) == 1
+            and isinstance(how[0], ast.Assign | ast.AnnAssign)
+        ):
             value = how[0].value
             if value is not None:
-                yield from _message_texts(value, scope, bindings, depth + 1)
+                yield from _message_texts(value, scope, bindings, following | {arg.id})
                 return
         yield f"<unreadable {ast.unparse(arg)}>"
     elif isinstance(arg, ast.Name) and isinstance(scope.get(arg.id), str):
@@ -10605,7 +10702,7 @@ class _Registry8:
 
 def test_the_class_machinerys_dunders_stay_out_of_a_closure() -> None:
     """pydantic's core schema names the base, which would pull in every sibling."""
-    assert _closure({_DatedA8}) == [_DatedA8]
+    assert _closure({_DatedA8}, []) == [_DatedA8]
 
 
 class _AnnotatedRegistry8:
@@ -10614,7 +10711,7 @@ class _AnnotatedRegistry8:
 
 @pytest.mark.parametrize("registry", [_Registry8, _AnnotatedRegistry8], ids=["plain", "annotated"])
 def test_a_dunder_the_class_body_writes_is_in_the_closure(registry: type) -> None:
-    assert _closure({registry}) == sorted(
+    assert _closure({registry}, []) == sorted(
         [_Registered8, registry], key=lambda c: (c.__module__, c.__qualname__)
     )
 
@@ -11595,3 +11692,633 @@ class _NamesItsModelOddly(BaseModel):
 )
 def test_when_pydantic_is_handed_the_model(model: type[BaseModel], expected: list[str]) -> None:
     _assert_texts(_texts_of(model), expected)
+
+
+# Fix 9, ruling 4 (R2-M23): what a partial binds is handed on whatever it calls.
+
+
+class _Iterable9:
+    def __iter__(self) -> Iterator[object]:
+        raise AssertionError("Words from a bound iterable's __iter__")
+
+
+_ITERABLE = _Iterable9()
+
+
+def _takes_anything(value: object) -> object:
+    return value
+
+
+_COUNTS_IT = functools.partial(collections.Counter, _ITERABLE)
+_APP_CALLABLE_GETS_IT = functools.partial(_takes_anything, _ITERABLE)
+_LIBRARY_FUNCTION_GETS_IT = functools.partial(copy.copy, _ITERABLE)
+_BUILTIN_GETS_IT = functools.partial(iter, _ITERABLE)
+
+
+def _calls_a_partial_of_a_library_class() -> object:
+    try:
+        return _COUNTS_IT()
+    except ValueError:
+        return None
+
+
+def _calls_a_partial_of_app_code() -> object:
+    return _APP_CALLABLE_GETS_IT()
+
+
+def _calls_a_partial_of_a_library_function() -> object:
+    try:
+        return _LIBRARY_FUNCTION_GETS_IT()
+    except ValueError:
+        return None
+
+
+def _calls_a_partial_of_a_builtin() -> object:
+    try:
+        return _BUILTIN_GETS_IT()
+    except ValueError:
+        return None
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        pytest.param(_calls_a_partial_of_a_library_class, id="R2-M23 a library class"),
+        pytest.param(_calls_a_partial_of_app_code, id="app code"),
+        pytest.param(_calls_a_partial_of_a_library_function, id="a library function"),
+        pytest.param(_calls_a_partial_of_a_builtin, id="a builtin"),
+    ],
+)
+def test_a_partials_bound_values_are_handed_on_every_branch(probe: Callable[..., object]) -> None:
+    _assert_texts(_probe_texts(probe), ["Words from a bound iterable's __iter__"])
+
+
+# Rulings 5 and 8 (R2-M24, J-4): the closure walk has no depth limit and looks into
+# any mapping or collection, and an app object's or a `SimpleNamespace`'s attributes.
+
+
+class _Inner9:
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError("Words from an inner object's __eq__")
+
+    def __deepcopy__(self, memo: object) -> Self:
+        raise AssertionError("Words from a deep item's __deepcopy__")
+
+    __hash__ = None  # pyright: ignore[reportAssignmentType]  # comparable, so unhashable
+
+
+def _nested(levels: int) -> list[object]:
+    value: list[object] = [_Inner9()]
+    for _ in range(levels):
+        value = [value]
+    return value
+
+
+_DEEP = _nested(40)
+_LOOP: list[object] = [_Inner9()]
+_LOOP.append(_LOOP)
+_DEQUE: collections.deque[object] = collections.deque([_Inner9()])
+_PROXY = types.MappingProxyType({"a": _Inner9()})
+_NAMESPACE = types.SimpleNamespace(item=_Inner9())
+
+
+class _Slotted9:
+    __slots__ = ("item",)
+
+    def __init__(self) -> None:
+        self.item = _Inner9()
+
+
+_SLOTTED = _Slotted9()
+_GENERATOR = (item for item in [_Inner9()])
+_INNER_WORDS = ["Words from a deep item's __deepcopy__", "Words from an inner object's __eq__"]
+
+
+def _deep_copies_a_deep_list() -> object:
+    try:
+        return copy.deepcopy(_DEEP)
+    except ValueError:
+        return None
+
+
+def _deep_copies_a_loop() -> object:
+    try:
+        return copy.deepcopy(_LOOP)
+    except ValueError:
+        return None
+
+
+def _looks_in_a_deque(value: str) -> object:
+    try:
+        return value in _DEQUE
+    except ValueError:
+        return None
+
+
+def _looks_in_a_proxys_values(value: str) -> object:
+    try:
+        return value in _PROXY.values()
+    except ValueError:
+        return None
+
+
+def _compares_a_proxy_item(value: str) -> object:
+    try:
+        return _PROXY["a"] == value
+    except ValueError:
+        return None
+
+
+def _counts_in_a_deque(value: str) -> object:
+    try:
+        return _DEQUE.count(value)
+    except ValueError:
+        return None
+
+
+def _formats_a_namespace() -> object:
+    try:
+        return pprint.pformat(_NAMESPACE)
+    except ValueError:
+        return None
+
+
+def _formats_a_slotted_object() -> object:
+    try:
+        return pprint.pformat(_SLOTTED)
+    except ValueError:
+        return None
+
+
+def _formats_a_generator() -> object:
+    try:
+        return pprint.pformat(_GENERATOR)
+    except ValueError:
+        return None
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        pytest.param(_deep_copies_a_deep_list, id="R2-M24 a list 40 deep"),
+        pytest.param(_deep_copies_a_loop, id="a list that holds itself"),
+        pytest.param(_looks_in_a_deque, id="Y01 in a deque"),
+        pytest.param(_looks_in_a_proxys_values, id="Y02 in a mapping proxy's values"),
+        pytest.param(_compares_a_proxy_item, id="Y03 a mapping proxy's item"),
+        pytest.param(_counts_in_a_deque, id="Y14 a deque's count"),
+        pytest.param(_formats_a_namespace, id="a SimpleNamespace's attribute"),
+        pytest.param(_formats_a_slotted_object, id="an app object's slot"),
+    ],
+)
+def test_the_closure_walk_reaches_every_held_app_object(probe: Callable[..., object]) -> None:
+    _assert_texts(_probe_texts(probe), _INNER_WORDS)
+
+
+class _HoldsAGenerator9:
+    def __init__(self) -> None:
+        self.items = (item for item in [_Inner9()])
+
+
+_HOLDS_A_GENERATOR = _HoldsAGenerator9()
+
+
+def _hands_a_generator_to_app_code() -> object:
+    return _takes_anything(_GENERATOR)
+
+
+def _formats_an_object_holding_a_generator() -> object:
+    try:
+        return pprint.pformat(_HOLDS_A_GENERATOR)
+    except ValueError:
+        return None
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        pytest.param(_formats_a_generator, id="handed on"),
+        pytest.param(_formats_an_object_holding_a_generator, id="held by an app object"),
+        pytest.param(_hands_a_generator_to_app_code, id="mentioned in a call to app code"),
+    ],
+)
+def test_a_reached_generator_is_refused(probe: Callable[..., object]) -> None:
+    _assert_texts(_probe_texts(probe), "can't be looked into without using it up")
+
+
+# B5: a library object's own attributes aren't walked. Logging's registry holds every
+# logger in the process, and a logger-level filter runs only for records logged
+# straight to that logger, not for one a validator's module logger writes.
+
+_B5_LOGGER = logging.getLogger("tests.fix9.b5.validator")
+
+
+class _LoudFilter9(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        raise AssertionError("Words from a filter on another logger")
+
+
+_LOUD_FILTER = _LoudFilter9()
+
+
+class _LogsAWarning9(BaseModel):
+    x: str = ""
+
+    @field_validator("x")
+    @classmethod
+    def _rule(cls, value: str) -> str:
+        _B5_LOGGER.warning("Looked at %s", value)
+        return value
+
+
+def test_b5_an_app_object_only_a_library_object_holds_stays_out() -> None:
+    without = sorted(set(_texts_of(_LogsAWarning9)))
+    other = logging.getLogger("tests.fix9.b5.other")
+    other.addFilter(_LOUD_FILTER)
+    try:
+        with_filter = sorted(set(_texts_of(_LogsAWarning9)))
+    finally:
+        other.removeFilter(_LOUD_FILTER)
+    assert with_filter == without
+    assert "Words from a filter on another logger" not in with_filter
+
+
+# Ruling 7 (J-3): generated code that runs app code is read.
+
+
+def _bad_factory() -> str:
+    raise AssertionError("Words from a default factory")
+
+
+@dataclasses.dataclass
+class _Record9:
+    name: str = dataclasses.field(default_factory=_bad_factory)
+
+
+class _Modelled9(BaseModel):
+    name: str = Field(default_factory=_bad_factory)
+
+
+@functools.total_ordering
+class _Ordered9:
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __lt__(self, other: object) -> bool:
+        raise AssertionError("Words from __lt__ through total_ordering")
+
+    __hash__ = None  # pyright: ignore[reportAssignmentType]  # comparable, so unhashable
+
+    def at_least(self, other: object) -> bool:
+        try:
+            return self.__ge__(other)
+        except ValueError:
+            return False
+
+
+_FIRST, _SECOND = _Ordered9(), _Ordered9()
+
+
+def _builds_a_dataclass() -> object:
+    return _Record9()
+
+
+def _builds_a_model() -> object:
+    try:
+        return _Modelled9()
+    except ValueError:
+        return None
+
+
+def _compares_through_total_ordering() -> object:
+    return _FIRST >= _SECOND
+
+
+def _calls_a_written_method() -> object:
+    try:
+        return _FIRST.__ge__(_SECOND)
+    except ValueError:
+        return None
+
+
+def _calls_a_written_method_off_the_class() -> object:
+    try:
+        return _Ordered9.__ge__(1, 2)  # pyright: ignore[reportArgumentType]  # the shape under test
+    except ValueError:
+        return None
+
+
+def _calls_a_written_method_off_self() -> object:
+    return _FIRST.at_least(_SECOND)
+
+
+@pytest.mark.parametrize(
+    ("probe", "expected"),
+    [
+        pytest.param(_builds_a_dataclass, ["Words from a default factory"], id="Y06 a dataclass"),
+        pytest.param(_builds_a_model, ["Words from a default factory"], id="a pydantic model"),
+        pytest.param(
+            _compares_through_total_ordering,
+            ["Words from __lt__ through total_ordering"],
+            id="Y09 syntax",
+        ),
+        pytest.param(
+            _calls_a_written_method,
+            ["Words from __lt__ through total_ordering"],
+            id="a method call",
+        ),
+        pytest.param(
+            _calls_a_written_method_off_the_class,
+            ["Words from __lt__ through total_ordering"],
+            id="off the class",
+        ),
+        pytest.param(
+            _calls_a_written_method_off_self,
+            ["Words from __lt__ through total_ordering"],
+            id="off self",
+        ),
+    ],
+)
+def test_generated_code_that_runs_app_code_is_read(
+    probe: Callable[..., object], expected: list[str]
+) -> None:
+    _assert_texts(_probe_texts(probe), expected)
+
+
+# Ruling 5: every loop or recursion the sweep reaches, and why it ends. None stops at
+# a depth or an item count: a value or type walk keeps a visited set, a walk over
+# source ends with the source, and a followed name chain keeps the names it followed.
+
+_WALKS: dict[str, tuple[str, ...]] = {
+    "values, visited by id": (
+        "_object_classes",
+        "_Context.note",
+        "_Walker.invoke_all",
+    ),
+    "types, visited (classes or ids)": (
+        "_closure",
+        "_hint_classes",
+        "_subclasses",
+        "_Context.candidates",
+        "_Context.note_hint",
+        "_input_classes",
+        "_nested_models",
+        "_serializes",
+        "_forward_names",
+        "_hint_types",
+        "_typed_arms",
+        "_typed_parts",
+        "_defined",
+    ),
+    "asks, settled once each (ctx.done)": ("_Context.settle",),
+    "source, read once per function and class (ctx.seen)": (
+        "_raised_texts",
+        "_Walker.__init__",
+        "_Walker.run",
+        "_Walker.read",
+        "_constructor_texts",
+        "_init_texts",
+        "_one_init_texts",
+        "_method_texts",
+    ),
+    "one function's source, every node once": (
+        "_Walker.statement",
+        "_Walker.body",
+        "_Walker.expr",
+        "_Walker.truth",
+        "_Walker.bind",
+        "_Walker.raised",
+        "_Walker.call",
+        "_Walker.mentions",
+        "_Walker.attribute",
+        "_Walker.formatted",
+        "_Walker.operator",
+        "_Walker.dunders",
+        "_Walker.syntax_hands",
+        "_Walker.received",
+        "_Walker.method",
+        "_Walker.foreign",
+        "_Walker.call_local",
+        "_Walker.invoke",
+        "_Walker.construct",
+        "_Walker.builtin",
+        "_Walker.read_called",
+        "_Walker.read_bound",
+        "_Walker.plain_read",
+        "_Walker.read_attribute",
+        "_Walker.library_descriptor",
+        "_Walker.falls_back",
+        "_Walker.data_descriptor",
+        "_Walker.every_property",
+        "_Walker.chained_super",
+        "_Walker.callees",
+        "_Walker.having",
+        "_Walker.unpacks",
+        "_Walker.dated",
+        "_Walker.dated_and_untyped",
+        "_Walker.int_value",
+        "_Walker.fixed",
+        "_Walker.static",
+        "_Walker.lookup",
+        "_Walker.statics",
+        "_Walker.type_expression",
+        "_Walker.followed",
+        "_Walker.possible_strings",
+        "_mention_walk",
+        "_eager",
+        "_called",
+        "_foreign_call",
+        "_exception_class",
+        "_caught_types",
+        "_resolved_types",
+        "_call_texts",
+        "_arguments",
+        "_with_bound",
+        "_bound_value",
+        "_body_writes",
+        "_own_code",
+    ),
+    "a name chain, the names followed kept": (
+        "_Walker.held",
+        "_Walker.mentioned",
+        "_Walker.types_of",
+        "_Walker.receiver_types",
+        "_Walker.call_hint",
+        "_Walker.timedelta_like",
+        "_Walker.assigned",
+        "_message_texts",
+        "_assigned_parts",
+    ),
+}
+
+
+def _reached_walks(path: Path, entries: set[str]) -> set[str]:
+    """Every function the checker reaches from its entry points that loops with `while`
+    or calls back into itself, directly or through others. A call through an attribute
+    is matched by name to every method of that name (over, never under)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    defs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            defs[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
+                    defs[f"{node.name}.{item.name}"] = item
+    methods: dict[str, set[str]] = {}
+    for name in defs:
+        if "." in name:
+            methods.setdefault(name.split(".", 1)[1], set()).add(name)
+    edges: dict[str, set[str]] = {}
+    for name, func in defs.items():
+        out: set[str] = set()
+        for each in ast.walk(func):
+            if isinstance(each, ast.Name) and isinstance(each.ctx, ast.Load):
+                out.update(n for n in defs if n == each.id or n.startswith(f"{each.id}."))
+            elif isinstance(each, ast.Attribute) and isinstance(each.ctx, ast.Load):
+                base = each.value
+                if not (isinstance(base, ast.Call) and ast.unparse(base.func) == "super"):
+                    out.update(methods.get(each.attr, ()))
+        edges[name] = out
+    reached: set[str] = set()
+    todo = list(entries)
+    while todo:
+        name = todo.pop()
+        if name in reached or name not in defs:
+            continue
+        reached.add(name)
+        todo.extend(edges[name])
+
+    def back_to(start: str) -> bool:
+        seen: set[str] = set()
+        todo = list(edges[start] & reached)
+        while todo:
+            name = todo.pop()
+            if name == start:
+                return True
+            if name not in seen:
+                seen.add(name)
+                todo.extend(edges[name] & reached)
+        return False
+
+    return {
+        name
+        for name in reached
+        if back_to(name) or any(isinstance(n, ast.While) for n in ast.walk(defs[name]))
+    }
+
+
+def _stops_at_a_count(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """A `depth` parameter or comparison, or a slice that caps items (`[:500]`)."""
+    names = [a.arg for a in [*func.args.args, *func.args.kwonlyargs]]
+    for each in ast.walk(func):
+        if isinstance(each, ast.Compare) and "depth" in ast.unparse(each):
+            return True
+        if isinstance(each, ast.Slice) and isinstance(each.upper, ast.Constant):
+            bound = each.upper.value
+            if isinstance(bound, int) and bound >= 200:
+                return True
+    return "depth" in names
+
+
+def test_every_walk_the_sweep_reaches_is_listed_and_none_stops_at_a_count() -> None:
+    listed = {name for names in _WALKS.values() for name in names}
+    path = Path(__file__)
+    found = _reached_walks(path, {"_messages", "_texts_of"})
+    assert found - listed == set(), "a walk nobody classified"
+    assert listed - found == set(), "a listed walk the sweep no longer reaches"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    defs = {
+        f"{cls.name}.{item.name}" if cls is not None else item.name: item
+        for cls, item in [
+            *((None, n) for n in tree.body if isinstance(n, ast.FunctionDef)),
+            *(
+                (n, m)
+                for n in tree.body
+                if isinstance(n, ast.ClassDef)
+                for m in n.body
+                if isinstance(m, ast.FunctionDef)
+            ),
+        ]
+    }
+    assert [name for name in sorted(listed) if _stops_at_a_count(defs[name])] == []
+
+
+def test_the_value_walks_end_on_a_loop_and_go_any_depth() -> None:
+    reasons: list[str] = []
+    assert _object_classes(_LOOP, reasons) == {_Inner9}
+    assert _object_classes(_DEEP, reasons) == {_Inner9}
+    assert reasons == []
+    for value in (_LOOP, _DEEP):
+        ctx = _Context(set())
+        ctx.note(value)
+        assert _Inner9 in ctx.classes
+
+
+class _Picker9:
+    def pick(self, value: str) -> str:
+        raise AssertionError("Words from a default's table entry")
+
+
+_PICK_TABLE = {"a": _Picker9()}
+
+
+def _keeps_a_table_entry_as_a_default(
+    value: str, key: Callable[[str], str] = _PICK_TABLE["a"].pick
+) -> object:
+    return value, key
+
+
+def test_a_defaults_table_entry_is_read() -> None:
+    """A default is only mentioned, never run as an expression here, so the entry a table
+    lookup in it names is found by opening the table (`callees`)."""
+    _assert_texts(
+        _probe_texts(_keeps_a_table_entry_as_a_default), ["Words from a default's table entry"]
+    )
+
+
+def _multiplies_a_looping_name() -> object:
+    a = b  # noqa: F821, F823  # pyright: ignore[reportUnboundVariable]  # a loop it can't follow
+    b = a  # noqa: F841  # the loop's other half
+    return a * 2
+
+
+def test_a_name_that_loops_back_counts_as_a_span() -> None:
+    """Ruling 5: a followed name chain that leads back to itself ends, and counts."""
+    _assert_texts(_probe_texts(_multiplies_a_looping_name), "date arithmetic can overflow")
+
+
+def _raises_a_looping_message() -> None:
+    message = text  # noqa: F821, F823  # pyright: ignore[reportUnboundVariable]  # a loop it can't follow
+    text = message  # noqa: F841  # the loop's other half
+    raise ValueError(message)
+
+
+def test_a_message_that_loops_back_is_unreadable() -> None:
+    _assert_texts(_probe_texts(_raises_a_looping_message), "<unreadable message>")
+
+
+class _Hook9:
+    def __call__(self) -> None:
+        raise AssertionError("Words from a hook a decorator set")
+
+
+class _Hooked9:
+    pass
+
+
+setattr(_Hooked9, "__hook__", _Hook9())  # noqa: B010  # set from outside the body, as a decorator would
+_HOOKED = _Hooked9()
+
+
+def _formats_an_object_with_a_set_hook() -> object:
+    try:
+        return pprint.pformat(_HOOKED)
+    except ValueError:
+        return None
+
+
+def test_a_callable_dunder_set_from_outside_is_in_the_closure() -> None:
+    """Ruling 7 (b): only a non-callable dunder the class body doesn't write stays out."""
+    _assert_texts(
+        _probe_texts(_formats_an_object_with_a_set_hook), ["Words from a hook a decorator set"]
+    )
