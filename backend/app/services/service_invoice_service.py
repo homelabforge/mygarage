@@ -5,9 +5,9 @@ a service or tax invoice, a job card, a quote. Two paths, like the document
 reader it builds on:
 
 * A PDF with a text layer has its text laid out row by row
-  (``document_images.pdf_layout_text``: PyMuPDF words grouped by line, so a
+  (``document_images.pdf_layout_pages``: PyMuPDF words grouped by line, so a
   table row stays one line with its columns in order) and sent to the text
-  model (``llm_model``).
+  model (``llm_model``). A page of it with next to no text is a scan: OCR'd.
 * A photo or scanned PDF is OCR'd (Tesseract keeps a table row on one line)
   and the text goes to the same text model. Measured on a 23-line tax
   invoice: OCR + qwen2.5:7b had the workshop, date, odometer, tax and total
@@ -34,10 +34,12 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from itertools import chain
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -48,18 +50,20 @@ from app.models.vendor import Vendor
 from app.schemas._money import MONEY_MAX
 from app.services import document_reader_service, llm_client
 from app.services.document_images import (
+    MIN_TEXT_CHARS,
     PdfBusyError,
     PhotoTooLargeError,
-    has_text_layer,
     is_pdf,
-    pdf_layout_text,
+    pdf_layout_pages,
     to_images,
 )
 from app.services.document_prompts import prompt_for
 from app.services.read_budget import READ_BUDGET_SECONDS, ReadTimedOutError
+from app.utils.currency import is_valid_currency_code
 from app.utils.date_order import resolve_date_order
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
+from app.utils.units import UnitConverter
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +72,8 @@ KIND = "service_invoice"
 MAX_TEXT_CHARS = 14_000
 #: Less OCR text than this is a photo OCR could not read: try the vision model.
 MIN_OCR_CHARS = 150
+#: Less text than this on a page of a searchable PDF: a scanned page, OCR'd.
+MIN_PAGE_CHARS = 40
 MAX_PAGES = 4
 MAX_LINES = 80
 DESCRIPTION_MAX = 200
@@ -116,8 +122,13 @@ def _number(value: Any, *, whole: bool = False) -> Decimal | None:
 
 
 def _parse_number_text(value: str, *, whole: bool) -> Decimal | None:
-    # Anything Decimal can't read (no digits, "1.2.3,4") is None below.
-    text = re.sub(r"[^\d,.\-]", "", value)
+    # A letter or a symbol between digits is a misread ("1e5", "1/2"), not a
+    # unit or a currency around the number.
+    if re.search(r"\d[^\d\s,.'’\u00a0\u202f-]+\d", value):
+        return None
+    # Anything Decimal can't read (no digits, "1.2.3,4") is None below; a
+    # separator after the last digit is punctuation ("440.00.").
+    text = re.sub(r"[^\d,.\-]", "", value).rstrip(",.")
     if "," in text and "." in text:
         point = "," if text.rfind(",") > text.rfind(".") else "."
         text = text.replace("." if point == "," else ",", "").replace(point, ".")
@@ -210,56 +221,79 @@ def _date(year: int, month: int, day: int, today: date) -> date | None:
         return None
 
 
-def _month_name_date(words: list[str], today: date) -> date | None:
+class _Found(NamedTuple):
+    """A date the text holds. The earliest of the full-year ones is the date;
+    a two-digit year is more often a job number ("Job 12-10-56")."""
+
+    two_digit_year: bool
+    at: int
+    when: date
+
+
+# One separator throughout: "19.11 2025" isn't a date.
+_YEAR_FIRST = re.compile(r"(?<!\d)(\d{4})([-/. ])(\d{1,2})\2(\d{1,2})(?!\d)")
+# A lookahead, so candidates overlap: in "10 30 19 11 2025" (OCR lost the
+# dots) the time's "30" doesn't eat the date's day.
+_DAY_OR_MONTH_FIRST = re.compile(r"(?<!\d)(?=(\d{1,2})([-/. ])(\d{1,2})\2(\d{4}|\d{2})(?!\d))")
+
+
+def _numeric_dates(text: str, month_first: bool, today: date) -> Iterator[_Found]:
+    for m in _YEAR_FIRST.finditer(text):
+        if found := _date(int(m[1]), int(m[3]), int(m[4]), today):
+            yield _Found(False, m.start(), found)
+    for m in _DAY_OR_MONTH_FIRST.finditer(text):
+        a, b, year = int(m[1]), int(m[3]), int(m[4])
+        month, day = (b, a) if a > 12 or (b <= 12 and not month_first) else (a, b)
+        if found := _date(year, month, day, today):
+            yield _Found(len(m[4]) == 2, m.start(), found)
+
+
+def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
     """The day and year next to a month name: "19 Nov 2025", "Nov 19, 2025",
     "2025 Nov 19", "7 de mayo de 2026", "1er août 2026". With a day and year
     both of two digits the day comes first: "26 Nov 26". A word that's a month
     in one language and a plain word in another ("out", "set") is passed over
     when no day and year sit next to it: "Date out: 3 Nov 2025"."""
+    tokens = [(m[0], m.start()) for m in re.finditer(r"[^\W\d_]+|\d+", text)]
+    words = [word for word, _ in tokens]
     at_months = [i for i, w in enumerate(words) if w in _MONTHS]
     for n, at in enumerate(at_months):
         # Numbers next to this month name, not past the one before or after it.
         start = at_months[n - 1] + 1 if n else 0
         end = at_months[n + 1] if n + 1 < len(at_months) else len(words)
-        before = [int(w) for w in words[max(start, at - 2) : at] if w.isdigit()][-1:]
-        after = [int(w) for w in words[at + 1 : min(end, at + 4)] if w.isdigit()]
+        before = [i for i in range(max(start, at - 2), at) if words[i].isdigit()][-1:]
+        after = [i for i in range(at + 1, min(end, at + 4)) if words[i].isdigit()]
         if before and after:
-            year, day = (before[0], after[0]) if before[0] > 31 else (after[0], before[0])
+            first = before[0]
+            year_at, day_at = (
+                (before[0], after[0]) if int(words[before[0]]) > 31 else (after[0], before[0])
+            )
         elif len(after) >= 2:
-            day, year = after[0], after[1]
+            first, day_at, year_at = at, after[0], after[1]
         else:
             continue
-        if found := _date(year, _MONTHS[words[at]], day, today):
-            return found
-    return None
+        year = int(words[year_at])
+        if found := _date(year, _MONTHS[words[at]], int(words[day_at]), today):
+            yield _Found(year < 100, tokens[first][1], found)
 
 
 def parse_date(value: Any, *, month_first: bool = False, today: date | None = None) -> date | None:
-    """A printed date, also behind a label ("Date: 19/11/2025"). Numeric dates
-    whose order the digits don't settle are read day first, or month first
-    when ``month_first``; a date more than a week ahead of ``today`` is a
-    misread, not a service."""
+    """A printed date, also behind a label ("Date: 19/11/2025") or with a time
+    beside it ("19.11.2025 10.30", "10:30 19.11.2025"). Numeric dates whose order the digits don't
+    settle are read day first, or month first when ``month_first``; a date
+    more than a week ahead of ``today`` is a misread, not a service."""
     text = _text(value)
     if not text:
         return None
     today = today or household_today()
-    text = re.sub(r"\s+", " ", re.sub(r"[.,]", " ", _fold(text))).strip()
-    found: date | None = None
-    if m := re.search(r"(?<!\d)(\d{4})([-/ ])(\d{1,2})\2(\d{1,2})(?!\d)", text):
-        found = _date(int(m[1]), int(m[3]), int(m[4]), today)
-    if not found and (
-        m := re.search(r"(?<!\d)(\d{1,2})([-/ ])(\d{1,2})\2(\d{4}|\d{2})(?!\d)", text)
-    ):
-        a, b, y = int(m[1]), int(m[3]), int(m[4])
-        if a > 12 or (b <= 12 and not month_first):
-            found = _date(y, b, a, today)
-        else:
-            found = _date(y, a, b, today)
-    if not found:
-        found = _month_name_date(re.findall(r"[^\W\d_]+|\d+", text), today)
-    if found and (found - today).days > 7:
-        return None
-    return found
+    # "19. 11. 2025" is "19.11.2025". The dots stay: "10.30" isn't "10 30".
+    text = re.sub(r"\.\s+", ".", re.sub(r"\s+", " ", _fold(text))).strip()
+    found = [
+        f
+        for f in chain(_numeric_dates(text, month_first, today), _month_name_dates(text, today))
+        if (f.when - today).days <= 7
+    ]
+    return min(found, key=lambda f: (f.two_digit_year, f.at)).when if found else None
 
 
 def _normalise_vendor(name: str) -> str:
@@ -397,22 +431,31 @@ def reconcile(
     Two readings of the lines: the ``amount`` column as given, and quantity ×
     unit price. Each is before tax (its sum plus the tax is the total) or
     carries the tax (its sum IS the total: each line is scaled back by the
-    tax's share, the last line taking the rounding, so the visit's total
-    stays the invoice's to the cent). The reading nearest the total wins; one
-    off by more than a cent a line still comes back, with a warning.
+    tax's share). The reading nearest the total wins. Within a cent a line,
+    the largest line takes the rounding, so the visit's total stays the
+    invoice's to the cent; one further off still comes back, with a warning.
 
     A tax the model didn't give, where the subtotal is less than the total,
     is trusted only on the lines' word: they add up to the subtotal, or their
     own quantity × unit price shows the tax on top. Lines that add up to the
-    total otherwise have no tax, and the warning says to check.
+    total otherwise have no tax, and the warning says to check. Lines whose
+    own figures say they're before tax and that add up to the subtotal are
+    kept as they are when the total doesn't fit: the total is the misread.
     """
     n = max(len(lines), 1)
     tax = tax if tax and tax > 0 else None
     if total is None and subtotal is not None:
         total = subtotal + (tax or 0)
-    amounts = [line.amount for line in lines]
     if total is None:
-        return Reconciled([_money(v) for v in amounts], _money(tax))
+        # A quote or job card with no total: nothing to check the lines against.
+        costs = _each_line(lines, Decimal(0))
+        unchecked = (
+            ["No total was read, so the lines could not be checked: check them before saving."]
+            if any(c is not None for c in costs)
+            else []
+        )
+        return Reconciled(costs, _money(tax), unchecked)
+    amounts = [line.amount for line in lines]
     if tax is not None and tax >= total:
         return Reconciled(
             _each_line(lines, Decimal(0)),
@@ -447,27 +490,72 @@ def reconcile(
         return _line_by_line(lines, total=total, tax=tax)
 
     best = min(near, key=lambda c: abs(c.off))  # the first of a tie: as given, before tax
+    exact = _exact(best.off, Decimal(0), n)
     warnings: list[str] = []
-    if not _exact(best.off, Decimal(0), n):
+    if not exact:
         warnings.append(_mismatch(total, best.off))
     if best.gross and best.tax is not None:  # a gross reading always has a tax: typing only
+        vote = _tax_vote(lines, best.tax / (total - best.tax))
+        if vote is False and subtotal is not None and _exact(subtotal, _sum(best.values), n):
+            return _misread_total(best.values, tax=best.tax, total=total)
         costs = _without_tax(best.values, lines, total, best.tax)
         consistent = subtotal is not None and _exact(subtotal + best.tax, total, n)
-        vote = _tax_vote(lines, best.tax / (total - best.tax))
-        if vote is not True and not consistent and (vote is False or subtotal is not None):
+        if vote is True:
+            pass
+        elif not consistent and (vote is False or subtotal is not None):
             warnings.append(
                 f"The lines add up to the total, so the tax ({best.tax:.2f}) was taken out of "
                 "each. If the invoice prints them before tax, its total was misread: check "
                 "the lines before saving."
             )
+        elif sum(1 for c in costs if c) > 1:
+            warnings.append(
+                f"The lines carry the tax ({best.tax:.2f}), so it was taken out of each in "
+                "proportion. If some lines are tax-free or taxed at another rate, adjust their "
+                "costs before saving."
+            )
     else:
         costs = [_money(v) for v in best.values]
+        if exact:
+            _settle(costs, total - (best.tax or 0))
     if inferred is not None and best.tax is None:
         warnings.append(
             f"No tax was read, but the subtotal ({subtotal:.2f}) is less than the total "
             f"({total:.2f}): if the invoice has tax, add it before saving."
         )
     return Reconciled(costs, _money(best.tax), warnings)
+
+
+def _misread_total(values: list[Decimal | None], *, tax: Decimal, total: Decimal) -> Reconciled:
+    """Lines before tax that add up to the subtotal, with a total that's only
+    their sum: the total was copied from the subtotal. The lines and the tax
+    stay; the visit comes to more than the total read."""
+    costs = [_money(v) for v in values]
+    return Reconciled(
+        costs,
+        _money(tax),
+        [
+            f"The lines add up to the subtotal and are before tax, so the invoice's total "
+            f"({total:.2f}) looks misread: with the tax ({tax:.2f}) they come to "
+            f"{_sum(costs) + tax:.2f}. Check the total before saving."
+        ],
+    )
+
+
+def _settle(costs: list[Decimal | None], net: Decimal, among: list[int] | None = None) -> None:
+    """Put what the costs are short of (or over) ``net`` on the largest line
+    of ``among`` (every line when none of those has a cost), so they add up
+    to it to the cent. Never below zero: that rounding is left as it is."""
+    rest = (net - _sum(costs)).quantize(CENT, rounding=ROUND_HALF_UP)
+    pool = [i for i in among or [] if costs[i] is not None] or [
+        i for i, c in enumerate(costs) if c is not None
+    ]
+    if not rest or not pool:
+        return
+    target = max(pool, key=lambda i: costs[i] or 0)
+    settled = (costs[target] or Decimal(0)) + rest
+    if settled >= 0:
+        costs[target] = settled
 
 
 def _line_by_line(lines: list[DraftLine], *, total: Decimal, tax: Decimal | None) -> Reconciled:
@@ -548,14 +636,7 @@ def _without_tax(
         )
         costs.append(_money(product if snapped else scaled))
         exact.append(snapped)
-    rest = net - _sum(costs)
-    if rest:
-        pool = [i for i, c in enumerate(costs) if c is not None and not exact[i]] or [
-            i for i, c in enumerate(costs) if c is not None
-        ]
-        if pool:
-            target = max(pool, key=lambda i: costs[i] or 0)
-            costs[target] = (costs[target] or Decimal(0)) + rest
+    _settle(costs, net, among=[i for i, snapped in enumerate(exact) if not snapped])
     return costs
 
 
@@ -587,14 +668,14 @@ class Folded:
     warnings: list[str] = field(default_factory=list)
 
 
-def fold_discounts(lines: list[DraftLine], costs: list[Decimal | None]) -> Folded:
+def fold_discounts(lines: list[DraftLine], costs: Sequence[Decimal | None]) -> Folded:
     """Take every discount line (a negative cost) off the lines it reduces.
 
     A line item's cost can't be negative, so a discount can't be a line of its
     own. One printed with more items after it is the item's above it: it comes
     off the nearest line above when that line covers it. One at the end of the
-    list is the invoice's: it comes off every line in proportion, the largest
-    taking the rounding. Either way the visit's total stays the invoice's.
+    list is the invoice's: it comes off every line in proportion, in whole
+    cents (`_split`). Either way the visit's total stays the invoice's.
     """
     kept: list[DraftLine] = []
     kept_costs: list[Decimal | None] = []
@@ -628,10 +709,7 @@ def fold_discounts(lines: list[DraftLine], costs: list[Decimal | None]) -> Folde
                 "could come off, so it was left out: check the costs before saving."
             )
             continue
-        shares = {j: _money(amount * c / base) or Decimal(0) for j, c in positive.items()}
-        largest = max(positive, key=lambda j: positive[j])
-        shares[largest] += amount - sum(shares.values(), Decimal(0))
-        for j, share in shares.items():
+        for j, share in _split(amount, positive).items():
             kept_costs[j] = positive[j] - share
             discounts[j] += share
         warnings.append(
@@ -640,7 +718,36 @@ def fold_discounts(lines: list[DraftLine], costs: list[Decimal | None]) -> Folde
     return Folded(kept, kept_costs, discounts, warnings)
 
 
+def _split(amount: Decimal, weights: dict[int, Decimal]) -> dict[int, Decimal]:
+    """``amount`` shared in proportion to ``weights``, in whole cents that add
+    up to it: each share rounded down, then a cent each to the shares rounded
+    down the most (the larger weight first on a tie). No share is more than
+    its weight while ``amount`` is no more than theirs together, so a
+    discount never takes a line below zero, nor puts one up."""
+    base = sum(weights.values(), Decimal(0))
+    exact = {j: amount * w / base for j, w in weights.items()}
+    shares = {j: e.quantize(CENT, rounding=ROUND_DOWN) for j, e in exact.items()}
+    left = int(((amount - sum(shares.values(), Decimal(0))) / CENT).to_integral_value())
+    for j in sorted(exact, key=lambda j: (shares[j] - exact[j], -weights[j], j))[:left]:
+        shares[j] += CENT
+    return shares
+
+
 # --- Draft -------------------------------------------------------------------
+
+_KM = {"km", "kms", "k", "км", "kilometer", "kilometers", "kilometre", "kilometres"}
+_MILES = {"mi", "mis", "mile", "miles", "mls"}
+_HOURS = {"h", "hr", "hrs", "hour", "hours", "ч"}
+
+
+def _odometer_unit(value: Any) -> str | None:
+    """ "km", "mi" or "h" for how the model wrote the unit (km when it wrote
+    none); None for anything else, "min" and "kg" included."""
+    unit = re.sub(r"\W", "", _fold(_text(value) or "km"))
+    for name, spellings in (("km", _KM), ("mi", _MILES), ("h", _HOURS)):
+        if unit in spellings:
+            return name
+    return None
 
 
 def build_draft(
@@ -649,8 +756,11 @@ def build_draft(
     vendors: list[tuple[int, str]],
     month_first: bool = False,
     today: date | None = None,
+    currency_code: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """The model's as-printed answer → the draft the form fills from."""
+    """The model's as-printed answer → the draft the form fills from.
+    ``currency_code`` is the page's: an invoice in another says its amounts
+    were not converted."""
     warnings: list[str] = []
     lines = _lines(raw.get("line_items"))
     total = _number(raw.get("total"))
@@ -658,21 +768,41 @@ def build_draft(
     subtotal = _number(raw.get("subtotal"))
     rec = reconcile(lines, subtotal=subtotal, tax=tax, total=total)
     warnings.extend(rec.warnings)
+    currency = (_text(raw.get("currency")) or "").upper()[:3] or None
+    counted_in = page_currency(currency_code, None)
+    if is_valid_currency_code(currency) and counted_in and currency != counted_in:
+        warnings.append(
+            f"The invoice is in {currency} and this page counts in {counted_in}: its amounts "
+            "were filled in as printed, not converted."
+        )
 
     # A km or mile odometer, or the hour meter of a vehicle that counts hours.
-    reading = _number(raw.get("odometer"), whole=True)
-    unit = _fold(_text(raw.get("odometer_unit")) or "km")
+    # A whole distance reads "112.625" as thousands; an hour meter has tenths.
+    printed_odometer = _text(raw.get("odometer"))
+    printed_unit = _text(raw.get("odometer_unit"))
+    unit = _odometer_unit(printed_unit)
+    reading = _number(raw.get("odometer"), whole=unit in ("km", "mi"))
+    # "KM-112625": a dash after the label, not a minus.
+    reading = None if reading is None else abs(reading)
     odometer: Decimal | None = None
     engine_hours: Decimal | None = None
-    if reading is not None and reading > 0:
-        if unit.startswith("mi"):
-            odometer = (reading * Decimal("1.609344")).quantize(Decimal(1), rounding=ROUND_HALF_UP)
-        elif unit.startswith(("k", "к")):
-            odometer = reading.quantize(Decimal(1), rounding=ROUND_HALF_UP)
-        elif unit.startswith(("h", "ч")):
-            engine_hours = reading.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-        else:
-            warnings.append(f"Could not tell the odometer's unit ({unit!r}), so it was left out.")
+    if reading is None:
+        if printed_odometer:
+            warnings.append(f"Could not read the odometer {printed_odometer!r}.")
+    elif not reading:
+        pass  # "0": no reading, and no unit worth asking about
+    elif unit == "mi":
+        odometer = (reading * UnitConverter.MILES_TO_KM).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    elif unit == "km":
+        odometer = reading.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    elif unit == "h":
+        engine_hours = reading.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    else:
+        warnings.append(
+            f"Could not tell the odometer's unit ({printed_unit!r}), so it was left out."
+        )
 
     printed_date = _text(raw.get("date"))
     visit_date = parse_date(printed_date, month_first=month_first, today=today)
@@ -721,7 +851,7 @@ def build_draft(
         "vendor_id": match_vendor(vendor_name, vendors),
         # The visit's own invoice number field (max 50 chars), not the notes.
         "invoice_number": invoice_number[:50] if invoice_number else None,
-        "currency": (_text(raw.get("currency")) or "").upper()[:3] or None,
+        "currency": currency,
         "tax_amount": rec.tax_amount,
         "misc_fees": misc_fees,
         "total": _money(total),
@@ -730,6 +860,13 @@ def build_draft(
         "fee_lines": fee_lines,
     }
     return draft, warnings
+
+
+def page_currency(currency_code: str | None, user: User | None) -> str | None:
+    """The currency the page counts in, upper case: the one it sent, else the
+    account's (a client that sent none)."""
+    code = currency_code or (user.currency_code if user is not None else None) or ""
+    return code.strip().upper() or None
 
 
 def reads_month_first(
@@ -745,12 +882,14 @@ def reads_month_first(
     own values stand in for a client that didn't send them.
     """
     order = resolve_date_order(date_format, user)
-    currency = currency_code or (user.currency_code if user is not None else None) or "USD"
-    return order == "mdy" and currency.strip().upper() == "USD"
+    return order == "mdy" and (page_currency(currency_code, user) or "USD") == "USD"
 
 
-async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None) -> str:
-    """Tesseract's text for a photo or scan; "" when OCR is missing or finds nothing.
+async def _ocr(
+    file_bytes: bytes, filename: str | None, content_type: str | None, *, page: int | None = None
+) -> str:
+    """Tesseract's text for a photo or scan, or for one ``page`` of a PDF;
+    "" when OCR is missing or finds nothing.
 
     The pages go through `document_images` first, the same as for the vision
     model: a phone photo is turned upright (EXIF), a HEIC opened, a scanned
@@ -769,14 +908,43 @@ async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None
             max_side=2400,
             quality=92,
             max_total_bytes=20_000_000,
+            only_page=page,
         )
     except PhotoTooLargeError:
         raise
     except ValueError as exc:
+        if page is not None:  # a page too big to render: the rest of the PDF still reads
+            logger.info("Invoice page %d not OCR'd (%s)", page + 1, sanitize_for_log(str(exc)))
+            return ""
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     ocr = DocumentOCRService()
     pages = [await ocr.extract_text_from_bytes(image, is_pdf=False) for image, _ in images]
     return "\n\n".join(p.strip() for p in pages if p and p.strip())
+
+
+async def _searchable_pdf_text(
+    file_bytes: bytes, filename: str | None, content_type: str | None
+) -> tuple[str, str] | None:
+    """A PDF's text page by page: (text, source), or None for a scan (too
+    little text in the pages read, or none readable). A page with next to no
+    text of its own is a scan behind a searchable one (a typed cover, the
+    charges scanned): it's OCR'd, and the source is then "ocr"."""
+    try:
+        pages = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
+    except PdfBusyError, ReadTimedOutError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a broken PDF falls back to OCR
+        logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
+        return None
+    # Less than the other readers' text-layer floor in all: a scan, OCR'd whole.
+    if sum(len(page) for page in pages) < MIN_TEXT_CHARS:
+        return None
+    source = "text"
+    for index, page in enumerate(pages):
+        if len(page) < MIN_PAGE_CHARS:
+            pages[index] = await _ocr(file_bytes, filename, content_type, page=index)
+            source = "ocr"
+    return "\n\n".join(page for page in pages if page), source
 
 
 async def _vendors(db: AsyncSession) -> list[tuple[int, str]]:
@@ -791,7 +959,7 @@ async def read_service_invoice(
     filename: str | None,
     content_type: str | None,
     user: User | None,
-    allow_external_vision: bool = False,
+    approved_endpoint: str | None = None,
     date_format: str | None = None,
     currency_code: str | None = None,
 ) -> dict[str, Any]:
@@ -807,24 +975,18 @@ async def read_service_invoice(
     # person hasn't said yes to is a 409 now, not after a minute of OCR. The
     # URL consent approved is the one the text or the images go to; reading
     # the setting again would let a change in between send it somewhere unchecked.
-    base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
+    base_url = await llm_client.require_vision_consent(db, approved_endpoint=approved_endpoint)
     prompt = prompt_for(KIND)
-    text = ""
-    source = "text"
-    pdf = is_pdf(filename, content_type)
-    if pdf and await has_text_layer(file_bytes):
-        try:
-            text = await pdf_layout_text(file_bytes, max_pages=MAX_PAGES)
-        except PdfBusyError, ReadTimedOutError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a broken PDF falls back to OCR
-            logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
-            text = ""
-    if not text:
-        text = await _ocr(file_bytes, filename, content_type)
-        source = "ocr"
-        if len(text) < MIN_OCR_CHARS:
-            text = ""
+    pdf_text = (
+        await _searchable_pdf_text(file_bytes, filename, content_type)
+        if is_pdf(filename, content_type)
+        else None
+    )
+    text, source = pdf_text or (await _ocr(file_bytes, filename, content_type), "ocr")
+    # What OCR couldn't read (a whole scan, or a scanned page behind a cover)
+    # the vision model may: it gets the pages instead of the scraps.
+    if source == "ocr" and len(text) < MIN_OCR_CHARS:
+        text = ""
 
     if text:
         content = await llm_client.chat_completion(
@@ -847,18 +1009,19 @@ async def read_service_invoice(
             file_bytes=file_bytes,
             filename=filename,
             content_type=content_type,
-            allow_external_vision=allow_external_vision,
             # The text layer and OCR were tried above and found nothing.
             offline_read_done=True,
-            approved_base_url=base_url,
+            checked_base_url=base_url,
         )
         fields, warnings, source, model = dict(read.fields), list(read.warnings), "llm", read.model
 
+    counted_in = page_currency(currency_code, user)
     draft, draft_warnings = build_draft(
         fields,
         vendors=await _vendors(db),
-        month_first=reads_month_first(date_format, currency_code, user),
+        month_first=reads_month_first(date_format, counted_in, user),
         today=household_today(),
+        currency_code=counted_in,
     )
     warnings.extend(draft_warnings)
     logger.info(

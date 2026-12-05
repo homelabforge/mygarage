@@ -17,9 +17,10 @@ The strategy, in order:
    document reading in Settings, or type the values by hand".
 
 Before step 2 sends anything, an endpoint outside the household's network
-(``llm_client.is_local_endpoint``) needs the person's consent: without
-``allow_external_vision`` the read stops with 409
-``{"code": "vision_consent_required", "host": ...}`` and no model is called.
+(``llm_client.is_local_endpoint``) needs the person's consent: until the
+request carries the ``endpoint`` they said yes to (``approved_endpoint``),
+the read stops with 409 ``{"code": "vision_consent_required", "host": ...,
+"endpoint": ...}`` and no model is called.
 Only the server can say whether a PDF has a text layer, so the question is
 asked here and not guessed by the browser.
 
@@ -106,16 +107,17 @@ async def read_document(
     file_bytes: bytes,
     filename: str | None,
     content_type: str | None,
-    allow_external_vision: bool = False,
+    approved_endpoint: str | None = None,
     offline_read_done: bool = False,
-    approved_base_url: str | None = None,
+    checked_base_url: str | None = None,
 ) -> DocumentReadResult:
     """See the module docstring. Raises 409 when neither path can read the
     file, or when the vision model is outside the network and
-    ``allow_external_vision`` is not set. ``offline_read_done`` says the caller
-    already read the text layer and OCR'd the scan, so it isn't asked again.
-    ``approved_base_url`` is the URL the caller's own ``require_vision_consent``
-    returned: the images go there and consent isn't asked again."""
+    ``approved_endpoint`` is not the one it's at. ``offline_read_done`` says the
+    caller already read the text layer and OCR'd the scan, so it isn't asked
+    again. ``checked_base_url`` is the URL the caller's own
+    ``require_vision_consent`` returned: the images go there and consent isn't
+    asked again."""
     prompt = prompt_for(kind)
 
     if (
@@ -131,8 +133,8 @@ async def read_document(
     if not await reading_enabled(db):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AI_READING_NOT_CONFIGURED)
 
-    base_url = approved_base_url or await llm_client.require_vision_consent(
-        db, allow_external=allow_external_vision
+    base_url = checked_base_url or await llm_client.require_vision_consent(
+        db, approved_endpoint=approved_endpoint
     )
 
     try:

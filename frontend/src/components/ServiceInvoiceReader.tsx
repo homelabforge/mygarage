@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { FileText, AlertTriangle } from 'lucide-react'
 import { Button } from './ui'
 import VisionConsentPrompt from './VisionConsentPrompt'
-import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
+import { isAiNotConfigured, visionConsentAsk, type FileConsentAsk } from '../services/registrationCertificateService'
 import {
   INVOICE_ACCEPT,
   serviceInvoiceService,
@@ -31,7 +31,7 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
   const inputRef = useRef<HTMLInputElement>(null)
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
+  const [consent, setConsent] = useState<FileConsentAsk | null>(null)
   const { currencyCode } = useCurrencyPreference()
   // A read takes up to a minute and a half: the form may have changed while
   // it ran, so it's handed to the form's latest onRead, not the one the read
@@ -41,22 +41,22 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
     onReadRef.current = onRead
   })
 
-  const read = async (file: File, allowExternal = false): Promise<void> => {
+  const read = async (file: File, approvedEndpoint: string | null = null): Promise<void> => {
     setError(null)
     setReading(true)
     try {
       // The order the page shows dates in, as the PDF reports send it: the
       // server can't know it when auth is off.
       const result = await serviceInvoiceService.read(vin, file, {
-        allowExternalVision: allowExternal,
+        approvedEndpoint,
         dateFormat: getActiveDateOrder(),
         currencyCode,
       })
       onReadRef.current(result, file)
     } catch (err) {
-      const host = visionConsentHost(err)
-      if (host !== null) {
-        setConsent({ host, file })
+      const asked = visionConsentAsk(err)
+      if (asked !== null) {
+        setConsent({ ...asked, file })
       } else if (isAiNotConfigured(err)) {
         setError(t('service.invoiceAiOff'))
       } else if (isPhotoTooLarge(err)) {
@@ -105,11 +105,12 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
       {consent && (
         <VisionConsentPrompt
           host={consent.host}
+          body={t('service.invoiceConsentBody')}
           onCancel={() => setConsent(null)}
           onConfirm={() => {
-            const { file } = consent
+            const { file, endpoint } = consent
             setConsent(null)
-            void read(file, true)
+            void read(file, endpoint)
           }}
         />
       )}

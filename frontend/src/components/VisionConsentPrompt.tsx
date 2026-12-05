@@ -12,11 +12,13 @@ import { Button, Mono } from './ui'
 interface VisionConsentPromptProps {
   /** Where the document would go, as the server named it. */
   host: string
+  /** What is sent and why, when it isn't a photo or scan nobody can read here. */
+  body?: string
   onConfirm: () => void
   onCancel: () => void
 }
 
-export default function VisionConsentPrompt({ host, onConfirm, onCancel }: VisionConsentPromptProps): React.JSX.Element {
+export default function VisionConsentPrompt({ host, body, onConfirm, onCancel }: VisionConsentPromptProps): React.JSX.Element {
   const { t } = useTranslation('vehicles')
   return (
     <div
@@ -32,7 +34,7 @@ export default function VisionConsentPrompt({ host, onConfirm, onCancel }: Visio
             {t('visionConsent.title')}
           </p>
           <p id="vision-consent-body" className="text-text-mute">
-            {t('visionConsent.body')}
+            {body ?? t('visionConsent.body')}
           </p>
           <Mono size="sm" tabular={false} className="block break-all">
             {host || t('visionConsent.unknownHost')}

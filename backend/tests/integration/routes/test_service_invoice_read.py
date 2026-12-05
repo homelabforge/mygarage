@@ -23,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_visit import ServiceVisit
 from app.models.settings import Setting
+from app.models.user import User
 from app.models.vendor import Vendor
-from app.services import llm_client
+from app.services import document_images, llm_client
 from app.services import service_invoice_service as svc
 from app.services.document_images import PdfBusyError, PdfOutOfTimeError, PhotoTooLargeError
 from app.services.document_ocr import DocumentOCRService
@@ -105,6 +106,23 @@ def _jpeg() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (800, 600), (255, 255, 255)).save(buffer, format="JPEG")
     return buffer.getvalue()
+
+
+def _mixed_pdf(lines: list[str] | None = None) -> bytes:
+    """A searchable cover page and a scanned page (an image, no text layer)."""
+    doc = pymupdf.open()
+    cover = doc.new_page()
+    lines = lines or ["FOXIMOTO (PTY) LTD", "Tax invoice 1597, page 1 of 2"] + [
+        f"Terms and conditions, clause {n}: payment is due on collection." for n in range(4)
+    ]
+    cover.insert_text((60, 72), "\n".join(lines), fontsize=10)
+    scan = doc.new_page()
+    buffer = io.BytesIO()
+    Image.new("RGB", (400, 300), (250, 250, 250)).save(buffer, format="PNG")
+    scan.insert_image(scan.rect, stream=buffer.getvalue())
+    data = doc.tobytes()
+    doc.close()
+    return data
 
 
 @pytest.fixture
@@ -297,10 +315,10 @@ class TestReadInvoice:
         monkeypatch: pytest.MonkeyPatch,
     ):
         await _reading_on(db_session)
-        asked: list[bool] = []
+        asked: list[str | None] = []
 
-        async def _approved(_db: Any, *, allow_external: bool) -> str:
-            asked.append(allow_external)
+        async def _approved(_db: Any, *, approved_endpoint: str | None) -> str:
+            asked.append(approved_endpoint)
             return "http://approved.invalid/v1"
 
         async def _ocr(*_a: Any, **_k: Any) -> str:
@@ -321,7 +339,7 @@ class TestReadInvoice:
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "llm"
         assert seen["base_url"] == "http://approved.invalid/v1"
-        assert asked == [False]
+        assert asked == [None]
 
     async def test_an_external_endpoint_asks_first(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
@@ -339,6 +357,33 @@ class TestReadInvoice:
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "vision_consent_required"
         assert chat == []
+
+    async def test_the_answer_names_the_endpoint_it_said_yes_to(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
+    ):
+        # C-H1: the retry carries the 409's endpoint; the text goes to that URL.
+        external = "https://openrouter.ai/api/v1"
+        await _settings(
+            db_session, {"llm_document_reading_enabled": "true", "llm_base_url": external}
+        )
+        asked = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert asked.status_code == 409
+        endpoint = asked.json()["detail"]["endpoint"]
+        assert endpoint == llm_client.endpoint_id(external)
+
+        response = await _post(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            "i.pdf",
+            _text_pdf(),
+            "application/pdf",
+            params={"approved_endpoint": endpoint},
+        )
+        assert response.status_code == 200, response.text
+        assert [call["base_url"] for call in chat] == [external]
 
     async def test_an_external_endpoint_asks_before_any_ocr(
         self,
@@ -449,7 +494,7 @@ class TestReadInvoice:
         # to whatever the setting says by the time the model is called.
         await _reading_on(db_session)
 
-        async def _approved(_db: Any, *, allow_external: bool) -> str:
+        async def _approved(_db: Any, *, approved_endpoint: str | None) -> str:
             return "http://approved.invalid/v1"
 
         monkeypatch.setattr(llm_client, "require_vision_consent", _approved)
@@ -546,6 +591,202 @@ class TestReadInvoice:
         assert len(pages) == 1
         assert pages[0][:3] == b"\xff\xd8\xff"
 
+    async def test_the_scanned_pages_of_a_searchable_pdf_are_ocrd(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # C-M2: the cover has a text layer, the charges are a scan behind it.
+        await _reading_on(db_session)
+        pages: list[bytes] = []
+
+        async def _read(_self: Any, data: bytes, is_pdf: bool = True, **_k: Any) -> str:
+            pages.append(data)
+            return "1 air filter incl. oil R440.00\n" * 6
+
+        monkeypatch.setattr(DocumentOCRService, "extract_text_from_bytes", _read)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _mixed_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "ocr"
+        assert len(pages) == 1  # the scanned page only; the cover's text is read as text
+        sent = chat[0]["user"].split("Document text:\n", 1)[1]
+        assert sent.index("Tax invoice 1597") < sent.index("air filter incl. oil")
+
+    async def test_a_scanned_page_ocr_cant_read_goes_to_the_vision_model(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # A short cover and a scan OCR found nothing on: the charges are on
+        # the scan, which the vision model can read and the cover text can't.
+        await _reading_on(db_session)
+        pdf = _mixed_pdf(
+            [
+                "FOXIMOTO (PTY) LTD",
+                "Tax invoice 1597, page 1 of 2",
+                "VAT no. 4010101010",
+                "Payment is due on collection, thank you.",
+            ]
+        )
+        cover = (await document_images.pdf_layout_pages(pdf, max_pages=1))[0]
+        assert svc.MIN_TEXT_CHARS <= len(cover) < svc.MIN_OCR_CHARS
+        images: list[Any] = []
+
+        async def _nothing(_self: Any, _data: bytes, is_pdf: bool = True, **_k: Any) -> str:
+            return ""
+
+        async def _vision(_db: Any, **kw: Any) -> str:
+            images.append(kw)
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(DocumentOCRService, "extract_text_from_bytes", _nothing)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        assert chat == []
+        assert len(images) == 1
+
+    async def test_a_text_layer_that_wont_read_is_ocrd(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+        ocr_calls: list[Any] = []
+
+        async def _broken(*_a: Any, **_k: Any) -> list[str]:
+            raise RuntimeError("cannot open broken document")
+
+        async def _ocr(*_a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return "1 air filter incl. oil R440.00\n" * 6
+
+        monkeypatch.setattr(svc, "pdf_layout_pages", _broken)
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "ocr"
+        assert ocr_calls == [None]
+        assert "air filter" in chat[0]["user"]
+
+    async def test_an_invoice_in_another_currency_says_so(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
+    ):
+        # C-H4: REPLY is in rand; a dollar page fills the amounts unconverted.
+        await _reading_on(db_session)
+        response = await _post(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            "i.pdf",
+            _text_pdf(),
+            "application/pdf",
+            params={"currency_code": "USD"},
+        )
+        assert response.status_code == 200, response.text
+        assert any("ZAR" in w and "USD" in w for w in response.json()["warnings"])
+
+    async def test_a_page_that_wont_render_leaves_the_rest_to_read(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+
+        async def _unrenderable(*_a: Any, **_k: Any) -> list[tuple[bytes, str]]:
+            raise ValueError("The document has no pages")
+
+        monkeypatch.setattr(svc, "to_images", _unrenderable)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _mixed_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert "Tax invoice 1597" in chat[0]["user"]
+
+    async def test_a_pdf_whose_pages_read_are_scans_is_ocrd_once_whole(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # The text layer is past the pages read: those are scans, OCR'd once
+        # as a whole, not page by page and then again.
+        await _reading_on(db_session)
+        doc = pymupdf.open()
+        for _ in range(svc.MAX_PAGES):
+            doc.new_page()
+        doc.new_page().insert_text((60, 72), "Terms and conditions apply. " * 6, fontsize=10)
+        late_text = doc.tobytes()
+        doc.close()
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return ""
+
+        async def _vision(_db: Any, **_kw: Any) -> str:
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", late_text, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert ocr_calls == [None]
+        assert response.json()["source"] == "llm"
+
+    async def test_the_accounts_currency_stands_in_for_a_page_that_sent_none(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_user,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+    ):
+        await _reading_on(db_session)
+        user = (
+            await db_session.execute(select(User).where(User.username == "testuser"))
+        ).scalar_one()
+        before, user.currency_code = user.currency_code, "USD"
+        await db_session.commit()
+        try:
+            response = await _post(
+                client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+            )
+        finally:
+            user.currency_code = before
+            await db_session.commit()
+        assert response.status_code == 200, response.text
+        assert any("ZAR" in w and "USD" in w for w in response.json()["warnings"])
+
     async def test_a_photo_too_large_is_its_own_422(
         self,
         client: AsyncClient,
@@ -585,7 +826,7 @@ class TestReadInvoice:
         async def _no_ocr(*_a: Any, **_k: Any) -> str:
             raise AssertionError("a read out of time is not a scan")
 
-        monkeypatch.setattr(svc, "pdf_layout_text", _late)
+        monkeypatch.setattr(svc, "pdf_layout_pages", _late)
         monkeypatch.setattr(svc, "_ocr", _no_ocr)
         response = await _post(
             client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
@@ -611,7 +852,7 @@ class TestReadInvoice:
         async def _no_ocr(*_a: Any, **_k: Any) -> str:
             raise AssertionError("a busy reader is not a scan")
 
-        monkeypatch.setattr(svc, "pdf_layout_text", _busy)
+        monkeypatch.setattr(svc, "pdf_layout_pages", _busy)
         monkeypatch.setattr(svc, "_ocr", _no_ocr)
         response = await _post(
             client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"

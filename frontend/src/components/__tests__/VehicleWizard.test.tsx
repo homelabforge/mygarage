@@ -240,12 +240,12 @@ vi.mock('../../services/registrationCertificateService', () => {
   CERTIFICATE_MIME_TYPES: ['application/pdf'],
   CERTIFICATE_MAX_BYTES: 25 * 1024 * 1024,
   isAiNotConfigured: () => false,
-  visionConsentHost: vi.fn(() => null),
+  visionConsentAsk: vi.fn(() => null),
   isPdf: (file: File) => file.type === 'application/pdf',
   }
 })
 
-import registrationCertificateService, { visionConsentHost } from '../../services/registrationCertificateService'
+import registrationCertificateService, { visionConsentAsk } from '../../services/registrationCertificateService'
 import vehicleService from '../../services/vehicleService'
 
 describe('VehicleWizard — registration certificate (#211)', () => {
@@ -290,7 +290,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     expect(screen.getByPlaceholderText('wizard.misc.nicknamePlaceholder')).toHaveValue('2023 RENAULT CLIO')
     expect(screen.getByLabelText('wizard.fuelType')).toHaveValue('gasoline')
     // No country resolves here (no account, no instance default): the hint is absent.
-    expect(registrationCertificateService.parse).toHaveBeenCalledWith(file, undefined, false)
+    expect(registrationCertificateService.parse).toHaveBeenCalledWith(file, undefined, null)
   })
 
   it('files the certificate with the parse token and only the ticked taxes (B5)', async () => {
@@ -323,7 +323,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     await waitFor(() => expect(registrationCertificateService.importForVehicle).toHaveBeenCalled())
     expect(registrationCertificateService.importForVehicle).toHaveBeenCalledWith(CERTIFICATE_VIN, file, {
       parseToken: 'tok-1',
-      allowExternalVision: false,
+      approvedEndpoint: null,
       taxCodes: ['Y.3'],
     })
   })
@@ -332,7 +332,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     // The read went to a model outside the network after a yes. Should the
     // import read the file again (an expired token), it must not ask again
     // with nobody left to answer: the wizard's toast would be all that shows.
-    vi.mocked(visionConsentHost).mockReturnValueOnce('openrouter.ai')
+    vi.mocked(visionConsentAsk).mockReturnValueOnce({ host: 'openrouter.ai', endpoint: 'ep-openrouter' })
     vi.mocked(registrationCertificateService.parse)
       .mockRejectedValueOnce(new Error('409'))
       .mockResolvedValueOnce({ ...PARSE, parse_token: 'tok-2' } as never)
@@ -345,7 +345,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
     fireEvent.click(await screen.findByRole('button', { name: 'visionConsent.send' }))
     await screen.findByText('registrationImport.checkFields')
-    expect(registrationCertificateService.parse).toHaveBeenLastCalledWith(file, undefined, true)
+    expect(registrationCertificateService.parse).toHaveBeenLastCalledWith(file, undefined, 'ep-openrouter')
 
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
     await screen.findByLabelText('wizard.misc.uploadPhotos')
@@ -357,7 +357,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     expect(registrationCertificateService.importForVehicle).toHaveBeenCalledWith(
       CERTIFICATE_VIN,
       file,
-      expect.objectContaining({ parseToken: 'tok-2', allowExternalVision: true }),
+      expect.objectContaining({ parseToken: 'tok-2', approvedEndpoint: 'ep-openrouter' }),
     )
   })
 })
@@ -572,7 +572,7 @@ describe('VehicleWizard: No VIN (#226)', () => {
     expect(payload).toMatchObject({ identifier_type: 'chassis', identifier: '1121234567', make: 'RENAULT' })
     expect(registrationCertificateService.importForVehicle).toHaveBeenCalledWith(Q_KEY, file, {
       parseToken: 'tok-4l',
-      allowExternalVision: false,
+      approvedEndpoint: null,
       taxCodes: [],
     })
   })

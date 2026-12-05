@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import { setActiveDateFormat } from '../../constants/i18n'
@@ -9,12 +9,13 @@ import { setActiveDateFormat } from '../../constants/i18n'
 
 const mockedApiGet = vi.fn()
 const mockedApiPost = vi.fn()
+const mockedApiPut = vi.fn()
 
 vi.mock('../../services/api', () => ({
   default: {
     get: (...args: unknown[]) => mockedApiGet(...args),
     post: (...args: unknown[]) => mockedApiPost(...args),
-    put: vi.fn().mockResolvedValue({ data: {} }),
+    put: (...args: unknown[]) => mockedApiPut(...args),
   },
 }))
 
@@ -92,6 +93,7 @@ describe('ServiceVisitForm: read invoice', () => {
     unitPrefMock.imperial = false
     setActiveDateFormat('mdy')
     mockedApiGet.mockResolvedValue({ data: { usage_unit: 'distance', secondary_usage_enabled: false } })
+    mockedApiPut.mockResolvedValue({ data: {} })
     routePosts(() => Promise.resolve({ data: READ }))
   })
 
@@ -137,7 +139,7 @@ describe('ServiceVisitForm: read invoice', () => {
     fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
 
-    fireEvent.click(document.getElementById('attach-invoice') as HTMLInputElement)
+    fireEvent.click(document.getElementById('attach-invoice-0') as HTMLInputElement)
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
 
     await waitFor(() =>
@@ -161,8 +163,8 @@ describe('ServiceVisitForm: read invoice', () => {
       expect(mockedApiPost).toHaveBeenCalledWith(`/vehicles/${VIN}/service-visits`, expect.anything())
     )
     const created = mockedApiPost.mock.calls.find(([url]) => url === `/vehicles/${VIN}/service-visits`)?.[1]
-    // Back to km within the displayed precision, not the mile figure sent as km.
-    expect(Math.abs(created.odometer_km - 112625)).toBeLessThan(1.7)
+    // The invoice's own km, not the rounded miles converted back (C-M1).
+    expect(created.odometer_km).toBe(112625)
   })
 
   const readWith = async (file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })): Promise<void> => {
@@ -315,17 +317,39 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(screen.queryByDisplayValue('Water Pump (re-read)')).not.toBeInTheDocument()
   })
 
-  it("adds the invoice's tax to tax already in the form, which may change during the read", async () => {
+  it("onto a form with no lines, the invoice's tax takes the place of the tax typed (R2-3)", async () => {
+    // Typed from the paper, then read: the same tax, not twice.
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(input('tax-amount').value).toBe('15')
+
+    let resolveRead: (value: unknown) => void = () => {}
+    routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
+    cleanup()
+    await readWith()
+    fireEvent.change(input('tax-amount'), { target: { value: '15' } })
+    resolveRead({ data: READ })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(input('tax-amount').value).toBe('15')
+    expect(await submitted()).toMatchObject({ tax_amount: 15 })
+  })
+
+  it("onto lines already in the form, the invoice's tax adds to theirs, as the form is when the read lands", async () => {
     let resolveRead: (value: unknown) => void = () => {}
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
     await readWith()
     // Typed while the model reads: the read lands on this, not on the form it started from.
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+      target: { value: 'Oil change' },
+    })
     fireEvent.change(input('tax-amount'), { target: { value: '10' } })
     resolveRead({ data: READ })
 
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     expect(input('tax-amount').value).toBe('25')
-    expect(await submitted()).toMatchObject({ tax_amount: 25 })
+    const created = await submitted()
+    expect(created).toMatchObject({ tax_amount: 25 })
+    expect(created.line_items.map((l) => l.description)).toEqual(['Oil change', 'Water Pump', 'Fit pump'])
   })
 
   it('a read with no tax leaves tax text that is not a number for the person to fix', async () => {
@@ -337,6 +361,214 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     expect(input('tax-amount').value).toBe('abc')
+  })
+
+  it('the reader waits while a second read asks', async () => {
+    await firstRead()
+    await readAgain()
+    expect(screen.getByRole('button', { name: 'service.readInvoice' })).toBeDisabled()
+    await answer('common:cancel')
+    expect(screen.getByRole('button', { name: 'service.readInvoice' })).not.toBeDisabled()
+  })
+
+  it('Replace and Add treat the misc fees like the tax (R2-2)', async () => {
+    const withFees = (read: typeof READ, fees: string) => ({ ...read, draft: { ...read.draft, misc_fees: fees } })
+    let reads = 0
+    routePosts(() => Promise.resolve({ data: reads++ === 0 ? withFees(READ, '12.50') : withFees(READ_AGAIN, '5.00') }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(input('misc-fees').value).toBe('5')
+    await readAgain()
+    await answer('service.invoiceAdd')
+    expect(input('misc-fees').value).toBe('10')
+    expect(await submitted()).toMatchObject({ misc_fees: 10 })
+  })
+
+  it('Replace puts back what the first read filled and the second has not (C-H5)', async () => {
+    // The date a new visit starts with, before any read.
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const today = input('service-date').value
+    cleanup()
+    let reads = 0
+    const bare = { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, date: null, vendor_id: null, invoice_number: null, odometer_km: null } }
+    routePosts(() => Promise.resolve({ data: reads++ === 0 ? READ : bare }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+
+    expect(input('service-date').value).toBe(today)
+    expect(input('service-odometer').value).toBe('')
+    expect(screen.getByTestId('vendor-search').dataset.value).toBe('')
+    expect(document.getElementById('invoice-number')).toBeNull()
+    const created = await submitted()
+    expect(created.invoice_number ?? null).toBeNull()
+    expect(created.odometer_km ?? null).toBeNull()
+  })
+
+  it('a second Replace still puts back the form from before the first read', async () => {
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const today = input('service-date').value
+    cleanup()
+    const reads = [
+      READ,
+      { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, date: '2025-11-20' } },
+      { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, date: null, tax_amount: null } },
+    ]
+    let n = 0
+    routePosts(() => Promise.resolve({ data: reads[n++] }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(input('tax-amount').value).toBe('16')
+    await readAgain()
+    await answer('service.invoiceReplace')
+
+    // Not the first read's date and tax, which the second only replaced.
+    expect(input('service-date').value).toBe(today)
+    expect(input('tax-amount').value).toBe('')
+    expect((await submitted()).tax_amount ?? null).toBeNull()
+  })
+
+  it("Replace takes the second read's invoice number over the first's", async () => {
+    let reads = 0
+    routePosts(() =>
+      Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, invoice_number: 'INV18500' } } })
+    )
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(input('invoice-number').value).toBe('INV18500')
+  })
+
+  it('a Replace that read no lines leaves none of the first read behind', async () => {
+    let reads = 0
+    routePosts(() => Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, line_items: [] } } }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(screen.queryByDisplayValue('Water Pump')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Fit pump')).not.toBeInTheDocument()
+    expect(screen.getAllByPlaceholderText('lineItemEditor.misc.selectCategoryFirst')).toHaveLength(1)
+  })
+
+  it('a tax typed after a read that had none stays when that read is replaced', async () => {
+    let reads = 0
+    const noTax = (read: typeof READ) => ({ ...read, draft: { ...read.draft, tax_amount: null } })
+    routePosts(() => Promise.resolve({ data: noTax(reads++ === 0 ? READ : READ_AGAIN) }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    fireEvent.change(input('tax-amount'), { target: { value: '15' } })
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(input('tax-amount').value).toBe('15')
+  })
+
+  it('Replace with no odometer puts back the saved reading exactly (C-M1)', async () => {
+    // 72420.5 km shows as 45000 mi; the first read's origin must not convert it back.
+    unitPrefMock.imperial = true
+    mockedApiGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith('/attachments') ? { attachments: [] } : { usage_unit: 'distance', secondary_usage_enabled: false },
+      })
+    )
+    const visit = { id: 4, vin: VIN, date: '2026-02-10T00:00:00', odometer_km: 72420.5, notes: '', line_items: [] }
+    let reads = 0
+    routePosts(() =>
+      Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, odometer_km: null } } })
+    )
+    render(<ServiceVisitForm vin={VIN} visit={visit as never} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+    fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(input('service-odometer').value).toBe('45000')
+
+    await waitFor(() => {
+      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+      expect(mockedApiPut).toHaveBeenCalled()
+    })
+    expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 72420.5 })
+  })
+
+  it('a file unticked stays out while the others attach', async () => {
+    await firstRead()
+    await readAgain()
+    await answer('service.invoiceAdd')
+    fireEvent.click(document.getElementById('attach-invoice-0') as HTMLInputElement)
+    await submitted()
+    await waitFor(() => expect(attached()).toEqual(['jeep-2.pdf']))
+  })
+
+  it('onto lines, a tax box holding no number takes the invoice tax', async () => {
+    let resolveRead: (value: unknown) => void = () => {}
+    routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
+    await readWith()
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+      target: { value: 'Oil change' },
+    })
+    fireEvent.change(input('tax-amount'), { target: { value: 'abc' } })
+    resolveRead({ data: READ })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(input('tax-amount').value).toBe('15')
+  })
+
+  it('an invoice number typed before the read is kept', async () => {
+    let resolveRead: (value: unknown) => void = () => {}
+    routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
+    await readWith()
+    fireEvent.click(screen.getByRole('button', { name: 'service.refs.invoice' }))
+    fireEvent.change(input('invoice-number'), { target: { value: 'JOB-7' } })
+    resolveRead({ data: READ })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(input('invoice-number').value).toBe('JOB-7')
+  })
+
+  const attached = (): string[] =>
+    mockedApiPost.mock.calls
+      .filter(([url]) => String(url).includes('/attachments'))
+      .map(([, form]) => ((form as FormData).get('file') as File).name)
+
+  it('Add attaches both files; Replace only the one that replaced (C-M3)', async () => {
+    await firstRead()
+    await readAgain()
+    await answer('service.invoiceAdd')
+    expect(document.getElementById('attach-invoice-1')).not.toBeNull()
+    await submitted()
+    await waitFor(() => expect(attached()).toEqual(['jeep.pdf', 'jeep-2.pdf']))
+
+    cleanup()
+    vi.clearAllMocks()
+    mockedApiGet.mockResolvedValue({ data: { usage_unit: 'distance', secondary_usage_enabled: false } })
+    await firstRead()
+    await readAgain()
+    await answer('service.invoiceReplace')
+    await submitted()
+    await waitFor(() => expect(attached()).toEqual(['jeep-2.pdf']))
+  })
+
+  it('asks before sending to a model outside the network, and the yes names the endpoint (C-H1)', async () => {
+    let reads = 0
+    routePosts(() =>
+      reads++ === 0
+        ? Promise.reject({
+            response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-1' } } },
+          })
+        : Promise.resolve({ data: READ })
+    )
+    await readWith()
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('service.invoiceConsentBody')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'visionConsent.send' }))
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    const retry = mockedApiPost.mock.calls.filter(([url]) => String(url).endsWith('/read-invoice'))[1]
+    expect(retry[2].params).toMatchObject({ approved_endpoint: 'ep-1' })
   })
 
   it('a vehicle that tracks hours takes the hour meter, never an odometer', async () => {
@@ -366,7 +598,7 @@ describe('ServiceVisitForm: read invoice', () => {
     await readWith(new File(['heic'], 'IMG_0412.HEIC', { type: 'image/heic' }))
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     expect(screen.getByTestId('invoice-not-attachable')).toBeInTheDocument()
-    expect(document.getElementById('attach-invoice')).toBeNull()
+    expect(document.getElementById('attach-invoice-0')).toBeNull()
 
     await submitted()
     expect(mockedApiPost.mock.calls.some(([url]) => String(url).includes('/attachments'))).toBe(false)

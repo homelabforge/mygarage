@@ -21,6 +21,7 @@ from app.schemas.service_visit import (
 )
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
+from app.services.llm_client import ApprovedEndpoint
 from app.services.read_budget import read_budget
 from app.services.service_invoice_service import read_service_invoice
 from app.services.service_visit_service import ServiceVisitService
@@ -233,9 +234,7 @@ async def read_invoice(
     request: Request,
     vin: str,
     file: UploadFile = File(...),
-    allow_external_vision: bool = Query(
-        False, description="The person's yes to an AI model outside the household's network"
-    ),
+    approved_endpoint: ApprovedEndpoint = None,
     date_format: str | None = Query(
         None,
         pattern=DATE_ORDER_PATTERN,
@@ -259,8 +258,8 @@ async def read_invoice(
     **Raises:**
     - **400**: the file is empty, or not a readable PDF or image
     - **409** ``ai_reading_not_configured``: AI document reading is off
-    - **409** ``{"code": "vision_consent_required", "host"}``: the model is
-      outside the network and ``allow_external_vision`` was not set
+    - **409** ``{"code": "vision_consent_required", "host", "endpoint"}``: the
+      model is outside the network and ``approved_endpoint`` is not its ``endpoint``
     - **413**: the file is too large
     - **422** ``photo_too_large``: a photo over the pixel budget
     - **422** ``read_timed_out``: the read ran out of its 90 s budget
@@ -292,12 +291,11 @@ async def read_invoice(
             filename=file.filename,
             content_type=file.content_type,
             user=current_user,
-            allow_external_vision=allow_external_vision,
+            approved_endpoint=approved_endpoint,
             date_format=date_format,
             currency_code=currency_code,
         )
     # The attachment upload's own checks, so the form only offers what it takes.
-    await file.seek(0)
     try:
         await FileUploadService.validate_upload(file, ATTACHMENT_UPLOAD_CONFIG)
         attachable = True

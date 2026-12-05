@@ -285,7 +285,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     const user = userEvent.setup()
     postMock
       .mockRejectedValueOnce({
-        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
       })
       .mockResolvedValueOnce({
         data: { success: true, source: 'llm', data: { ...emptyData, provider: 'MAIF' }, confidence: {}, vehicles: [], confidence_score: 60, parser_used: 'vision:llava', warnings: [] },
@@ -304,7 +304,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     const [, , opts] = postMock.mock.calls[1] as [string, FormData, Record<string, unknown>]
     expect(opts).toEqual({
       headers: { 'Content-Type': 'multipart/form-data' },
-      params: { allow_external_vision: true },
+      params: { approved_endpoint: 'ep-openrouter' },
     })
   })
 
@@ -324,7 +324,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     await user.upload(fileInput(), second)
 
     answerFirst({
-      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
     })
     await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })
 
@@ -341,7 +341,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     const user = userEvent.setup()
     postMock
       .mockRejectedValueOnce({
-        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
       })
       .mockResolvedValueOnce({
         data: { success: true, source: 'llm', data: { ...emptyData, provider: 'MAIF' }, confidence: {}, vehicles: [], confidence_score: 60, parser_used: 'vision:llava', warnings: [] },
@@ -356,13 +356,13 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
 
     const [, sent, opts] = postMock.mock.calls[1] as [string, FormData, Record<string, unknown>]
     expect(sent.get('file')).toBe(scan)
-    expect(opts).toMatchObject({ params: { allow_external_vision: true } })
+    expect(opts).toMatchObject({ params: { approved_endpoint: 'ep-openrouter' } })
   })
 
   it('cancelling the consent question sends nothing more', async () => {
     const user = userEvent.setup()
     postMock.mockRejectedValueOnce({
-      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
     })
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['%PDF-1.4'], 'scan.pdf', { type: 'application/pdf' }))

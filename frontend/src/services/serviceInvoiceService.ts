@@ -4,6 +4,7 @@
  */
 
 import api from './api'
+import { consentParams } from './registrationCertificateService'
 import type { DateFormat } from '@/constants/i18n'
 import type { components } from '@/types/api.generated'
 
@@ -14,8 +15,8 @@ export type ServiceInvoiceDraftLine = components['schemas']['ServiceInvoiceDraft
 export const INVOICE_ACCEPT = 'application/pdf,image/jpeg,image/png,image/heic,image/heif,image/webp'
 
 export interface InvoiceReadOptions {
-  /** The person's yes to a model outside the household's network. */
-  allowExternalVision?: boolean
+  /** The endpoint the person said yes to (a model outside the household's network). */
+  approvedEndpoint?: string | null
   /** The order this page shows dates in; with USD it reads 05/10 as May 10. */
   dateFormat: DateFormat
   /** The currency this page uses (ISO 4217). */
@@ -34,7 +35,7 @@ export const serviceInvoiceService = {
         params: {
           date_format: options.dateFormat,
           currency_code: options.currencyCode,
-          ...(options.allowExternalVision ? { allow_external_vision: true } : {}),
+          ...consentParams(options.approvedEndpoint),
         },
       },
     )

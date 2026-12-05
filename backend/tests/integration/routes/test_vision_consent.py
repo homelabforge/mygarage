@@ -3,8 +3,8 @@
 End to end through the routes with the REAL document reader: only the
 resolver (a public address for the endpoint) and the model are mocked, so
 these tests see what an upload actually does. The 409 asks first and calls
-no model; ``allow_external_vision=true`` is the answer; a PDF the server
-can read itself never asks.
+no model; its ``endpoint`` sent back as ``approved_endpoint`` is the answer,
+for that endpoint only; a PDF the server can read itself never asks.
 """
 
 from __future__ import annotations
@@ -32,7 +32,12 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 PREFIX = "MVCN"
 EXTERNAL_URL = "https://openrouter.ai/api/v1"
-CONSENT_DETAIL = {"code": "vision_consent_required", "host": "openrouter.ai"}
+CONSENT = f"approved_endpoint={llm_client.endpoint_id(EXTERNAL_URL)}"
+CONSENT_DETAIL = {
+    "code": "vision_consent_required",
+    "host": "openrouter.ai",
+    "endpoint": llm_client.endpoint_id(EXTERNAL_URL),
+}
 
 
 async def _put(db: AsyncSession, key: str, value: str | None) -> None:
@@ -138,13 +143,63 @@ class TestCertificate:
         assert external_vision == []
 
         r = await client.post(
-            "/api/registration-certificate/parse?allow_external_vision=true",
+            f"/api/registration-certificate/parse?{CONSENT}",
             headers=auth_headers,
             files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
         )
         assert r.status_code == 200, r.text
         assert r.json()["source"] == "llm"
         assert len(external_vision) == 1
+
+    async def test_a_yes_to_the_endpoint_before_a_settings_change_asks_again(
+        self, client: AsyncClient, auth_headers, external_vision, db_session: AsyncSession
+    ):
+        # C-H1: the URL changed between the question and the answer: the
+        # answer was for the old endpoint, so the new one is asked about.
+        r = await client.post(
+            "/api/registration-certificate/parse",
+            headers=auth_headers,
+            files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
+        )
+        endpoint = r.json()["detail"]["endpoint"]
+        await _put(db_session, llm_client.LLM_BASE_URL_SETTING, "https://api.openai.com/v1")
+        llm_client.clear_locality_cache()
+
+        r = await client.post(
+            f"/api/registration-certificate/parse?approved_endpoint={endpoint}",
+            headers=auth_headers,
+            files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["host"] == "api.openai.com"
+        assert r.json()["detail"]["endpoint"] != endpoint
+        assert external_vision == []
+
+    async def test_a_bare_yes_is_no_answer(
+        self, client: AsyncClient, auth_headers, external_vision
+    ):
+        # The old boolean names no endpoint.
+        r = await client.post(
+            "/api/registration-certificate/parse?allow_external_vision=true",
+            headers=auth_headers,
+            files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
+        )
+        assert r.status_code == 409, r.text
+        assert external_vision == []
+
+    async def test_an_answer_that_isnt_an_endpoint_asks_again(
+        self, client: AsyncClient, auth_headers, external_vision
+    ):
+        # Not an id we hand out (non-ASCII): ask, don't 500.
+        r = await client.post(
+            "/api/registration-certificate/parse",
+            params={"approved_endpoint": "é"},
+            headers=auth_headers,
+            files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == CONSENT_DETAIL
+        assert external_vision == []
 
     async def test_import_files_nothing_until_consent(
         self, client: AsyncClient, auth_headers, external_vision, db_session: AsyncSession
@@ -161,7 +216,7 @@ class TestCertificate:
         assert filed == []
 
         r = await client.post(
-            f"{url}?allow_external_vision=true",
+            f"{url}?{CONSENT}",
             headers=auth_headers,
             files={"file": ("cg.jpg", _jpeg(), "image/jpeg")},
         )
@@ -197,7 +252,7 @@ class TestInsurance:
         assert external_vision == []
 
         r = await client.post(
-            "/api/insurance/parse-pdf?allow_external_vision=true",
+            f"/api/insurance/parse-pdf?{CONSENT}",
             headers=auth_headers,
             files={"file": ("avis.jpg", _jpeg(), "image/jpeg")},
         )

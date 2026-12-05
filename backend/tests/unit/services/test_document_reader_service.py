@@ -271,7 +271,11 @@ class TestExternalVisionConsent:
                 content_type="image/jpeg",
             )
         assert exc.value.status_code == 409
-        assert exc.value.detail == {"code": "vision_consent_required", "host": "openrouter.ai"}
+        assert exc.value.detail == {
+            "code": "vision_consent_required",
+            "host": "openrouter.ai",
+            "endpoint": llm_client.endpoint_id("https://openrouter.ai/api/v1"),
+        }
         assert calls == []
 
     async def test_scanned_pdf_to_an_external_endpoint_needs_consent(
@@ -301,10 +305,34 @@ class TestExternalVisionConsent:
             file_bytes=_jpeg(),
             filename="cg.jpg",
             content_type="image/jpeg",
-            allow_external_vision=True,
+            approved_endpoint=llm_client.endpoint_id("https://openrouter.ai/api/v1"),
         )
         assert result.source == "llm"
         assert len(calls) == 1
+
+    async def test_a_yes_to_another_endpoint_asks_again(self, external_endpoint, vision_answer):
+        # C-H1: the person said yes to one endpoint; the setting changed before
+        # the answer came back, so the document doesn't go to the new one.
+        await _set_flag(external_endpoint, "true")
+        calls = vision_answer('{"A": "AB-123-CD"}')
+        with pytest.raises(HTTPException) as exc:
+            await reader.read_document(
+                external_endpoint,
+                kind="registration_certificate",
+                file_bytes=_jpeg(),
+                filename="cg.jpg",
+                content_type="image/jpeg",
+                approved_endpoint=llm_client.endpoint_id("https://api.openai.com/v1"),
+            )
+        assert exc.value.status_code == 409
+        assert calls == []
+
+    async def test_an_endpoint_is_named_without_its_url(self):
+        url = "https://user:secret@llm.example.com/v1"
+        endpoint = llm_client.endpoint_id(url)
+        assert "secret" not in endpoint and "example" not in endpoint
+        assert endpoint == llm_client.endpoint_id(url)
+        assert endpoint != llm_client.endpoint_id("https://user:secret@llm.example.com/v2")
 
     async def test_a_text_pdf_never_asks(self, external_endpoint, no_vision):
         await _set_flag(external_endpoint, "true")

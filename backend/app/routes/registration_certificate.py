@@ -8,7 +8,8 @@ inspection. Both relay the document reader's 409
 ``ai_reading_not_configured`` as is: the form then says to configure AI
 document reading, or to type the values. Both also relay its 409
 ``vision_consent_required`` (the vision model is outside the network): the
-form asks the person and retries with ``allow_external_vision=true``.
+form asks the person and retries with ``approved_endpoint`` set to the 409's
+``endpoint``.
 A read that runs out of its 90 s budget is 422 ``read_timed_out`` on both,
 our own answer before Cloudflare's default 100 s proxy timeout.
 """
@@ -38,6 +39,7 @@ from app.schemas.registration_certificate import (
 )
 from app.services import registration_certificate_service as certificates
 from app.services.auth import get_vehicle_for_owner_or_403, require_auth
+from app.services.llm_client import ApprovedEndpoint
 from app.services.read_budget import read_budget
 from app.utils.error_handlers import (
     NUMERIC_OVERFLOW_DETAIL,
@@ -61,13 +63,6 @@ ALLOWED_MIMES = {"application/pdf", "image/jpeg", "image/png", "image/heic", "im
 HEIC_MIMES = {"image/heic", "image/heif"}
 #: A phone photo of a certificate is a few megabytes; a scan can be more.
 MAX_FILE_SIZE = 25 * 1024 * 1024
-
-#: The person's yes to sending the document to a vision model outside the
-#: household's network, after the 409 ``vision_consent_required`` asked.
-AllowExternalVision = Annotated[
-    bool,
-    Query(description="Consent to send the document to a vision model outside the network"),
-]
 
 
 async def _read_certificate(file: UploadFile) -> bytes:
@@ -148,7 +143,7 @@ async def parse_registration_certificate(
         description="A hint for the plate format and the energy codes; the document wins",
         max_length=2,
     ),
-    allow_external_vision: AllowExternalVision = False,
+    approved_endpoint: ApprovedEndpoint = None,
 ) -> RegistrationParseResponse:
     """Read a certificate and return what it would fill. Writes nothing.
 
@@ -164,7 +159,7 @@ async def parse_registration_certificate(
             filename=file.filename,
             content_type=file.content_type,
             country=country,
-            allow_external_vision=allow_external_vision,
+            approved_endpoint=approved_endpoint,
         )
     token = certificates.remember_parse(
         result,
@@ -191,7 +186,7 @@ async def import_registration_certificate(
     overwrite: bool = Query(
         False, description="Replace values already set on the vehicle (never the VIN)"
     ),
-    allow_external_vision: AllowExternalVision = False,
+    approved_endpoint: ApprovedEndpoint = None,
     parse_token: Annotated[
         str | None,
         Form(
@@ -238,7 +233,7 @@ async def import_registration_certificate(
                 filename=file.filename,
                 content_type=file.content_type,
                 country=vehicle.registration_country,
-                allow_external_vision=allow_external_vision,
+                approved_endpoint=approved_endpoint,
             )
 
     destination_dir = Path(settings.documents_dir) / vin

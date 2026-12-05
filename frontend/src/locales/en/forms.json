@@ -823,7 +823,7 @@
     "reminderIntervalRequired": "Line item {{number}}: enter a reminder interval",
     "reminderDistanceOrHours": "Line item {{number}}: use a distance or an engine-hours interval, not both",
     "readInvoice": "Read invoice",
-    "readInvoiceHint": "Fill this visit from a workshop invoice, job card or quote (PDF or photo). Nothing is saved until you press Create.",
+    "readInvoiceHint": "Fill this visit from a workshop invoice, job card or quote (PDF or photo). Nothing is saved until you save the visit.",
     "readingInvoice": "Reading the invoice… a long one can take over a minute.",
     "invoiceRead": "Read {{count}} lines from {{source}}. Check them before saving.",
     "invoiceRead_one": "Read {{count}} line from {{source}}. Check it before saving.",
@@ -844,6 +844,7 @@
     "invoicePhotoTooLarge": "This photo is too large to read; try a smaller one or a PDF.",
     "invoiceReadAgain": "You already read an invoice into this visit. Replace what it filled in with this one, or add this one to it?",
     "invoiceReplace": "Replace",
+    "invoiceConsentBody": "Reading an invoice means sending it, or the text read from it, to the AI service below, which is outside your network.",
     "invoiceAdd": "Add",
     "invoiceNotAttachable": "{{name}} can't be attached to the visit: attachments take PDF, JPEG, PNG or GIF files."
   },

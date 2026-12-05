@@ -1597,8 +1597,12 @@ class TestPolicyPhotosWithoutAi:
         the OCR's share. That's no 503: the model still has its time. Scaled
         down: 1.5 s of OCR time, a 3 s render."""
         monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
+        ran: list[bool] = []
 
-        def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
+        def _slow_render(
+            _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
+        ) -> list[bytes]:
+            ran.append(True)
             time.sleep(3)
             return []
 
@@ -1614,6 +1618,7 @@ class TestPolicyPhotosWithoutAi:
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "llm"
         reader.assert_awaited_once()
+        assert ran == [True]  # the slow render ran, not a fake the call couldn't fit
 
     @staticmethod
     def _another_upload_takes_the_reader_after_our_text_read(

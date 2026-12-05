@@ -97,6 +97,33 @@ type NumericVisitField = 'odometer_km' | 'engine_hours' | 'tax_amount' | 'shop_s
 /** The visit's paperwork refs. Each one sits behind a chip, off until it has a value. */
 type RefField = 'insurance_claim_number' | 'invoice_number' | 'po_number' | 'work_order_number'
 
+/** The visit fields a read invoice can fill. */
+type ReadField = 'date' | 'vendor_id' | 'odometer_km' | 'engine_hours' | 'tax_amount' | 'misc_fees' | 'invoice_number' | 'notes'
+
+/**
+ * What one read invoice changed, so the next read can replace it: the line
+ * items it added, and each field it set with what that field held before.
+ */
+interface InvoiceRead {
+  tempIds: Set<number | undefined>
+  before: Partial<Pick<ServiceVisitFormData, ReadField>>
+  /** The number boxes' text before it, for the boxes it set. */
+  text: Partial<Record<NumericVisitField, string>>
+  /** The odometer's origin before it, when it set the odometer. */
+  origin?: UnitFieldOrigin
+  /** Whether the invoice number's chip was on before it, when it filled the number. */
+  invoiceRefOn?: boolean
+  file: File
+}
+
+/** A file an invoice was read from, attached to the visit on save when ticked. */
+interface InvoiceFile {
+  file: File
+  /** The server checked it the way the visit's attachments would. */
+  attachable: boolean
+  attach: boolean
+}
+
 /** Chip order, and the id each ref's input keeps for tests and labels. */
 const REF_FIELDS: readonly { field: RefField; id: string }[] = [
   { field: 'insurance_claim_number', id: 'insurance-claim' },
@@ -206,11 +233,8 @@ function ServiceVisitForm({
   const [submitting, setSubmitting] = useState(false)
   const [attachmentRefreshKey, setAttachmentRefreshKey] = useState(0)
   const { enabled: aiReadingEnabled } = useAiDocumentReading()
-  // The invoice the form was last filled from, attached to the visit on save.
-  const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
-  // Whether the visit's attachments take that file (the server checks it on the read).
-  const [invoiceAttachable, setInvoiceAttachable] = useState(false)
-  const [attachInvoice, setAttachInvoice] = useState(true)
+  // The invoices the form was filled from, in the order read.
+  const [invoiceFiles, setInvoiceFiles] = useState<InvoiceFile[]>([])
   const [invoiceSummary, setInvoiceSummary] = useState<
     {
       lines: number
@@ -222,11 +246,8 @@ function ServiceVisitForm({
       warnings: string[]
     } | null
   >(null)
-  // What the last read changed, so the next one can replace it rather than
-  // double the visit: the line items it added, and the tax and fees before it.
-  const lastReadRef = useRef<{ tempIds: Set<number | undefined>; taxBefore?: number; feesBefore?: number } | null>(
-    null
-  )
+  // What the last read changed, so the next one can replace it rather than double the visit.
+  const lastReadRef = useRef<InvoiceRead | null>(null)
   // A read after an earlier one waits for "replace" or "add".
   const [pendingRead, setPendingRead] = useState<{ result: ServiceInvoiceReadResponse; file: File } | null>(null)
   // A new visit's first item takes -1 in the initializer below, so the counter
@@ -251,7 +272,7 @@ function ServiceVisitForm({
    * through a lazy `useState` for the same reason `formData` is, and before it,
    * because the form's initial odometer is read out of this origin's display.
    */
-  const [odometerOrigin] = useState<UnitFieldOrigin>(() =>
+  const [odometerOrigin, setOdometerOrigin] = useState<UnitFieldOrigin>(() =>
     seedUnitField(readNumber(visit?.odometer_km), u.distance)
   )
 
@@ -614,11 +635,12 @@ function ServiceVisitForm({
   /**
    * Fill the form from a read invoice. Lines nobody has typed into are
    * replaced; lines that hold something are kept and the invoice's follow.
-   * The invoice's tax and fees are added to what the form has, so a visit
-   * that already holds lines keeps their tax. ``replace`` first undoes the
-   * last read: its lines go, and the tax and fees are back to what they were
-   * before it, whatever was typed over them since.
-   * Visit fields are filled where the invoice has a value; notes append.
+   * Onto lines already there (an earlier page, a saved visit), the invoice's
+   * tax and fees add to the form's; onto none, they take the form's place.
+   * Visit fields are filled where the invoice has a value; notes append; the
+   * invoice number only fills an empty box. ``replace`` first undoes the last
+   * read: its lines go, every field it set is back to what it held before it
+   * (whatever was typed over it since), and its file is no longer attached.
    */
   const applyInvoice = (result: ServiceInvoiceReadResponse, file: File, replace: boolean): void => {
     const { draft } = result
@@ -626,67 +648,89 @@ function ServiceVisitForm({
       const n = readNumber(v as string | number | null | undefined)
       return n == null || Number.isNaN(n) ? undefined : n
     }
+    const last = replace ? lastReadRef.current : null
+    // The form as it was before the read this one replaces.
+    const base: ServiceVisitFormData = { ...formData, ...last?.before }
+    const baseText = { ...numberText, ...last?.text }
+    const baseOrigin = last?.origin ?? odometerOrigin
+    const baseRefOn = last?.invoiceRefOn ?? refsOn.invoice_number
     const read = (draft.line_items ?? []).map((line) => ({
       ...createEmptyLineItem(assignTempId()),
       description: line.description,
       cost: num(line.cost),
       notes: line.notes ?? '',
     }))
-    const last = replace ? lastReadRef.current : null
-    const taxBefore = last ? last.taxBefore : formData.tax_amount
-    const feesBefore = last ? last.feesBefore : formData.misc_fees
-    // What was there plus this read's, to the cent; untouched when it has none.
-    const plus = (before: number | undefined, added: number | undefined): number | undefined =>
-      added === undefined
-        ? before
-        : Math.round(((before === undefined || Number.isNaN(before) ? 0 : before) + added) * 100) / 100
-    const taxAmount = plus(taxBefore, num(draft.tax_amount))
-    const fees = num(draft.misc_fees)
-    const miscFees = plus(feesBefore, fees)
+    const kept = formData.line_items.filter(
+      (item) =>
+        !last?.tempIds.has(item.tempId) &&
+        (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
+    )
+    // A visit keeps one line item: a blank one when nothing is left.
+    const lineItems = kept.length + read.length > 0 ? [...kept, ...read] : [createEmptyLineItem(assignTempId())]
+    // Added to what the form has when it has lines, to the cent; else the invoice's own.
+    const combine = (before: number | undefined, added: number): number =>
+      kept.length > 0 ? Math.round(((num(before) ?? 0) + added) * 100) / 100 : added
+
     // Only a form that shows the odometer or the hour meter takes the reading.
     const odometerKm = showsOdometer ? num(draft.odometer_km) : undefined
     const hours = showsHours ? num(draft.engine_hours) : undefined
-    setFormData((prev) => {
-      const kept = prev.line_items.filter(
-        (item) =>
-          !last?.tempIds.has(item.tempId) &&
-          (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
-      )
-      const notes = draft.notes
-        ? prev.notes.includes(draft.notes)
-          ? prev.notes
-          : [prev.notes.trim(), draft.notes].filter(Boolean).join('\n')
-        : prev.notes
-      return {
-        ...prev,
-        date: draft.date ?? prev.date,
-        vendor_id: draft.vendor_id ?? prev.vendor_id,
-        odometer_km: odometerKm !== undefined ? readTypedNumber(u.distance.toInputValue(odometerKm)) : prev.odometer_km,
-        engine_hours: hours ?? prev.engine_hours,
-        tax_amount: taxAmount,
-        misc_fees: miscFees,
-        invoice_number: prev.invoice_number || draft.invoice_number?.slice(0, 50) || '',
-        notes,
-        line_items: kept.length + read.length > 0 ? [...kept, ...read] : prev.line_items,
-      }
-    })
-    setNumberText((prev) => ({
-      ...prev,
-      ...(odometerKm !== undefined ? { odometer_km: u.distance.toInputValue(odometerKm) } : {}),
-      ...(hours !== undefined ? { engine_hours: textOf(hours) } : {}),
-      ...(!Object.is(taxAmount, formData.tax_amount) ? { tax_amount: textOf(taxAmount) } : {}),
-      ...(!Object.is(miscFees, formData.misc_fees) ? { misc_fees: textOf(miscFees) } : {}),
-    }))
-    lastReadRef.current = { tempIds: new Set(read.map((item) => item.tempId)), taxBefore, feesBefore }
-    if (draft.invoice_number) {
+    const tax = num(draft.tax_amount)
+    const fees = num(draft.misc_fees)
+    // Seeded from the canonical km, so an untouched save stores it exactly.
+    const origin = odometerKm !== undefined ? seedUnitField(odometerKm, u.distance) : undefined
+    const invoiceNumber = draft.invoice_number?.slice(0, 50)
+    // What this read sets, and what each field (and number box) held before it.
+    const set: InvoiceRead['before'] = {}
+    const before: InvoiceRead['before'] = {}
+    const text: InvoiceRead['text'] = {}
+    const textBefore: InvoiceRead['text'] = {}
+    const put = <K extends ReadField>(key: K, value: ServiceVisitFormData[K]): void => {
+      set[key] = value
+      before[key] = base[key]
+    }
+    const putNumber = (key: ReadField & NumericVisitField, value: number | undefined, shown = textOf(value)): void => {
+      put(key, value)
+      text[key] = shown
+      textBefore[key] = baseText[key]
+    }
+    if (draft.date) put('date', draft.date)
+    if (draft.vendor_id != null) put('vendor_id', draft.vendor_id)
+    if (origin) putNumber('odometer_km', readTypedNumber(origin.display), origin.display)
+    if (hours !== undefined) putNumber('engine_hours', hours)
+    if (tax !== undefined) putNumber('tax_amount', combine(base.tax_amount, tax))
+    if (fees !== undefined) putNumber('misc_fees', combine(base.misc_fees, fees))
+    if (invoiceNumber && !base.invoice_number) put('invoice_number', invoiceNumber)
+    if (draft.notes && !base.notes.includes(draft.notes)) {
+      put('notes', [base.notes.trim(), draft.notes].filter(Boolean).join('\n'))
+    }
+
+    setFormData((prev) => ({ ...prev, ...last?.before, ...set, line_items: lineItems }))
+    setNumberText((prev) => ({ ...prev, ...last?.text, ...text }))
+    const nextOrigin = origin ?? last?.origin
+    if (nextOrigin) setOdometerOrigin(nextOrigin)
+    const restoreRefOn = last?.invoiceRefOn
+    if (set.invoice_number) {
       setRefsOn((prev) => ({ ...prev, invoice_number: true }))
       setRefsTouched((prev) => ({ ...prev, invoice_number: true }))
+    } else if (restoreRefOn !== undefined) {
+      setRefsOn((prev) => ({ ...prev, invoice_number: restoreRefOn }))
     }
+    setInvoiceFiles((prev) => [
+      ...prev.filter((entry) => entry.file !== last?.file),
+      { file, attachable: result.attachable ?? false, attach: true },
+    ])
+
+    lastReadRef.current = {
+      tempIds: new Set(read.map((item) => item.tempId)),
+      before,
+      text: textBefore,
+      origin: origin ? baseOrigin : undefined,
+      invoiceRefOn: set.invoice_number ? baseRefOn : undefined,
+      file,
+    }
+
     setFieldErrors({})
     setError(null)
-    setInvoiceFile(file)
-    setInvoiceAttachable(result.attachable ?? false)
-    setAttachInvoice(true)
     setInvoiceSummary({
       lines: read.length,
       source: t(
@@ -869,17 +913,18 @@ function ServiceVisitForm({
   }
 
   // The visit is saved by now: a failed upload is a warning, never a lost visit.
-  const attachInvoiceTo = async (visitId: number): Promise<void> => {
-    if (!invoiceFile || !attachInvoice || !invoiceAttachable) return
-    const form = new FormData()
-    form.append('file', invoiceFile)
-    try {
-      await api.post(`/service-visits/${visitId}/attachments`, form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      setInvoiceFile(null)
-    } catch (err) {
-      toast.error(t('service.invoiceAttachFailed', { message: getActionErrorMessage(err, t('service.attachments').toLowerCase()) }))
+  const attachInvoicesTo = async (visitId: number): Promise<void> => {
+    for (const { file, attachable, attach } of invoiceFiles) {
+      if (!attachable || !attach) continue
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        await api.post(`/service-visits/${visitId}/attachments`, form, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      } catch (err) {
+        toast.error(t('service.invoiceAttachFailed', { message: getActionErrorMessage(err, t('service.attachments').toLowerCase()) }))
+      }
     }
   }
 
@@ -995,7 +1040,7 @@ function ServiceVisitForm({
           misc_fees: formData.misc_fees ?? null,
           line_items: updateLineItems,
         })
-        await attachInvoiceTo(visit.id)
+        await attachInvoicesTo(visit.id)
         toast.success(t('service.visitUpdated'))
       } else {
         // Create: map to ServiceLineItemCreate with temp_id + reminder
@@ -1038,7 +1083,7 @@ function ServiceVisitForm({
         }
 
         const created: { id?: number } = await createMutation.mutateAsync(payload)
-        if (created?.id != null) await attachInvoiceTo(created.id)
+        if (created?.id != null) await attachInvoicesTo(created.id)
         toast.success(t('service.visitCreated'))
       }
 
@@ -1173,20 +1218,25 @@ function ServiceVisitForm({
                 {invoiceSummary.warnings.map((w) => (
                   <p key={w} className="text-warning">{w}</p>
                 ))}
-                {invoiceFile &&
-                  (invoiceAttachable ? (
+                {invoiceFiles.map((entry, index) =>
+                  entry.attachable ? (
                     <Checkbox
-                      id="attach-invoice"
-                      label={t('service.attachInvoice', { name: invoiceFile.name })}
-                      checked={attachInvoice}
-                      onChange={(e) => setAttachInvoice(e.target.checked)}
+                      key={index}
+                      id={`attach-invoice-${index}`}
+                      label={t('service.attachInvoice', { name: entry.file.name })}
+                      checked={entry.attach}
+                      onChange={(e) => {
+                        const attach = e.target.checked
+                        setInvoiceFiles((prev) => prev.map((f, i) => (i === index ? { ...f, attach } : f)))
+                      }}
                       disabled={submitting}
                     />
                   ) : (
-                    <p className="text-text-mute" data-testid="invoice-not-attachable">
-                      {t('service.invoiceNotAttachable', { name: invoiceFile.name })}
+                    <p key={index} className="text-text-mute" data-testid="invoice-not-attachable">
+                      {t('service.invoiceNotAttachable', { name: entry.file.name })}
                     </p>
-                  ))}
+                  )
+                )}
               </div>
             )}
 

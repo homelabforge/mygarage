@@ -32,7 +32,8 @@ import {
   isAiNotConfigured,
   isPdf,
   registrationCertificateService,
-  visionConsentHost,
+  visionConsentAsk,
+  type VisionConsentAsk,
   type RegistrationImportResponse,
   type RegistrationParseResponse,
 } from '@/services/registrationCertificateService'
@@ -123,8 +124,8 @@ export interface RegistrationCertificateImportProps {
   vin?: string
   /** A hint for the plate format when the document says nothing. */
   country?: string | null
-  /** `allowExternalVision`: the person said yes to an outside model for this read. */
-  onParsed?: (result: RegistrationParseResponse, file: File, allowExternalVision: boolean) => void
+  /** `approvedEndpoint`: the outside model the person said yes to for this read. */
+  onParsed?: (result: RegistrationParseResponse, file: File, approvedEndpoint: string | null) => void
   onImported?: (result: RegistrationImportResponse) => void
 }
 
@@ -143,7 +144,7 @@ export default function RegistrationCertificateImport({
   const [error, setError] = useState<string | null>(null)
   const [aiMissing, setAiMissing] = useState(false)
   // Set while the server waits for a yes before sending the file to this host.
-  const [consentHost, setConsentHost] = useState<string | null>(null)
+  const [consent, setConsent] = useState<VisionConsentAsk | null>(null)
   const [overwrite, setOverwrite] = useState(false)
   const [parse, setParse] = useState<RegistrationParseResponse | null>(null)
   const [outcome, setOutcome] = useState<RegistrationImportResponse | null>(null)
@@ -153,7 +154,7 @@ export default function RegistrationCertificateImport({
     setOutcome(null)
     setError(null)
     setAiMissing(false)
-    setConsentHost(null)
+    setConsent(null)
     if (!selected) {
       setFile(null)
       return
@@ -171,30 +172,30 @@ export default function RegistrationCertificateImport({
     setFile(selected)
   }
 
-  const run = async (allowExternalVision = false) => {
+  const run = async (approvedEndpoint: string | null = null) => {
     if (!file) return
     setBusy(true)
     setError(null)
     setAiMissing(false)
-    setConsentHost(null)
+    setConsent(null)
     try {
       if (vin) {
         const result = await registrationCertificateService.importForVehicle(vin, file, {
           overwrite,
-          allowExternalVision,
+          approvedEndpoint,
         })
         setParse(result.parse)
         setOutcome(result)
         onImported?.(result)
       } else {
-        const result = await registrationCertificateService.parse(file, country, allowExternalVision)
+        const result = await registrationCertificateService.parse(file, country, approvedEndpoint)
         setParse(result)
-        onParsed?.(result, file, allowExternalVision)
+        onParsed?.(result, file, approvedEndpoint)
       }
     } catch (err) {
-      const host = visionConsentHost(err)
-      if (host !== null) {
-        setConsentHost(host)
+      const asked = visionConsentAsk(err)
+      if (asked !== null) {
+        setConsent(asked)
       } else if (isAiNotConfigured(err)) {
         setAiMissing(true)
       } else if (isPhotoTooLarge(err)) {
@@ -244,7 +245,7 @@ export default function RegistrationCertificateImport({
         <Button
           variant="primary"
           icon={vin ? Upload : Sparkles}
-          disabled={!file || busy || needsAi || consentHost !== null}
+          disabled={!file || busy || needsAi || consent !== null}
           onClick={() => void run()}
         >
           {busy
@@ -281,11 +282,11 @@ export default function RegistrationCertificateImport({
         </div>
       )}
 
-      {consentHost !== null && (
+      {consent !== null && (
         <VisionConsentPrompt
-          host={consentHost}
-          onConfirm={() => void run(true)}
-          onCancel={() => setConsentHost(null)}
+          host={consent.host}
+          onConfirm={() => void run(consent.endpoint)}
+          onCancel={() => setConsent(null)}
         />
       )}
 

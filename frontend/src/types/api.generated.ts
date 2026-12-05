@@ -2272,8 +2272,8 @@ export interface paths {
          *     busy goes to the model, which waits its own turn. A read that runs out of its
          *     90 s budget is 422 `read_timed_out`. `source` says which path read it.
          *     A vision model outside the household's network answers 409
-         *     `vision_consent_required` first, until the request carries
-         *     `allow_external_vision=true`.
+         *     `vision_consent_required` first, until the request carries the 409's
+         *     `endpoint` as `approved_endpoint`.
          *
          *     `vehicles` lists every VIN on the document with its own premium and
          *     deductible where the parser finds a per-vehicle section, and every
@@ -6932,8 +6932,8 @@ export interface paths {
          *     **Raises:**
          *     - **400**: the file is empty, or not a readable PDF or image
          *     - **409** ``ai_reading_not_configured``: AI document reading is off
-         *     - **409** ``{"code": "vision_consent_required", "host"}``: the model is
-         *       outside the network and ``allow_external_vision`` was not set
+         *     - **409** ``{"code": "vision_consent_required", "host", "endpoint"}``: the
+         *       model is outside the network and ``approved_endpoint`` is not its ``endpoint``
          *     - **413**: the file is too large
          *     - **422** ``photo_too_large``: a photo over the pixel budget
          *     - **422** ``read_timed_out``: the read ran out of its 90 s budget
@@ -26120,8 +26120,8 @@ export interface operations {
             query?: {
                 /** @description Optional provider hint (progressive, statefarm, geico, allstate) */
                 provider?: string | null;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path?: never;
@@ -28152,8 +28152,8 @@ export interface operations {
             query?: {
                 /** @description A hint for the plate format and the energy codes; the document wins */
                 country?: string | null;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path?: never;
@@ -32879,8 +32879,8 @@ export interface operations {
             query?: {
                 /** @description Replace values already set on the vehicle (never the VIN) */
                 overwrite?: boolean;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path: {
@@ -33687,8 +33687,8 @@ export interface operations {
     read_invoice_api_vehicles__vin__service_visits_read_invoice_post: {
         parameters: {
             query?: {
-                /** @description The person's yes to an AI model outside the household's network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
                 /** @description The order the page shows dates in ('mdy' or 'dmy'); defaults to the account's. */
                 date_format?: string | null;
                 /** @description The currency the page uses (ISO 4217); defaults to the account's. */
