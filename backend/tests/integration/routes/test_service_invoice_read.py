@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import pymupdf
@@ -25,6 +26,9 @@ from app.models.settings import Setting
 from app.models.vendor import Vendor
 from app.services import llm_client
 from app.services import service_invoice_service as svc
+from app.services.document_images import PdfBusyError, PhotoTooLargeError
+from app.services.document_ocr import DocumentOCRService
+from app.services.read_budget import remaining
 
 REPLY = {
     "invoice_number": "1597",
@@ -104,24 +108,43 @@ def _jpeg() -> bytes:
 
 
 @pytest.fixture
-def chat(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+def reply() -> dict[str, Any]:
+    """The model's answer; a test may change it before posting."""
+    return json.loads(json.dumps(REPLY))
+
+
+@pytest.fixture
+def chat(monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any]) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
     async def _fake(_db: Any, *, system: str, user: str, **kw: Any) -> str:
-        calls.append({"system": system, "user": user, **kw})
-        return json.dumps(REPLY)
+        calls.append({"system": system, "user": user, "budget_left": remaining(), **kw})
+        return json.dumps(reply)
 
     monkeypatch.setattr(llm_client, "chat_completion", _fake)
     return calls
 
 
 async def _post(
-    client: AsyncClient, headers: dict[str, str], vin: str, name: str, data: bytes, mime: str
+    client: AsyncClient,
+    headers: dict[str, str],
+    vin: str,
+    name: str,
+    data: bytes,
+    mime: str,
+    params: dict[str, str] | None = None,
 ):
     return await client.post(
         f"/api/vehicles/{vin}/service-visits/read-invoice",
         files={"file": (name, data, mime)},
         headers=headers,
+        params=params,
+    )
+
+
+async def _reading_on(db: AsyncSession) -> None:
+    await _settings(
+        db, {"llm_document_reading_enabled": "true", "llm_base_url": "http://127.0.0.1:11434/v1"}
     )
 
 
@@ -252,4 +275,162 @@ class TestReadInvoice:
         )
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "vision_consent_required"
+        assert chat == []
+
+    async def test_the_text_goes_where_consent_approved(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Consent hands back the URL it checked; the text must go there, not
+        # to whatever the setting says by the time the model is called.
+        await _reading_on(db_session)
+
+        async def _approved(_db: Any, *, allow_external: bool) -> str:
+            return "http://approved.invalid/v1"
+
+        monkeypatch.setattr(llm_client, "require_vision_consent", _approved)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert chat[0]["base_url"] == "http://approved.invalid/v1"
+
+    async def test_the_read_runs_under_the_read_budget(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
+    ):
+        await _reading_on(db_session)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert chat[0]["budget_left"] is not None
+        assert 0 < chat[0]["budget_left"] <= 90
+
+    @pytest.mark.parametrize(
+        ("params", "expected"),
+        [
+            ({"date_format": "mdy", "currency_code": "USD"}, "2026-05-10"),
+            ({"date_format": "dmy", "currency_code": "USD"}, "2026-10-05"),
+            ({"date_format": "mdy", "currency_code": "ZAR"}, "2026-10-05"),
+        ],
+    )
+    async def test_an_ambiguous_date_follows_the_page(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        params: dict[str, str],
+        expected: str,
+    ):
+        await _reading_on(db_session)  # REPLY's date is 05-10-2026
+        response = await _post(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            "i.pdf",
+            _text_pdf(),
+            "application/pdf",
+            params=params,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["draft"]["date"] == expected
+
+    async def test_a_date_is_checked_against_the_household_day(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        reply: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+        monkeypatch.setattr(svc, "household_today", lambda: date(2030, 1, 10))
+        reply["date"] = "2030-01-12"
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["draft"]["date"] == "2030-01-12"
+
+    async def test_a_photo_reaches_ocr_as_pages(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # The real _ocr: the photo goes through to_images and each page to OCR.
+        await _reading_on(db_session)
+        pages: list[bytes] = []
+
+        async def _read(_self: Any, data: bytes, is_pdf: bool = True, **_k: Any) -> str:
+            pages.append(data)
+            return "FOXIMOTO (PTY) LTD Invoice 1597\n" + "1 air filter incl. oil R440.00\n" * 10
+
+        monkeypatch.setattr(DocumentOCRService, "extract_text_from_bytes", _read)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "ocr"
+        assert len(pages) == 1
+        assert pages[0][:3] == b"\xff\xd8\xff"
+
+    async def test_a_photo_too_large_is_its_own_422(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+
+        async def _huge(*_a: Any, **_k: Any) -> list[tuple[bytes, str]]:
+            raise PhotoTooLargeError("The photo is too large to read (99999x99999)")
+
+        monkeypatch.setattr(svc, "to_images", _huge)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == "photo_too_large"
+        assert chat == []
+
+    async def test_a_busy_pdf_reader_is_a_503_not_ocr(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+
+        async def _busy(*_a: Any, **_k: Any) -> str:
+            raise PdfBusyError("Another document is still being read. Try again in a moment.")
+
+        async def _no_ocr(*_a: Any, **_k: Any) -> str:
+            raise AssertionError("a busy reader is not a scan")
+
+        monkeypatch.setattr(svc, "pdf_layout_text", _busy)
+        monkeypatch.setattr(svc, "_ocr", _no_ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 503
+        assert response.json()["code"] == "pdf_busy"
         assert chat == []

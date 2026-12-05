@@ -57,7 +57,7 @@ PROMPT = DocumentPrompt(
     user_text=USER_TEXT,
     keys=KEYS,
     # A 25-line invoice is ~1 400 tokens of JSON; the default 2 000 cut the
-    # longer ones off mid-list.
+    # longer ones off mid-list. The time is the read's 90 s budget, as for
+    # every document read.
     max_tokens=6000,
-    timeout=300.0,
 )

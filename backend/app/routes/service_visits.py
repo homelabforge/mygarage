@@ -20,8 +20,10 @@ from app.schemas.service_visit import (
     ServiceVisitUpdate,
 )
 from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.read_budget import read_budget
 from app.services.service_invoice_service import read_service_invoice
 from app.services.service_visit_service import ServiceVisitService
+from app.utils.date_order import DATE_ORDER_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +235,16 @@ async def read_invoice(
     allow_external_vision: bool = Query(
         False, description="The person's yes to an AI model outside the household's network"
     ),
+    date_format: str | None = Query(
+        None,
+        pattern=DATE_ORDER_PATTERN,
+        description="The order the page shows dates in ('mdy' or 'dmy'); defaults to the account's.",
+    ),
+    currency_code: str | None = Query(
+        None,
+        pattern="^[A-Za-z]{3}$",
+        description="The currency the page uses (ISO 4217); defaults to the account's.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ):
@@ -240,12 +252,19 @@ async def read_invoice(
     service visit. Writes nothing: the form fills from the draft and the
     person saves.
 
+    An ambiguous numeric date (05/10/2026) is read month first only when
+    ``date_format`` is ``mdy`` and ``currency_code`` is USD.
+
     **Raises:**
+    - **400**: the file is empty, or not a readable PDF or image
     - **409** ``ai_reading_not_configured``: AI document reading is off
     - **409** ``{"code": "vision_consent_required", "host"}``: the model is
       outside the network and ``allow_external_vision`` was not set
     - **413**: the file is too large
+    - **422** ``photo_too_large``: a photo over the pixel budget
+    - **422** ``read_timed_out``: the read ran out of its 90 s budget
     - **502**: the AI endpoint failed
+    - **503** ``pdf_busy``: the PDF reader is busy with other uploads (Retry-After)
     """
     vin = vin.upper().strip()
     await get_vehicle_or_403(vin, current_user, db, require_write=True)
@@ -256,19 +275,24 @@ async def read_invoice(
     file.file.seek(0)
     if file_size > MAX_INVOICE_UPLOAD_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"Invoice file exceeds maximum of {MAX_INVOICE_UPLOAD_BYTES // (1024 * 1024)}MB",
         )
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The file is empty")
 
-    result = await read_service_invoice(
-        db,
-        file_bytes=file_bytes,
-        filename=file.filename,
-        content_type=file.content_type,
-        user=current_user,
-        allow_external_vision=allow_external_vision,
-    )
+    # One 90 s deadline for the text layer, OCR and the model, so a slow read
+    # answers our own 422 before Cloudflare's default 100 s proxy timeout.
+    async with read_budget():
+        result = await read_service_invoice(
+            db,
+            file_bytes=file_bytes,
+            filename=file.filename,
+            content_type=file.content_type,
+            user=current_user,
+            allow_external_vision=allow_external_vision,
+            date_format=date_format,
+            currency_code=currency_code,
+        )
     return ServiceInvoiceReadResponse.model_validate(result)

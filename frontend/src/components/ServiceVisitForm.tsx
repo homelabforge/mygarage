@@ -208,7 +208,15 @@ function ServiceVisitForm({
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
   const [attachInvoice, setAttachInvoice] = useState(true)
   const [invoiceSummary, setInvoiceSummary] = useState<
-    { lines: number; source: string; total: number | null; vendorUnknown: string | null; warnings: string[] } | null
+    {
+      lines: number
+      source: string
+      total: number | null
+      vendorUnknown: string | null
+      feeLines: string[]
+      fees: number | null
+      warnings: string[]
+    } | null
   >(null)
   // A new visit's first item takes -1 in the initializer below, so the counter
   // starts past it. The initializer can't call assignTempId: that's a ref write in render.
@@ -592,6 +600,7 @@ function ServiceVisitForm({
       notes: line.notes ?? '',
     }))
     const tax = num(draft.tax_amount)
+    const fees = num(draft.misc_fees)
     const odometerKm = num(draft.odometer_km)
     setFormData((prev) => {
       const kept = prev.line_items.filter(
@@ -608,6 +617,7 @@ function ServiceVisitForm({
         vendor_id: draft.vendor_id ?? prev.vendor_id,
         odometer_km: odometerKm !== undefined ? readTypedNumber(u.distance.toInputValue(odometerKm)) : prev.odometer_km,
         tax_amount: tax ?? prev.tax_amount,
+        misc_fees: fees ?? prev.misc_fees,
         invoice_number: prev.invoice_number || draft.invoice_number?.slice(0, 50) || '',
         notes,
         line_items: kept.length + read.length > 0 ? [...kept, ...read] : prev.line_items,
@@ -617,6 +627,7 @@ function ServiceVisitForm({
       ...prev,
       ...(odometerKm !== undefined ? { odometer_km: u.distance.toInputValue(odometerKm) } : {}),
       ...(tax !== undefined ? { tax_amount: String(tax) } : {}),
+      ...(fees !== undefined ? { misc_fees: String(fees) } : {}),
     }))
     if (draft.invoice_number) {
       setRefsOn((prev) => ({ ...prev, invoice_number: true }))
@@ -637,6 +648,8 @@ function ServiceVisitForm({
       ),
       total: num(draft.total) ?? null,
       vendorUnknown: draft.vendor_id == null && draft.vendor_name ? draft.vendor_name : null,
+      feeLines: (draft.fee_lines ?? []).map((line) => line.description),
+      fees: fees ?? null,
       warnings: result.warnings ?? [],
     })
   }
@@ -1076,6 +1089,15 @@ function ServiceVisitForm({
                 )}
                 {invoiceSummary.vendorUnknown && (
                   <p className="text-text-mute">{t('service.invoiceVendorUnknown', { name: invoiceSummary.vendorUnknown })}</p>
+                )}
+                {invoiceSummary.fees != null && invoiceSummary.feeLines.length > 0 && (
+                  <p className="text-text-mute" data-testid="invoice-fees">
+                    {t('service.invoiceFees', {
+                      count: invoiceSummary.feeLines.length,
+                      amount: formatCurrency(invoiceSummary.fees, { currencyCode, locale }),
+                      lines: invoiceSummary.feeLines.join(', '),
+                    })}
+                  </p>
                 )}
                 {invoiceSummary.warnings.map((w) => (
                   <p key={w} className="text-warning">{w}</p>

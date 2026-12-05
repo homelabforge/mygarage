@@ -654,7 +654,9 @@ class ServiceInvoiceDraftLine(BaseModel):
 
     description: str
     cost: Decimal | None = None
-    kind: str | None = Field(None, description="labour, part, fee or other, as the model read it")
+    kind: str | None = Field(
+        default=None, description="labour, part, fee or other, as the model read it"
+    )
     notes: str | None = None
 
 
@@ -663,16 +665,22 @@ class ServiceInvoiceDraft(BaseModel):
 
     date: date_type | None = None
     odometer_km: Decimal | None = None
-    vendor_name: str | None = Field(None, description="The workshop as printed")
+    vendor_name: str | None = Field(default=None, description="The workshop as printed")
     vendor_id: int | None = Field(
-        None, description="The address-book vendor it matched, if one did"
+        default=None, description="The address-book vendor it matched, if one did"
     )
     invoice_number: str | None = None
     currency: str | None = None
     tax_amount: Decimal | None = None
-    total: Decimal | None = Field(None, description="The invoice's own total, with tax")
+    misc_fees: Decimal | None = Field(
+        default=None, description="The fee lines (levies, disposal, call-out) summed, before tax"
+    )
+    total: Decimal | None = Field(default=None, description="The invoice's own total, with tax")
     notes: str | None = None
     line_items: list[ServiceInvoiceDraftLine] = Field(default_factory=list)
+    fee_lines: list[ServiceInvoiceDraftLine] = Field(
+        default_factory=list, description="The lines that went to misc_fees, for the summary"
+    )
 
 
 class ServiceInvoiceReadResponse(BaseModel):

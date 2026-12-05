@@ -15,7 +15,9 @@ import {
   serviceInvoiceService,
   type ServiceInvoiceReadResponse,
 } from '../services/serviceInvoiceService'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
+import { getActiveDateOrder } from '../constants/i18n'
+import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 
 interface ServiceInvoiceReaderProps {
   vin: string
@@ -30,12 +32,19 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
+  const { currencyCode } = useCurrencyPreference()
 
-  const read = async (file: File, allowExternal = false) => {
+  const read = async (file: File, allowExternal = false): Promise<void> => {
     setError(null)
     setReading(true)
     try {
-      const result = await serviceInvoiceService.read(vin, file, allowExternal)
+      // The order the page shows dates in, as the PDF reports send it: the
+      // server can't know it when auth is off.
+      const result = await serviceInvoiceService.read(vin, file, {
+        allowExternalVision: allowExternal,
+        dateFormat: getActiveDateOrder(),
+        currencyCode,
+      })
       onRead(result, file)
     } catch (err) {
       const host = visionConsentHost(err)
@@ -43,6 +52,10 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
         setConsent({ host, file })
       } else if (isAiNotConfigured(err)) {
         setError(t('service.invoiceAiOff'))
+      } else if (isPhotoTooLarge(err)) {
+        setError(t('service.invoicePhotoTooLarge'))
+      } else if (isReadTimedOut(err)) {
+        setError(t('common:errors.readTimedOut'))
       } else {
         setError(getActionErrorMessage(err, t('service.invoiceReadFailed').toLowerCase()))
       }

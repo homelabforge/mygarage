@@ -320,8 +320,10 @@ async def chat_completion(
     user: str,
     temperature: float = 0,
     timeout: float = 60.0,
+    base_url: str | None = None,
 ) -> str:
-    """A text-only completion with ``llm_model``."""
+    """A text-only completion with ``llm_model``. A document's text passes the
+    ``base_url`` that ``require_vision_consent`` approved, as for a vision call."""
     model = await setting(db, LLM_MODEL_SETTING, DEFAULT_MODEL)
     payload = {
         "model": model,
@@ -331,7 +333,7 @@ async def chat_completion(
         ],
         "temperature": temperature,
     }
-    return await _post_chat(db, payload, timeout=timeout)
+    return await _post_chat(db, payload, timeout=timeout, base_url=base_url)
 
 
 async def vision_model(db: AsyncSession) -> str:

@@ -4,6 +4,7 @@
  */
 
 import api from './api'
+import type { DateFormat } from '@/constants/i18n'
 import type { components } from '@/types/api.generated'
 
 export type ServiceInvoiceReadResponse = components['schemas']['ServiceInvoiceReadResponse']
@@ -12,8 +13,17 @@ export type ServiceInvoiceDraftLine = components['schemas']['ServiceInvoiceDraft
 
 export const INVOICE_ACCEPT = 'application/pdf,image/jpeg,image/png,image/heic,image/heif,image/webp'
 
+export interface InvoiceReadOptions {
+  /** The person's yes to a model outside the household's network. */
+  allowExternalVision?: boolean
+  /** The order this page shows dates in; with USD it reads 05/10 as May 10. */
+  dateFormat: DateFormat
+  /** The currency this page uses (ISO 4217). */
+  currencyCode: string
+}
+
 export const serviceInvoiceService = {
-  async read(vin: string, file: File, allowExternalVision = false): Promise<ServiceInvoiceReadResponse> {
+  async read(vin: string, file: File, options: InvoiceReadOptions): Promise<ServiceInvoiceReadResponse> {
     const form = new FormData()
     form.append('file', file)
     const response = await api.post<ServiceInvoiceReadResponse>(
@@ -21,9 +31,11 @@ export const serviceInvoiceService = {
       form,
       {
         headers: { 'Content-Type': 'multipart/form-data' },
-        params: allowExternalVision ? { allow_external_vision: true } : undefined,
-        // A long invoice on a local model takes minutes, not the default timeout.
-        timeout: 330_000,
+        params: {
+          date_format: options.dateFormat,
+          currency_code: options.currencyCode,
+          ...(options.allowExternalVision ? { allow_external_vision: true } : {}),
+        },
       },
     )
     return response.data

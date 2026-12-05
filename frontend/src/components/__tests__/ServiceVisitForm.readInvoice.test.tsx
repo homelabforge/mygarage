@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
+import { setActiveDateFormat } from '../../constants/i18n'
 
 // "Read invoice" fills the new visit from the server's draft, and the file is
 // attached to the visit once it's created. Nothing is saved by the read.
@@ -79,6 +80,7 @@ describe('ServiceVisitForm: read invoice', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     unitPrefMock.imperial = false
+    setActiveDateFormat('mdy')
     mockedApiGet.mockResolvedValue({ data: { usage_unit: 'distance', secondary_usage_enabled: false } })
     mockedApiPost.mockImplementation((url: string) => {
       if (url.endsWith('/read-invoice')) return Promise.resolve({ data: READ })
@@ -155,5 +157,71 @@ describe('ServiceVisitForm: read invoice', () => {
     const created = mockedApiPost.mock.calls.find(([url]) => url === `/vehicles/${VIN}/service-visits`)?.[1]
     // Back to km within the displayed precision, not the mile figure sent as km.
     expect(Math.abs(created.odometer_km - 112625)).toBeLessThan(1.7)
+  })
+
+  const readWith = async (): Promise<void> => {
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+    fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+  }
+
+  const readParams = (): Record<string, unknown> =>
+    mockedApiPost.mock.calls.find(([url]) => String(url).endsWith('/read-invoice'))?.[2]?.params
+
+  it('tells the server the date order and currency the page uses', async () => {
+    // Auth off has no account to read them from: 05/10/2026 is May 10 only
+    // for a month-first, dollar page.
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(readParams()).toEqual({ date_format: 'mdy', currency_code: 'USD' })
+  })
+
+  it('sends day-first for a page that shows day-first dates', async () => {
+    setActiveDateFormat('dmy')
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(readParams()).toMatchObject({ date_format: 'dmy' })
+  })
+
+  it('puts the fee lines in Misc fees and says which they were', async () => {
+    mockedApiPost.mockImplementation((url: string) => {
+      if (url.endsWith('/read-invoice')) {
+        return Promise.resolve({
+          data: {
+            ...READ,
+            draft: {
+              ...READ.draft,
+              misc_fees: '12.50',
+              fee_lines: [{ description: 'Environmental levy', cost: '12.50', kind: 'fee', notes: null }],
+            },
+          },
+        })
+      }
+      if (url === `/vehicles/${VIN}/service-visits`) return Promise.resolve({ data: { id: 42 } })
+      return Promise.resolve({ data: {} })
+    })
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-fees')).toBeInTheDocument())
+    expect(input('misc-fees').value).toBe('12.5')
+    expect(screen.queryByDisplayValue('Environmental levy')).not.toBeInTheDocument()
+
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+    await waitFor(() =>
+      expect(mockedApiPost).toHaveBeenCalledWith(`/vehicles/${VIN}/service-visits`, expect.anything())
+    )
+    const created = mockedApiPost.mock.calls.find(([url]) => url === `/vehicles/${VIN}/service-visits`)?.[1]
+    expect(created).toMatchObject({ misc_fees: 12.5, tax_amount: 15 })
+  })
+
+  it.each([
+    [{ status: 422, data: { detail: 'photo_too_large' } }, 'service.invoicePhotoTooLarge'],
+    [{ status: 422, data: { detail: 'read_timed_out' } }, 'common:errors.readTimedOut'],
+  ])('says what went wrong with the read (%o)', async (response, message) => {
+    mockedApiPost.mockImplementation((url: string) =>
+      url.endsWith('/read-invoice') ? Promise.reject({ response }) : Promise.resolve({ data: {} })
+    )
+    await readWith()
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByTestId('invoice-summary')).not.toBeInTheDocument()
   })
 })

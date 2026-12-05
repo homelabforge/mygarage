@@ -8,11 +8,17 @@ unit price taken from the line below it.
 
 from __future__ import annotations
 
+import threading
 from datetime import date
 from decimal import Decimal
+from typing import Any
+from unittest.mock import patch
 
 import pymupdf
+import pytest
 
+from app.models.user import User
+from app.services import document_images
 from app.services import service_invoice_service as svc
 
 TODAY = date(2026, 11, 4)
@@ -223,7 +229,8 @@ class TestDraft:
 
 
 class TestLayoutText:
-    def test_a_table_row_stays_on_one_line(self):
+    @staticmethod
+    def _table_pdf() -> bytes:
         doc = pymupdf.open()
         page = doc.new_page()
         page.insert_text((40, 100), "1", fontsize=10)
@@ -235,8 +242,147 @@ class TestLayoutText:
         page.insert_text((300, 120), "R273.70", fontsize=10)
         data = doc.tobytes()
         doc.close()
-        text = svc.layout_text(data)
+        return data
+
+    async def test_a_table_row_stays_on_one_line(self):
+        text = await document_images.pdf_layout_text(self._table_pdf(), max_pages=4)
         assert text.splitlines() == [
             "1  |  Water Pump  |  R2 795.50  |  R3 214.82",
             "6  |  Spark plug  |  R273.70",
         ]
+
+    async def test_it_runs_on_the_pymupdf_thread(self):
+        # PyMuPDF isn't thread-safe: every call of it shares the one thread.
+        threads: list[str] = []
+        layout = document_images._pdf_layout_text
+
+        def _spy(*args: Any) -> str:
+            threads.append(threading.current_thread().name)
+            return layout(*args)
+
+        with patch.object(document_images, "_pdf_layout_text", side_effect=_spy):
+            await document_images.pdf_layout_text(self._table_pdf(), max_pages=4)
+        assert len(threads) == 1
+        assert threads[0].startswith("pymupdf")
+
+
+class TestMonthFirst:
+    def test_auth_off_follows_what_the_page_sends(self):
+        # No account to read: a dollar page that shows 10/24 reads 05/10 as May 10.
+        assert svc.reads_month_first("mdy", "USD", None) is True
+        assert svc.reads_month_first("mdy", "usd", None) is True
+        assert svc.reads_month_first("dmy", "USD", None) is False
+        assert svc.reads_month_first("mdy", "ZAR", None) is False
+
+    def test_the_account_stands_in_for_a_page_that_sent_nothing(self):
+        us = User(date_format="mdy", language="en", currency_code="USD")
+        za = User(date_format="mdy", language="en", currency_code="ZAR")
+        german = User(date_format="mdy", language="de", currency_code="USD")
+        assert svc.reads_month_first(None, None, us) is True
+        assert svc.reads_month_first(None, None, za) is False
+        # A German page shows day-first dates whatever the setting says.
+        assert svc.reads_month_first(None, None, german) is False
+        # What the page sends wins over the account.
+        assert svc.reads_month_first("dmy", None, us) is False
+
+    def test_ambiguous_dates_today_default_to_the_household_day(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Two days past the household's today is a date, not a misread; the
+        # server's own clock (UTC, years behind here) would refuse it.
+        monkeypatch.setattr(svc, "household_today", lambda: date(2030, 1, 10))
+        assert svc.parse_date("2030-01-12") == date(2030, 1, 12)
+
+
+class TestDiscounts:
+    def test_a_discount_under_an_item_comes_off_that_item(self):
+        lines = svc._lines(
+            [
+                _line("Brake pads", 1, 1200, 1200),
+                _line("Less 10% on pads", 1, -120, -120, "other"),
+                _line("Fit pads", 1, 300, 300, "labour"),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=None, total=dec("1380"))
+        folded = svc.fold_discounts(lines, rec.costs)
+        assert [line.description for line in folded.lines] == ["Brake pads", "Fit pads"]
+        assert folded.costs == [dec("1080.00"), dec("300.00")]
+        assert folded.discounts == [dec("120.00"), dec("0")]
+        assert folded.warnings == []
+
+    def test_a_discount_at_the_end_comes_off_every_line_in_proportion(self):
+        lines = svc._lines(
+            [
+                _line("Service", 1, 300, 300, "labour"),
+                _line("Oil", 1, 100, 100),
+                _line("Loyalty discount", None, None, -40, "other"),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=None, total=dec("360"))
+        folded = svc.fold_discounts(lines, rec.costs)
+        assert folded.costs == [dec("270.00"), dec("90.00")]
+        assert sum(c for c in folded.costs if c is not None) == dec("360")
+        assert "Loyalty discount" in folded.warnings[0]
+
+    def test_rounding_lands_on_the_largest_line(self):
+        lines = svc._lines([_line(n, 1, 10, 10) for n in "ABC"] + [_line("D", None, None, -10)])
+        rec = svc.reconcile(lines, subtotal=None, tax=None, total=dec("20"))
+        folded = svc.fold_discounts(lines, rec.costs)
+        assert sum(c for c in folded.costs if c is not None) == dec("20.00")
+        assert all(c is not None and c >= 0 for c in folded.costs)
+
+    def test_a_discount_bigger_than_the_lines_is_left_out_with_a_warning(self):
+        lines = svc._lines([_line("A", 1, 10, 10), _line("Credit", None, None, -50)])
+        folded = svc.fold_discounts(lines, [dec("10"), dec("-50")])
+        assert folded.costs == [dec("10")]
+        assert "left out" in folded.warnings[0]
+
+    def test_no_draft_line_is_negative(self):
+        raw = {
+            "total": 1380,
+            "line_items": [
+                _line("Brake pads", 1, 1200, 1200),
+                _line("Less 10% on pads", 1, -120, -120, "other"),
+                _line("Fit pads", 1, 300, 300, "labour"),
+            ],
+        }
+        draft, _ = svc.build_draft(raw, vendors=[], today=TODAY)
+        assert [line["cost"] for line in draft["line_items"]] == [dec("1080.00"), dec("300.00")]
+        assert draft["line_items"][0]["notes"] == "Part, less 120.00 discount"
+
+
+class TestFees:
+    RAW = {
+        "total": 535,
+        "line_items": [
+            _line("Major service", 1, 400, 400, "labour"),
+            _line("Oil filter", 1, 100, 100),
+            _line("Environmental levy", 1, 25, 25, "fee"),
+            _line("Waste disposal", 1, 10, 10, "fee"),
+        ],
+    }
+
+    def test_fee_lines_go_to_misc_fees(self):
+        draft, warnings = svc.build_draft(self.RAW, vendors=[], today=TODAY)
+        assert warnings == []
+        assert [line["description"] for line in draft["line_items"]] == [
+            "Major service",
+            "Oil filter",
+        ]
+        assert draft["misc_fees"] == dec("35.00")
+        assert [line["description"] for line in draft["fee_lines"]] == [
+            "Environmental levy",
+            "Waste disposal",
+        ]
+
+    def test_an_invoice_of_only_fees_keeps_them_as_lines(self):
+        raw = {"total": 25, "line_items": [_line("Call-out fee", 1, 25, 25, "fee")]}
+        draft, _ = svc.build_draft(raw, vendors=[], today=TODAY)
+        assert [line["description"] for line in draft["line_items"]] == ["Call-out fee"]
+        assert draft["misc_fees"] is None
+        assert draft["fee_lines"] == []
+
+    def test_no_fee_lines_leaves_misc_fees_alone(self):
+        draft, _ = svc.build_draft(TAX_INCLUSIVE, vendors=VENDORS, today=TODAY)
+        assert draft["misc_fees"] is None
+        assert draft["fee_lines"] == []

@@ -6926,12 +6926,19 @@ export interface paths {
          *     service visit. Writes nothing: the form fills from the draft and the
          *     person saves.
          *
+         *     An ambiguous numeric date (05/10/2026) is read month first only when
+         *     ``date_format`` is ``mdy`` and ``currency_code`` is USD.
+         *
          *     **Raises:**
+         *     - **400**: the file is empty, or not a readable PDF or image
          *     - **409** ``ai_reading_not_configured``: AI document reading is off
          *     - **409** ``{"code": "vision_consent_required", "host"}``: the model is
          *       outside the network and ``allow_external_vision`` was not set
          *     - **413**: the file is too large
+         *     - **422** ``photo_too_large``: a photo over the pixel budget
+         *     - **422** ``read_timed_out``: the read ran out of its 90 s budget
          *     - **502**: the AI endpoint failed
+         *     - **503** ``pdf_busy``: the PDF reader is busy with other uploads (Retry-After)
          */
         post: operations["read_invoice_api_vehicles__vin__service_visits_read_invoice_post"];
         delete?: never;
@@ -16501,10 +16508,20 @@ export interface components {
             currency?: string | null;
             /** Date */
             date?: string | null;
+            /**
+             * Fee Lines
+             * @description The lines that went to misc_fees, for the summary
+             */
+            fee_lines?: components["schemas"]["ServiceInvoiceDraftLine"][];
             /** Invoice Number */
             invoice_number?: string | null;
             /** Line Items */
             line_items?: components["schemas"]["ServiceInvoiceDraftLine"][];
+            /**
+             * Misc Fees
+             * @description The fee lines (levies, disposal, call-out) summed, before tax
+             */
+            misc_fees?: string | null;
             /** Notes */
             notes?: string | null;
             /** Odometer Km */
@@ -33661,6 +33678,10 @@ export interface operations {
             query?: {
                 /** @description The person's yes to an AI model outside the household's network */
                 allow_external_vision?: boolean;
+                /** @description The order the page shows dates in ('mdy' or 'dmy'); defaults to the account's. */
+                date_format?: string | null;
+                /** @description The currency the page uses (ISO 4217); defaults to the account's. */
+                currency_code?: string | null;
             };
             header?: never;
             path: {

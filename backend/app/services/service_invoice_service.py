@@ -4,9 +4,10 @@ The fuel form reads a fuel slip; this reads the paper a workshop hands over:
 a service or tax invoice, a job card, a quote. Two paths, like the document
 reader it builds on:
 
-* A PDF with a text layer has its text laid out row by row (PyMuPDF words
-  grouped by line, so a table row stays one line with its columns in order)
-  and sent to the text model (``llm_model``).
+* A PDF with a text layer has its text laid out row by row
+  (``document_images.pdf_layout_text``: PyMuPDF words grouped by line, so a
+  table row stays one line with its columns in order) and sent to the text
+  model (``llm_model``).
 * A photo or scanned PDF is OCR'd (Tesseract keeps a table row on one line)
   and the text goes to the same text model. Measured on a 23-line tax
   invoice: OCR + qwen2.5:7b had the workshop, date, odometer, tax and total
@@ -17,7 +18,8 @@ reader it builds on:
 
 Both need AI document reading (``llm_document_reading_enabled``) and, for a
 model outside the household's network, the person's consent: an invoice
-carries a name, an address and a phone number.
+carries a name, an address and a phone number. The route runs the whole read
+under ``read_budget``, like every other AI document read.
 
 The model is asked for values as printed. What a small model gets wrong is
 which column it copies, so the draft never trusts one column: the lines are
@@ -29,13 +31,12 @@ warning, for the person to fix before saving.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -44,8 +45,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.services import document_reader_service, llm_client
-from app.services.document_images import has_text_layer, is_pdf, to_images
+from app.services.document_images import (
+    PdfBusyError,
+    PhotoTooLargeError,
+    has_text_layer,
+    is_pdf,
+    pdf_layout_text,
+    to_images,
+)
 from app.services.document_prompts import prompt_for
+from app.services.read_budget import READ_BUDGET_SECONDS, ReadTimedOutError
+from app.utils.date_order import resolve_date_order
+from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
@@ -68,52 +79,6 @@ _KIND_ALIASES = {
     "materials": "part",
     "sublet": "other",
 }
-
-
-# --- Text layer --------------------------------------------------------------
-
-
-def layout_text(pdf_bytes: bytes, *, max_pages: int = MAX_PAGES) -> str:
-    """The PDF's words, one printed row per line, columns separated by `` | ``.
-
-    PyMuPDF's plain text puts every table cell on its own line, column by
-    column, which leaves a model to guess which price belongs to which part.
-    Grouping words by their vertical centre keeps a row together.
-    """
-    import pymupdf
-
-    out: list[str] = []
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        for page_number, page in enumerate(page for page in doc):
-            if page_number >= max_pages:
-                break
-            rows: list[tuple[float, list[tuple[Any, ...]]]] = []
-            found = page.get_text("words")
-            # "words" is a list of (x0, y0, x1, y1, text, ...); the stub says str | list | dict.
-            if not isinstance(found, list):
-                continue
-            entries = cast(list[tuple[Any, ...]], found)
-            words = sorted(entries, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
-            for word in words:
-                middle = (word[1] + word[3]) / 2
-                height = word[3] - word[1]
-                if rows and abs(rows[-1][0] - middle) <= height * 0.45:
-                    rows[-1][1].append(word)
-                else:
-                    rows.append((middle, [word]))
-            for _, row in rows:
-                row.sort(key=lambda w: w[0])
-                line = ""
-                previous = None
-                for word in row:
-                    if previous is not None:
-                        gap = word[0] - previous[2]
-                        line += "  |  " if gap > (previous[3] - previous[1]) * 1.2 else " "
-                    line += word[4]
-                    previous = word
-                out.append(line)
-            out.append("")
-    return "\n".join(out).strip()
 
 
 # --- Values ------------------------------------------------------------------
@@ -192,7 +157,7 @@ def parse_date(value: Any, *, month_first: bool = False, today: date | None = No
     text = _text(value)
     if not text:
         return None
-    today = today or date.today()
+    today = today or household_today()
     text = text.lower().replace(",", " ").replace(".", " ").strip()
     candidates: list[date] = []
 
@@ -482,6 +447,70 @@ def _line_note(line: DraftLine, cost: Decimal | None) -> str | None:
     return ", ".join(parts) or None
 
 
+@dataclass
+class Folded:
+    """The lines once their discounts came off: no cost is negative."""
+
+    lines: list[DraftLine]
+    costs: list[Decimal | None]
+    #: What came off each kept line, for its note.
+    discounts: list[Decimal]
+    warnings: list[str] = field(default_factory=list)
+
+
+def fold_discounts(lines: list[DraftLine], costs: list[Decimal | None]) -> Folded:
+    """Take every discount line (a negative cost) off the lines it reduces.
+
+    A line item's cost can't be negative, so a discount can't be a line of its
+    own. One printed with more items after it is the item's above it: it comes
+    off the nearest line above when that line covers it. One at the end of the
+    list is the invoice's: it comes off every line in proportion, the largest
+    taking the rounding. Either way the visit's total stays the invoice's.
+    """
+    kept: list[DraftLine] = []
+    kept_costs: list[Decimal | None] = []
+    discounts: list[Decimal] = []
+    whole: list[tuple[str, Decimal]] = []
+    for index, (line, cost) in enumerate(zip(lines, costs, strict=True)):
+        if cost is None or cost >= 0:
+            kept.append(line)
+            kept_costs.append(cost)
+            discounts.append(Decimal(0))
+            continue
+        amount = -cost
+        items_after = any(c is not None and c > 0 for c in costs[index + 1 :])
+        above = next(
+            (j for j in range(len(kept_costs) - 1, -1, -1) if (kept_costs[j] or 0) > 0), None
+        )
+        above_cost = kept_costs[above] if above is not None else None
+        if items_after and above is not None and above_cost is not None and above_cost >= amount:
+            kept_costs[above] = above_cost - amount
+            discounts[above] += amount
+        else:
+            whole.append((line.description, amount))
+
+    warnings: list[str] = []
+    for description, amount in whole:
+        positive = {j: c for j, c in enumerate(kept_costs) if c is not None and c > 0}
+        base = sum(positive.values(), Decimal(0))
+        if not positive or base < amount:
+            warnings.append(
+                f"The discount {description!r} ({amount:.2f}) is more than the lines it "
+                "could come off, so it was left out: check the costs before saving."
+            )
+            continue
+        shares = {j: _money(amount * c / base) or Decimal(0) for j, c in positive.items()}
+        largest = max(positive, key=lambda j: positive[j])
+        shares[largest] += amount - sum(shares.values(), Decimal(0))
+        for j, share in shares.items():
+            kept_costs[j] = positive[j] - share
+            discounts[j] += share
+        warnings.append(
+            f"The discount {description!r} ({amount:.2f}) was taken off the lines in proportion."
+        )
+    return Folded(kept, kept_costs, discounts, warnings)
+
+
 # --- Draft -------------------------------------------------------------------
 
 
@@ -517,18 +546,37 @@ def build_draft(
 
     vendor_name = _text(raw.get("vendor_name"))
     invoice_number = _text(raw.get("invoice_number"))
-    draft_lines = []
-    for line, cost in zip(lines, rec.costs, strict=True):
+    folded = fold_discounts(lines, rec.costs)
+    warnings.extend(folded.warnings)
+    draft_lines: list[dict[str, Any]] = []
+    for line, cost, discount in zip(folded.lines, folded.costs, folded.discounts, strict=True):
+        note = _line_note(line, None if cost is None else cost + discount)
+        if discount:
+            note = ", ".join(filter(None, [note, f"less {discount:.2f} discount"]))
         draft_lines.append(
             {
                 "description": line.description[:DESCRIPTION_MAX],
                 "cost": cost,
                 "kind": line.kind,
-                "notes": _line_note(line, cost),
+                "notes": note,
             }
         )
     if not draft_lines:
         warnings.append("No lines were read from the invoice.")
+
+    # A levy, disposal or call-out fee is a charge on the visit, not a service
+    # performed: those go to the visit's Misc fees, unless they're all there is.
+    def _is_fee(d: dict[str, Any]) -> bool:
+        return d["kind"] == "fee" and d["cost"] is not None
+
+    fee_lines = [d for d in draft_lines if _is_fee(d)]
+    services = [d for d in draft_lines if not _is_fee(d)]
+    misc_fees: Decimal | None = None
+    if fee_lines and services:
+        draft_lines = services
+        misc_fees = sum((d["cost"] for d in fee_lines), Decimal(0))
+    else:
+        fee_lines = []
 
     draft = {
         "date": visit_date,
@@ -539,36 +587,45 @@ def build_draft(
         "invoice_number": invoice_number[:50] if invoice_number else None,
         "currency": (_text(raw.get("currency")) or "").upper()[:3] or None,
         "tax_amount": rec.tax_amount,
+        "misc_fees": misc_fees,
         "total": _money(total),
         "notes": None,
         "line_items": draft_lines,
+        "fee_lines": fee_lines,
     }
     return draft, warnings
 
 
-def _month_first(user: User | None) -> bool:
-    """An ambiguous 05/10/2026 is read month first only for someone who both
-    chose month-first dates and counts in dollars; everywhere else that
-    prints invoices this way reads it day first."""
-    return bool(
-        user is not None
-        and getattr(user, "date_format", "mdy") == "mdy"
-        and (getattr(user, "currency_code", None) or "USD") == "USD"
-    )
+def reads_month_first(
+    date_format: str | None, currency_code: str | None, user: User | None
+) -> bool:
+    """Whether an ambiguous 05/10/2026 is read month first: only for someone
+    who sees month-first dates and counts in dollars. Everywhere else that
+    prints invoices this way reads it day first, and an English reader who
+    left the date order at its default may still be one of them.
+
+    ``date_format`` and ``currency_code`` are what the page shows and uses,
+    the only answer when auth is off (no account to read); the account's
+    own values stand in for a client that didn't send them.
+    """
+    order = resolve_date_order(date_format, user)
+    currency = currency_code or (user.currency_code if user is not None else None) or "USD"
+    return order == "mdy" and currency.strip().upper() == "USD"
 
 
 async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None) -> str:
-    """Tesseract's text for a photo or scan; "" when OCR is missing or fails.
+    """Tesseract's text for a photo or scan; "" when OCR is missing or finds nothing.
 
     The pages go through `document_images` first, the same as for the vision
     model: a phone photo is turned upright (EXIF), a HEIC opened, a scanned
     PDF rasterised. The size is kept higher than for a model, for the print.
+    A busy PDF reader, a photo over the pixel budget and the read's own
+    deadline are not "no text": they go up to their own answers.
     """
     from app.services.document_ocr import DocumentOCRService
 
     try:
-        images = await asyncio.to_thread(
-            to_images,
+        images = await to_images(
             file_bytes,
             filename,
             content_type,
@@ -577,11 +634,12 @@ async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None
             quality=92,
             max_total_bytes=20_000_000,
         )
-        ocr = DocumentOCRService()
-        pages = [await ocr.extract_text_from_bytes(image, is_pdf=False) for image, _ in images]
-    except Exception as exc:  # noqa: BLE001 - OCR backends raise broadly
-        logger.info("Invoice OCR failed (%s)", sanitize_for_log(str(exc)))
-        return ""
+    except PdfBusyError, PhotoTooLargeError, ReadTimedOutError:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    ocr = DocumentOCRService()
+    pages = [await ocr.extract_text_from_bytes(image, is_pdf=False) for image, _ in images]
     return "\n\n".join(p.strip() for p in pages if p and p.strip())
 
 
@@ -598,8 +656,11 @@ async def read_service_invoice(
     content_type: str | None,
     user: User | None,
     allow_external_vision: bool = False,
+    date_format: str | None = None,
+    currency_code: str | None = None,
 ) -> dict[str, Any]:
-    """See the module docstring. Returns ``{draft, source, model, warnings}``."""
+    """See the module docstring. Returns ``{draft, source, model, warnings}``.
+    ``date_format`` and ``currency_code`` are as for ``reads_month_first``."""
     if not await document_reader_service.reading_enabled(db):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -610,9 +671,11 @@ async def read_service_invoice(
     text = ""
     source = "text"
     pdf = is_pdf(filename, content_type)
-    if pdf and await asyncio.to_thread(has_text_layer, file_bytes):
+    if pdf and await has_text_layer(file_bytes):
         try:
-            text = await asyncio.to_thread(layout_text, file_bytes)
+            text = await pdf_layout_text(file_bytes, max_pages=MAX_PAGES)
+        except PdfBusyError, ReadTimedOutError:
+            raise
         except Exception as exc:  # noqa: BLE001 - a broken PDF falls back to OCR
             logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
             text = ""
@@ -623,13 +686,17 @@ async def read_service_invoice(
             text = ""
 
     if text:
-        await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
+        # The URL consent approved is the one the text goes to; reading the
+        # setting again would let a change in between send it somewhere unchecked.
+        base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
         content = await llm_client.chat_completion(
             db,
             system=prompt.system,
             user=f"{prompt.user_text}\n\nDocument text:\n{text[:MAX_TEXT_CHARS]}",
             temperature=0,
-            timeout=prompt.timeout,
+            # A long invoice needs more than the default 60 s; the budget still caps it.
+            timeout=READ_BUDGET_SECONDS,
+            base_url=base_url,
         )
         raw = llm_client.extract_json_object(str(content))
         fields, warnings = document_reader_service.coerce_fields(raw, prompt.keys)
@@ -642,14 +709,16 @@ async def read_service_invoice(
             filename=filename,
             content_type=content_type,
             allow_external_vision=allow_external_vision,
+            # The text layer and OCR were tried above and found nothing.
+            offline_read_done=True,
         )
         fields, warnings, source, model = dict(read.fields), list(read.warnings), "llm", read.model
 
     draft, draft_warnings = build_draft(
         fields,
         vendors=await _vendors(db),
-        month_first=_month_first(user),
-        today=datetime.now().date(),
+        month_first=reads_month_first(date_format, currency_code, user),
+        today=household_today(),
     )
     warnings.extend(draft_warnings)
     logger.info(

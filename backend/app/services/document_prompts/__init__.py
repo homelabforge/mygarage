@@ -25,8 +25,6 @@ class DocumentPrompt:
     keys: tuple[str, ...]
     #: Bounds the answer; a kind with a long list (invoice lines) needs more.
     max_tokens: int = 2000
-    #: Seconds the vision call may take; a long answer from a local model is slow.
-    timeout: float = 90.0
 
 
 def _load() -> dict[str, DocumentPrompt]:

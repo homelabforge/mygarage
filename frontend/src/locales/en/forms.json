@@ -824,7 +824,7 @@
     "reminderDistanceOrHours": "Line item {{number}}: use a distance or an engine-hours interval, not both",
     "readInvoice": "Read invoice",
     "readInvoiceHint": "Fill this visit from a workshop invoice, job card or quote (PDF or photo). Nothing is saved until you press Create.",
-    "readingInvoice": "Reading the invoice… a long one can take a minute or two.",
+    "readingInvoice": "Reading the invoice… a long one can take over a minute.",
     "invoiceRead": "Read {{count}} lines from {{source}}. Check them before saving.",
     "invoiceSourceText": "the PDF's text",
     "invoiceSourceVision": "the image (vision model)",
@@ -835,7 +835,9 @@
     "invoiceReadFailed": "Could not read the invoice",
     "attachInvoice": "Attach {{name}} to this visit when saving",
     "invoiceAttachFailed": "The visit was saved, but attaching the invoice failed: {{message}}",
-    "invoiceSourceOcr": "the scanned text"
+    "invoiceSourceOcr": "the scanned text",
+    "invoiceFees": "{{count}} fee line(s) went to Misc fees ({{amount}}): {{lines}}",
+    "invoicePhotoTooLarge": "This photo is too large to read; try a smaller one or a PDF."
   },
   "spotRental": {
     "address": "Address",
