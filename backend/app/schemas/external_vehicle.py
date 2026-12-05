@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from app.schemas._nullability import reject_null
 from app.utils.vehicle_names import normalize_make, normalize_model
-from app.utils.vin import validate_vin
+from app.utils.vin import check_vin
 
 
 def _normalize_optional_vin(v: Any) -> str | None:
@@ -19,9 +19,7 @@ def _normalize_optional_vin(v: Any) -> str | None:
     cleaned = v.strip().upper()
     if not cleaned:
         return None
-    is_valid, error = validate_vin(cleaned)
-    if not is_valid:
-        raise ValueError(error or "Invalid VIN format")
+    check_vin(cleaned)
     return cleaned
 
 

@@ -45,10 +45,13 @@ from app.models.tire import Tire, TireMountPeriod, TireReading, TireSet
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_dtc import VehicleDTC
+from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
 from app.services.fuel_service import resolve_station_names
+from app.services.insurance_service import InsuranceService
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
 from app.utils.csv_safe import sanitize_csv_row
+from app.utils.household_time import household_today
 from app.utils.insurance_coverages import coverage_text
 from app.utils.insurance_shares import effective_shares
 from app.utils.render_context import render_context_for_request
@@ -642,7 +645,9 @@ async def export_service_records_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_service_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = (
+        f"{export_basename(vehicle)}_service_records_{household_today().strftime('%Y%m%d')}.csv"
+    )
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -792,7 +797,7 @@ async def export_fuel_records_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_fuel_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_fuel_records_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -854,7 +859,7 @@ async def export_def_records_csv(
         headers, rows, await resolve_export_units(units, current_user, db, vehicle=vehicle)
     )
 
-    filename = f"{export_basename(vehicle)}_def_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_def_records_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -907,7 +912,7 @@ async def export_odometer_records_csv(
 
     # Generate filename
     filename = (
-        f"{export_basename(vehicle)}_odometer_records_{datetime.now().strftime('%Y%m%d')}.csv"
+        f"{export_basename(vehicle)}_odometer_records_{household_today().strftime('%Y%m%d')}.csv"
     )
 
     return StreamingResponse(
@@ -964,7 +969,9 @@ async def export_hours_records_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_hours_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = (
+        f"{export_basename(vehicle)}_hours_records_{household_today().strftime('%Y%m%d')}.csv"
+    )
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1036,7 +1043,7 @@ async def export_warranties_csv(
     )
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_warranties_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_warranties_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1066,6 +1073,32 @@ def _insurance_share(link: InsurancePolicyVehicle) -> float | None:
         policy.premium_amount, [(item.id, item.premium_share) for item in policy.vehicle_links]
     ).get(link.id)
     return float(share) if share is not None else None
+
+
+def _insurance_cells(
+    policy: InsurancePolicy | InsurancePolicyResponse,
+    link: InsurancePolicyVehicle | PolicyVehicleResponse | None,
+    share: Decimal | None,
+) -> list[str]:
+    """One insurance CSV row, Provider through Notes, for both insurance exports.
+
+    `share` is what goes in Premium: the vehicle's effective share, or a
+    vehicle-less policy's whole premium. With no link the vehicle's own columns
+    come out blank.
+    """
+    return [
+        policy.provider or "",
+        policy.policy_number or "",
+        (link.policy_type or "") if link else "",
+        policy.start_date.isoformat() if policy.start_date else "",
+        policy.end_date.isoformat() if policy.end_date else "",
+        _money_cell(share),
+        policy.premium_frequency or "",
+        _money_cell(link.deductible) if link else "",
+        (link.no_claims_class or "") if link else "",
+        coverage_text(link.coverages) if link else "",
+        (link.notes or "") if link else "",
+    ]
 
 
 @router.get("/vehicles/{vin}/insurance/csv")
@@ -1108,32 +1141,73 @@ async def export_insurance_csv(
         "Notes",
     ]
 
-    rows = []
+    rows: list[list[str]] = []
     for link in links:
         policy = link.policy
         share = effective_shares(
             policy.premium_amount, [(item.id, item.premium_share) for item in policy.vehicle_links]
         ).get(link.id)
-        rows.append(
-            [
-                policy.provider or "",
-                policy.policy_number or "",
-                link.policy_type or "",
-                policy.start_date.isoformat() if policy.start_date else "",
-                policy.end_date.isoformat() if policy.end_date else "",
-                f"{share:.2f}" if share is not None else "",
-                policy.premium_frequency or "",
-                f"{link.deductible:.2f}" if link.deductible is not None else "",
-                link.no_claims_class or "",
-                coverage_text(link.coverages),
-                link.notes or "",
-            ]
-        )
+        rows.append(_insurance_cells(policy, link, share))
 
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_insurance_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_insurance_{household_today().strftime('%Y%m%d')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/insurance/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_household_insurance_csv(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Every policy the caller can read, past ones too, one row per vehicle they can see.
+
+    Export only: the per-vehicle import refuses this file.
+    """
+    # The service already drops the vehicles this caller can't see and works out
+    # each link's share against the whole policy, so a family member's row
+    # never picks up the premium of a vehicle they can't see.
+    policies = await InsuranceService(db).list_policies(current_user, status="all")
+
+    headers = [
+        "Vehicle",
+        "Provider",
+        "Policy Number",
+        "Type",
+        "Start Date",
+        "End Date",
+        "Premium",
+        "Premium Frequency",
+        "Deductible",
+        "No-Claims Class",
+        "Coverage Limits",
+        "Notes",
+    ]
+
+    entries: list[tuple[date, str, list[str]]] = []
+    for policy in policies:
+        if not policy.vehicles:
+            # An umbrella with no vehicles keeps its premium. One whose vehicles
+            # are all hidden from you doesn't, or a total would count them.
+            share = policy.premium_amount if policy.other_vehicle_count == 0 else None
+            entries.append((policy.start_date, "", ["", *_insurance_cells(policy, None, share)]))
+        for link in policy.vehicles:
+            cells = [link.vehicle_name, *_insurance_cells(policy, link, link.effective_share)]
+            entries.append((policy.start_date, link.vehicle_name, cells))
+    # Newest start first, then by vehicle. Both sorts are stable.
+    entries.sort(key=lambda entry: entry[1].casefold())
+    entries.sort(key=lambda entry: entry[0], reverse=True)
+
+    output = generate_csv_stream(headers, [cells for _, _, cells in entries])
+    filename = f"mygarage_insurance_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1184,7 +1258,54 @@ async def export_tax_records_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_tax_records_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_tax_records_{household_today().strftime('%Y%m%d')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/vehicles/{vin}/financing/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_financing_records_csv(
+    request: Request,
+    vin: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Export financing records as CSV, newest first."""
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    # Vendors come in with the records so the name column doesn't lazy load per row.
+    result = await db.execute(
+        select(FinancingRecord)
+        .where(FinancingRecord.vin == vin)
+        .options(selectinload(FinancingRecord.vendor))
+        .order_by(FinancingRecord.date.desc(), FinancingRecord.id.desc())
+    )
+    records = result.scalars().all()
+
+    headers = ["Date", "Category", "Amount", "Lender", "Notes"]
+
+    # Category is the stored code, so the file reads the same in any language.
+    rows = [
+        [
+            record.date.isoformat(),
+            record.category,
+            _money_cell(record.amount),
+            record.vendor.name if record.vendor else "",
+            record.notes or "",
+        ]
+        for record in records
+    ]
+
+    output = generate_csv_stream(headers, rows)
+
+    filename = (
+        f"{export_basename(vehicle)}_financing_records_{household_today().strftime('%Y%m%d')}.csv"
+    )
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1229,7 +1350,89 @@ async def export_notes_csv(
     output = generate_csv_stream(headers, rows)
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_notes_{datetime.now().strftime('%Y%m%d')}.csv"
+    filename = f"{export_basename(vehicle)}_notes_{household_today().strftime('%Y%m%d')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _tire_status(tire: Tire) -> str:
+    """Where a tire is: retired, mounted, or in storage."""
+    if tire.retired_on is not None:
+        return "retired"
+    return "mounted" if tire.position is not None else "stored"
+
+
+@router.get("/vehicles/{vin}/tires/csv")
+@limiter.limit(settings.rate_limit_exports)
+async def export_tires_csv(
+    request: Request,
+    vin: str,
+    units: str | None = Query(
+        None,
+        pattern="^(metric|imperial)$",
+        description=_UNITS_QUERY_DESCRIPTION,
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Export a vehicle's tires as CSV, one row per tire, retired ones included.
+
+    Mount history and readings aren't in it; the JSON backup carries those.
+    Tread and pressure follow the caller's units, with enough places that the
+    import lands on the stored figure exactly.
+    """
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    result = await db.execute(
+        select(Tire).where(Tire.vin == vin).options(selectinload(Tire.tire_set)).order_by(Tire.id)
+    )
+    tires = result.scalars().all()
+
+    headers = [
+        "Brand",
+        "Model",
+        "Size",
+        "DOT",
+        "Set",
+        "Status",
+        "Position",
+        "Storage Location",
+        "Tread Depth (mm)",
+        "Min Tread (mm)",
+        "Pressure (kpa)",
+        "Retired On",
+        "Notes",
+    ]
+
+    rows = [
+        [
+            tire.brand or "",
+            tire.model_name or "",
+            tire.size or "",
+            tire.dot_code or "",
+            tire.tire_set.name if tire.tire_set is not None else "",
+            _tire_status(tire),
+            tire.position or "",
+            tire.storage_location or "",
+            # Decimals straight through; build_csv converts them and keeps a 0 a 0.
+            tire.tread_depth_mm,
+            tire.min_tread_mm,
+            tire.pressure_kpa,
+            tire.retired_on.isoformat() if tire.retired_on else "",
+            tire.notes or "",
+        ]
+        for tire in tires
+    ]
+
+    output = build_csv(
+        headers, rows, await resolve_export_units(units, current_user, db, vehicle=vehicle)
+    )
+
+    filename = f"{export_basename(vehicle)}_tires_{household_today().strftime('%Y%m%d')}.csv"
 
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -1649,7 +1852,9 @@ async def export_vehicle_json(
     }
 
     # Generate filename
-    filename = f"{export_basename(vehicle)}_complete_data_{datetime.now().strftime('%Y%m%d')}.json"
+    filename = (
+        f"{export_basename(vehicle)}_complete_data_{household_today().strftime('%Y%m%d')}.json"
+    )
 
     # Convert to JSON string
     json_str = json.dumps(export_data, indent=2)

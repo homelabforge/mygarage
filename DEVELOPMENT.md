@@ -292,10 +292,11 @@ backend/
 
 ### API Documentation
 
-Interactive API docs:
-- **Swagger UI**: http://localhost:8686/docs
-- **ReDoc**: http://localhost:8686/redoc
 - **OpenAPI JSON**: http://localhost:8686/openapi.json
+
+`/docs` (Swagger UI) and `/redoc` load their scripts from a CDN, which the app's
+Content-Security-Policy blocks, so they render blank. Read the JSON, or open it in
+an outside viewer.
 
 ### Database
 

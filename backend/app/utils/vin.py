@@ -7,6 +7,37 @@ from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
 
+#: What's wrong with a VIN's shape, in words a person reads.
+VIN_PROBLEMS = {
+    "length": "VIN must be exactly 17 characters",
+    "letters": "VIN cannot contain the letters I, O, or Q",
+    "characters": "VIN contains invalid characters",
+}
+
+
+def vin_problem(vin: str) -> str | None:
+    """The `VIN_PROBLEMS` key for a malformed VIN, or None when its shape is fine."""
+    vin = vin.strip().upper()
+    if len(vin) != 17:
+        return "length"
+    # I, O and Q aren't allowed per ISO 3779
+    if re.search(r"[IOQ]", vin):
+        return "letters"
+    if not re.match(r"^[A-HJ-NPR-Z0-9]{17}$", vin):
+        return "characters"
+    return None
+
+
+def check_vin(vin: str) -> None:
+    """Raise the plain-words reason a VIN is malformed, for a schema's field validator.
+
+    The words come straight from the table so the body message sweep can read them.
+    """
+    problem = vin_problem(vin)
+    if problem is not None:
+        raise ValueError(VIN_PROBLEMS[problem])
+    validate_vin(vin)  # logs a North American check digit mismatch
+
 
 def validate_vin(vin: str) -> tuple[bool, str | None]:
     """
@@ -27,17 +58,11 @@ def validate_vin(vin: str) -> tuple[bool, str | None]:
     # Remove whitespace and convert to uppercase
     vin = vin.strip().upper()
 
-    # Check length
-    if len(vin) != 17:
-        return False, f"VIN must be exactly 17 characters (got {len(vin)})"
-
-    # Check for invalid characters (I, O, Q not allowed per ISO 3779)
-    if re.search(r"[IOQ]", vin):
-        return False, "VIN cannot contain the letters I, O, or Q"
-
-    # Check that it only contains valid characters (A-Z, 0-9, excluding I, O, Q)
-    if not re.match(r"^[A-HJ-NPR-Z0-9]{17}$", vin):
-        return False, "VIN contains invalid characters"
+    problem = vin_problem(vin)
+    if problem == "length":
+        return False, f"{VIN_PROBLEMS['length']} (got {len(vin)})"
+    if problem is not None:
+        return False, VIN_PROBLEMS[problem]
 
     # Validate check digit (9th position) for North American VINs. The rule
     # exists only there (#211): a European or Asian VIN carries a plant or

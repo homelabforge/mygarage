@@ -34,7 +34,9 @@ from app.schemas.fuel import (
 )
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.fuel_service import FuelRecordService, build_fuel_response
+from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
+from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.household_time import household_wall_clock_to_utc
 
 logger = logging.getLogger(__name__)
@@ -95,7 +97,11 @@ OBC_SUGGESTION_WINDOW = timedelta(hours=24)
 
 # IMPORTANT: must be declared BEFORE `/{record_id}` so FastAPI's declaration-
 # order routing doesn't try to parse path segments as an int record_id.
-@router.post("/parse-receipt", response_model=FuelReceiptParseResponse)
+@router.post(
+    "/parse-receipt",
+    response_model=FuelReceiptParseResponse,
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_fuel_receipt(
     request: Request,
@@ -108,7 +114,9 @@ async def parse_fuel_receipt(
     """Parse a fuel receipt into a draft FuelRecord payload (does not persist).
 
     Requires ``llm_receipt_parse_enabled``. Accepts multipart image/file and/or
-    a ``text`` form field. Returns draft fields only — never writes FuelRecord.
+    a ``text`` form field. Returns draft fields only and never writes FuelRecord.
+    A read that runs out of its 90 s budget (OCR plus the model) is 422
+    ``read_timed_out``.
     """
     vin = vin.upper().strip()
     await get_vehicle_or_403(vin, current_user, db, require_write=True)
@@ -120,8 +128,6 @@ async def parse_fuel_receipt(
         )
 
     file_bytes: bytes | None = None
-    filename: str | None = None
-    content_type: str | None = None
     if file is not None and file.filename:
         # Size comes from the spooled temp file BEFORE the read, matching
         # file_upload_service.py and insurance.py. Checking len() after
@@ -139,16 +145,15 @@ async def parse_fuel_receipt(
                 ),
             )
         file_bytes = await file.read()
-        filename = file.filename
-        content_type = file.content_type
 
-    result = await parse_receipt_draft(
-        db,
-        text=text,
-        file_bytes=file_bytes,
-        filename=filename,
-        content_type=content_type,
-    )
+    # One 90 s deadline for OCR plus the model, so a slow read answers our own
+    # 422 before Cloudflare's default 100 s proxy timeout.
+    async with read_budget():
+        result = await parse_receipt_draft(
+            db,
+            text=text,
+            file_bytes=file_bytes,
+        )
     return FuelReceiptParseResponse.model_validate(result)
 
 

@@ -51,7 +51,10 @@ interface CoverageEditorProps {
  * index for every vehicle; what changes with the country is only which rows
  * are shown first. With a profile, its coverages come first and the others
  * sit behind a « more coverages » button, opened on its own when one of them
- * is carried (a parsed North American page on a French account, say).
+ * is carried (a parsed North American page on a French account, say), and
+ * when the client check stops a save on one of their amounts. It can't fold
+ * while that error shows, and once open it only folds when the user says so.
+ * A server error on an amount never gets here: PolicyForm toasts it.
  */
 export default function CoverageEditor({
   control,
@@ -75,6 +78,16 @@ export default function CoverageEditor({
   useEffect(() => {
     if (hiddenCarried > 0) setShowMore(true)
   }, [hiddenCarried])
+  // Folded away, a row's error would land on nothing, so an error opens the list and it stays
+  // open until the user folds it. Fixing the amount mustn't fold it under their cursor.
+  const hiddenError = more.some((key) => {
+    const position = positionOf.get(key)
+    return position !== undefined && Object.keys(errors?.[position] ?? {}).length > 0
+  })
+  useEffect(() => {
+    if (hiddenError) setShowMore(true)
+  }, [hiddenError])
+  const moreOpen = showMore || hiddenError
 
   const renderRow = (key: CoverageKey) => {
     const position = positionOf.get(key)
@@ -143,14 +156,16 @@ export default function CoverageEditor({
             type="button"
             variant="ghost"
             size="sm"
-            aria-expanded={showMore}
-            onClick={() => setShowMore((open) => !open)}
+            aria-expanded={moreOpen}
+            // Can't fold while an error sits in the list, or it would land on nothing again.
+            disabled={hiddenError}
+            onClick={() => setShowMore(!moreOpen)}
           >
-            {showMore
+            {moreOpen
               ? t('insuranceCoverages.lessCoverages')
               : t('insuranceCoverages.moreCoverages', { count: more.length })}
           </Button>
-          {showMore && <div className="space-y-1 mt-1">{more.map(renderRow)}</div>}
+          {moreOpen && <div className="space-y-1 mt-1">{more.map(renderRow)}</div>}
         </div>
       )}
     </fieldset>

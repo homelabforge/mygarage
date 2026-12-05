@@ -16,7 +16,13 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.fuel import FuelRecordCreate, FuelRecordUpdate
+from app.schemas.fuel import (
+    FILL_UP_NEEDS_AMOUNT,
+    FILL_UP_NEEDS_READING,
+    OBC_DURATION_FORMAT,
+    FuelRecordCreate,
+    FuelRecordUpdate,
+)
 
 VIN = "1HGBH41JXMN109186"
 TODAY = date(2026, 5, 5)
@@ -81,7 +87,7 @@ def test_propane_with_liters_still_requires_odometer():
     """Propane alongside liquid fuel is a vehicle fill-up, not a tank refill."""
     with pytest.raises(ValidationError) as excinfo:
         FuelRecordCreate.model_validate({**_base_kwargs(), "propane_liters": 8.5, "liters": 40.0})
-    assert "odometer_km is required" in str(excinfo.value)
+    assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
 def test_propane_with_missed_fillup_still_requires_odometer():
@@ -90,20 +96,20 @@ def test_propane_with_missed_fillup_still_requires_odometer():
         FuelRecordCreate.model_validate(
             {**_base_kwargs(), "propane_liters": 8.5, "missed_fillup": True}
         )
-    assert "odometer_km is required" in str(excinfo.value)
+    assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
 def test_kwh_without_odometer_fails():
     """The propane exemption must not leak to charge sessions."""
     with pytest.raises(ValidationError) as excinfo:
         FuelRecordCreate.model_validate({**_base_kwargs(), "kwh": 55.5})
-    assert "odometer_km is required" in str(excinfo.value)
+    assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
 def test_create_without_odometer_fails():
     with pytest.raises(ValidationError) as excinfo:
         FuelRecordCreate.model_validate({**_base_kwargs(), "liters": 40.0})
-    assert "odometer_km is required" in str(excinfo.value)
+    assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
 def test_hours_only_fill_up_without_odometer_succeeds():
@@ -127,7 +133,7 @@ def test_hours_only_missed_fillup_succeeds():
 def test_create_without_any_fuel_amount_fails():
     with pytest.raises(ValidationError) as excinfo:
         FuelRecordCreate.model_validate({**_base_kwargs(), "odometer_km": 12345.6})
-    assert "fuel record must include at least one of" in str(excinfo.value)
+    assert FILL_UP_NEEDS_AMOUNT in str(excinfo.value)
 
 
 def test_create_with_only_tank_size_no_quantity_fails():
@@ -150,7 +156,7 @@ def test_missed_fillup_only_needs_odometer():
 def test_missed_fillup_still_requires_odometer():
     with pytest.raises(ValidationError) as excinfo:
         FuelRecordCreate.model_validate({**_base_kwargs(), "missed_fillup": True})
-    assert "odometer_km is required" in str(excinfo.value)
+    assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +216,15 @@ def test_obc_trip_duration_rejects_malformed(raw):
 def test_obc_trip_duration_update_accepts_int_and_hhmm(raw, expected):
     """The edit form sends the same raw text as create, so update parses it the same way."""
     assert FuelRecordUpdate(obc_trip_duration_s=raw).obc_trip_duration_s == expected
+
+
+@pytest.mark.parametrize("raw", ["\u00b2", "1\u00b2:30", "02:3\u00b9"])
+def test_a_digit_int_cant_read_is_refused_in_plain_words(raw):
+    """A superscript passes isdigit() but not int(), whose own "invalid literal for
+    int()" would reach the form's banner as is."""
+    with pytest.raises(ValidationError) as raised:
+        FuelRecordUpdate(obc_trip_duration_s=raw)
+    assert [e["msg"] for e in raised.value.errors()] == [f"Value error, {OBC_DURATION_FORMAT}"]
 
 
 @pytest.mark.parametrize("raw", ["bad", "02:60", "02:15:30:01"])

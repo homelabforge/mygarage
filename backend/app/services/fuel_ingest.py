@@ -16,10 +16,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.fuel import FUEL_GRADE_VALUES, FUEL_TYPE_VALUES
 from app.models.fuel import FuelRecord
 from app.models.vehicle import Vehicle
 from app.schemas._money import OptionalMoney, OptionalUnitPrice
 from app.schemas.fuel import (
+    CHARGE_LEVEL_VALUES,
+    CHARGE_LOCATION_VALUES,
+    DIESEL_GRADE_VALUES,
+    PRICE_BASIS_VALUES,
     _validate_charge_level,
     _validate_charge_location,
     _validate_diesel_grade,
@@ -33,6 +38,11 @@ from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.household_time import household_today
 
 
+def _one_of(values: tuple[str, ...]) -> str:
+    """A field description naming what it takes, for /openapi.json: the 422 doesn't list it."""
+    return "One of: " + ", ".join(values)
+
+
 class WebhookVehicleRef(BaseModel):
     """Which vehicle a webhook names: `vin` (a VIN or nickname, as before), or
     `vehicle` (a nickname, serial, HIN or asset tag, up to 100 characters), for
@@ -44,7 +54,7 @@ class WebhookVehicleRef(BaseModel):
     @model_validator(mode="after")
     def _one_reference(self) -> Self:
         if not (self.vin or "").strip() and not (self.vehicle or "").strip():
-            raise ValueError("vin or vehicle is required")
+            raise ValueError("Say which vehicle: give its VIN or its name")
         return self
 
     @property
@@ -70,18 +80,28 @@ class WebhookFuelPayload(WebhookVehicleRef):
     kwh: Decimal | None = Field(default=None, ge=0, le=99999.999)
     cost: OptionalMoney = None
     price_per_unit: OptionalUnitPrice = None
-    price_basis: str | None = Field(default=None, max_length=12)
+    price_basis: str | None = Field(
+        default=None, max_length=12, description=_one_of(PRICE_BASIS_VALUES)
+    )
     is_full_tank: bool = True
     notes: str | None = None
     soc_start_pct: Decimal | None = Field(default=None, ge=0, le=100)
     soc_end_pct: Decimal | None = Field(default=None, ge=0, le=100)
-    charge_level: str | None = Field(default=None, max_length=10)
-    charge_location: str | None = Field(default=None, max_length=20)
+    charge_level: str | None = Field(
+        default=None, max_length=10, description=_one_of(CHARGE_LEVEL_VALUES)
+    )
+    charge_location: str | None = Field(
+        default=None, max_length=20, description=_one_of(CHARGE_LOCATION_VALUES)
+    )
     battery_soh_pct: Decimal | None = Field(default=None, ge=0, le=100)
-    fuel_type_used: str | None = Field(default=None, max_length=20)
+    fuel_type_used: str | None = Field(
+        default=None, max_length=20, description=_one_of(FUEL_TYPE_VALUES)
+    )
     # #164 — same validators as the fuel input schemas.
-    octane: int | None = None
-    diesel_grade: str | None = Field(default=None, max_length=10)
+    octane: int | None = Field(default=None, description="A whole number from 50 to 150")
+    diesel_grade: str | None = Field(
+        default=None, max_length=10, description=_one_of(DIESEL_GRADE_VALUES)
+    )
 
     @field_validator("octane")
     @classmethod
@@ -94,7 +114,11 @@ class WebhookFuelPayload(WebhookVehicleRef):
         return _validate_diesel_grade(v)
 
     # #211 — EN 16942 pump label, same validator as the fuel input schemas.
-    fuel_grade: str | None = Field(default=None, max_length=10)
+    fuel_grade: str | None = Field(
+        default=None,
+        max_length=10,
+        description="An EN 16942 pump label, any case. " + _one_of(FUEL_GRADE_VALUES),
+    )
 
     @field_validator("fuel_grade")
     @classmethod

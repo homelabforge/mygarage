@@ -53,7 +53,7 @@ def _not_in_the_future(value: date_type | None) -> date_type | None:
     are still worn out completes.
     """
     if value is not None and value > household_today() + timedelta(days=1):
-        raise ValueError("cannot be in the future")
+        raise ValueError("That date can't be in the future")
     return value
 
 
@@ -104,7 +104,7 @@ class BrakeMeasurementCorner(BaseModel):
     def _measures_something(self) -> BrakeMeasurementCorner:
         """A corner in the batch must carry at least one figure. Leave a corner out to skip it."""
         if all(getattr(self, name) is None for name in MEASURES):
-            raise ValueError(f"{self.position} has nothing measured; leave it out to skip it")
+            raise ValueError("A corner has nothing measured. Leave it out to skip it")
         return self
 
 

@@ -18,9 +18,14 @@ from pydantic import (
 )
 
 from app.constants.accents import SUPPORTED_ACCENTS
-from app.constants.countries import is_country_code, normalize_country_code
+from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
 from app.constants.dashboard import DEFAULT_DASHBOARD_SORT, SUPPORTED_DASHBOARD_SORTS
-from app.constants.fuel import PAYMENT_METHOD_VALUES, TRIP_TYPE_VALUES
+from app.constants.fuel import (
+    PAYMENT_METHOD_VALUES,
+    TRIP_TYPE_VALUES,
+    UNKNOWN_PAYMENT_METHOD,
+    UNKNOWN_TRIP_TYPE,
+)
 from app.constants.i18n import SUPPORTED_CURRENCIES, SUPPORTED_LANGUAGES
 from app.constants.theme import SUPPORTED_THEMES
 from app.constants.units import (
@@ -86,6 +91,10 @@ RelationshipType = Literal[
     "other",
     None,
 ]
+
+
+#: Shown as is in the form's banner, so plain words only.
+CUSTOM_RELATIONSHIP_NEEDS_OTHER = "A custom relationship needs the relationship set to Other"
 
 
 class UserBase(BaseModel):
@@ -192,7 +201,7 @@ class UserSelfUpdate(BaseModel):
     def validate_language(cls, v: Any) -> Any:
         """Validate language against supported allowlist."""
         if v is not None and v not in SUPPORTED_LANGUAGES:
-            raise ValueError(f"Unsupported language: {v}. Supported: {sorted(SUPPORTED_LANGUAGES)}")
+            raise ValueError("That language isn't one the app supports")
         return v
 
     @field_validator("country", mode="before")
@@ -205,7 +214,7 @@ class UserSelfUpdate(BaseModel):
         if code is None:
             return None
         if not is_country_code(code):
-            raise ValueError(f"Unsupported country: {v}. Use an ISO 3166-1 alpha-2 code.")
+            raise ValueError(UNKNOWN_COUNTRY)
         return code
 
     @field_validator("currency_code")
@@ -213,9 +222,7 @@ class UserSelfUpdate(BaseModel):
     def validate_currency_code(cls, v: Any) -> Any:
         """Validate currency code against supported allowlist."""
         if v is not None and v not in SUPPORTED_CURRENCIES:
-            raise ValueError(
-                f"Unsupported currency: {v}. Supported: {sorted(SUPPORTED_CURRENCIES)}"
-            )
+            raise ValueError("That currency isn't one the app supports")
         return v
 
     @field_validator("accent_color")
@@ -223,7 +230,7 @@ class UserSelfUpdate(BaseModel):
     def validate_accent_color(cls, v: Any) -> Any:
         """Validate accent against the six-key allowlist."""
         if v is not None and v not in SUPPORTED_ACCENTS:
-            raise ValueError(f"Unsupported accent: {v}. Supported: {sorted(SUPPORTED_ACCENTS)}")
+            raise ValueError("That accent color isn't one the app has")
         return v
 
     @field_validator("theme")
@@ -231,7 +238,7 @@ class UserSelfUpdate(BaseModel):
     def validate_theme(cls, v: Any) -> Any:
         """Validate theme against the light/dark allowlist."""
         if v is not None and v not in SUPPORTED_THEMES:
-            raise ValueError(f"Unsupported theme: {v}. Supported: {sorted(SUPPORTED_THEMES)}")
+            raise ValueError("That theme isn't one the app has")
         return v
 
     @field_validator("dashboard_sort")
@@ -239,9 +246,7 @@ class UserSelfUpdate(BaseModel):
     def validate_dashboard_sort(cls, v: Any) -> Any:
         """Validate against the orders the dashboard's sort menu offers."""
         if v is not None and v not in SUPPORTED_DASHBOARD_SORTS:
-            raise ValueError(
-                f"Unsupported dashboard sort: {v}. Supported: {list(SUPPORTED_DASHBOARD_SORTS)}"
-            )
+            raise ValueError("That dashboard order isn't one the app has")
         return v
 
     @field_validator("default_payment_method")
@@ -249,9 +254,7 @@ class UserSelfUpdate(BaseModel):
     def validate_default_payment_method(cls, v: Any) -> Any:
         """Validate against the canonical PaymentMethod enum."""
         if v is not None and v not in PAYMENT_METHOD_VALUES:
-            raise ValueError(
-                f"default_payment_method must be one of {PAYMENT_METHOD_VALUES}, got {v!r}"
-            )
+            raise ValueError(UNKNOWN_PAYMENT_METHOD)
         return v
 
     @field_validator("default_trip_type")
@@ -259,7 +262,7 @@ class UserSelfUpdate(BaseModel):
     def validate_default_trip_type(cls, v: Any) -> Any:
         """Validate against the canonical TripType enum."""
         if v is not None and v not in TRIP_TYPE_VALUES:
-            raise ValueError(f"default_trip_type must be one of {TRIP_TYPE_VALUES}, got {v!r}")
+            raise ValueError(UNKNOWN_TRIP_TYPE)
         return v
 
 
@@ -290,9 +293,9 @@ class UnitPreferenceUpdate(BaseModel):
         """Enforce D3's all-eleven-or-none rule."""
         is_custom = self.unit_preference == "custom"
         if is_custom and self.units is None:
-            raise ValueError("unit_preference 'custom' requires a full units set")
+            raise ValueError("A custom unit set needs every unit picked")
         if not is_custom and self.units is not None:
-            raise ValueError("units may only accompany unit_preference 'custom'")
+            raise ValueError("Units can only be picked for a custom unit set")
         return self
 
     def column_values(self) -> dict[str, str | None]:
@@ -369,7 +372,7 @@ class AdminUserUpdate(BaseModel):
     def validate_language(cls, v: Any) -> Any:
         """Validate language against supported allowlist."""
         if v is not None and v not in SUPPORTED_LANGUAGES:
-            raise ValueError(f"Unsupported language: {v}. Supported: {sorted(SUPPORTED_LANGUAGES)}")
+            raise ValueError("That language isn't one the app supports")
         return v
 
     @field_validator("currency_code")
@@ -377,9 +380,7 @@ class AdminUserUpdate(BaseModel):
     def validate_currency_code(cls, v: Any) -> Any:
         """Validate currency code against supported allowlist."""
         if v is not None and v not in SUPPORTED_CURRENCIES:
-            raise ValueError(
-                f"Unsupported currency: {v}. Supported: {sorted(SUPPORTED_CURRENCIES)}"
-            )
+            raise ValueError("That currency isn't one the app supports")
         return v
 
     @field_validator("accent_color")
@@ -387,7 +388,7 @@ class AdminUserUpdate(BaseModel):
     def validate_accent_color(cls, v: Any) -> Any:
         """Validate accent against the six-key allowlist."""
         if v is not None and v not in SUPPORTED_ACCENTS:
-            raise ValueError(f"Unsupported accent: {v}. Supported: {sorted(SUPPORTED_ACCENTS)}")
+            raise ValueError("That accent color isn't one the app has")
         return v
 
     @field_validator("theme")
@@ -395,14 +396,14 @@ class AdminUserUpdate(BaseModel):
     def validate_theme(cls, v: Any) -> Any:
         """Validate theme against the light/dark allowlist."""
         if v is not None and v not in SUPPORTED_THEMES:
-            raise ValueError(f"Unsupported theme: {v}. Supported: {sorted(SUPPORTED_THEMES)}")
+            raise ValueError("That theme isn't one the app has")
         return v
 
     @model_validator(mode="after")
     def validate_relationship_custom(self) -> AdminUserUpdate:
         """Validate that relationship_custom is only set when relationship is 'other'."""
         if self.relationship_custom and self.relationship != "other":
-            raise ValueError("relationship_custom can only be set when relationship is 'other'")
+            raise ValueError(CUSTOM_RELATIONSHIP_NEEDS_OTHER)
         return self
 
 
@@ -417,7 +418,7 @@ class AdminUserCreate(UserCreate):
     def validate_relationship_custom(self) -> AdminUserCreate:
         """Validate that relationship_custom is only set when relationship is 'other'."""
         if self.relationship_custom and self.relationship != "other":
-            raise ValueError("relationship_custom can only be set when relationship is 'other'")
+            raise ValueError(CUSTOM_RELATIONSHIP_NEEDS_OTHER)
         return self
 
 

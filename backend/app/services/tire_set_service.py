@@ -70,6 +70,18 @@ def remembered_position(tire: Tire) -> str | None:
     return max(periods, key=lambda period: period.id).position
 
 
+async def add_tire_set(db: AsyncSession, vin: str, name: str, notes: str | None = None) -> TireSet:
+    """Add an empty set and flush it so it has an id. Never commits.
+
+    The create route commits right after; the tire CSV import keeps going and
+    commits once for the whole file.
+    """
+    tire_set = TireSet(vin=vin, name=name, notes=notes)
+    db.add(tire_set)
+    await db.flush()
+    return tire_set
+
+
 def _describe(tire: Tire) -> str:
     """Name a tire in an error a user has to act on.
 
@@ -159,8 +171,7 @@ class TireSetService:
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
-        tire_set = TireSet(vin=vin, name=data.name, notes=data.notes)
-        self.db.add(tire_set)
+        tire_set = await add_tire_set(self.db, vin, data.name, data.notes)
         await self.db.commit()
         await self.db.refresh(tire_set)
         return await self._reload(vin, tire_set.id)

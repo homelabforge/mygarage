@@ -213,6 +213,39 @@ describe('WindowStickerUpload review: fuel economy in the user\'s unit', () => {
     expect(body.fuel_economy_city_l_per_100km as number).toBeCloseTo(9.41, 2)
   })
 
+  // The cap is 999.9999 L/100 km, which is 0.235 mpg: a cap on L/100 km is a
+  // floor on mpg, raised to one place so the number is one the server takes.
+  it('a server bound on each economy field reads in mpg, turned round', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    const fields = ['fuel_economy_city_l_per_100km', 'fuel_economy_highway_l_per_100km', 'fuel_economy_combined_l_per_100km']
+    apiPatch.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: fields.map((field) => ({
+            type: 'less_than_equal',
+            loc: ['body', field],
+            msg: 'Input should be less than or equal to 999.9999',
+            ctx: { le: 999.9999 },
+          })),
+        },
+      },
+    })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await reachReview(user)
+    await user.clear(screen.getByLabelText('detail.misc.city'))
+    await user.type(screen.getByLabelText('detail.misc.city'), '25')
+    await save(user)
+    await vi.waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(1))
+
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts.map((alert) => alert.textContent)).toEqual(fields.map(() => 'Must be at least 0.3 MPG'))
+  })
+
   it('an untouched fuel economy is not re-posted when another field changes', async () => {
     const user = userEvent.setup({ applyAccept: false })
     render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
@@ -608,6 +641,43 @@ describe('WindowStickerUpload upload: a lost answer still reloads', () => {
     await user.click(screen.getByRole('button', { name: 'windowSticker.misc.cancel' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledWith(false)
+  })
+
+  it('a busy PDF reader says to retry and that the sticker on file was kept, not "may have saved"', async () => {
+    // The backend's own busy answer (handle_pdf_busy): the replacement was
+    // rolled back and its file dropped, so a retry is safe.
+    const user = userEvent.setup({ applyAccept: false })
+    apiPost.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 503',
+      response: {
+        status: 503,
+        headers: { 'retry-after': '30' },
+        data: { detail: 'Another document is still being read. Try again in a moment.', code: 'pdf_busy' },
+      },
+    })
+    const onClose = vi.fn()
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={onClose} />)
+    await startUpload(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('windowSticker.misc.readerBusy')
+    expect(alert).not.toHaveTextContent('windowSticker.misc.uploadUnconfirmed')
+    // The retry is offered, and nothing changed, so close doesn't reload.
+    expect(screen.getByRole('button', { name: 'windowSticker.uploadAndExtract' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'windowSticker.misc.cancel' }))
+    expect(onClose).toHaveBeenCalledWith(false)
+  })
+
+  it('a 503 without the busy code still reads as maybe saved', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    apiPost.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 503',
+      response: { status: 503, data: { detail: 'Service Unavailable' } },
+    })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await startUpload(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('windowSticker.misc.uploadUnconfirmed')
   })
 
   it('a 4xx with a response keeps the usual error and closes without a reload', async () => {

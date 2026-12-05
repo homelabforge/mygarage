@@ -56,14 +56,18 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     "export_fuel_records_csv": 37,
     "export_def_records_csv": 9,
     "export_odometer_records_csv": 3,
-    # The five dimensionless pairs, which call `generate_csv_stream` directly
+    "export_tires_csv": 13,
+    # The dimensionless exports, which call `generate_csv_stream` directly
     # and never reach `apply_unit_set`. Covered anyway: a unit-bearing column
     # added to one of these is a real hazard too, and a worse one, because
     # there is no conversion layer to have missed.
     "export_hours_records_csv": 4,
     "export_warranties_csv": 8,
     "export_insurance_csv": 11,
+    # The household insurance file: the vehicle file's columns with Vehicle in front.
+    "export_household_insurance_csv": 12,
     "export_tax_records_csv": 5,
+    "export_financing_records_csv": 5,
     "export_notes_csv": 3,
 }
 
@@ -95,6 +99,7 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Category",
         "Description",
         "Vendor",
+        "Lender",
         "Notes",
         "Fuel Type Used",
         # #164 — an octane number is a rating on a scale (AKI/RON), not a
@@ -120,6 +125,8 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Provider",
         "Policy Number",
         "Type",
+        # The household insurance file's vehicle name.
+        "Vehicle",
         # v3.3.0 renamed `Coverage` to `Coverage Details`, the actual model
         # attribute, and dropped `Terms` and `Max Claims`, which had no model
         # field at all and made the warranty export 500 on every row.
@@ -159,6 +166,16 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "kWh",
         # The price's denominator, a word from PRICE_BASIS_VALUES (K9).
         "Price Basis",
+        # The tire CSV's sidewall text, its set and where it is. Tread and
+        # pressure are in EMITTED_COLUMNS.
+        "Model",
+        "Size",
+        "DOT",
+        "Set",
+        "Status",
+        "Position",
+        "Storage Location",
+        "Retired On",
     }
 )
 

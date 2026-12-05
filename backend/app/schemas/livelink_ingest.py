@@ -60,7 +60,7 @@ class WiCANStatus(BaseModel):
         # Remove any colons or dashes (some devices include MAC separators)
         v = v.replace(":", "").replace("-", "")
         if len(v) < 6 or len(v) > 20:
-            raise ValueError("device_id must be 6-20 characters")
+            raise ValueError("A device ID is 6 to 20 characters")
         return v
 
     @field_validator("ecu_status", mode="before")
@@ -146,7 +146,7 @@ class WiCANPayload(BaseModel):
         All other non-numeric values are silently dropped.
         """
         if not isinstance(v, (dict, list)):
-            raise ValueError("autopid_data must be a dict or list")
+            raise ValueError("The readings have to be a list or a set of named values")
         return normalize_autopid_data(v)
 
 

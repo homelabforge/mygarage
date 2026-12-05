@@ -16,8 +16,8 @@ from pydantic import (
 )
 
 from app.constants import wheel_layouts
-from app.constants.countries import is_country_code, normalize_country_code
-from app.constants.fuel import FUEL_TYPE_VALUES, normalize_fuel_type
+from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
+from app.constants.fuel import UNKNOWN_FUEL_TYPE, normalize_fuel_type
 from app.constants.units import DistanceUnit
 from app.constants.wheel_layouts import WheelLayoutId
 from app.schemas._figures import to_stored_tenth
@@ -40,7 +40,7 @@ def _normalize_country_input(v: Any) -> Any:
     if code is None:
         return None
     if not is_country_code(code):
-        raise ValueError("registration_country must be an ISO 3166-1 alpha-2 code")
+        raise ValueError(UNKNOWN_COUNTRY)
     return code
 
 
@@ -93,7 +93,7 @@ def _normalize_fuel_type_input(v: Any) -> Any:
         return None
     normalized = normalize_fuel_type(v)
     if normalized is None:
-        raise ValueError(f"fuel_type must be one of {FUEL_TYPE_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_FUEL_TYPE)
     return normalized.value
 
 
@@ -346,14 +346,12 @@ class VehicleCreate(VehicleBase):
     @classmethod
     def validate_vin_format(cls, v: str | None) -> str | None:
         """Validate VIN format."""
-        from app.utils.vin import validate_vin
+        from app.utils.vin import check_vin
 
         if v is None:
             return None
         v = v.strip().upper()
-        is_valid, error = validate_vin(v)
-        if not is_valid:
-            raise ValueError(error or "Invalid VIN format")
+        check_vin(v)
         return v
 
     @field_validator("identifier", mode="before")
@@ -367,19 +365,17 @@ class VehicleCreate(VehicleBase):
         """A VIN vehicle sends a VIN; any other kind sends no VIN (#226)."""
         if self.identifier_type == "vin":
             if not self.vin:
-                raise ValueError("vin is required when identifier_type is 'vin'")
+                raise ValueError("This vehicle needs a VIN")
             if self.identifier:
-                raise ValueError("identifier is only used when identifier_type is not 'vin'")
+                raise ValueError("A vehicle with a VIN takes no other identifier")
             return self
         if self.vin:
-            raise ValueError("vin must be omitted when identifier_type is not 'vin'")
+            raise ValueError("Leave the VIN out for a vehicle that uses another identifier")
         if self.identifier_type == "none":
             if self.identifier:
-                raise ValueError("identifier must be empty when identifier_type is 'none'")
+                raise ValueError("Leave the identifier empty for a vehicle without one")
         elif not self.identifier:
-            raise ValueError(
-                f"identifier is required when identifier_type is '{self.identifier_type}'"
-            )
+            raise ValueError("Enter this vehicle's identifier")
         return self
 
     @field_validator("make", mode="before")
@@ -800,7 +796,7 @@ class TrailerDetailsBase(BaseModel):
             return v
         valid_types = ["Ball", "Pintle", "Fifth Wheel", "Gooseneck"]
         if v not in valid_types:
-            raise ValueError(f"Hitch type must be one of: {', '.join(valid_types)}")
+            raise ValueError("That hitch type isn't one the app knows")
         return v
 
     @field_validator("brake_type")
@@ -811,7 +807,7 @@ class TrailerDetailsBase(BaseModel):
             return v
         valid_types = ["None", "Electric", "Hydraulic"]
         if v not in valid_types:
-            raise ValueError(f"Brake type must be one of: {', '.join(valid_types)}")
+            raise ValueError("That brake type isn't one the app knows")
         return v
 
 
@@ -864,7 +860,7 @@ class VehicleArchiveRequest(BaseModel):
         """Validate archive reason."""
         valid_reasons = ["Sold", "Totaled", "Gifted", "Trade-in", "Other"]
         if v not in valid_reasons:
-            raise ValueError(f"Archive reason must be one of: {', '.join(valid_reasons)}")
+            raise ValueError("That archive reason isn't one the app knows")
         return v
 
     model_config = {
@@ -897,7 +893,7 @@ class VehicleBulkArchiveRequest(BaseModel):
     def validate_reason(cls, v: str) -> str:
         valid_reasons = ["Sold", "Totaled", "Gifted", "Trade-in", "Other"]
         if v not in valid_reasons:
-            raise ValueError(f"Archive reason must be one of: {', '.join(valid_reasons)}")
+            raise ValueError("That archive reason isn't one the app knows")
         return v
 
     @field_validator("vins")

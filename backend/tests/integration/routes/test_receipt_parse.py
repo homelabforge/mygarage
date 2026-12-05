@@ -1,5 +1,7 @@
 """Integration tests for opt-in LLM fuel receipt parse."""
 
+import asyncio
+import io
 import json
 import math
 from decimal import Decimal
@@ -7,12 +9,31 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.settings import Setting
+from app.services import read_budget
+from app.services.document_images import RECEIPT_FORMATS
+from app.services.receipt_parse_service import receipt_is_pdf
+from tests._pymupdf import pymupdf_busy
+
+
+def _bmp() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (20, 20), "white").save(buffer, format="BMP")
+    return buffer.getvalue()
+
+
+#: A real BMP, whose DIB header size at byte 14 says it is one.
+_BMP = _bmp()
+
+#: The first bytes of a JPEG, so the upload passes the type check and OCR is what's tested.
+JPEG_HEAD = b"\xff\xd8\xff\xe0"
 
 
 async def set_settings(db_session, settings_dict: dict[str, str]) -> None:
@@ -144,6 +165,7 @@ class TestReceiptParse:
         assert draft["odometer_km"] == 12345.0
         assert draft["liters"] == 45.4
         assert draft["price_per_unit"] == 1.147
+        assert draft["price_basis"] == "per_volume"
         assert draft["cost"] == 52.10
         assert draft["kwh"] is None
         assert draft["station_name"] == "Shell"
@@ -278,6 +300,72 @@ class TestReceiptParse:
         assert draft["station_name"] is None
         assert draft["date"] is None
         assert draft["notes"] == "pump 4"
+
+    @pytest.mark.parametrize("price_unit", [None, "kWh", "gal", "L"])
+    async def test_a_charge_receipt_prices_the_kwh_as_printed(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, price_unit
+    ):
+        # kWh and no litres: the price is per kWh whatever unit came with it, never per gallon.
+        draft, system = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {"kwh": 40, "price_per_unit": 0.35, "price_volume_unit": price_unit, "cost": 14},
+        )
+        assert (draft["kwh"], draft["price_per_unit"], draft["price_basis"]) == (
+            40.0,
+            0.35,
+            "per_kwh",
+        )
+        assert "kWh" in system
+
+    async def test_a_receipt_with_litres_and_kwh_prices_the_litres(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {
+                "volume": 10,
+                "volume_unit": "gal",
+                "kwh": 40,
+                "price_per_unit": 3.50,
+                "price_volume_unit": "gal",
+            },
+        )
+        assert (draft["price_per_unit"], draft["price_basis"]) == (0.9246, "per_volume")
+
+    async def test_a_zero_kwh_beside_an_unread_volume_is_not_a_charge(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        # The volume's unit didn't read, so there are no litres, but 0 kWh doesn't make it a charge.
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {
+                "volume": 10,
+                "volume_unit": "bananas",
+                "kwh": 0,
+                "price_per_unit": 3.50,
+                "price_volume_unit": "gal",
+            },
+        )
+        assert draft["liters"] is None
+        assert (draft["price_per_unit"], draft["price_basis"]) == (0.9246, "per_volume")
+
+    async def test_a_receipt_with_no_price_has_no_basis(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        draft, _ = await _parse_with_llm(
+            client, auth_headers, test_vehicle["vin"], db_session, {"kwh": 40, "cost": 14}
+        )
+        assert draft["price_per_unit"] is None
+        assert draft["price_basis"] is None
 
     async def test_unit_from_the_wrong_family_nulls_that_value(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
@@ -545,7 +633,7 @@ class TestReceiptParse:
         ):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
-                files={"file": ("blurry.jpg", b"not-an-image", "image/jpeg")},
+                files={"file": ("blurry.jpg", JPEG_HEAD + b"blurry", "image/jpeg")},
                 headers=auth_headers,
             )
         assert response.status_code == 400
@@ -553,6 +641,188 @@ class TestReceiptParse:
         # A receipt we could not read must not spend a 60s LLM call that can
         # only come back all-null, then report success to the user.
         llm_client.assert_not_called()
+
+    async def test_a_busy_pdf_reader_is_a_503_not_ocr_failed(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, monkeypatch
+    ):
+        """The reader was only busy: Retry-After, and no LLM call on no text."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with pymupdf_busy(monkeypatch), patch("httpx.AsyncClient") as llm_client:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("receipt.pdf", b"%PDF-1.4 receipt", "application/pdf")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 503, response.text
+        assert response.headers["Retry-After"] == "30"
+        llm_client.assert_not_called()
+
+    async def test_a_tiff_receipt_is_read(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """A scanner's TIFF reached OCR before photo formats were narrowed, and
+        still does: first page, inside the pixel budget."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        pages = [Image.new("RGB", (300, 200), "white"), Image.new("RGB", (50, 50), "black")]
+        buffer = io.BytesIO()
+        pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
+        seen: list[tuple[int, int]] = []
+
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+            seen.append(image.size)
+            return ""
+
+        with patch("pytesseract.image_to_string", side_effect=_ocr):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("scan.tiff", buffer.getvalue(), "image/tiff")},
+                headers=auth_headers,
+            )
+        # Blank page, so nothing to read, but it reached Tesseract as the first page.
+        assert seen == [(300, 200)]
+        assert response.status_code == 400
+        assert "could not read" in response.json()["detail"].lower()
+
+    async def test_a_bigtiff_receipt_is_read(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """A BigTIFF is still a TIFF to Pillow, so it reaches OCR like one."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        buffer = io.BytesIO()
+        Image.new("RGB", (300, 200), "white").save(buffer, format="TIFF", big_tiff=True)
+        assert buffer.getvalue()[:4] == b"II+\x00"
+        seen: list[tuple[int, int]] = []
+
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+            seen.append(image.size)
+            return ""
+
+        with patch("pytesseract.image_to_string", side_effect=_ocr):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("scan.tif", buffer.getvalue(), "image/tiff")},
+                headers=auth_headers,
+            )
+        assert seen == [(300, 200)]
+        assert response.status_code == 400
+        assert "could not read" in response.json()["detail"].lower()
+
+    @pytest.mark.parametrize(
+        ("name", "data"),
+        [
+            pytest.param("notes.txt", b"just some text", id="text"),
+            pytest.param("receipt.jpg", b"MZ\x90\x00 not a photo", id="renamed"),
+            pytest.param("notes.txt", b"BMW service 40 L 60.00", id="text-starting-bm"),
+        ],
+    )
+    async def test_a_file_that_isnt_a_receipt_is_refused(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, name: str, data: bytes
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+            new=AsyncMock(return_value="never"),
+        ) as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": (name, data, "application/octet-stream")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
+        )
+        ocr.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("name", "data", "is_pdf"),
+        [
+            pytest.param("IMG_20261130_101500", JPEG_HEAD + b"photo", False, id="no-extension"),
+            pytest.param("receipt.jfif", JPEG_HEAD + b"photo", False, id="jfif"),
+            pytest.param("receipt.jpg", b"%PDF-1.4 a pdf", True, id="pdf-named-jpg"),
+            pytest.param("receipt.pdf", JPEG_HEAD + b"photo", False, id="jpeg-named-pdf"),
+            pytest.param(
+                "scan.pdf", b"\x00" * 600 + b"%PDF-1.7 late marker", True, id="pdf-marker-late"
+            ),
+            pytest.param(
+                "photo.jpg",
+                JPEG_HEAD + b"Exif comment: saved from %PDF-1.4",
+                False,
+                id="jpeg-mentioning-pdf",
+            ),
+            pytest.param("scan.bmp", _BMP, False, id="bmp"),
+        ],
+    )
+    async def test_the_bytes_decide_what_a_receipt_is(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session,
+        name: str,
+        data: bytes,
+        is_pdf: bool,
+    ):
+        """Phones save .jfif, .jpe or no extension, and a name can lie either way.
+        The first bytes pick PyMuPDF or Pillow."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+            new=AsyncMock(return_value=""),
+        ) as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": (name, data, "application/octet-stream")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 400, response.text
+        assert "could not read" in response.json()["detail"].lower()
+        ocr.assert_awaited_once()
+        assert ocr.await_args is not None
+        assert ocr.await_args.kwargs["is_pdf"] is is_pdf
+
+    async def test_typed_text_wins_and_the_file_is_never_checked(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        with patch(
+            "app.services.receipt_parse_service.llm_client.chat_completion",
+            new=AsyncMock(return_value="{}"),
+        ):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                data={"text": "Shell 40 L 60.00"},
+                files={"file": ("notes.txt", b"not a receipt", "text/plain")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 200, response.text
+
+    async def test_parsing_off_is_a_403_before_any_file_check(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "false"})
+        response = await client.post(
+            f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+            files={"file": ("notes.txt", b"not a receipt", "text/plain")},
+            headers=auth_headers,
+        )
+        assert response.status_code == 403
+
+    async def test_a_receipt_photo_over_the_pixel_budget_says_so(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        buffer = io.BytesIO()
+        Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
+        with patch("pytesseract.image_to_string", return_value="text") as ocr:
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("huge.png", buffer.getvalue(), "image/png")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "photo_too_large"
+        ocr.assert_not_called()
 
     async def test_ocr_yielding_nothing_says_so(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
@@ -566,7 +836,7 @@ class TestReceiptParse:
         ):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
-                files={"file": ("blank.jpg", b"blank", "image/jpeg")},
+                files={"file": ("blank.jpg", JPEG_HEAD + b"blank", "image/jpeg")},
                 headers=auth_headers,
             )
         assert response.status_code == 400
@@ -574,6 +844,34 @@ class TestReceiptParse:
         # Telling someone who just uploaded a photo to "provide an image" is wrong.
         assert "could not read" in detail
         assert "provide text or an image file" not in detail
+
+    async def test_a_read_past_its_deadline_is_read_timed_out(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, monkeypatch
+    ):
+        """Slow OCR ends in our own 422 before Cloudflare's default 100 s proxy timeout, and no model
+        call is started on the way out."""
+        await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.2)
+
+        async def _slow_ocr(*_a: Any, **_k: Any) -> str:
+            await asyncio.sleep(3)
+            return "Shell 12.4 gal $45.50"
+
+        with (
+            patch(
+                "app.services.document_ocr.DocumentOCRService.extract_text_from_bytes",
+                new=_slow_ocr,
+            ),
+            patch("httpx.AsyncClient") as llm_client,
+        ):
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("slow.jpg", JPEG_HEAD + b"slow", "image/jpeg")},
+                headers=auth_headers,
+            )
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "read_timed_out"}
+        llm_client.assert_not_called()
 
     async def test_oversized_text_returns_413(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
@@ -586,6 +884,49 @@ class TestReceiptParse:
                 headers=auth_headers,
             )
         assert response.status_code == 413
+
+
+def _saved(fmt: str, **options: Any) -> bytes:
+    """A small image saved by Pillow, the way a scanner or phone app would."""
+    mode = options.pop("mode", "RGB")
+    buffer = io.BytesIO()
+    Image.new(mode, (16, 16)).save(buffer, format=fmt, **options)
+    return buffer.getvalue()
+
+
+def _opens(data: bytes) -> bool:
+    try:
+        with Image.open(io.BytesIO(data), formats=RECEIPT_FORMATS) as image:
+            image.load()
+        return True
+    except Exception:  # noqa: BLE001 - any refusal means Pillow can't read it
+        return False
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(_saved("JPEG"), id="jpeg"),
+        pytest.param(_saved("PNG"), id="png"),
+        pytest.param(_saved("WEBP"), id="webp"),
+        pytest.param(_saved("HEIF"), id="heif"),
+        pytest.param(_saved("GIF"), id="gif"),
+        pytest.param(_saved("BMP"), id="bmp"),
+        pytest.param(_saved("TIFF"), id="tiff"),
+        pytest.param(_saved("TIFF", mode="I;16B"), id="tiff-big-endian"),
+        pytest.param(_saved("TIFF", big_tiff=True), id="bigtiff"),
+        # Pillow writes this one but can't read it back (2026-12), so it's refused.
+        pytest.param(_saved("TIFF", mode="I;16B", big_tiff=True), id="bigtiff-big-endian"),
+    ],
+)
+def test_the_receipt_signature_check_agrees_with_pillow(data: bytes) -> None:
+    """A file the decoders open passes the signature check, and one they can't
+    is refused up front instead of failing as "could not read any text"."""
+    try:
+        accepted = receipt_is_pdf(data) is False
+    except HTTPException:
+        accepted = False
+    assert accepted is _opens(data), data[:8]
 
 
 def test_number_caps_whole_digits() -> None:

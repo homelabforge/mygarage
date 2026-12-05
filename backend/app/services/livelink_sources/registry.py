@@ -59,17 +59,21 @@ class SourceRegistry:
         thing the capability design claims is structurally impossible.
 
         So the claim is enforced here rather than merely asserted in prose.
+
+        These are RuntimeErrors: a broken module list is a bug in the app, and a
+        ValueError raised while a request validator builds the registry would
+        come back as a 422 with this text in it.
         """
         if module.kind in self._modules:
-            raise ValueError(f"Duplicate source kind: {module.kind}")
+            raise RuntimeError(f"Duplicate source kind: {module.kind}")
         policy = module.storage_policy
         if policy.observe_movement and Capability.DRIVE_SESSION not in module.capabilities:
-            raise ValueError(
+            raise RuntimeError(
                 f"{module.kind}: observe_movement reaches SessionService via "
                 "store_telemetry, so it requires the DRIVE_SESSION capability"
             )
         if policy.sync_odometer and Capability.ODOMETER not in module.capabilities:
-            raise ValueError(f"{module.kind}: sync_odometer requires the ODOMETER capability")
+            raise RuntimeError(f"{module.kind}: sync_odometer requires the ODOMETER capability")
         self._modules[module.kind] = module
 
     def get_module(self, kind: str) -> BaseSourceModule | None:

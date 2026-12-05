@@ -37,6 +37,7 @@ import type { LucideIcon } from 'lucide-react'
 import vehicleService from '../services/vehicleService'
 import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { withBase } from '../utils/basePath'
 import type { Vehicle } from '../types/vehicle'
 import type { LastLocation } from '../types/trips'
@@ -127,7 +128,6 @@ function VehicleDetailPage() {
   const [activePrimaryTab, setActivePrimaryTab] = useState<PrimaryTabType>('overview')
   const [activeSubTab, setActiveSubTab] = useState<SubTabType | null>(null)
   const [openModal, setOpenModal] = useState<ModalType>(null)
-  const [exporting, setExporting] = useState(false)
   const [importing, setImporting] = useState(false)
   const [fromCache, setFromCache] = useState(false)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
@@ -320,40 +320,19 @@ function VehicleDetailPage() {
     navigate('/')
   }
 
+  const { exporting, run: exportJson } = useDownloadExport(
+    `/export/vehicles/${vin}/json`,
+    'vehicle_data.json',
+    t('detail.exportAction'),
+  )
+
   const handleExportJSON = async () => {
     if (!vin) return
     if (!isOnline) {
       toast.error(t('detail.connectToExport'))
       return
     }
-
-    setExporting(true)
-    try {
-      const response = await api.get(`/export/vehicles/${vin}/json`, {
-        responseType: 'blob'
-      })
-
-      // Get the filename from Content-Disposition header
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'vehicle_data.json'
-
-      // Download the file
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-      toast.success(t('detail.exportSuccess'))
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('detail.exportAction')))
-    } finally {
-      setExporting(false)
-    }
+    if (await exportJson()) toast.success(t('detail.exportSuccess'))
   }
 
   const handleImportClick = () => {

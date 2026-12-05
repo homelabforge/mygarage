@@ -9,6 +9,8 @@ inspection. Both relay the document reader's 409
 document reading, or to type the values. Both also relay its 409
 ``vision_consent_required`` (the vision model is outside the network): the
 form asks the person and retries with ``allow_external_vision=true``.
+A read that runs out of its 90 s budget is 422 ``read_timed_out`` on both,
+our own answer before Cloudflare's default 100 s proxy timeout.
 """
 
 from __future__ import annotations
@@ -36,6 +38,13 @@ from app.schemas.registration_certificate import (
 )
 from app.services import registration_certificate_service as certificates
 from app.services.auth import get_vehicle_for_owner_or_403, require_auth
+from app.services.read_budget import read_budget
+from app.utils.error_handlers import (
+    NUMERIC_OVERFLOW_DETAIL,
+    PHOTO_TOO_LARGE,
+    READ_TIMED_OUT,
+    document_read_422,
+)
 from app.utils.file_validation import verify_file_content_type
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
@@ -123,7 +132,11 @@ def _to_response(
     )
 
 
-@router.post("/registration-certificate/parse", response_model=RegistrationParseResponse)
+@router.post(
+    "/registration-certificate/parse",
+    response_model=RegistrationParseResponse,
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_registration_certificate(
     request: Request,
@@ -141,16 +154,18 @@ async def parse_registration_certificate(
 
     The read is kept for 30 minutes under ``parse_token``, so the import that
     files the certificate on the new vehicle does not read it a second time.
+    A read past its 90 s budget is 422 ``read_timed_out``.
     """
     content = await _read_certificate(file)
-    result = await certificates.parse_upload(
-        db,
-        file_bytes=content,
-        filename=file.filename,
-        content_type=file.content_type,
-        country=country,
-        allow_external_vision=allow_external_vision,
-    )
+    async with read_budget():
+        result = await certificates.parse_upload(
+            db,
+            file_bytes=content,
+            filename=file.filename,
+            content_type=file.content_type,
+            country=country,
+            allow_external_vision=allow_external_vision,
+        )
     token = certificates.remember_parse(
         result,
         user_id=current_user.id if current_user is not None else None,
@@ -163,6 +178,8 @@ async def parse_registration_certificate(
     "/vehicles/{vin}/registration-certificate",
     response_model=RegistrationImportResponse,
     status_code=201,
+    # It writes the vehicle and tax rows, so PostgreSQL's overflow 422 can answer here too.
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE, NUMERIC_OVERFLOW_DETAIL),
 )
 @limiter.limit(settings.rate_limit_uploads)
 async def import_registration_certificate(
@@ -195,7 +212,8 @@ async def import_registration_certificate(
     vehicle's documents whatever the read found, so a certificate a model
     could not read is still filed. With a ``parse_token`` from this user's
     parse of this same file, that read is reused; otherwise (expired, another
-    file) the file is read again, consent included.
+    file) the file is read again, consent included. A read past its 90 s
+    budget is 422 ``read_timed_out`` and files nothing.
     """
     vin = vin.upper().strip()
     # The key ends up in the upload folder's path, so it's checked like the
@@ -213,14 +231,15 @@ async def import_registration_certificate(
             file_sha256=certificates.file_digest(content),
         )
     if result is None:
-        result = await certificates.parse_upload(
-            db,
-            file_bytes=content,
-            filename=file.filename,
-            content_type=file.content_type,
-            country=vehicle.registration_country,
-            allow_external_vision=allow_external_vision,
-        )
+        async with read_budget():
+            result = await certificates.parse_upload(
+                db,
+                file_bytes=content,
+                filename=file.filename,
+                content_type=file.content_type,
+                country=vehicle.registration_country,
+                allow_external_vision=allow_external_vision,
+            )
 
     destination_dir = Path(settings.documents_dir) / vin
     destination_dir.mkdir(parents=True, exist_ok=True)

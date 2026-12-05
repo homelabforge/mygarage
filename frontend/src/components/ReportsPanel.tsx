@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileText, Download, Calendar, FileSpreadsheet } from 'lucide-react'
 import { toast } from 'sonner'
-import api from '../services/api'
+import { downloadExport, householdDateStamp } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { Button, Field, Input, Select, Card } from './ui'
@@ -47,17 +47,7 @@ export default function ReportsPanel({ vin }: ReportsPanelProps) {
         url = `/vehicles/${vin}/reports/${reportType}-pdf?${params.toString()}`
       }
 
-      const response = await api.get(url, { responseType: 'blob' })
-
-      const blob = response.data
-      const downloadUrl = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = downloadUrl
-      a.download = `${reportType}_${keyForFilename(vin)}_${Date.now()}.pdf`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(downloadUrl)
+      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.pdf`)
     } catch (error) {
       console.error('PDF generation error:', error)
       toast.error(getActionErrorMessage(error, t('reports.pdfAction')))
@@ -78,17 +68,7 @@ export default function ReportsPanel({ vin }: ReportsPanelProps) {
         url += `year=${selectedYear}`
       }
 
-      const response = await api.get(url, { responseType: 'blob' })
-
-      const blob = response.data
-      const downloadUrl = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = downloadUrl
-      a.download = `${reportType}_${keyForFilename(vin)}_${Date.now()}.csv`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(downloadUrl)
+      await downloadExport(url, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.csv`)
     } catch (error) {
       console.error('CSV export error:', error)
       toast.error(getActionErrorMessage(error, t('reports.csvAction')))

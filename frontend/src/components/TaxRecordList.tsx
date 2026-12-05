@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Edit, Trash2, Plus, AlertCircle, FileText } from 'lucide-react'
+import { Edit, Trash2, Plus, AlertCircle, FileText, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { TaxRecord } from '../types/tax'
 import { taxTypeLabel } from '../schemas/tax'
@@ -51,6 +52,12 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
       },
     })
   }
+
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/tax/csv`,
+    'tax_records.csv',
+    t('taxList.exportAction'),
+  )
 
   const handleSuccess = () => {
     queryClient.invalidateQueries({ queryKey: ['taxRecords', vin] })
@@ -119,7 +126,14 @@ export default function TaxRecordList({ vin }: TaxRecordListProps) {
             </p>
           )}
         </div>
-        <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('taxList.addRecord')}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {records.length > 0 && (
+            <Button variant="secondary" icon={Download} onClick={() => void handleExportCSV()} loading={exporting} title={t('taxList.exportToCSV')}>
+              {exporting ? t('taxList.exporting') : t('taxList.exportCSV')}
+            </Button>
+          )}
+          <Button variant="primary" icon={Plus} onClick={handleAdd}>{t('taxList.addRecord')}</Button>
+        </div>
       </div>
 
       {error && (

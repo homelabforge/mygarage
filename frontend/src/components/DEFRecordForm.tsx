@@ -12,6 +12,7 @@ import { useUnitPreference } from '../hooks/useUnitPreference'
 import { UnitFormatter } from '../utils/units'
 import {
   canonicalFromPriceField,
+  LITERS_WIRE_DECIMALS,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
@@ -23,7 +24,7 @@ import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { formatDateForInput } from '../utils/dateUtils'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
-import { applyServerErrors } from '../utils/apiFormErrors'
+import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -82,7 +83,7 @@ function DEFRecordForm({
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed. `units` is in
   // there too: the price cap converts the typed price to $/L or $/kg first.
-  const schema = useMemo(() => makeDefRecordSchema(t, units), [t, units])
+  const schema = useMemo(() => makeDefRecordSchema(t, units, u.distance), [t, units, u.distance])
 
   /**
    * The odometer's canonical origin.
@@ -237,7 +238,7 @@ function DEFRecordForm({
         'source',
         'brand',
         'notes',
-      ])
+      ], { odometer_km: u.distance, liters: editableAt(u.volume, LITERS_WIRE_DECIMALS) })
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('def.saveAction')))
       }

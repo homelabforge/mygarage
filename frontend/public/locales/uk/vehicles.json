@@ -1989,8 +1989,6 @@
     "confidenceHigh": "Висока",
     "confidenceLow": "Низька",
     "confidenceMedium": "Середня",
-    "dragDrop": "Перетягніть сюди PDF вашого страхового поліса",
-    "errorInvalidType": "Завантажте файл PDF",
     "extractedData": "Вилучені дані",
     "or": "або",
     "parse": "Розпізнати PDF",
@@ -2008,7 +2006,6 @@
     "vehicleNotInGarage": "Немає у вашому гаражі",
     "dragDropAny": "Перетягніть сюди PDF або фото вашого страхового поліса",
     "errorInvalidTypeAny": "Завантажте файл PDF, JPEG, PNG або HEIC",
-    "aiNotConfigured": "Для читання фото потрібне розпізнавання документів за допомогою ШІ (Налаштування → Інтеграції). Завантажте PDF або введіть значення вручну.",
     "readByAi": "Прочитано моделлю комп'ютерного зору",
     "readFromPdf": "Прочитано з тексту PDF",
     "vehicleMatchedByPlate": "Буде додано (збіг за номерним знаком)",
@@ -2017,10 +2014,10 @@
   "odometerRecordList": {
     "importCompleted": "Імпорт завершено: {{summary}}",
     "importErrored": "Помилок: {{count}}",
-    "importErrorsLabel": "Помилки",
+    "importErrors": "{{message}} - Помилки: {{errors}}",
     "importImported": "Імпортовано записів: {{count}}",
     "importSkipped": "Пропущено дублікатів: {{count}}",
-    "importWarningsLabel": "Попередження",
+    "importWarnings": "{{message}} - Попередження: {{warnings}}",
     "mileageColumn": "Пробіг ({{unit}})"
   },
   "tollTransactionList": {

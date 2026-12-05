@@ -904,7 +904,7 @@ function ServiceVisitForm({
         'tax_amount',
         'shop_supplies',
         'misc_fees',
-      ])
+      ], { odometer_km: u.distance })
       if (attached.length > 0) {
         setFieldErrors(errorsByField)
         // A ref's input only renders with its chip on, so the message needs it on.

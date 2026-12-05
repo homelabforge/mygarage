@@ -115,7 +115,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' }] },
       },
     })
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
@@ -152,7 +152,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       response: {
         status: 422,
         data: {
-          detail: [
+          error: true, message: 'Validation error', details: [
             { type: 'string_too_long', loc: ['body', 'notes'], msg: 'Notes must be 2000 characters or fewer' },
             { type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' },
           ],
@@ -180,7 +180,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
       response: {
         status: 422,
         data: {
-          detail: [{ type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' }],
+          error: true, message: 'Validation error', details: [{ type: 'enum', loc: ['body', 'reminder_type'], msg: 'Invalid reminder type' }],
         },
       },
     })
@@ -225,6 +225,120 @@ describe('ReminderForm — from last service mileage baseline', () => {
       due_hours: undefined,
       notes: undefined,
     })
+  })
+
+  it('a server bound on the target reads as an interval in miles under the field', async () => {
+    // The bound is on the absolute target: (99999999.99 - 241363.99) km past
+    // the current reading is 61987142.6 mi, floored so the server takes it.
+    createMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: [{
+            type: 'less_than_equal',
+            loc: ['body', 'due_mileage_km'],
+            msg: 'Input should be less than or equal to 99999999.99',
+            ctx: { le: 99999999.99 },
+          }],
+        },
+      },
+    })
+    render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Oil change' } })
+    typeMileage()
+    fireEvent.change(screen.getByLabelText('reminder.distanceUntilDue * (mi)'), { target: { value: '99999999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(document.getElementById('reminder-mileage-error')).toHaveTextContent('Must be at most 61,987,142 mi')
+    )
+  })
+
+  const boundOnTarget = {
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: {
+      status: 422,
+      data: {
+        error: true,
+        message: 'Validation error',
+        details: [{
+          type: 'less_than_equal',
+          loc: ['body', 'due_mileage_km'],
+          msg: 'Input should be less than or equal to 99999999.99',
+          ctx: { le: 99999999.99 },
+        }],
+      },
+    },
+  }
+
+  it('from the last service, the bound counts from that reading', async () => {
+    // 99999999.99 km is 62137119.2 mi; past the last-done 142965 mi that leaves 61994154.2.
+    createMock.mockRejectedValueOnce(boundOnTarget)
+    render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Oil change' } })
+    typeMileage()
+    fireEvent.click(screen.getByRole('button', { name: 'reminderForm.modeFromLast' }))
+    fireEvent.change(screen.getByLabelText('reminder.lastDoneMileage * (mi)'), { target: { value: '142965' } })
+    fireEvent.change(screen.getByLabelText('reminder.mileageInterval * (mi)'), { target: { value: '99999999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(document.getElementById('reminder-mileage-error')).toHaveTextContent('Must be at most 61,994,154 mi')
+    )
+  })
+
+  it('an untouched edit counts the bound from the current reading, as the field shows it', async () => {
+    updateMock.mockRejectedValueOnce(boundOnTarget)
+    const stored = { ...reminder, reminder_type: 'mileage', due_date: null, due_mileage_km: '250000' } as unknown as Reminder
+    render(<ReminderForm vin="V1" reminder={stored} currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'common:update' }))
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
+    // The stored target goes back as is, so the save really was untouched.
+    expect(updateMock.mock.calls[0][0]).toMatchObject({ due_mileage_km: 250000 })
+    await waitFor(() =>
+      expect(document.getElementById('reminder-mileage-error')).toHaveTextContent('Must be at most 61,987,142 mi')
+    )
+  })
+
+  it('a negative distance that still leaves a target above zero saves, as it did before', async () => {
+    // A reminder for a mark already passed: 241363.99 km less 500 mi (804.672 km).
+    render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Oil change' } })
+    typeMileage()
+    fireEvent.change(screen.getByLabelText('reminder.distanceUntilDue * (mi)'), { target: { value: '-500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].due_mileage_km).toBeCloseTo(240559.32, 2)
+  })
+
+  it('refuses a distance that puts the target at zero or below before it reaches the server', async () => {
+    // 241363.99 km is 149,977 mi, so 150,000 mi back is below zero.
+    render(<ReminderForm vin="V1" currentMileage={CURRENT_KM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Oil change' } })
+    typeMileage()
+    fireEvent.change(screen.getByLabelText('reminder.distanceUntilDue * (mi)'), { target: { value: '-150000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    expect(await screen.findByText('reminder.distanceTargetNotPositive')).toBeInTheDocument()
+    expect(createMock).not.toHaveBeenCalled()
   })
 
   it('From last service: last 142965 mi + 5000 → due_mileage_km of 147965 mi (may already be overdue)', async () => {

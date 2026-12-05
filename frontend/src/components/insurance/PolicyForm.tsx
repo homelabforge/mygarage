@@ -348,8 +348,8 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
       // or the allocation rule's plain-text 422): it carries no field
       // problems, so `unhandled` alone would stay empty and nothing would show.
       // A covered vehicle's own inputs, by row: the payload keeps the form's
-      // row order, so the server's index is the row's. Its coverage checkboxes
-      // have nowhere to show an error and stay out, so theirs toast.
+      // row order, so the server's index is the row's. Its coverage rows stay
+      // out, checkboxes and amounts alike, so a 422 on one toasts.
       const rowFields = data.vehicles.flatMap(
         (_, i) => [`vehicles.${i}.policy_type`, `vehicles.${i}.premium_share`, `vehicles.${i}.deductible`] as const
       )

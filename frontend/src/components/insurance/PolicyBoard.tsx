@@ -5,7 +5,7 @@
  * and its siblings are only named.
  */
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Shield, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -25,6 +25,10 @@ interface PolicyBoardProps {
   focusVin?: string
   /** Extra header controls (the history toggle, the tab's "add to existing"). */
   toolbar?: ReactNode
+  /** The policy a link points at: its card is marked, scrolled to and focused. */
+  linkedPolicyId?: number | null
+  /** Changes with each visit to the link, so a repeat visit lands again. */
+  linkKey?: string
 }
 
 type Dialog =
@@ -32,12 +36,39 @@ type Dialog =
   | { kind: 'renew'; policy: InsurancePolicy }
   | { kind: 'history'; policy: InsurancePolicy }
 
-export default function PolicyBoard({ policies, isLoading, error, focusVin, toolbar }: PolicyBoardProps) {
+export default function PolicyBoard({
+  policies,
+  isLoading,
+  error,
+  focusVin,
+  toolbar,
+  linkedPolicyId = null,
+  linkKey,
+}: PolicyBoardProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
   const deleteMutation = useDeleteInsurancePolicy()
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const close = (): void => setDialog(null)
+
+  // Land on the linked card once per visit, as soon as it's in the list. It may
+  // only show up after the page turns history on.
+  const cards = useRef(new Map<number, HTMLElement>())
+  const landedOn = useRef<string | null>(null)
+  useEffect(() => {
+    if (linkedPolicyId == null) {
+      // Coming Back to the link later lands again.
+      landedOn.current = null
+      return
+    }
+    if (linkKey == null || landedOn.current === linkKey) return
+    const card = cards.current.get(linkedPolicyId)
+    if (!card) return
+    landedOn.current = linkKey
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    card.focus({ preventScroll: true })
+    card.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+  }, [linkedPolicyId, linkKey, policies, isLoading])
 
   const handleDelete = async (policy: InsurancePolicy): Promise<void> => {
     if (!(await confirm({ message: t('insuranceList.confirmDelete'), confirmLabel: t('common:delete') }))) return
@@ -63,9 +94,13 @@ export default function PolicyBoard({ policies, isLoading, error, focusVin, tool
   }
 
   if (error) {
+    // The toolbar stays, so history that failed to load can be switched back off.
     return (
-      <div className="bg-danger/10 border border-danger rounded-lg p-4">
-        <p className="text-danger">{getActionErrorMessage(error, t('insuranceList.loadAction'))}</p>
+      <div>
+        {toolbar && <div className="flex justify-end items-center gap-2 flex-wrap mb-6">{toolbar}</div>}
+        <div className="bg-danger/10 border border-danger rounded-lg p-4">
+          <p className="text-danger">{getActionErrorMessage(error, t('insuranceList.loadAction'))}</p>
+        </div>
       </div>
     )
   }
@@ -93,19 +128,32 @@ export default function PolicyBoard({ policies, isLoading, error, focusVin, tool
         />
       ) : (
         <div className="space-y-4">
-          {policies.map((policy) => (
-            <PolicyCard
-              key={policy.id}
-              policy={policy}
-              focusVin={focusVin}
-              onEdit={(target) => setDialog({ kind: 'form', mode: 'edit', policy: target })}
-              onRenew={(target) => setDialog({ kind: 'renew', policy: target })}
-              onReplace={(target) => setDialog({ kind: 'form', mode: 'replace', policy: target })}
-              onHistory={(target) => setDialog({ kind: 'history', policy: target })}
-              onDelete={(policy) => void handleDelete(policy)}
-              deleting={deleteMutation.isPending && deleteMutation.variables === policy.id}
-            />
-          ))}
+          {policies.map((policy) => {
+            const linked = policy.id === linkedPolicyId
+            return (
+              <div
+                key={policy.id}
+                ref={(node) => {
+                  if (node) cards.current.set(policy.id, node)
+                  else cards.current.delete(policy.id)
+                }}
+                tabIndex={linked ? -1 : undefined}
+                aria-current={linked ? 'true' : undefined}
+                className={linked ? 'rounded-card outline-2 outline-offset-4 outline-(--accent)' : undefined}
+              >
+                <PolicyCard
+                  policy={policy}
+                  focusVin={focusVin}
+                  onEdit={(target) => setDialog({ kind: 'form', mode: 'edit', policy: target })}
+                  onRenew={(target) => setDialog({ kind: 'renew', policy: target })}
+                  onReplace={(target) => setDialog({ kind: 'form', mode: 'replace', policy: target })}
+                  onHistory={(target) => setDialog({ kind: 'history', policy: target })}
+                  onDelete={(policy) => void handleDelete(policy)}
+                  deleting={deleteMutation.isPending && deleteMutation.variables === policy.id}
+                />
+              </div>
+            )
+          })}
         </div>
       )}
 

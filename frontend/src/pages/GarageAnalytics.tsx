@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { downloadExport, householdDateStamp } from '../utils/downloadExport'
 import { Car, Wrench, Fuel, Shield, FileText, HelpCircle, Droplets, Landmark } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -116,7 +117,7 @@ export default function GarageAnalytics() {
     const link = document.createElement('a')
     const url = URL.createObjectURL(blob)
     link.setAttribute('href', url)
-    link.setAttribute('download', `garage-analytics-${Date.now()}.csv`)
+    link.setAttribute('download', `garage-analytics-${householdDateStamp()}.csv`)
     link.style.visibility = 'hidden'
     document.body.appendChild(link)
     link.click()
@@ -125,20 +126,9 @@ export default function GarageAnalytics() {
 
   const exportToPDF = async () => {
     try {
-      const response = await api.get('/analytics/garage/export', {
-        responseType: 'blob',
+      await downloadExport('/analytics/garage/export', `garage-analytics-${householdDateStamp()}.pdf`, {
         params: { currency_code: currencyCode, locale, date_format: getActiveDateOrder() },
       })
-
-      const blob = new Blob([response.data], { type: 'application/pdf' })
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', `garage-analytics-${Date.now()}.pdf`)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
     } catch (err) {
       console.error('PDF export failed:', err)
       toast.error(t('garage.exportPdfFailed'))
@@ -473,9 +463,10 @@ export default function GarageAnalytics() {
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-garage-border/40 overflow-hidden">
+                      {/* chart-bar-fill shades the colour in light mode so the thin bar clears 3:1. */}
                       <div
-                        className="h-full rounded-full"
-                        style={{ width: `${Math.max(c.percent, 2)}%`, backgroundColor: c.color }}
+                        className="h-full rounded-full chart-bar-fill"
+                        style={{ width: `${Math.max(c.percent, 2)}%`, ...({ '--bar-colour': c.color } as CSSProperties) }}
                       />
                     </div>
                   </div>
@@ -504,7 +495,7 @@ export default function GarageAnalytics() {
                     </div>
                     <div className="h-2 rounded-full bg-garage-border/40 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-(--accent-meter)"
                         style={{ width: `${maxVehicleCost > 0 ? (vehicle.totalCost / maxVehicleCost) * 100 : 0}%` }}
                       />
                     </div>

@@ -1,5 +1,6 @@
 """Integration tests for analytics API routes."""
 
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -281,7 +282,10 @@ class TestAnalyticsEndpoints:
 
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
-        assert "attachment" in response.headers.get("content-disposition", "")
+        assert re.fullmatch(
+            r'attachment; filename="mygarage-analytics-[^"]+-\d{8}\.pdf"',
+            response.headers["content-disposition"],
+        )
         assert response.content[:5] == b"%PDF-"
 
         text = _extract_pdf_text(response.content)
@@ -338,7 +342,11 @@ class TestAnalyticsEndpoints:
 
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
-        assert "attachment" in response.headers.get("content-disposition", "")
+        # Quoted, so the page keeps this household-clock name.
+        assert re.fullmatch(
+            r'attachment; filename="garage-analytics-\d{8}-\d{6}\.pdf"',
+            response.headers["content-disposition"],
+        )
         assert response.content[:5] == b"%PDF-"
 
         # The table wraps a name across lines, so compare without whitespace.

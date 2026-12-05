@@ -22,9 +22,7 @@ class WidgetKeyCreate(BaseModel):
     def _vins_required_for_selected(self) -> WidgetKeyCreate:
         if self.scope == "selected_vins":
             if not self.allowed_vins:
-                raise ValueError(
-                    "allowed_vins must contain at least one VIN when scope='selected_vins'"
-                )
+                raise ValueError("Pick at least one vehicle for a key limited to some vehicles")
         return self
 
 

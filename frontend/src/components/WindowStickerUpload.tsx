@@ -2,8 +2,13 @@ import { useEffect, useState, useRef, type ReactElement, type SyntheticEvent } f
 import { useTranslation } from 'react-i18next'
 import { Upload, FileText, DollarSign, Fuel, Edit2, Save, Palette, Shield, Leaf, Cog, Car } from 'lucide-react'
 import api from '../services/api'
-import { actionErrorMessage } from '../utils/httpErrorHandler'
-import { applyControlledFieldErrors, withoutFieldError } from '../utils/apiFormErrors'
+import { actionErrorMessage, isPdfBusy } from '../utils/httpErrorHandler'
+import {
+  applyControlledFieldErrors,
+  withoutFieldError,
+  type DisplayUnit,
+  type FieldUnits,
+} from '../utils/apiFormErrors'
 import { parseDecimalInput } from '../utils/decimalInput'
 import { moneyTextError } from '../schemas/shared'
 import { getActiveLocale } from '@/constants/i18n'
@@ -74,6 +79,10 @@ type ReviewField = TextField | MoneyField | EconomyField
 // them lands inline. A key listed here without an alert would swallow its
 // error: it counts as attached, which suppresses the banner.
 const WINDOW_STICKER_KNOWN_FIELDS: readonly ReviewField[] = [...MONEY_FIELDS, ...ECONOMY_FIELDS, ...TEXT_KEYS]
+
+/** The economy fields show the user's consumption unit, so a server bound on one reads in it. */
+const economyUnits = (unit: DisplayUnit): FieldUnits<EconomyField> =>
+  Object.fromEntries(ECONOMY_FIELDS.map((key) => [key, unit]))
 
 interface WindowStickerUploadProps {
   vin: string
@@ -247,8 +256,14 @@ function WindowStickerUpload({
     } catch (err) {
       const { parsed, attached, unhandled, errorsByField } = applyControlledFieldErrors(
         err,
-        WINDOW_STICKER_KNOWN_FIELDS
+        WINDOW_STICKER_KNOWN_FIELDS,
+        economyUnits(u.consumption)
       )
+      // A busy reader rolled the upload back, so the sticker on file stands and a retry is safe.
+      if (isPdfBusy(err)) {
+        setError(t('windowSticker.misc.readerBusy'))
+        return
+      }
       if (parsed.isNetworkError || (parsed.status >= 500 && !failedBeforeSaving(err))) {
         setMaybeUploaded(true)
         setError(t('windowSticker.misc.uploadUnconfirmed'))
@@ -342,7 +357,8 @@ function WindowStickerUpload({
     } catch (err) {
       const { parsed, attached, unhandled, errorsByField } = applyControlledFieldErrors(
         err,
-        WINDOW_STICKER_KNOWN_FIELDS
+        WINDOW_STICKER_KNOWN_FIELDS,
+        economyUnits(u.consumption)
       )
       if (attached.length > 0) {
         setFieldErrors(errorsByField)

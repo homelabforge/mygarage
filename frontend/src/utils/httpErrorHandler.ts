@@ -16,7 +16,7 @@
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
-import { parseValidationErrors, isValidationProblemArray } from './apiValidation'
+import { isRule, parseValidationErrors, isFieldValidationIssueArray } from './apiValidation'
 import type { FieldProblem } from './apiValidation'
 
 /**
@@ -26,7 +26,7 @@ import type { FieldProblem } from './apiValidation'
  * initialised yet, namespace failed to load). An English message beats an
  * exception inside a catch block.
  */
-function tSafe(key: string, fallback: string, values?: Record<string, unknown>): string {
+export function tSafe(key: string, fallback: string, values?: Record<string, unknown>): string {
   try {
     const value = i18next.t(key, { ns: 'common', defaultValue: fallback, ...values })
     return typeof value === 'string' && value.length > 0 ? value : fallback
@@ -86,6 +86,20 @@ const NETWORK_ERROR: Message = [
 const GENERIC_ERROR: Message = ['httpError.generic', 'An error occurred.']
 const UNEXPECTED_ERROR: Message = ['httpError.unexpected', 'An unexpected error occurred.']
 
+/** Messages run together as sentences: ". " between them, never a double period. */
+function asSentences(messages: string[]): string {
+  return messages.map((m) => m.trim().replace(/\.+$/, '')).join('. ')
+}
+
+/**
+ * What a banner says for these problems: each of the app's own rules once
+ * (two line items missing the same date say it once), or undefined if none is one.
+ */
+function ruleSentences(problems: FieldProblem[]): string | undefined {
+  const messages = [...new Set(problems.filter(isRule).map((p) => p.message))]
+  return messages.length > 0 ? asSentences(messages) : undefined
+}
+
 /** Resolve a (key, English) pair through i18next. */
 const translate = ([key, fallback]: Message): string => tSafe(key, fallback)
 
@@ -104,6 +118,11 @@ export interface ParsedApiError {
   detail?: string
   /** Field-addressable problems from a 422. Empty for every other error. */
   fieldErrors: FieldProblem[]
+  /**
+   * A 422 problem nothing shows: not a rule the banner says in words, and not
+   * under a field. The apply functions narrow it to what their form couldn't place.
+   */
+  unplacedFieldProblems: boolean
   /** Whether this is a network/connectivity error */
   isNetworkError: boolean
   /** Whether this is a timeout error */
@@ -140,6 +159,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
         message: translate(NETWORK_ERROR),
         detail: error.message,
         fieldErrors: [],
+        unplacedFieldProblems: false,
         isNetworkError: true,
         isTimeout: error.code === 'ECONNABORTED',
         shouldRetry: true,
@@ -162,8 +182,13 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // unreadable Blob, so `.detail` never resolves there) plus any non-JSON
     // error page from a proxy. Leave `detail` undefined instead so
     // `getActionErrorMessage` falls through to its translated template.
-    const detail = isValidationProblemArray(rawDetail)
-      ? undefined
+    // A validator's own rule, at any loc (the whole body, a nested line or a
+    // single field), reads as a sentence on its own, so it becomes the detail a
+    // banner or toast shows. The backend keeps those plain words (its body
+    // message sweep). The apply functions take out what their form attaches.
+    const rules = status === 422 ? ruleSentences(fieldErrors) : undefined
+    const detail = isFieldValidationIssueArray(rawDetail)
+      ? rules
       : typeof rawDetail === 'string'
         ? rawDetail
         : undefined
@@ -176,12 +201,17 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     if (status === 409 && detail && !detail.includes('Exception')) {
       message = detail
     }
+    // A 422 that says what's wrong in words beats "could not be processed".
+    if (status === 422 && rules) {
+      message = rules
+    }
 
     return stamp({
       status,
       message,
       detail,
       fieldErrors,
+      unplacedFieldProblems: fieldErrors.some((p) => !isRule(p)),
       isNetworkError: false,
       isTimeout: status === 504,
       shouldRetry: [502, 503, 504].includes(status),
@@ -195,6 +225,7 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
       message: error.message || translate(GENERIC_ERROR),
       detail: error.message,
       fieldErrors: [],
+      unplacedFieldProblems: false,
       isNetworkError: false,
       isTimeout: false,
       shouldRetry: false,
@@ -207,10 +238,30 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     message: translate(UNEXPECTED_ERROR),
     detail: String(error),
     fieldErrors: [],
+    unplacedFieldProblems: false,
     isNetworkError: false,
     isTimeout: false,
     shouldRetry: false,
   })
+}
+
+/**
+ * The parse once a form has put some of its 422 problems under its own fields,
+ * so the banner speaks only for `unplaced`: a rule shown on its field isn't
+ * said again up top, and one with no field to go to still is.
+ */
+export function withUnplacedProblems(parsed: ParsedApiError, unplaced: FieldProblem[]): ParsedApiError {
+  const unplacedFieldProblems = unplaced.some((p) => !isRule(p))
+  if (parsed.status !== 422 || parsed.fieldErrors.length === 0) {
+    return { ...parsed, unplacedFieldProblems }
+  }
+  const rules = ruleSentences(unplaced)
+  return {
+    ...parsed,
+    detail: rules,
+    message: rules ?? translate(STATUS_MESSAGES[422]),
+    unplacedFieldProblems,
+  }
 }
 
 /**
@@ -256,6 +307,14 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
     return failed(parsed.status !== 0 && parsed.detail ? parsed.detail : parsed.message)
   }
 
+  const checkInput = (): string =>
+    tSafe('httpError.actionFailedCheckInput', 'Failed to {{action}}. Please check your input.', { action })
+
+  // A whole-form rule beside a problem nothing shows says both, or the other one goes silent.
+  if (parsed.status === 422 && parsed.detail && parsed.unplacedFieldProblems) {
+    return `${parsed.detail}. ${checkInput()}`
+  }
+
   // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
   // beats the generic template, and login's "Incorrect username or password"
   // (401) or "User account is inactive" (403) must not read as "session
@@ -267,9 +326,7 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // Without a detail only a 400 or 422 is about the input. A 401, 403 or 404
   // gets its status template below.
   if (parsed.status === 400 || parsed.status === 422) {
-    return tSafe('httpError.actionFailedCheckInput', 'Failed to {{action}}. Please check your input.', {
-      action,
-    })
+    return checkInput()
   }
 
   // For conflicts, the message is usually descriptive enough
@@ -327,4 +384,35 @@ export function isPermissionError(error: unknown): boolean {
     return error.response?.status === 403
   }
   return false
+}
+
+/**
+ * The response's `detail` when it answered with `status`, else undefined.
+ * Duck-typed on the response, no axios class check, so a plain object a test
+ * rejects with works too.
+ */
+export function statusDetail(error: unknown, status: number): unknown {
+  if (!error || typeof error !== 'object' || !('response' in error)) return undefined
+  const response = (error as { response?: { status?: number; data?: { detail?: unknown } } }).response
+  return response?.status === status ? response.data?.detail : undefined
+}
+
+/**
+ * The 503 a document read answers when another upload held the PDF reader
+ * (`code: pdf_busy`). Nothing was read or saved, so a retry is safe.
+ */
+export function isPdfBusy(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } }).response
+  return response?.status === 503 && response.data?.code === 'pdf_busy'
+}
+
+/** The 422 any document read answers for a photo with more pixels than the server reads. */
+export function isPhotoTooLarge(error: unknown): boolean {
+  return statusDetail(error, 422) === 'photo_too_large'
+}
+
+/** The 422 a document read answers when it ran out of its 90 s budget (OCR plus the AI model). */
+export function isReadTimedOut(error: unknown): boolean {
+  return statusDetail(error, 422) === 'read_timed_out'
 }

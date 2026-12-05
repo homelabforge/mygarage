@@ -25,6 +25,11 @@ from app.schemas.reminder import ReminderCreate  # noqa: F401 (used in type anno
 from app.schemas.supply import SupplyUsageInput, SupplyUsageResponse
 from app.utils.lenient_vocab import LenientVocab, lenient_reader
 
+# The visit's own rules, shown as is in the form's banner, so plain words only.
+LINE_ITEMS_MIXED_UP = "The line items got mixed up. Close the form and try again"
+REPAIR_INSPECTION_MISSING = "A repair is linked to an inspection that isn't on this visit"
+REPAIR_OF_ITSELF = "A line item can't be the repair for its own inspection"
+
 # A line item's category has no CHECK (the visit's does), so its response reads
 # an unknown one as null instead of 500ing the visit.
 LenientServiceCategory = Annotated[
@@ -58,6 +63,12 @@ def _strip_description(value: object) -> object:
 #: Each flag and the optional link it allows. The visit writers share it.
 FLAGGED_LINKS = (("is_recall", "recall_id"), ("is_warranty", "warranty_id"))
 
+# What a link without its flag says, in words a person reads.
+LINK_NEEDS_FLAG = {
+    "recall_id": "A recall link needs the line item marked as a recall",
+    "warranty_id": "A warranty link needs the line item marked as warranty work",
+}
+
 
 def _require_link_flags(item: BaseModel, flags_sent: set[str] | None) -> None:
     """A recall or warranty link needs its flag on.
@@ -69,7 +80,7 @@ def _require_link_flags(item: BaseModel, flags_sent: set[str] | None) -> None:
         if getattr(item, link) is None or getattr(item, flag):
             continue
         if flags_sent is None or flag in flags_sent:
-            raise ValueError(f"{link} needs {flag} set to true")
+            raise ValueError(LINK_NEEDS_FLAG[link])
 
 
 class LinkedRecall(BaseModel):
@@ -132,7 +143,7 @@ class ServiceLineItemBase(BaseModel):
             return v
         valid_values = ["passed", "failed", "needs_attention"]
         if v not in valid_values:
-            raise ValueError(f"inspection_result must be one of: {', '.join(valid_values)}")
+            raise ValueError("That inspection result isn't one the app knows")
         return v
 
     @field_validator("inspection_severity")
@@ -143,7 +154,7 @@ class ServiceLineItemBase(BaseModel):
             return v
         valid_values = ["green", "yellow", "red"]
         if v not in valid_values:
-            raise ValueError(f"inspection_severity must be one of: {', '.join(valid_values)}")
+            raise ValueError("That inspection severity isn't one the app knows")
         return v
 
 
@@ -175,7 +186,7 @@ class ServiceLineItemCreate(ServiceLineItemBase):
     def validate_temp_id(self) -> ServiceLineItemCreate:
         """temp_id must be a negative integer if provided."""
         if self.temp_id is not None and self.temp_id >= 0:
-            raise ValueError("temp_id must be a negative integer")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         return self
 
     # Not on the base either: a stored link whose flag is off must still read.
@@ -250,7 +261,7 @@ class ServiceLineItemUpdate(BaseModel):
     def validate_temp_id(self) -> ServiceLineItemUpdate:
         """temp_id must be a negative integer if provided."""
         if self.temp_id is not None and self.temp_id >= 0:
-            raise ValueError("temp_id must be a negative integer")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         return self
 
     @model_validator(mode="after")
@@ -378,7 +389,7 @@ class ServiceVisitBase(BaseModel):
             "Detailing",
         ]
         if v not in valid_types:
-            raise ValueError(f"Service category must be one of: {', '.join(valid_types)}")
+            raise ValueError("That service category isn't one the app knows")
         return v
 
 
@@ -403,15 +414,15 @@ class ServiceVisitCreate(ServiceVisitBase):
             return self
         temp_ids = [i.temp_id for i in self.line_items if i.temp_id is not None]
         if len(temp_ids) != len(set(temp_ids)):
-            raise ValueError("temp_id values must be unique within a payload")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         temp_id_set = set(temp_ids)
         for item in self.line_items:
             if item.triggered_by_inspection_id is not None:
                 ref = item.triggered_by_inspection_id
                 if ref < 0 and ref not in temp_id_set:
-                    raise ValueError(f"triggered_by_inspection_id {ref} references unknown temp_id")
+                    raise ValueError(REPAIR_INSPECTION_MISSING)
                 if ref == item.temp_id:
-                    raise ValueError(f"line item with temp_id {ref} cannot link to itself")
+                    raise ValueError(REPAIR_OF_ITSELF)
         return self
 
     model_config = {
@@ -497,16 +508,16 @@ class ServiceVisitUpdate(BaseModel):
             return self
         temp_ids = [i.temp_id for i in self.line_items if i.temp_id is not None]
         if len(temp_ids) != len(set(temp_ids)):
-            raise ValueError("temp_id values must be unique within a payload")
+            raise ValueError(LINE_ITEMS_MIXED_UP)
         temp_id_set = set(temp_ids)
         existing_ids = {i.id for i in self.line_items if i.id}
         for item in self.line_items:
             if item.triggered_by_inspection_id is not None:
                 ref = item.triggered_by_inspection_id
                 if ref < 0 and ref not in temp_id_set:
-                    raise ValueError(f"triggered_by_inspection_id {ref} references unknown temp_id")
+                    raise ValueError(REPAIR_INSPECTION_MISSING)
                 if ref == item.temp_id:
-                    raise ValueError(f"line item with temp_id {ref} cannot link to itself")
+                    raise ValueError(REPAIR_OF_ITSELF)
                 if ref > 0 and item.id and ref not in existing_ids:
                     # Positive ref to a real ID that's not in this payload is fine:
                     # it could be an existing DB ID not being edited in this payload.

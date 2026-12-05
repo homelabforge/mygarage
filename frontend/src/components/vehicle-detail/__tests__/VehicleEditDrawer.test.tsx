@@ -39,7 +39,7 @@ vi.mock('../../../hooks/useUnitPreference', async () => {
 import { IMPERIAL_UNITS, UK_IMPERIAL_UNITS, makeDetailStats } from '../../../__tests__/factories'
 import { binarySystemFor } from '../../../types/units'
 import { toast } from 'sonner'
-import { registeredFieldNames, submitAndSettle, validationError, dropQueuedOnces } from '../../../__tests__/serverErrors'
+import { boundError, registeredFieldNames, submitAndSettle, validationError, dropQueuedOnces } from '../../../__tests__/serverErrors'
 import api from '../../../services/api'
 import VehicleEditDrawer from '../VehicleEditDrawer'
 
@@ -1135,6 +1135,21 @@ describe('VehicleEditDrawer: a 422 lands under the field it names', () => {
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalled())
     await waitFor(() => expect(namesWithoutTheirError(names)).toEqual([]))
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  // The server caps the DEF tank in litres: 9999.99 L is 2641.718 gal, floored.
+  it('a server bound on the DEF capacity reads in gallons for an imperial user', async () => {
+    unitPrefMock.system = 'imperial'
+    try {
+      mockedApi.put.mockRejectedValueOnce(boundError('def_tank_capacity_liters', 9999.99))
+      renderVehicleEdit(everyField, { ...baseDetailStats, secondary_usage_enabled: true })
+      await screen.findByLabelText('edit.currentHours')
+      await submitAndSettle(drawerForm())
+
+      expect(document.getElementById('def_tank_capacity_liters-error')).toHaveTextContent('Must be at most 2,641.71 gal')
+    } finally {
+      unitPrefMock.system = 'metric'
+    }
   })
 
   // Guard for the nameless toggles: each one's 422 has to toast. Mutant: put

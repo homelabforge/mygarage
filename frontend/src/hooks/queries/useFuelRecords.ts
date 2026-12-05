@@ -126,6 +126,8 @@ export interface FuelReceiptDraft {
   kwh?: number | null
   cost?: number | null
   price_per_unit?: number | null
+  /** per_kwh on a charge receipt (kWh, no litres), else per_volume. */
+  price_basis?: string | null
   fuel_type_used?: string | null
   notes?: string | null
   station_name?: string | null

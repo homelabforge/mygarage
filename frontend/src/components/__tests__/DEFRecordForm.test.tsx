@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
+import { boundReads } from '../../__tests__/serverErrors'
 
 const createMock = vi.fn().mockResolvedValue({})
 const updateMock = vi.fn().mockResolvedValue({})
@@ -287,5 +288,23 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
     await waitFor(() => expect(screen.queryByText('numberInput.readAs')).toBeNull(), {
       timeout: OVERWRITE_CHECK_MS * 4,
     })
+  })
+})
+
+// The server's bound is canonical. 99999999.99 km is 62137119.2 mi and
+// 9999.999 L is 2641.720 gal, floored at the three places the field takes.
+describe('DEFRecordForm: a server bound reads in the unit its field shows', () => {
+  it('guard: every converted field, for an imperial user', async () => {
+    unitPrefMock.system = 'imperial'
+    render(<DEFRecordForm {...DEFAULT_PROPS} />)
+    fireEvent.change(document.getElementById('date') as HTMLInputElement, { target: { value: '2026-02-10' } })
+    const wrong: string[] = []
+    for (const [name, le, expected] of [
+      ['odometer_km', 99999999.99, 'Must be at most 62,137,119 mi'],
+      ['liters', 9999.999, 'Must be at most 2,641.720 gal'],
+    ] as const) {
+      if (!(await boundReads(defForm(), createMock, name, le, expected))) wrong.push(name)
+    }
+    expect(wrong).toEqual([])
   })
 })

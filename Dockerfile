@@ -85,7 +85,8 @@ WORKDIR /app
 
 # Install runtime dependencies, create non-root user, and set up directories.
 # tesseract-ocr is the engine pytesseract drives: it reads photos and scanned
-# PDFs (insurance import, window stickers, receipt photos). English only.
+# PDFs (insurance import, window stickers, receipt photos). English, plus French
+# for the French policy parser.
 RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
@@ -94,7 +95,8 @@ RUN apt-get update && \
         file \
         postgresql-client \
         tesseract-ocr \
-        tesseract-ocr-eng && \
+        tesseract-ocr-eng \
+        tesseract-ocr-fra && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --uid 1000 --user-group --system --create-home --no-log-init mygarage && \
     mkdir -p /data /data/attachments /data/photos
@@ -150,7 +152,7 @@ import io
 import fitz
 from PIL import Image, ImageDraw, ImageFont
 
-from app.services.document_ocr import DocumentOCRService
+from app.services.document_ocr import DocumentOCRService, tesseract_languages
 
 image = Image.new("L", (900, 200), 255)
 font = ImageFont.load_default(size=72)
@@ -165,6 +167,8 @@ with fitz.open() as doc:
 
 service = DocumentOCRService()
 assert service.get_ocr_status()["tesseract_available"], "tesseract not found"
+langs = asyncio.run(tesseract_languages())
+assert langs == "eng+fra", f"missing a language pack: {langs}"
 for label, data, is_pdf in (("PNG", png.getvalue(), False), ("scanned PDF", pdf, True)):
     text = asyncio.run(service.extract_text_from_bytes(data, is_pdf=is_pdf))
     assert "4815" in text, f"OCR read nothing usable from a {label}: {text!r}"

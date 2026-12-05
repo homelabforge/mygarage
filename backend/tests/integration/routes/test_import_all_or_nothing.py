@@ -46,6 +46,7 @@ from app.models import (
     Vendor,
     WarrantyRecord,
 )
+from app.models.tire import Tire, TireSet
 from app.models.vehicle import Vehicle
 from app.services.vehicle_lock import lock_vehicle_for_write
 from tests._importer_source import importer_modules
@@ -66,6 +67,8 @@ _VIN_TABLES = (
     TaxRecord,
     Note,
     Reminder,
+    Tire,
+    TireSet,
 )
 
 
@@ -147,6 +150,10 @@ def _every_import(vin: str) -> list[ImportCall]:
             "Date,Type,Amount,Renewal Date\n2027-08-06,Registration,212.00,2028-08-06\n",
         ),
         ImportCall(f"{base}/notes/csv", "notes.csv", "Date,Title,Content\n2027-08-07,Note,body\n"),
+        # A Set cell too, so a rollback has to take the set it made as well.
+        ImportCall(
+            f"{base}/tires/csv", "tires.csv", "Brand,Set,Tread Depth (mm)\nAtomCo,Winter,7.00\n"
+        ),
         ImportCall(f"{base}/json", "vehicle.json", _backup(vin), "application/json"),
         ImportCall(
             f"{base}/fuel/fuelio",
@@ -261,6 +268,8 @@ async def vin(db_session: AsyncSession, test_user, test_sessionmaker) -> AsyncIt
             InsurancePolicyVehicle,
             TaxRecord,
             Note,
+            Tire,
+            TireSet,
         ):
             await cleanup.execute(delete(model).where(model.vin == value))
         await cleanup.execute(delete(Vendor).where(Vendor.name.like(f"{value}-%")))

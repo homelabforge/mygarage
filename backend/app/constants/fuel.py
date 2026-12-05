@@ -90,6 +90,12 @@ TRIP_TYPE_VALUES: tuple[str, ...] = tuple(t.value for t in TripType)
 FUEL_TYPE_VALUES: tuple[str, ...] = tuple(f.value for f in FuelTypeEnum)
 FUEL_GRADE_VALUES: tuple[str, ...] = tuple(g.value for g in FuelGradeEnum)
 
+# What a 422 says for a value outside these. Plain words, since a form's banner
+# can show it with no field beside it.
+UNKNOWN_PAYMENT_METHOD = "That payment method isn't one the app knows"
+UNKNOWN_TRIP_TYPE = "That trip type isn't one the app knows"
+UNKNOWN_FUEL_TYPE = "That fuel type isn't one the app knows"
+
 #: Which EN 16942 labels a fuel type can be dispensed as. A hybrid refuels
 #: with petrol; a flex vehicle on E85 picks E85 through ``fuel_type_used``.
 GRADES_FOR_FUEL_TYPE: dict[FuelTypeEnum, tuple[FuelGradeEnum, ...]] = {

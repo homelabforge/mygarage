@@ -33,12 +33,14 @@ from app.schemas.insurance import (
     PolicyVehicleCreate,
     PolicyVehicleUpdate,
 )
-from app.services import document_reader_service
+from app.services import document_ocr, document_reader_service
 from app.services.auth import get_current_admin_user, require_auth
 from app.services.document_images import is_pdf
 from app.services.document_ocr import document_ocr_service
-from app.services.document_parsers.insurance import from_llm_fields
+from app.services.document_parsers.insurance import InsuranceDocumentParser, from_llm_fields
 from app.services.insurance_service import InsuranceService, plate_key
+from app.services.read_budget import read_budget
+from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.logging_utils import sanitize_for_log
 
 router = APIRouter(prefix="/api/insurance", tags=["Insurance"])
@@ -48,11 +50,35 @@ logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address)
 
 #: A PDF is read from its text layer; a photo or a scan (JPEG, PNG, HEIC)
-#: goes to the vision model when document reading is on (#211).
+#: goes to the vision model when document reading is on (#211), else to Tesseract.
 _ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 #: What `parse_insurance_text` needs to read anything at all.
 _MIN_OFFLINE_TEXT = 30
+#: The OCR time a scanned PDF gets when the vision model reads it next, so the
+#: model keeps about 60 s of the 90 s read (less when the PDF reader was busy).
+AI_SCAN_OCR_SECONDS = 30.0
+#: The 422 detail the frontend matches on: a photo Tesseract got nothing out of.
+PHOTO_UNREADABLE = "photo_unreadable"
+#: Said with a scan the OCR clock stopped early when there's no model to read the rest.
+PARTIAL_SCAN_WARNING = (
+    "Some pages of this scan couldn't be read in time, so check the policy against the document."
+)
+
+
+def _found_nothing(parsed: dict[str, Any], text: str) -> bool:
+    """No provider, policy number or date. OCR noise parses "successfully", and a
+    failed parse carries none of them either."""
+    provider = parsed.get("provider")
+    # A hinted parser stamps its own name on anything, so the text has to say it.
+    if provider and provider != InsuranceDocumentParser.PROVIDER_NAME and _says(text, provider):
+        return False
+    return not any(parsed.get(key) for key in ("policy_number", "start_date", "end_date"))
+
+
+def _says(text: str, name: str) -> bool:
+    """Whether ``text`` names ``name``, ignoring case and OCR's spacing."""
+    return " ".join(name.casefold().split()) in " ".join(text.casefold().split())
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +240,10 @@ async def _read_upload(file: UploadFile) -> bytes:
     return contents
 
 
-@router.post("/parse-pdf")
+@router.post(
+    "/parse-pdf",
+    responses=document_read_422(READ_TIMED_OUT, PHOTO_TOO_LARGE, PHOTO_UNREADABLE),
+)
 @limiter.limit(settings.rate_limit_uploads)
 async def parse_insurance_pdf(
     request: Request,
@@ -233,10 +262,20 @@ async def parse_insurance_pdf(
 
     A PDF with a text layer is read on the server (the North American
     parsers, the French one, the generic fallback); a photo or a scan goes
-    to the vision model when document reading is on, else 409
-    `ai_reading_not_configured` (#211). `source` says which. A vision model
-    outside the household's network answers 409 `vision_consent_required`
-    first, until the request carries `allow_external_vision=true`.
+    to the vision model when document reading is on (#211). With it off, a
+    photo goes through Tesseract and the same parsers, and one it can't read
+    is 422 `photo_unreadable`; a scan nothing reads offline is 409
+    `ai_reading_not_configured`. A scan the OCR clock stopped before its
+    last page goes to the model when reading is on; with it off, what was
+    read comes back with a warning that some pages weren't. A photo over
+    the pixel budget is 422 `photo_too_large` on either path, and a PDF
+    reader still busy with other uploads is a 503 with Retry-After (code
+    `pdf_busy`), except that with reading on a scan whose render found it
+    busy goes to the model, which waits its own turn. A read that runs out of its
+    90 s budget is 422 `read_timed_out`. `source` says which path read it.
+    A vision model outside the household's network answers 409
+    `vision_consent_required` first, until the request carries
+    `allow_external_vision=true`.
 
     `vehicles` lists every VIN on the document with its own premium and
     deductible where the parser finds a per-vehicle section, and every
@@ -247,28 +286,59 @@ async def parse_insurance_pdf(
     contents = await _read_upload(file)
     # A PDF is read offline first: its text layer, else Tesseract on the
     # rendered pages, as before #211. Only a PDF neither yields text for, or a
-    # photo, goes to the document reader (the vision model, or 409).
+    # photo with reading on, goes to the document reader (the vision model, or 409).
     offline_text = ""
-    if is_pdf(file.filename, file.content_type):
-        offline_text = await document_ocr_service.extract_text_from_bytes(contents, is_pdf=True)
-    if len(offline_text.strip()) >= _MIN_OFFLINE_TEXT:
-        read = document_reader_service.DocumentReadResult(
-            kind="insurance_policy", source="text", raw_text=offline_text
-        )
-    else:
-        read = await document_reader_service.read_document(
-            db,
-            kind="insurance_policy",
-            file_bytes=contents,
-            filename=file.filename,
-            content_type=file.content_type,
-            allow_external_vision=allow_external_vision,
-        )
+    offline_photo = False
+    offline_pdf = is_pdf(file.filename, file.content_type)
+    # The OCR clock stopped a scan before its last page, and the model can't read the rest.
+    partial_scan = False
+    # One 90 s deadline for the read, so a slow one answers our own 422 before
+    # Cloudflare's default 100 s proxy timeout. The parse and matching stay outside it.
+    async with read_budget():
+        if offline_pdf:
+            # With AI reading on, a scan nothing reads offline goes on to the
+            # model, so the OCR gets less time and the model keeps about 60 s.
+            reading_on = await document_reader_service.reading_enabled(db)
+            scan = await document_ocr_service.read_pdf(
+                contents,
+                ocr_seconds=AI_SCAN_OCR_SECONDS if reading_on else document_ocr.SCAN_OCR_SECONDS,
+                # With reading on, a busy reader during the scan's short render wait goes to the model.
+                vision_next=reading_on,
+            )
+            # A scan the clock cut short would parse like a clean read with the
+            # later pages' vehicles missing, so the model reads it instead.
+            offline_text = "" if scan.cut_short and reading_on else scan.text
+            partial_scan = scan.cut_short and not reading_on
+        elif not await document_reader_service.reading_enabled(db):
+            # No AI reading: Tesseract reads the photo like a scanned page.
+            offline_photo = True
+            offline_text = await document_ocr_service.extract_text_from_bytes(
+                contents, is_pdf=False
+            )
+        if len(offline_text.strip()) >= _MIN_OFFLINE_TEXT:
+            read = document_reader_service.DocumentReadResult(
+                kind="insurance_policy", source="text", raw_text=offline_text
+            )
+        elif offline_photo:
+            raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
+        else:
+            read = await document_reader_service.read_document(
+                db,
+                kind="insurance_policy",
+                file_bytes=contents,
+                filename=file.filename,
+                content_type=file.content_type,
+                allow_external_vision=allow_external_vision,
+                # The text layer and the scan were just read, inside their own clock.
+                offline_read_done=offline_pdf,
+            )
     try:
         if read.source == "text":
             parsed = document_ocr_service.parse_insurance_text(
                 read.raw_text, provider_hint=provider
             )
+            if offline_photo and _found_nothing(parsed, offline_text):
+                raise HTTPException(status_code=422, detail=PHOTO_UNREADABLE)
             if not parsed.get("success"):
                 raise ValueError(parsed.get("error", "Failed to extract data"))
         else:
@@ -289,6 +359,8 @@ async def parse_insurance_pdf(
             f"Coverage not in the catalogue: {name}"
             for name in parsed.get("unmatched_coverages") or []
         )
+        if partial_scan and read.source == "text":
+            warnings.append(PARTIAL_SCAN_WARNING)
 
         service = InsuranceService(db)
         attachable = await service.attachable_vehicles(current_user)

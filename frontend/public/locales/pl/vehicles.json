@@ -1989,8 +1989,6 @@
     "confidenceHigh": "Wysoka",
     "confidenceLow": "Niska",
     "confidenceMedium": "Średnia",
-    "dragDrop": "Przeciągnij i upuść tutaj PDF polisy",
-    "errorInvalidType": "Prześlij plik PDF",
     "extractedData": "Wyodrębnione dane",
     "or": "lub",
     "parse": "Analizuj PDF",
@@ -2008,7 +2006,6 @@
     "vehicleNotInGarage": "Brak w Twoim garażu",
     "dragDropAny": "Przeciągnij i upuść tutaj PDF lub zdjęcie polisy",
     "errorInvalidTypeAny": "Prześlij plik PDF, JPEG, PNG lub HEIC",
-    "aiNotConfigured": "Odczyt zdjęcia wymaga odczytu dokumentów przez AI (Ustawienia → Integracje). Prześlij PDF lub wpisz wartości ręcznie.",
     "readByAi": "Odczytane przez model wizyjny",
     "readFromPdf": "Odczytane z tekstu PDF",
     "vehicleMatchedByPlate": "Zostanie dodany (dopasowano po numerze rejestracyjnym)",
@@ -2017,10 +2014,10 @@
   "odometerRecordList": {
     "importCompleted": "Import zakończony: {{summary}}",
     "importErrored": "błędy ({{count}})",
-    "importErrorsLabel": "Błędy",
+    "importErrors": "{{message}} - Błędy: {{errors}}",
     "importImported": "zaimportowane wpisy ({{count}})",
     "importSkipped": "pominięte duplikaty ({{count}})",
-    "importWarningsLabel": "Ostrzeżenia",
+    "importWarnings": "{{message}} - Ostrzeżenia: {{warnings}}",
     "mileageColumn": "Przebieg ({{unit}})"
   },
   "tollTransactionList": {

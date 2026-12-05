@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next'
 import { useForm } from 'react-hook-form'
 import { AlertTriangle, Download, FileX, History, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import api from '@/services/api'
 import {
   useSupplyHistory,
   useAddPurchase,
@@ -17,12 +16,15 @@ import {
 import { useAddressBookEntries } from '@/hooks/queries/useAddressBook'
 import { useUnitPreference } from '@/hooks/useUnitPreference'
 import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
+import { useDownloadExport } from '@/hooks/useDownloadExport'
 import {
   costDecimals,
+  displayDecimals,
   formatSupplyAmount,
   formatSupplyQuantity,
   supplyDisplayUnit,
   toCanonical,
+  toDisplay,
   unitCostToDisplay,
   unitLabel,
   type SupplyUnit,
@@ -36,7 +38,7 @@ import type { Supply } from '@/types/supplies'
 import type { AddressBookEntry } from '@/types/addressBook'
 import type { components } from '@/types/api.generated'
 import { getActiveLocale } from '@/constants/i18n'
-import { applyServerErrors } from '@/utils/apiFormErrors'
+import { applyServerErrors, type FieldUnits } from '@/utils/apiFormErrors'
 import { getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
 import { moneyError } from '@/schemas/shared'
 import { withUnitSession } from '@/contexts/UnitSession'
@@ -184,31 +186,17 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
   const deleteReceipt = useDeleteReceipt(supply.id)
   const uploadReceipt = useUploadReceipt(supply.id)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [downloading, setDownloading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inputId = `receipt-upload-${entry.id}`
 
-  const handleDownload = async () => {
-    setDownloading(true)
-    try {
-      const response = await api.get(`/supplies/${supply.id}/purchases/${entry.id}/receipt`, {
-        responseType: 'blob',
-      })
-      const url = window.URL.createObjectURL(response.data)
-      const a = document.createElement('a')
-      a.href = url
-      const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
-      a.download = `receipt-${entry.id}.${ext}`
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('supplies.history.downloadAction')))
-    } finally {
-      setDownloading(false)
-    }
-  }
+  // The receipt's name comes from its purchase, never from the server.
+  const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
+  const { exporting: downloading, run: handleDownload } = useDownloadExport(
+    `/supplies/${supply.id}/purchases/${entry.id}/receipt`,
+    `receipt-${entry.id}.${ext}`,
+    t('supplies.history.downloadAction'),
+    { ignoreServerFilename: true },
+  )
 
   const handleDeletePurchase = async (): Promise<void> => {
     if (!(await confirm({ message: t('supplies.history.confirmDeletePurchase'), confirmLabel: t('common:delete') }))) return
@@ -391,6 +379,18 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
 // Log purchase / adjustment forms
 // ---------------------------------------------------------------------------
 
+/** The quantity field reads in the supply's unit, so a server bound should too. A count has none. */
+function quantityUnits(unit: SupplyUnit): FieldUnits<'quantity'> | undefined {
+  if (unit === 'count') return undefined
+  return {
+    quantity: {
+      label: unitLabel(unit),
+      precision: displayDecimals(unit),
+      toDisplay: (canonical) => (canonical == null ? null : toDisplay(canonical, unit)),
+    },
+  }
+}
+
 /**
  * Neither inline form below has a zod resolver, so RHF's own `min` rule is
  * what normally enforces a positive quantity. But RHF's built-in min/max
@@ -513,7 +513,7 @@ function PurchaseForm({
         'total_cost',
         'supplier_id',
         'part_number',
-      ])
+      ], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logPurchaseAction')))
       }
@@ -685,7 +685,7 @@ function AdjustmentForm({
       // attached.length === 0 catches a non-422 failure (network drop, 500):
       // it carries no field problems at all, so `unhandled` alone would stay
       // empty and this banner would never show.
-      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'])
+      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logAdjustmentAction')))
       }

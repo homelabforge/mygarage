@@ -1,7 +1,6 @@
 """PDF report generation utilities using ReportLab."""
 
 from datetime import date as date_type
-from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
@@ -22,7 +21,7 @@ from reportlab.platypus import (
 
 from app.schemas.vehicle import NON_MOTORIZED_VEHICLE_TYPES
 from app.utils.date_order import DateOrder, format_date, format_datetime
-from app.utils.household_time import household_zone
+from app.utils.household_time import household_now
 from app.utils.render_context import RenderContext
 from app.utils.unit_adapters import adapter_for
 from app.utils.unit_formatting import format_label
@@ -181,7 +180,7 @@ class PDFReportGenerator:
 
     def _generated_at(self) -> str:
         """When the report was made, on the household clock like the branded header."""
-        return format_datetime(datetime.now(household_zone()), self.date_order)
+        return format_datetime(household_now(), self.date_order)
 
     def generate_service_history_pdf(
         self,

@@ -1,12 +1,17 @@
-"""The nine native CSV import routes."""
+"""The ten native CSV import routes."""
 
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
-from fastapi import Depends, File, Form, Request, UploadFile
+from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
+from sqlalchemy import String, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.config import settings
 from app.constants.fuel import (
@@ -27,18 +32,25 @@ from app.models import (
     TaxRecord,
     WarrantyRecord,
 )
+from app.models.tire import Tire, TireSet
 from app.models.user import User
 from app.routes.import_data._common import (
+    CsvHeaders,
     ImportResult,
     _blank_to_none,
+    _bounds_in_file_terms,
+    _FileColumn,
     _ImportBoundError,
     _in_vocabulary,
     _InsuranceRowError,
+    _is_blank,
     _read_csv_with_units,
     _read_mygarage_csv,
     _RowError,
     _unexpected_reason,
+    _unit_column,
     _within_api_bounds,
+    _within_length,
     limiter,
     parse_bool,
     parse_date,
@@ -92,11 +104,15 @@ from app.schemas.fuel import (
 from app.schemas.hours import HoursRecordCreate
 from app.schemas.odometer import OdometerRecordCreate
 from app.schemas.tax import TaxRecordCreate
+from app.schemas.tire import TireCreate
 from app.schemas.warranty import WarrantyRecordCreate
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.insurance_service import InsuranceService
+from app.services.tire_service import add_stored_tire
+from app.services.tire_set_service import add_tire_set
 from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.wheel_layout_service import keep_wheel_tabs
 from app.utils.csv_units import (
     CONSUMPTION,
     DEF_PRICE,
@@ -110,13 +126,22 @@ from app.utils.csv_units import (
     FUEL_VOLUME,
     MASS,
     MILEAGE_LIMIT_DISTANCE,
+    MIN_TREAD,
     ODOMETER_DISTANCE,
+    PRESSURE,
     PRICE_PER_VOLUME,
     PROPANE_VOLUME,
     READING_DISTANCE,
     SPEED,
     TEMPERATURE,
+    TIRE_MIN_TREAD,
+    TIRE_PRESSURE,
+    TIRE_TREAD_DEPTH,
+    TREAD_DEPTH,
     VOLUME,
+    CsvUnitContext,
+    build_csv_unit_context,
+    fold_header,
 )
 from app.utils.def_sync import ensure_def_capable
 from app.utils.file_validation import validate_csv_upload
@@ -143,7 +168,8 @@ async def import_service_csv(
     # ORM write. A bad header or a self-contradictory file is refused whole
     # rather than half-imported (see `app.utils.csv_units`).
     csv_data = await validate_csv_upload(file)
-    rows, units = _read_csv_with_units(csv_data, (ODOMETER_DISTANCE,))
+    rows, fieldnames = _read_mygarage_csv(csv_data)
+    units = build_csv_unit_context(fieldnames, rows, (ODOMETER_DISTANCE,))
 
     # The vehicle write lock, taken before the first read of stored rows and
     # before any write. On SQLite it opens the one transaction that every
@@ -158,8 +184,8 @@ async def import_service_csv(
 
     import_result = ImportResult()
     # The key compares only the columns the file has (T-16). Read off the
-    # first row, so an upload with none has none.
-    header: set[str] = set(rows[0]) if rows else set()
+    # header row, not a data row: a row with extra cells carries a None key.
+    header = CsvHeaders(fieldnames or ())
     carries_vendor = "Vendor" in header or "Vendor Name" in header
     carries_description = "Description" in header
 
@@ -425,26 +451,46 @@ async def import_fuel_csv(
                 CHARGE_LOCATION_VALUES,
             )
             # After every read, so each figure it names has been read (R1-F1).
-            _within_api_bounds(
-                FuelRecordCreate,
-                odometer_km=odometer_km,
-                engine_hours=engine_hours,
-                liters=liters,
-                propane_liters=propane_liters,
-                tank_size_kg=tank_size_kg,
-                tank_quantity=tank_quantity,
-                kwh=kwh,
-                price_per_unit=price_per_unit,
-                cost=cost,
-                rebate=rebate,
-                outside_temp_c=outside_temp_c,
-                obc_l_per_100km=obc_l_per_100km,
-                obc_avg_speed_kmh=obc_avg_speed_kmh,
-                soc_start_pct=soc_start_pct,
-                soc_end_pct=soc_end_pct,
-                battery_soh_pct=battery_soh_pct,
-                obc_trip_duration_s=obc_trip_duration_s,
-            )
+            with _bounds_in_file_terms(
+                row,
+                odometer_km=_unit_column(units, DISTANCE),
+                engine_hours="Engine Hours",
+                liters=_unit_column(units, VOLUME),
+                propane_liters=_unit_column(units, PROPANE_VOLUME),
+                tank_size_kg=_unit_column(units, MASS),
+                tank_quantity="Tank Quantity",
+                kwh="kWh",
+                price_per_unit=_fuel_price_column(units, price_basis),
+                cost="Total Cost" if "Total Cost" in row else "Cost",
+                rebate="Rebate",
+                outside_temp_c=_unit_column(units, TEMPERATURE),
+                obc_l_per_100km=_unit_column(units, CONSUMPTION),
+                obc_avg_speed_kmh=_unit_column(units, SPEED),
+                soc_start_pct="SOC Start (%)",
+                soc_end_pct="SOC End (%)",
+                battery_soh_pct="Battery SOH (%)",
+                obc_trip_duration_s="OBC Trip Duration (s)",
+            ):
+                _within_api_bounds(
+                    FuelRecordCreate,
+                    odometer_km=odometer_km,
+                    engine_hours=engine_hours,
+                    liters=liters,
+                    propane_liters=propane_liters,
+                    tank_size_kg=tank_size_kg,
+                    tank_quantity=tank_quantity,
+                    kwh=kwh,
+                    price_per_unit=price_per_unit,
+                    cost=cost,
+                    rebate=rebate,
+                    outside_temp_c=outside_temp_c,
+                    obc_l_per_100km=obc_l_per_100km,
+                    obc_avg_speed_kmh=obc_avg_speed_kmh,
+                    soc_start_pct=soc_start_pct,
+                    soc_end_pct=soc_end_pct,
+                    battery_soh_pct=battery_soh_pct,
+                    obc_trip_duration_s=obc_trip_duration_s,
+                )
 
             # R5's fuel key. A part is compared only when the file has its
             # column (T-16), so two same-day fill-ups at one odometer both
@@ -622,14 +668,22 @@ async def import_def_csv(
             price_per_unit = _canonical_cell(units, row, PRICE_PER_VOLUME)
             cost = parse_decimal(row.get("Total Cost", "") or row.get("Cost", ""))
             fill_level = parse_decimal(row.get("Fill Level", ""))
-            _within_api_bounds(
-                DEFRecordCreate,
-                odometer_km=odometer_km,
-                liters=liters,
-                price_per_unit=price_per_unit,
-                cost=cost,
-                fill_level=fill_level,
-            )
+            with _bounds_in_file_terms(
+                row,
+                odometer_km=_unit_column(units, DISTANCE),
+                liters=_unit_column(units, VOLUME),
+                price_per_unit=_unit_column(units, PRICE_PER_VOLUME),
+                cost="Total Cost" if "Total Cost" in row else "Cost",
+                fill_level="Fill Level",
+            ):
+                _within_api_bounds(
+                    DEFRecordCreate,
+                    odometer_km=odometer_km,
+                    liters=liters,
+                    price_per_unit=price_per_unit,
+                    cost=cost,
+                    fill_level=fill_level,
+                )
             source = row.get("Source", "").strip() or None
             brand = row.get("Brand", "").strip() or None
             notes = row.get("Notes", "").strip() or None
@@ -750,7 +804,8 @@ async def import_odometer_csv(
             if odometer_km is None:
                 import_result.add_error(row_num, "Reading is required")
                 continue
-            _within_api_bounds(OdometerRecordCreate, odometer_km=odometer_km)
+            with _bounds_in_file_terms(row, odometer_km=_unit_column(units, DISTANCE)):
+                _within_api_bounds(OdometerRecordCreate, odometer_km=odometer_km)
 
             # An old export carries sync markers as notes. This file has no source
             # column, so a note goes only when it's one whole marker.
@@ -845,7 +900,8 @@ async def import_hours_csv(
             if engine_hours is None:
                 import_result.add_error(row_num, "Engine Hours is required")
                 continue
-            _within_api_bounds(HoursRecordCreate, engine_hours=engine_hours)
+            with _bounds_in_file_terms(row, engine_hours="Engine Hours"):
+                _within_api_bounds(HoursRecordCreate, engine_hours=engine_hours)
 
             # An old export carries sync markers as notes; its source says if they're cut.
             notes = _without_sync_marker(
@@ -934,7 +990,8 @@ async def import_warranties_csv(
             start_date = parse_date(row.get("Start Date", ""))
             end_date = parse_date(row.get("End Date", ""))
             mileage_limit_km = _canonical_cell(units, row, DISTANCE)
-            _within_api_bounds(WarrantyRecordCreate, mileage_limit_km=mileage_limit_km)
+            with _bounds_in_file_terms(row, mileage_limit_km=_unit_column(units, DISTANCE)):
+                _within_api_bounds(WarrantyRecordCreate, mileage_limit_km=mileage_limit_km)
             notes = row.get("Notes", "").strip() or None
 
             # Check for duplicates if requested. A key part is compared only
@@ -1015,7 +1072,13 @@ async def import_insurance_csv(
 
     # Validate and parse CSV
     csv_data = await validate_csv_upload(file)
-    csv_reader, _fields = _read_mygarage_csv(csv_data)
+    csv_reader, fields = _read_mygarage_csv(csv_data)
+    # The household file lists every policy in the house. Imported here it'd
+    # put all of them on this one vehicle.
+    if fields and "Vehicle" in fields:
+        raise HTTPException(
+            status_code=400, detail="This is a household export; import per vehicle"
+        )
 
     await lock_vehicle_for_write(db, vin)
 
@@ -1040,13 +1103,14 @@ async def import_insurance_csv(
             # The flat file has one Coverage Limits column: converted whole,
             # the way migration 108 converts the column it replaced.
             _merge_converted(record, row.get("Coverage Limits", "").strip() or None)
-            imported = await _import_insurance_row(
-                db,
-                access,
-                vin,
-                record,
-                skip_duplicates,
-            )
+            with _bounds_in_file_terms(row, premium_share="Premium", deductible="Deductible"):
+                imported = await _import_insurance_row(
+                    db,
+                    access,
+                    vin,
+                    record,
+                    skip_duplicates,
+                )
             if imported:
                 import_result.add_success()
             else:
@@ -1105,7 +1169,8 @@ async def import_tax_csv(
                 )
                 tax_type = "other"
             amount = parse_decimal(row.get("Amount", ""))
-            _within_api_bounds(TaxRecordCreate, amount=amount)
+            with _bounds_in_file_terms(row, amount="Amount"):
+                _within_api_bounds(TaxRecordCreate, amount=amount)
             renewal_date = parse_date(row.get("Renewal Date", "")) or parse_date(
                 row.get("Due Date", "")
             )
@@ -1207,6 +1272,257 @@ async def import_notes_csv(
             logger.error("Import row %d failed: %s", row_num, sanitize_for_log(e))
             import_result.add_error(row_num, _unexpected_reason(e, "Invalid record data"))
 
+    await db.commit()
+
+    return import_result.to_dict()
+
+
+def _fuel_price_column(units: CsvUnitContext, basis: str | None) -> _FileColumn | None:
+    """The fuel price column in its own unit, which depends on what it's per."""
+    header = units.column(PRICE_PER_VOLUME)
+    if header is None:
+        return None
+    try:
+        per_one = units.price_to_canonical(Decimal(1), basis)
+    except ValueError:  # per_weight with no Tank Size, refused before this
+        return None
+    if per_one is None:
+        return None
+    return _FileColumn(header, lambda value: value / per_one)
+
+
+#: What a tire CSV's Status column may say.
+_TIRE_STATUSES = ("mounted", "stored", "retired")
+#: Columns only the tire export has, matched without their unit. A tire file
+#: needs one: Brand alone isn't enough, the DEF export has a Brand column too.
+#: A test reads every export's headers to keep these the tire export's alone.
+_TIRE_ONLY_NAMES = frozenset(
+    {"size", "dot", "tread depth", "min tread", "pressure", "retired on", "position"}
+)
+#: Every column the tire import knows. A row with something in any of them is a tire.
+_TIRE_CELL_NAMES = _TIRE_ONLY_NAMES | {
+    "brand",
+    "model",
+    "set",
+    "status",
+    "storage location",
+    "notes",
+}
+
+
+def _column_name(header: str) -> str:
+    """A header as the tire import compares it: folded, and without the
+    `(unit)` a measurement column carries."""
+    folded = fold_header(header)
+    open_paren = folded.rfind(" (")
+    return folded[:open_paren] if folded.endswith(")") and open_paren > 0 else folded
+
+
+@dataclass(frozen=True)
+class _TireCsvRow:
+    """One tire row, checked and ready to write."""
+
+    row_num: int
+    columns: dict[str, Any]
+    set_name: str | None
+    mounted: bool
+
+
+def _text_length(column: InstrumentedAttribute[Any]) -> int:
+    """How many characters a String(n) column holds, read off the model."""
+    column_type = column.type
+    if not isinstance(column_type, String) or column_type.length is None:
+        raise TypeError(f"{column} is not a String(n) column")
+    return column_type.length
+
+
+def _tire_text(row: dict[str, Any], header: str, column: InstrumentedAttribute[Any]) -> str | None:
+    """A text cell, stripped, blank as None, no longer than its column."""
+    return _within_length((row.get(header) or "").strip() or None, header, _text_length(column))
+
+
+def _tire_figure(
+    units: CsvUnitContext, row: dict[str, Any], quantity: str, name: str
+) -> Decimal | None:
+    """A tread or pressure cell in mm or kPa, whatever unit its header names."""
+    try:
+        return _canonical_cell(units, row, quantity)
+    except _RowError:
+        raise
+    except ValueError as e:
+        raise _RowError(f"{name} is not a number") from e
+
+
+def _parse_tire_row(
+    units: CsvUnitContext, row: dict[str, Any], row_num: int, tire_columns: Sequence[str]
+) -> _TireCsvRow | None:
+    """Check one tire row without touching the session. A bad cell raises a row
+    error; a row with nothing in any of the file's `tire_columns` is None,
+    skipped without a word.
+
+    The file's header already says it's tires, so a tire with a blank sidewall
+    (only a tread or a note, say) still imports, as its own export writes it.
+    """
+    if all(_is_blank(row.get(header)) for header in tire_columns):
+        return None
+    status = _in_vocabulary(
+        (row.get("Status") or "").strip().lower() or None, "Status", _TIRE_STATUSES
+    )
+    try:
+        retired_on = parse_date(row.get("Retired On") or "")
+    except ValueError as e:
+        raise _RowError("Retired On is not a valid date") from e
+    if status == "retired" and retired_on is None:
+        raise _RowError("Retired On is required for a retired tire")
+    if retired_on is not None and status in ("mounted", "stored"):
+        raise _RowError(f"Retired On is set but Status is {status}")
+
+    tread = _tire_figure(units, row, TREAD_DEPTH, "Tread Depth")
+    min_tread = _tire_figure(units, row, MIN_TREAD, "Min Tread")
+    pressure = _tire_figure(units, row, PRESSURE, "Pressure")
+    with _bounds_in_file_terms(
+        row,
+        tread_depth_mm=_unit_column(units, TREAD_DEPTH),
+        min_tread_mm=_unit_column(units, MIN_TREAD),
+        pressure_kpa=_unit_column(units, PRESSURE),
+    ):
+        _within_api_bounds(
+            TireCreate, tread_depth_mm=tread, min_tread_mm=min_tread, pressure_kpa=pressure
+        )
+
+    columns: dict[str, Any] = {
+        "brand": _tire_text(row, "Brand", Tire.brand),
+        "model_name": _tire_text(row, "Model", Tire.model_name),
+        "size": _tire_text(row, "Size", Tire.size),
+        "dot_code": _tire_text(row, "DOT", Tire.dot_code),
+        "storage_location": _tire_text(row, "Storage Location", Tire.storage_location),
+        "retired_on": retired_on,
+        "tread_depth_mm": tread,
+        "pressure_kpa": pressure,
+        "notes": (row.get("Notes") or "").strip() or None,
+    }
+    # Blank or no column takes the 2.0 a new tire gets anywhere else, so it
+    # still raises a low-tread reminder once it's mounted.
+    if min_tread is not None:
+        columns["min_tread_mm"] = min_tread
+    return _TireCsvRow(
+        row_num=row_num,
+        columns=columns,
+        set_name=_tire_text(row, "Set", TireSet.name),
+        mounted=status == "mounted",
+    )
+
+
+async def _tire_set_named(db: AsyncSession, vin: str, name: str) -> TireSet:
+    """The vehicle's set called `name`, the oldest if there are several, else a new one."""
+    found = (
+        (
+            await db.execute(
+                select(TireSet)
+                .where(TireSet.vin == vin, TireSet.name == name)
+                .order_by(TireSet.id)
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return found if found is not None else await add_tire_set(db, vin, name)
+
+
+@router.post("/vehicles/{vin}/tires/csv")
+@limiter.limit(settings.rate_limit_uploads)
+async def import_tires_csv(
+    request: Request,
+    vin: str,
+    file: UploadFile = File(...),
+    skip_duplicates: bool = Form(True),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Import tires from CSV, one per row, every one into storage.
+
+    A row marked mounted comes in stored, with a warning; mount history and
+    readings aren't in the file, the JSON backup carries those. A Set cell
+    files the tire into the vehicle's oldest set of that name, made the first
+    time a row that imports needs it. Every row is checked before anything is
+    written, then the file goes in as one transaction, so a failure partway
+    leaves nothing behind.
+    """
+    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+
+    csv_data = await validate_csv_upload(file)
+    rows, fieldnames = _read_mygarage_csv(csv_data)
+    # An odometer, fuel or DEF file would otherwise come in as a row of tires.
+    if not any(_column_name(header) in _TIRE_ONLY_NAMES for header in CsvHeaders(fieldnames or ())):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "This isn't a tire CSV: it needs a Size, DOT, Tread Depth, Min Tread, "
+                "Pressure, Retired On or Position column"
+            ),
+        )
+    units = build_csv_unit_context(
+        fieldnames, rows, (TIRE_TREAD_DEPTH, TIRE_MIN_TREAD, TIRE_PRESSURE)
+    )
+
+    # The unit columns are filled on every exported row, and a row's spare
+    # cells past the header have no name: neither says there's a tire.
+    tire_columns = [
+        header
+        for header in CsvHeaders(fieldnames or ())
+        if _column_name(header) in _TIRE_CELL_NAMES
+    ]
+
+    await lock_vehicle_for_write(db, vin)
+    matcher = await _DuplicateMatcher.before_import(db, Tire)
+
+    import_result = ImportResult()
+    checked: list[_TireCsvRow] = []
+    for row_num, row in enumerate(rows, start=2):
+        try:
+            parsed = _parse_tire_row(units, row, row_num, tire_columns)
+        except _RowError as e:
+            import_result.add_error(row_num, e.reason)
+            continue
+        if parsed is not None:
+            checked.append(parsed)
+
+    # No savepoints and no catch: anything that fails from here escapes, the
+    # request's rollback takes every set and tire with it, and it's a 500.
+    for tire_row in checked:
+        fields = tire_row.columns
+        # One to one on what's printed on the sidewall: two stored
+        # matches soak up two of four identical rows, and the rest import.
+        # A retired tire only stands for a retired row, and a kept one for a
+        # kept row, so an old retired set can't swallow its replacements.
+        if (
+            skip_duplicates
+            and await matcher.take(
+                db,
+                Tire,
+                Tire.vin == vin,
+                Tire.retired_on.is_not(None)
+                if fields["retired_on"] is not None
+                else Tire.retired_on.is_(None),
+                _text_matches(Tire.dot_code, fields["dot_code"]),
+                _text_matches(Tire.brand, fields["brand"]),
+                _text_matches(Tire.model_name, fields["model_name"]),
+                _text_matches(Tire.size, fields["size"]),
+            )
+            is not None
+        ):
+            import_result.add_skip()
+            continue
+        if tire_row.set_name is not None:
+            tire_set = await _tire_set_named(db, vin, tire_row.set_name)
+            fields = {**fields, "set_id": tire_set.id}
+        await add_stored_tire(db, vin, fields)
+        if tire_row.mounted:
+            import_result.add_warning(tire_row.row_num, "was mounted, imported into storage")
+        import_result.add_success()
+    if import_result.success_count:
+        await keep_wheel_tabs(db, vin)
     await db.commit()
 
     return import_result.to_dict()

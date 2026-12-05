@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
-from typing import Final, Literal, cast
+from typing import Any, Final, Literal, cast
 
 from fastapi import HTTPException
 from sqlalchemy import case, delete, or_, select, update
@@ -454,6 +454,31 @@ def normalise_storage_location(value: str | None) -> str | None:
     if value is None:
         return None
     return value.strip() or None
+
+
+async def add_stored_tire(db: AsyncSession, vin: str, fields: Mapping[str, Any]) -> Tire:
+    """Add a tire to storage, flush it and run its low-tread sync. Never commits.
+
+    What a hand-added tire goes through, minus the commit, so the CSV import can
+    add a whole file under one lock and commit once. `fields` are Tire columns.
+    """
+    columns = dict(fields)
+    columns["storage_location"] = normalise_storage_location(columns.get("storage_location"))
+    tire = Tire(vin=vin, position=None, **columns)
+    db.add(tire)
+    await db.flush()
+    # Reloaded with its readings and periods, which the sync wants loaded.
+    tire = (
+        await db.execute(
+            select(Tire)
+            .where(Tire.id == tire.id)
+            .options(selectinload(Tire.readings), selectinload(Tire.mount_periods))
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    # Stored, so this raises nothing, but it stays one path with every writer.
+    await sync_low_tread_reminder(db, tire)
+    return tire
 
 
 UNTRACKED_DISTANCE = (
@@ -999,7 +1024,7 @@ def project_wear(
     # a 2.0 mm minimum reported "add an odometer" while the low-tread
     # reminder was already raised against it. C8: the tread read here is
     # `tire.tread_depth_mm`, the same scalar the card renders and
-    # `_sync_low_tread_reminder` tests, so the three cannot disagree.
+    # `sync_low_tread_reminder` tests, so the three cannot disagree.
     tread_now = tire.tread_depth_mm
     if tread_now is not None and tread_now <= min_tread:
         # Only a reading that ITSELF measured at or below the minimum may
@@ -1648,25 +1673,9 @@ class TireService:
         try:
             await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
             axes = await self.request_axes(current_user, vin)
-            fields = data.model_dump(exclude={"vin"})
-            fields["storage_location"] = normalise_storage_location(fields.get("storage_location"))
-            tire = Tire(vin=vin, **fields)
-            self.db.add(tire)
+            # Unlocked, which is fine: it's stored, so the sync can't raise a reminder.
+            tire = await add_stored_tire(self.db, vin, data.model_dump(exclude={"vin"}))
             await self.db.commit()
-            # Re-query rather than refresh(attribute_names=["readings"]).
-            # updated_at is server-side onupdate=func.now(), so the flush leaves
-            # it expired even with expire_on_commit=False; a partial refresh left
-            # TireResponse to lazy-load it and the update path raised
-            # MissingGreenlet -> 500 after the write had already committed.
-            result = await self.db.execute(
-                select(Tire)
-                .where(Tire.id == tire.id)
-                .options(selectinload(Tire.readings), selectinload(Tire.mount_periods))
-            )
-            tire = result.scalar_one()
-            # After the commit and unlocked, which is fine: it's stored, so the
-            # sync can't raise a reminder for it (D3a).
-            await self._sync_low_tread_reminder(tire)
             return await self._reload_response(tire.id, vin, axes)
         except HTTPException:
             raise
@@ -3106,13 +3115,3 @@ class TireService:
         # `_reload_and_sync`'s flush, and an edited one stays), hence the exclude.
         await republish_day_backer(self.db, vin, day, axis, exclude_reading_id=reading_id)
         return note
-
-    async def _sync_low_tread_reminder(self, tire: Tire) -> None:
-        """Run `sync_low_tread_reminder` and commit when it changed anything.
-
-        Only `create_tire` uses it, after its commit: a stored tire gets no
-        reminder, so there's nothing to race. Every other writer syncs in
-        `_reload_and_sync`, under its lock.
-        """
-        if await sync_low_tread_reminder(self.db, tire):
-            await self.db.commit()

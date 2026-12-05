@@ -30,6 +30,7 @@ vi.mock('../../hooks/queries/useTires', () => ({
   // Sets are not this file's subject; it just has to render past them.
   useTireSets: () => ({ data: { sets: [WINTERS], total: 1 }, isLoading: false, error: null }),
   useCreateTireSet: () => useUpsertTireMock(),
+  useImportTiresCSV: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTireSet: () => useUpsertTireMock(),
   useDeleteTireSet: () => useUpsertTireMock(),
   useMountTireSet: () => useUpsertTireMock(),

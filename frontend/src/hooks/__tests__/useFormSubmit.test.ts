@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useFormSubmit } from '../useFormSubmit'
+import { parseApiError } from '@/utils/httpErrorHandler'
 
 // Real axios AxiosError instances extend Error (unlike the plain-object
 // fakes used elsewhere in this suite for parseApiError, which only checks
@@ -8,10 +9,10 @@ import { useFormSubmit } from '../useFormSubmit'
 // Error`, so the fake here must ALSO be a genuine Error instance or the old
 // buggy branch and the new one would coincidentally produce the same output
 // and the regression would go undetected.
-function fakeAxiosError(status: number, detail: unknown): Error & { isAxiosError: true; response: unknown } {
+function fakeAxiosError(status: number, data: unknown): Error & { isAxiosError: true; response: unknown } {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
     isAxiosError: true as const,
-    response: { status, data: { detail } },
+    response: { status, data },
   })
 }
 
@@ -34,9 +35,11 @@ describe('useFormSubmit error surfacing', () => {
   })
 
   it('surfaces a 422 AxiosError detail through getActionErrorMessage, not the raw axios status line', async () => {
-    const axiosError = fakeAxiosError(422, [
-      { type: 'greater_than_equal', loc: ['body', 'hours'], msg: 'Input should be >= 0' },
-    ])
+    const axiosError = fakeAxiosError(422, {
+      error: true,
+      message: 'Validation error',
+      details: [{ type: 'greater_than_equal', loc: ['body', 'hours'], msg: 'Input should be >= 0' }],
+    })
     const submitFn = vi.fn().mockRejectedValue(axiosError)
 
     const { result } = renderHook(() =>
@@ -49,17 +52,18 @@ describe('useFormSubmit error surfacing', () => {
 
     // Not the axios status line — that's the exact bug being fenced.
     expect(result.current.error).not.toBe('Request failed with status code 422')
-    // A 422 with no matched field routes through applyServerErrors upstream
-    // in the real forms; here (no field mapping) getActionErrorMessage falls
-    // through to the translated "check your input" template rather than the
-    // raw status string.
-    expect(result.current.error).not.toBeNull()
+    // The hook only hands back a banner, so a field list becomes "check your input".
+    expect(result.current.error).toBe('Failed to save the hours record. Please check your input.')
+    // And the field problem is read from `details`, ready for a form that places it.
+    expect(parseApiError(axiosError).fieldErrors).toEqual([
+      { field: 'hours', message: 'Input should be >= 0', type: 'greater_than_equal' },
+    ])
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })
 
   it('surfaces a 404 detail string verbatim (not the axios status line)', async () => {
-    const axiosError = fakeAxiosError(404, 'Hours record not found')
+    const axiosError = fakeAxiosError(404, { detail: 'Hours record not found' })
     const submitFn = vi.fn().mockRejectedValue(axiosError)
 
     const { result } = renderHook(() =>
@@ -86,5 +90,54 @@ describe('useFormSubmit error surfacing', () => {
     expect(result.current.error).toBeNull()
     expect(onSuccess).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  describe('with the form\'s fields', () => {
+    const envelope = (field: string, msg: string): Error =>
+      fakeAxiosError(422, {
+        error: true,
+        message: 'Validation error',
+        details: [{ type: 'greater_than_equal', loc: ['body', field], msg }],
+      })
+
+    it('puts a 422 on a known field under that field, with no banner', async () => {
+      const setFieldError = vi.fn()
+      const submitFn = vi.fn().mockRejectedValue(envelope('engine_hours', 'Input should be >= 0'))
+      const { result } = renderHook(() =>
+        useFormSubmit<{ engine_hours: number }>(submitFn, {
+          onSuccess,
+          onClose,
+          action: 'save the hours record',
+          fields: { setError: setFieldError, known: ['engine_hours'] },
+        }),
+      )
+
+      await act(async () => {
+        await result.current.handleSubmit({ engine_hours: -1 })
+      })
+
+      expect(setFieldError).toHaveBeenCalledWith('engine_hours', { type: 'server', message: 'Input should be >= 0' })
+      expect(result.current.error).toBeNull()
+    })
+
+    it('banners a 422 on a field the form does not have', async () => {
+      const setFieldError = vi.fn()
+      const submitFn = vi.fn().mockRejectedValue(envelope('vin', 'Bad key'))
+      const { result } = renderHook(() =>
+        useFormSubmit<{ engine_hours: number }>(submitFn, {
+          onSuccess,
+          onClose,
+          action: 'save the hours record',
+          fields: { setError: setFieldError, known: ['engine_hours'] },
+        }),
+      )
+
+      await act(async () => {
+        await result.current.handleSubmit({ engine_hours: 1 })
+      })
+
+      expect(setFieldError).not.toHaveBeenCalled()
+      expect(result.current.error).toBe('Failed to save the hours record. Please check your input.')
+    })
   })
 })

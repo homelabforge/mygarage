@@ -145,13 +145,13 @@ class TestValidateReminderStateBackwardCompat:
     """Existing date/mileage/both/smart behavior must be untouched."""
 
     def test_date_requires_due_date(self):
-        with pytest.raises(ValueError, match="due_date required"):
+        with pytest.raises(ValueError, match="needs a due date"):
             validate_reminder_state("date", None, None, None)
         # Unaffected: providing due_date satisfies it.
         validate_reminder_state("date", date.today(), None, None)
 
     def test_mileage_requires_due_mileage_km(self):
-        with pytest.raises(ValueError, match="due_mileage_km required"):
+        with pytest.raises(ValueError, match="needs a due mileage"):
             validate_reminder_state("mileage", None, None, None)
         validate_reminder_state("mileage", None, Decimal("50000"), None)
 
@@ -160,9 +160,9 @@ class TestValidateReminderStateBackwardCompat:
         validate_reminder_state("mileage", None, Decimal("50000"), Decimal("100.0"))
 
     def test_both_requires_date_and_mileage(self):
-        with pytest.raises(ValueError, match="due_date required"):
+        with pytest.raises(ValueError, match="needs a due date"):
             validate_reminder_state("both", None, Decimal("50000"), None)
-        with pytest.raises(ValueError, match="due_mileage_km required"):
+        with pytest.raises(ValueError, match="needs a due mileage"):
             validate_reminder_state("both", date.today(), None, None)
         # Unaffected: 'both' stays date+mileage, never date+hours.
         validate_reminder_state("both", date.today(), Decimal("50000"), None)
@@ -174,7 +174,7 @@ class TestValidateReminderStateBackwardCompat:
         validate_reminder_state("smart", date.today(), Decimal("60000"), None)
 
     def test_smart_still_requires_due_date(self):
-        with pytest.raises(ValueError, match="due_date required"):
+        with pytest.raises(ValueError, match="needs a due date"):
             validate_reminder_state("smart", None, Decimal("60000"), None)
 
 
@@ -183,7 +183,7 @@ class TestValidateReminderStateHours:
     """New 'hours' type + redefined 'smart' exactly-one-of rule."""
 
     def test_hours_requires_due_hours(self):
-        with pytest.raises(ValueError, match="due_hours required"):
+        with pytest.raises(ValueError, match="needs due engine hours"):
             validate_reminder_state("hours", None, None, None)
         validate_reminder_state("hours", None, None, Decimal("500.0"))
 
@@ -196,11 +196,11 @@ class TestValidateReminderStateHours:
         validate_reminder_state("smart", date.today(), None, Decimal("500.0"))
 
     def test_smart_rejects_date_plus_both_metrics(self):
-        with pytest.raises(ValueError, match="exactly one"):
+        with pytest.raises(ValueError, match="not both"):
             validate_reminder_state("smart", date.today(), Decimal("60000"), Decimal("500.0"))
 
     def test_smart_rejects_date_plus_neither_metric(self):
-        with pytest.raises(ValueError, match="exactly one"):
+        with pytest.raises(ValueError, match="not both"):
             validate_reminder_state("smart", date.today(), None, None)
 
     def test_smart_no_longer_hard_requires_due_mileage_km(self):

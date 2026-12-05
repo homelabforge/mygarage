@@ -258,6 +258,6 @@ async def export_toll_transactions_csv(
         content=csv_content,
         media_type="text/csv",
         headers={
-            "Content-Disposition": f"attachment; filename=toll_transactions_{download_tag(vehicle, vehicle.nickname)}_{household_today().isoformat()}.csv"
+            "Content-Disposition": f'attachment; filename="toll_transactions_{download_tag(vehicle, vehicle.nickname)}_{household_today().isoformat()}.csv"'
         },
     )

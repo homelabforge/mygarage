@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { waitFor, fireEvent } from '@testing-library/react'
+import { waitFor, fireEvent, screen } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import { binarySystemFor, type UnitSet } from '../../types/units'
 import type { WarrantyRecord } from '../../types/warranty'
@@ -160,5 +160,60 @@ describe('WarrantyForm — the mileage limit follows units.distance', () => {
     // Not undefined: the update route skips keys that aren't sent, so an
     // omitted limit kept the old one.
     expect(payload.mileage_limit_km).toBeNull()
+  })
+})
+
+// A server 422 on the limit carries its bound in km. 99999999.99 km is
+// 62137119.2 mi, shown floored so the number is one the server takes.
+describe('a server bound on the mileage limit', () => {
+  const rejectWith = (detail: Record<string, unknown>): void => {
+    updateMutateAsync.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: { status: 422, data: { error: true, message: 'Validation error', details: [detail] } },
+    })
+  }
+  const tooFar = {
+    type: 'less_than_equal',
+    loc: ['body', 'mileage_limit_km'],
+    msg: 'Input should be less than or equal to 99999999.99',
+    ctx: { le: 99999999.99 },
+  }
+  const errorText = (): string => document.getElementById('mileage_limit_km-error')?.textContent ?? ''
+
+  it('reads in miles for a miles user, even one on litres', async () => {
+    unitPrefMock.units = LITRES_MILES
+    rejectWith(tooFar)
+    render(<WarrantyForm {...DEFAULT_PROPS} record={RECORD} />)
+    fireEvent.submit(warrantyForm())
+
+    await waitFor(() => expect(errorText()).toBe('Must be at most 62,137,119 mi'))
+  })
+
+  it('reads in km for a km user', async () => {
+    rejectWith(tooFar)
+    render(<WarrantyForm {...DEFAULT_PROPS} record={RECORD} />)
+    fireEvent.submit(warrantyForm())
+
+    await waitFor(() => expect(errorText()).toBe('Must be at most 99,999,999 km'))
+  })
+
+  it("keeps the server's words for a problem that isn't a bound", async () => {
+    unitPrefMock.units = LITRES_MILES
+    rejectWith({ type: 'decimal_parsing', loc: ['body', 'mileage_limit_km'], msg: 'Input should be a valid decimal' })
+    render(<WarrantyForm {...DEFAULT_PROPS} record={RECORD} />)
+    fireEvent.submit(warrantyForm())
+
+    await waitFor(() => expect(errorText()).toBe('Input should be a valid decimal'))
+  })
+
+  it("shows a whole-form 422's own message in the banner, without Pydantic's prefix", async () => {
+    rejectWith({ type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' })
+    render(<WarrantyForm {...DEFAULT_PROPS} record={RECORD} />)
+    fireEvent.submit(warrantyForm())
+
+    expect(await screen.findByText('end date must be after start date')).toBeInTheDocument()
+    expect(screen.queryByText(/Value error/)).toBeNull()
+    expect(screen.queryByText(/check your input/)).toBeNull()
   })
 })

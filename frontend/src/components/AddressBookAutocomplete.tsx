@@ -4,6 +4,7 @@ import { Plus, X } from 'lucide-react'
 import type { AddressBookEntry } from '../types/addressBook'
 import api from '../services/api'
 import { useCombobox } from './ui'
+import { useFieldDescribedBy } from './ui/fieldContext'
 
 interface AddressBookAutocompleteProps {
   value: string
@@ -16,6 +17,8 @@ interface AddressBookAutocompleteProps {
   className?: string
   id?: string
   helperText?: string
+  /** Marks the box invalid. Wrapped in a Field, it also points at the Field's error. */
+  invalid?: boolean
   /**
    * Optional handler for the clear (X) button rendered inside the input
    * when ``value`` is non-empty. Surfaced by issue #69 — rc1 had no way
@@ -42,10 +45,12 @@ export default function AddressBookAutocomplete({
   className = '',
   id,
   helperText,
+  invalid = false,
   onClear,
   onAddNew,
 }: AddressBookAutocompleteProps) {
   const { t } = useTranslation('common')
+  const describedBy = useFieldDescribedBy()
   const [entries, setEntries] = useState<AddressBookEntry[]>([])
   // The text `entries` answer. Set together with them, so a panel never shows one
   // search's results (or its "No matches") under different text (G-3).
@@ -233,6 +238,8 @@ export default function AddressBookAutocomplete({
         onChange={handleInputChange}
         onFocus={() => canReopen && setShowDropdown(true)}
         placeholder={placeholder ?? t('addressBookAutocomplete.placeholder')}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         className={`${className} ${onClear && value ? 'pr-10' : ''}`}
         autoComplete="off"
       />

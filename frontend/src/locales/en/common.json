@@ -101,7 +101,12 @@
     "editContactNamed": "Edit {{name}}",
     "saveChanges": "Save Changes",
     "saveAction": "save the contact",
-    "deleteAction": "delete the contact"
+    "deleteAction": "delete the contact",
+    "stationSpent": "Spent {{amount}} over {{count}} fill-ups",
+    "stationSpent_one": "Spent {{amount}} over {{count}} fill-up",
+    "stationSpent_other": "Spent {{amount}} over {{count}} fill-ups",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Fuel"
   },
   "supplies": {
     "title": "Supplies",
@@ -297,7 +302,8 @@
     "forCommunity": "for the homelab community"
   },
   "errors": {
-    "generic": "Something went wrong. Please try again."
+    "generic": "Something went wrong. Please try again.",
+    "readTimedOut": "Reading this document took too long. Try a smaller file or fewer pages. If it keeps happening, the AI model may be too slow for it."
   },
   "footer": "MyGarage v{{version}} - Self-hosted vehicle maintenance tracker",
   "active": "Active",
@@ -307,7 +313,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Auto-calculated",
   "characters": "characters",
-  "checkFields": "Please check these fields: {{fields}}",
   "clear": "Clear",
   "create": "Create",
   "dashboard": "Dashboard",
@@ -661,7 +666,9 @@
       "obcInvalid": "Enter a valid number",
       "outsideTempTooLow": "Outside temperature must be at least {{min}}",
       "outsideTempTooHigh": "Outside temperature must be at most {{max}}",
-      "outsideTempInvalid": "Enter a valid number"
+      "outsideTempInvalid": "Enter a valid number",
+      "stationNameTooLong": "Station name too long (max 150 characters)",
+      "driverNameTooLong": "Driver name too long (max 100 characters)"
     },
     "tireSet": {
       "nameRequired": "Name is required"
@@ -700,7 +707,13 @@
     "generic": "An error occurred.",
     "unexpected": "An unexpected error occurred.",
     "actionFailed": "Failed to {{action}}. {{message}}",
-    "actionFailedCheckInput": "Failed to {{action}}. Please check your input."
+    "actionFailedCheckInput": "Failed to {{action}}. Please check your input.",
+    "bound": {
+      "atMost": "Must be at most {{bound}}",
+      "lessThan": "Must be less than {{bound}}",
+      "atLeast": "Must be at least {{bound}}",
+      "moreThan": "Must be more than {{bound}}"
+    }
   },
   "mustNotBeNegative": "Cannot be negative",
   "mustBeANumber": "Enter a number",

@@ -1989,8 +1989,6 @@
     "confidenceHigh": "Высокая",
     "confidenceLow": "Низкая",
     "confidenceMedium": "Средняя",
-    "dragDrop": "Перетащите PDF полиса сюда",
-    "errorInvalidType": "Загрузите файл PDF",
     "extractedData": "Извлечённые данные",
     "or": "или",
     "parse": "Разобрать PDF",
@@ -2008,7 +2006,6 @@
     "vehicleNotInGarage": "Нет в гараже",
     "dragDropAny": "Перетащите PDF полиса или фото сюда",
     "errorInvalidTypeAny": "Загрузите файл PDF, JPEG, PNG или HEIC",
-    "aiNotConfigured": "Для чтения фото нужно распознавание документов ИИ (Настройки → Интеграции). Загрузите PDF или введите значения вручную.",
     "readByAi": "Прочитано визуальной моделью",
     "readFromPdf": "Прочитано из текста PDF",
     "vehicleMatchedByPlate": "Будет добавлен (сопоставлен по госномеру)",
@@ -2017,10 +2014,10 @@
   "odometerRecordList": {
     "importCompleted": "Импорт завершён: {{summary}}",
     "importErrored": "Ошибок: {{count}}",
-    "importErrorsLabel": "Ошибки",
+    "importErrors": "{{message}}. Ошибки: {{errors}}",
     "importImported": "Импортировано записей: {{count}}",
     "importSkipped": "Пропущено дубликатов: {{count}}",
-    "importWarningsLabel": "Предупреждения",
+    "importWarnings": "{{message}}. Предупреждения: {{warnings}}",
     "mileageColumn": "Пробег ({{unit}})"
   },
   "tollTransactionList": {

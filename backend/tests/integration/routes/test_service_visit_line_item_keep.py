@@ -430,7 +430,7 @@ async def test_update_refuses_a_new_item_linked_to_its_own_temp_id(
         headers=auth_headers,
     )
     assert r.status_code == 422, r.text
-    assert "cannot link to itself" in r.text
+    assert "can't be the repair for its own inspection" in r.text
 
     items = await _items(client, auth_headers, vin, visit_id)
     assert sorted(items) == sorted([insp, repair])
@@ -455,7 +455,7 @@ async def test_create_refuses_an_item_linked_to_its_own_temp_id(
         headers=auth_headers,
     )
     assert r.status_code == 422, r.text
-    assert "cannot link to itself" in r.text
+    assert "can't be the repair for its own inspection" in r.text
     assert (await client.get(url, headers=auth_headers)).json()["total"] == before
 
 

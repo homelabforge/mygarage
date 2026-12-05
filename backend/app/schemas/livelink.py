@@ -116,7 +116,7 @@ class LiveLinkDeviceManualCreate(BaseModel):
 
         valid = default_registry().valid_kinds()
         if v not in valid:
-            raise ValueError(f"Unknown source kind {v!r}. Valid kinds: {sorted(valid)}")
+            raise ValueError("That kind of device isn't one LiveLink knows")
         return v
 
 
@@ -174,7 +174,7 @@ class LiveLinkDeviceUpdate(BaseModel):
             return value
         normalised = value.strip().upper()
         if normalised and len(normalised) != 17:
-            raise ValueError("vin must be 17 characters, or empty to unlink")
+            raise ValueError("A VIN is 17 characters. Leave it empty to unlink the device")
         return normalised
 
     @field_validator("label", mode="before")

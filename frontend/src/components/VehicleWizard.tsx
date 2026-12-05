@@ -21,7 +21,7 @@ import { Stepper, Drawer, Button, Select, NumberInput, Tabs, registerDecimal } f
 import type { VINDecodeResponse } from '../types/vin'
 import type { VehicleCreate } from '../types/vehicle'
 import { FUEL_TYPE_VALUES, FUEL_TYPE_LABELS, type FuelType } from '../constants/fuel'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isReadTimedOut } from '../utils/httpErrorHandler'
 import vehicleService from '../services/vehicleService'
 import { makeVehicleEditSchema, vehicleTypeOptions, defaultUsageUnitForType, type VehicleEditFormData } from '../schemas/vehicle'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -361,8 +361,14 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
               .map((record) => record.code)
               .filter((code) => selectedTaxes.has(code)),
           })
-        } catch {
-          toast.warning(t('registrationImport.importFailedAfterCreate'))
+        } catch (importError: unknown) {
+          toast.warning(
+            t(
+              isReadTimedOut(importError)
+                ? 'registrationImport.importTimedOutAfterCreate'
+                : 'registrationImport.importFailedAfterCreate',
+            ),
+          )
         }
       }
 

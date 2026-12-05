@@ -24,7 +24,7 @@ import VisionConsentPrompt from './VisionConsentPrompt'
 import { useAiDocumentReading } from '@/hooks/queries/useAiDocumentReading'
 import { useLanguageLocale } from '@/hooks/useLanguageLocale'
 import { countryName, asCountryCode } from '@/constants/countries'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '@/utils/httpErrorHandler'
 import {
   CERTIFICATE_ACCEPT,
   CERTIFICATE_MAX_BYTES,
@@ -197,6 +197,10 @@ export default function RegistrationCertificateImport({
         setConsentHost(host)
       } else if (isAiNotConfigured(err)) {
         setAiMissing(true)
+      } else if (isPhotoTooLarge(err)) {
+        setError(t('registrationImport.photoTooLarge'))
+      } else if (isReadTimedOut(err)) {
+        setError(t('common:errors.readTimedOut'))
       } else {
         setError(getActionErrorMessage(err, t(vin ? 'registrationImport.importAction' : 'registrationImport.readAction')))
       }

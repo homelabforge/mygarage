@@ -7,6 +7,7 @@ import {
   useCreateHoursRecord,
   useUpdateHoursRecord,
   useDeleteHoursRecord,
+  useImportHoursCSV,
   useNearestHours,
 } from '../useHoursRecords'
 import api from '../../../services/api'
@@ -112,6 +113,25 @@ describe('useDeleteHoursRecord', () => {
     await result.current.mutateAsync(9)
 
     expect(api.delete).toHaveBeenCalledWith('/vehicles/1HGCM82633A004352/hours/9')
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hoursRecords', '1HGCM82633A004352'] })
+  })
+})
+
+describe('useImportHoursCSV', () => {
+  it('POSTs the form to the hours CSV import and hands back the tallies', async () => {
+    const tallies = { success_count: 2, skipped_count: 1, error_count: 0, errors: [], warnings: [] }
+    vi.mocked(api.post).mockResolvedValueOnce({ data: tallies } as { data: unknown })
+
+    const { Wrap, qc } = wrapper()
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
+    const { result } = renderHook(() => useImportHoursCSV('1HGCM82633A004352'), { wrapper: Wrap })
+
+    const form = new FormData()
+    await expect(result.current.mutateAsync(form)).resolves.toEqual(tallies)
+
+    expect(api.post).toHaveBeenCalledWith('/import/vehicles/1HGCM82633A004352/hours/csv', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hoursRecords', '1HGCM82633A004352'] })
   })
 })

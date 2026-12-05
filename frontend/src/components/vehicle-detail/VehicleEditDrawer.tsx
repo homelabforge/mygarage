@@ -342,7 +342,7 @@ function VehicleEditForm({
         'distance_unit',
         'current_hours',
         'def_tank_capacity_liters',
-      ])
+      ], { def_tank_capacity_liters: u.volume })
       if (attached.length === 0 || unhandled.length > 0) {
         toast.error(actionErrorMessage(parsed, t('vehicleEditPage.saveAction')))
       }

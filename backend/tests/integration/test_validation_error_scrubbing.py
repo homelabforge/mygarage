@@ -14,7 +14,11 @@ too-long password, OIDC client secret or API key landed in the server log.
   in the body and the log.
 """
 
+import json
 import logging
+import math
+from decimal import Decimal
+from typing import cast
 
 import pytest
 from fastapi import FastAPI
@@ -23,6 +27,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, field_validator
 from starlette.requests import Request
 
+from app.schemas.supply import SUPPLY_QUANTITY_MAX
 from app.utils.error_handlers import handle_validation_error, register_exception_handler
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -156,6 +161,79 @@ async def test_the_body_drops_a_container_input_for_any_field(
     assert "3f9a" not in body
     assert "Field required" in body
     assert "3f9a" not in caplog.text
+
+
+async def _handled_ctx(field: str, ctx: dict[str, object], error_type: str) -> object:
+    """Run one error with `ctx` through the handler and hand back the body's `ctx`."""
+    exc = RequestValidationError(
+        [{"type": error_type, "loc": ("body", field), "msg": "no", "input": 5, "ctx": ctx}]
+    )
+    response = await handle_validation_error(_request(), exc)
+    (error,) = json.loads(bytes(response.body))["details"]
+    return error.get("ctx", "<dropped>")
+
+
+@pytest.mark.parametrize(
+    ("ctx", "sent"),
+    [
+        pytest.param({"le": 99999999.99}, {"le": 99999999.99}, id="float"),
+        pytest.param({"gt": 0}, {"gt": 0}, id="int"),
+        pytest.param({"ge": Decimal("-60.0")}, {"ge": -60}, id="whole-decimal"),
+        pytest.param({"le": Decimal("9999.999")}, {"le": 9999.999}, id="decimal"),
+        pytest.param({"pattern": "^x$", "strict": True, "x": None}, None, id="other-scalars"),
+    ],
+)
+async def test_a_bound_ctx_reaches_the_client_as_numbers(
+    ctx: dict[str, object], sent: dict[str, object] | None
+) -> None:
+    """The form reads the bound to say it in the user's units, so it can't be a string."""
+    assert await _handled_ctx("odometer_km", ctx, "less_than_equal") == (sent or ctx)
+
+
+@pytest.mark.parametrize(
+    ("key", "bound", "sent"),
+    [
+        # float() rounds the supply cap up to 1e12, which the server refuses.
+        pytest.param("le", SUPPLY_QUANTITY_MAX, math.nextafter(1e12, 0), id="supply-cap"),
+        pytest.param("le", Decimal("0.1"), math.nextafter(0.1, 0), id="upper-rounded-up"),
+        pytest.param("lt", Decimal("0.1"), math.nextafter(0.1, 0), id="exclusive-upper"),
+        pytest.param("ge", Decimal("0.3"), math.nextafter(0.3, 1), id="lower-rounded-down"),
+        pytest.param("gt", Decimal("0.3"), math.nextafter(0.3, 1), id="exclusive-lower"),
+        # Already on the accepted side, so left alone.
+        pytest.param("ge", Decimal("0.1"), 0.1, id="lower-already-safe"),
+        pytest.param("le", Decimal("0.3"), 0.3, id="upper-already-safe"),
+    ],
+)
+async def test_a_decimal_bound_lands_on_the_side_the_server_accepts(
+    key: str, bound: Decimal, sent: float
+) -> None:
+    """A float near the bound must still be a value the field takes, or the form quotes a refused number."""
+    ctx = await _handled_ctx("quantity", {key: bound}, "less_than_equal")
+    assert ctx == {key: sent}
+    assert isinstance(ctx, dict)
+    value = Decimal(cast("float", ctx[key]))
+    assert value <= bound if key in ("le", "lt") else value >= bound
+
+
+async def test_a_ctx_value_that_is_not_a_json_scalar_becomes_its_string() -> None:
+    ctx = {
+        "error": ValueError("end date must be after start date"),
+        "le": float("nan"),
+        "ge": Decimal("Infinity"),
+        "nested": {"a": 1},
+        "gt": 3,
+    }
+    assert await _handled_ctx("end_date", ctx, "value_error") == {
+        "error": "end date must be after start date",
+        "le": "nan",
+        "ge": "Infinity",
+        "nested": "{'a': 1}",
+        "gt": 3,
+    }
+
+
+async def test_a_secret_named_field_still_loses_a_numeric_ctx() -> None:
+    assert await _handled_ctx("password", {"max_length": 100}, "string_too_long") == "<dropped>"
 
 
 async def test_a_missing_field_does_not_echo_the_whole_body(

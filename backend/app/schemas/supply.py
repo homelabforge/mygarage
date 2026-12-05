@@ -141,7 +141,7 @@ def _storable_quantity(value: Decimal) -> Decimal:
     measurement, and the history modal won't send it either."""
     quantized = value.quantize(SUPPLY_QUANTITY_GRAIN, rounding=ROUND_HALF_UP)
     if quantized < SUPPLY_QUANTITY_MIN:
-        raise ValueError("quantity is below the smallest amount tracked (0.001, 1 mL)")
+        raise ValueError("That amount is below the smallest one tracked (0.001, or 1 mL)")
     return quantized
 
 

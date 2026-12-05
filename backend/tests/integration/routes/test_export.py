@@ -5,6 +5,8 @@ Tests data export functionality (CSV, JSON).
 Note: PDF export is not implemented in this API.
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from httpx import AsyncClient
 
@@ -377,6 +379,102 @@ class TestHoursCSVExport:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+class TestFinancingCSVExport:
+    """Financing gets its own CSV, built the way the tax one is."""
+
+    async def test_export_financing_csv(
+        self, client: AsyncClient, auth_headers, own_vehicle, db_session
+    ):
+        import csv
+        import io
+        import re
+        import uuid
+        from datetime import date
+        from decimal import Decimal
+
+        from sqlalchemy import delete
+
+        from app.models.financing import FinancingRecord
+        from app.models.vendor import Vendor
+
+        vendor = Vendor(name=f"Ally Auto {uuid.uuid4().hex[:8]}")
+        db_session.add(vendor)
+        await db_session.flush()
+        vendor_id, vendor_name = vendor.id, vendor.name
+        db_session.add_all(
+            [
+                FinancingRecord(
+                    vin=own_vehicle.vin,
+                    date=date(2026, 3, 1),
+                    amount=Decimal("0"),
+                    category="loan_payment",
+                    notes="skip month",
+                ),
+                FinancingRecord(
+                    vin=own_vehicle.vin,
+                    vendor_id=vendor_id,
+                    date=date(2026, 4, 1),
+                    amount=Decimal("412.37"),
+                    category="lease_payment",
+                ),
+            ]
+        )
+        await db_session.commit()
+        # Empty the identity map so the vendor has to come from the route's own
+        # query; a lazy load there blows up under async instead of hiding.
+        db_session.expunge_all()
+
+        try:
+            response = await client.get(
+                f"/api/export/vehicles/{own_vehicle.vin}/financing/csv", headers=auth_headers
+            )
+            assert response.status_code == 200, response.text
+            assert "text/csv" in response.headers.get("content-type", "")
+            assert re.fullmatch(
+                r'attachment; filename="2015_Honda_Fit_financing_records_\d{8}\.csv"',
+                response.headers["content-disposition"],
+            )
+
+            reader = csv.DictReader(io.StringIO(response.text))
+            assert reader.fieldnames == [
+                "units_version",
+                "unit_system",
+                "Date",
+                "Category",
+                "Amount",
+                "Lender",
+                "Notes",
+            ]
+            rows = [
+                [r["Date"], r["Category"], r["Amount"], r["Lender"], r["Notes"]] for r in reader
+            ]
+            # Newest first; the zero payment keeps its 0.00 and has no lender.
+            assert rows == [
+                ["2026-04-01", "lease_payment", "412.37", vendor_name, ""],
+                ["2026-03-01", "loan_payment", "0.00", "", "skip month"],
+            ]
+        finally:
+            await db_session.rollback()
+            stored = await db_session.get(Vendor, vendor_id)
+            if stored is not None:
+                await db_session.execute(
+                    delete(FinancingRecord).where(FinancingRecord.vendor_id == vendor_id)
+                )
+                await db_session.delete(stored)
+                await db_session.commit()
+
+    async def test_export_financing_csv_forbidden_without_a_share(
+        self, client: AsyncClient, non_admin_headers, test_vehicle
+    ):
+        response = await client.get(
+            f"/api/export/vehicles/{test_vehicle['vin']}/financing/csv",
+            headers=non_admin_headers,
+        )
+        assert response.status_code == 403
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 class TestFullVehicleJSONExportHours:
     """Phase 9: full-vehicle JSON export gains an hours_records array."""
 
@@ -469,3 +567,143 @@ class TestServiceVisitExportOrder:
         assert response.status_code == 200, response.text
         rows = list(csv.DictReader(io.StringIO(response.text)))
         assert [r["Visit Notes"] for r in rows] == ["later", "first", "second", "third"]
+
+
+#: 02:00 UTC on 2026-09-17 is still the 16th in Chicago.
+_FROZEN_UTC = datetime(2026, 9, 17, 2, 0, tzinfo=UTC)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestExportFilenameDate:
+    """A late-evening export is dated the household's day, not tomorrow in UTC."""
+
+    @pytest.mark.parametrize(
+        ("path", "stem"),
+        [
+            ("service/csv", "service_records"),
+            ("fuel/csv", "fuel_records"),
+            ("def/csv", "def_records"),
+            ("odometer/csv", "odometer_records"),
+            ("hours/csv", "hours_records"),
+            ("warranties/csv", "warranties"),
+            ("insurance/csv", "insurance"),
+            ("tax/csv", "tax_records"),
+            ("financing/csv", "financing_records"),
+            ("notes/csv", "notes"),
+            ("tires/csv", "tires"),
+            ("json", "complete_data"),
+        ],
+    )
+    async def test_filename_carries_the_household_date(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle,
+        db_session,
+        keep_rows,
+        monkeypatch,
+        path: str,
+        stem: str,
+    ):
+        from sqlalchemy import delete
+
+        from app.models.settings import Setting
+        from app.utils import household_time
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: D102 - datetime API
+                return _FROZEN_UTC.astimezone(tz) if tz else _FROZEN_UTC.replace(tzinfo=None)
+
+        await keep_rows("timezone")
+        await db_session.execute(delete(Setting).where(Setting.key == "timezone"))
+        db_session.add(Setting(key="timezone", value="America/Chicago"))
+        await db_session.commit()
+        monkeypatch.setattr(household_time, "datetime", _Frozen)
+
+        response = await client.get(
+            f"/api/export/vehicles/{own_vehicle.vin}/{path}", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        ext = "json" if path == "json" else "csv"
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="2015_Honda_Fit_{stem}_20260916.{ext}"'
+        )
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (
+                "/api/vehicles/{vin}/reports/service-history-pdf",
+                'attachment; filename="service_history_{tag}_20260916.pdf"',
+            ),
+            (
+                "/api/vehicles/{vin}/reports/sale-history-pdf",
+                'attachment; filename="sale_history_{fragment}_20260916.pdf"',
+            ),
+            (
+                "/api/vehicles/{vin}/reports/service-history-csv",
+                'attachment; filename="service_history_{tag}_20260916.csv"',
+            ),
+            (
+                "/api/vehicles/{vin}/reports/all-records-csv",
+                'attachment; filename="all_records_{tag}_20260916.csv"',
+            ),
+            (
+                "/api/analytics/vehicles/{vin}/export",
+                'attachment; filename="mygarage-analytics-{tag}-20260916.pdf"',
+            ),
+            # The garage PDF stamps the household's wall clock too: 21:00 on the 16th.
+            (
+                "/api/analytics/garage/export",
+                'attachment; filename="garage-analytics-20260916-210000.pdf"',
+            ),
+            # Quoted, or the list's download falls back to its own name.
+            (
+                "/api/vehicles/{vin}/toll-transactions/export/csv",
+                'attachment; filename="toll_transactions_{tag}_2026-09-16.csv"',
+            ),
+            (
+                "/api/export/insurance/csv",
+                'attachment; filename="mygarage_insurance_20260916.csv"',
+            ),
+        ],
+    )
+    async def test_report_and_analytics_filenames_carry_the_household_date(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle,
+        db_session,
+        keep_rows,
+        monkeypatch,
+        url: str,
+        expected: str,
+    ):
+        from sqlalchemy import delete
+
+        from app.models.settings import Setting
+        from app.utils import household_time
+        from app.utils.vehicle_key import download_tag, filename_fragment
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: D102 - datetime API
+                return _FROZEN_UTC.astimezone(tz) if tz else _FROZEN_UTC.replace(tzinfo=None)
+
+        await keep_rows("timezone")
+        await db_session.execute(delete(Setting).where(Setting.key == "timezone"))
+        db_session.add(Setting(key="timezone", value="America/Chicago"))
+        await db_session.commit()
+        monkeypatch.setattr(household_time, "datetime", _Frozen)
+        tag = download_tag(own_vehicle, own_vehicle.nickname)
+        fragment = filename_fragment(own_vehicle)
+
+        response = await client.get(url.format(vin=own_vehicle.vin), headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.headers["content-disposition"] == expected.format(
+            tag=tag, fragment=fragment
+        )

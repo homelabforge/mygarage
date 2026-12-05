@@ -294,6 +294,19 @@ describe('SpotRentalForm: a rejected save', () => {
     fireEvent.change(document.getElementById('check_in_date')!, { target: { value: '2026-03-01' } })
   }
 
+  it('a location name over the cap marks the box invalid and ties it to the message', async () => {
+    // The box went red but never said so to a screen reader.
+    openFilled()
+    fireEvent.change(document.getElementById('location_name')!, { target: { value: 'x'.repeat(101) } })
+    fireEvent.submit(rentalForm())
+
+    await waitFor(() => expect(document.getElementById('location_name-error')).not.toBeNull())
+    expect(document.getElementById('location_name-error')).toHaveTextContent('common:validation.spotRental.locationNameTooLong')
+    expect(document.getElementById('location_name')).toHaveAttribute('aria-invalid', 'true')
+    expect(document.getElementById('location_name')?.getAttribute('aria-describedby')).toContain('location_name-error')
+    expect(createMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('a non-422 failure shows the banner and no field error', async () => {
     createMutateAsync.mockRejectedValueOnce(new Error('Network Error'))
     openFilled()

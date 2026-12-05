@@ -1982,8 +1982,6 @@
     "confidenceHigh": "Élevée",
     "confidenceLow": "Faible",
     "confidenceMedium": "Moyenne",
-    "dragDrop": "Glissez-déposez votre PDF d’assurance ici",
-    "errorInvalidType": "Veuillez téléverser un fichier PDF",
     "extractedData": "Données extraites",
     "or": "ou",
     "parse": "Analyser le PDF",
@@ -2001,7 +1999,6 @@
     "vehicleNotInGarage": "Absent de votre garage",
     "dragDropAny": "Glissez-déposez le PDF ou la photo de votre assurance ici",
     "errorInvalidTypeAny": "Veuillez téléverser un fichier PDF, JPEG, PNG ou HEIC",
-    "aiNotConfigured": "La lecture d’une photo nécessite la lecture de documents par IA (Réglages → Intégrations). Téléversez un PDF ou saisissez les valeurs à la main.",
     "readByAi": "Lu par le modèle de vision",
     "readFromPdf": "Lu depuis le texte du PDF",
     "vehicleMatchedByPlate": "Sera ajouté (reconnu par la plaque)",
@@ -2010,10 +2007,10 @@
   "odometerRecordList": {
     "importCompleted": "Import terminé : {{summary}}",
     "importErrored": "{{count}} erreur(s)",
-    "importErrorsLabel": "Erreurs",
+    "importErrors": "{{message}} - Erreurs : {{errors}}",
     "importImported": "{{count}} enregistrement(s) importé(s)",
     "importSkipped": "{{count}} doublon(s) ignoré(s)",
-    "importWarningsLabel": "Avertissements",
+    "importWarnings": "{{message}} - Avertissements : {{warnings}}",
     "mileageColumn": "Compteur ({{unit}})"
   },
   "tollTransactionList": {

@@ -6,6 +6,7 @@ import { FileText, Plus, Trash2, Download, Edit3, Save, X } from 'lucide-react'
 import { Button, IconButton, Card, Chip, Mono, EmptyState, Field, Input, Select, Textarea, useConfirm } from './ui'
 import { toast } from 'sonner'
 import api from '../services/api'
+import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import type { Document } from '../types/document'
 import { useDocuments, useDeleteDocument } from '../hooks/queries/useDocuments'
@@ -47,18 +48,8 @@ export default function DocumentList({ vin, onAddClick }: DocumentListProps) {
 
   const handleDownload = async (documentId: number, fileName: string) => {
     try {
-      const response = await api.get(`/vehicles/${vin}/documents/${documentId}/download`, {
-        responseType: 'blob',
-      })
-
-      const url = window.URL.createObjectURL(response.data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = fileName
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
+      // Saved under the name it was uploaded with, whatever the server says.
+      await downloadExport(`/vehicles/${vin}/documents/${documentId}/download`, fileName, { ignoreServerFilename: true })
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('documentList.downloadAction')))
     }

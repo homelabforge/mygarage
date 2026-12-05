@@ -81,6 +81,8 @@ vi.mock('react-i18next', () => ({
         count?: number
       },
     ) => {
+      // The import lists' separator reads as the English it ships as.
+      if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
       if (options?.message !== undefined) {
         return `${key} (${options.message} | ${options.errors ?? options.warnings})`
       }
@@ -110,6 +112,7 @@ import vehiclesEn from '../../locales/en/vehicles.json'
 import { binarySystemFor } from '../../types/units'
 import FuelRecordList from '../FuelRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const record: FuelRecord = {
   id: 1,
@@ -498,6 +501,36 @@ describe('FuelRecordList — the cost-per-distance card, label and value togethe
     render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
     expect(await screen.findByText('fuelList.costPerDistance (1,000 mi)')).toBeInTheDocument()
     expect(screen.getByText('$32.19')).toBeInTheDocument()
+  })
+})
+
+describe('FuelRecordList: CSV export', () => {
+  const dl = installDownloadStubs()
+  const EXPORT_PATH = `/export/vehicles/${DEFAULT_PROPS.vin}/fuel/csv`
+
+  it('fetches the fuel CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGetMock.mockImplementation(async (url: string) =>
+      url === EXPORT_PATH
+        ? { data: new Blob(['Date\n']), headers: { 'content-disposition': 'attachment; filename="2018_Honda_Accord_fuel_records_20261130.csv"' } }
+        : { data: { fuel_type: 'gasoline' } },
+    )
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'fuelList.exportCSV' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['2018_Honda_Accord_fuel_records_20261130.csv']))
+    // No `units` param: the backend exports in the caller's own unit set.
+    expect(apiGetMock).toHaveBeenCalledWith(EXPORT_PATH, { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGetMock.mockImplementation(async (url: string) => {
+      if (url === EXPORT_PATH) throw new Error('boom')
+      return { data: { fuel_type: 'gasoline' } }
+    })
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'fuelList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('fuelList.exportAction')
+    expect(dl.downloads).toEqual([])
   })
 })
 

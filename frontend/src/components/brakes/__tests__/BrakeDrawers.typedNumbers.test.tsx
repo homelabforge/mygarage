@@ -86,3 +86,37 @@ describe('brake drawers: numbers read in the user language', () => {
     expect(axleMock.mock.calls[0][0]).toMatchObject({ axle: 'front', rotor_min_mm: 25.4 })
   })
 })
+
+// The drawer has no field to put a server problem under, so everything it
+// shows is the toast. A field validator's rule reads in its own words there.
+describe('brake drawers: what the toast says for a 422', () => {
+  const rejected = (type: string, msg: string) => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: {
+      status: 422,
+      data: { error: true, message: 'Validation error', details: [{ type, loc: ['body', 'recorded_at'], msg }] },
+    },
+  })
+
+  const failSaveWith = (error: unknown): void => {
+    render(<LogBrakeMeasurementsDrawer vin={VIN} overview={OVERVIEW} open onClose={vi.fn()} />)
+    fireEvent.change(input('brake-log-date'), { target: { value: '2026-10-01' } })
+    fireEvent.change(input('brake-log-FL-inner_pad_mm'), { target: { value: '6.5' } })
+    save()
+    expect(logMock).toHaveBeenCalledTimes(1)
+    logMock.mock.calls[0][1].onError(error)
+  }
+
+  it("a field rule on one leaf toasts the rule's own words", () => {
+    failSaveWith(rejected('value_error', "Value error, That date can't be in the future"))
+    expect(toastError).toHaveBeenCalledWith("That date can't be in the future")
+  })
+
+  it('a plain field check on one leaf still toasts check your input', () => {
+    failSaveWith(rejected('string_too_long', 'String should have at most 10 characters'))
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(toastError.mock.calls[0][0]).not.toContain('String should have')
+    expect(toastError.mock.calls[0][0]).toContain('check your input')
+  })
+})

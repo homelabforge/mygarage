@@ -114,7 +114,7 @@ describe('PhotoUpload — centered upload modal: guard + upload', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'bool_parsing', loc: ['body', 'set_as_main'], msg: 'Invalid boolean' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'bool_parsing', loc: ['body', 'set_as_main'], msg: 'Invalid boolean' }] },
       },
     })
     render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)

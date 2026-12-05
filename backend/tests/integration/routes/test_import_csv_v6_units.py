@@ -842,12 +842,14 @@ class TestImporterIgnoresPreferences:
                     node.attr in forbidden_calls or node.attr in forbidden_attrs
                 ):
                     offenders.append(f"{relative}:{node.lineno} .{node.attr}")
-                elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == (
-                    "_read_csv_with_units"
+                elif isinstance(node, ast.Call) and getattr(node.func, "id", None) in (
+                    "_read_csv_with_units",
+                    "build_csv_unit_context",
                 ):
                     unit_reads += 1
         # A floor: the importer reads a unit-bearing CSV in five places on 32b15b50,
-        # so a walk that lost the importer can't pass over nothing.
+        # so a walk that lost the importer can't pass over nothing. The service and
+        # tire imports build the context themselves, since they also need the header row.
         assert unit_reads >= 5
         assert not offenders, (
             "the CSV import path reads a unit PREFERENCE: "

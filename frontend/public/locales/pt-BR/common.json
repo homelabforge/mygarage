@@ -307,7 +307,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Calculado automaticamente",
   "characters": "caracteres",
-  "checkFields": "Verifique estes campos: {{fields}}",
   "clear": "Limpar",
   "create": "Criar",
   "dashboard": "Painel",

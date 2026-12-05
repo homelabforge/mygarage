@@ -13,7 +13,7 @@ import { makeUnitFormat } from '@/utils/unitFormat'
 // makeFuelRecordSchema. This file tests the actual production schema.
 const t = ((key: string) => key) as unknown as TFunction
 
-const fuelRecordSchema = makeFuelRecordSchema(t, METRIC_UNITS, makeUnitFormat(METRIC_UNITS).temperature)
+const fuelRecordSchema = makeFuelRecordSchema(t, METRIC_UNITS, makeUnitFormat(METRIC_UNITS).temperature, makeUnitFormat(METRIC_UNITS).distance)
 
 const REQUIRED = {
   date: '2026-04-30',
@@ -78,7 +78,7 @@ describe('Fuel Record Schema — def_fill_level / obc fields (Task 8)', () => {
 // is per. So the cap is an object-level check that reads the basis off the
 // same parse, not a number baked into the field.
 describe('Fuel Record Schema: the unit-price cap follows the price basis', () => {
-  const imperial = makeFuelRecordSchema(t, IMPERIAL_UNITS, makeUnitFormat(IMPERIAL_UNITS).temperature)
+  const imperial = makeFuelRecordSchema(t, IMPERIAL_UNITS, makeUnitFormat(IMPERIAL_UNITS).temperature, makeUnitFormat(IMPERIAL_UNITS).distance)
   const priceMessages = (
     schema: ReturnType<typeof makeFuelRecordSchema>,
     input: Record<string, unknown>,
@@ -135,5 +135,69 @@ describe('Fuel Record Schema: the unit-price cap follows the price basis', () =>
       'cost: common:validation.amount.tooLarge',
       'rebate: common:validation.amount.tooLarge',
     ])
+  })
+})
+
+describe('Fuel Record Schema: the OBC trip duration has a top', () => {
+  // A t that shows the bound it was handed, so the test can read it.
+  const tWithMax = ((key: string, values?: { bound?: string }) =>
+    values?.bound ? `${key} ${values.bound}` : key) as unknown as TFunction
+  const schema = makeFuelRecordSchema(tWithMax, METRIC_UNITS, makeUnitFormat(METRIC_UNITS).temperature, makeUnitFormat(METRIC_UNITS).distance)
+
+  it('refuses seconds past 10,000 hours, saying the bound in seconds', () => {
+    const result = schema.safeParse({ ...REQUIRED, obc_trip_duration_s: '36000001' })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      const issue = result.error.issues.find((i) => i.path[0] === 'obc_trip_duration_s')
+      expect(issue?.message).toBe('common:httpError.bound.atMost 36,000,000 s')
+    }
+  })
+
+  it.each(['36000000', '999:59:59', '8100', ''])('takes %s', (value) => {
+    expect(schema.safeParse({ ...REQUIRED, obc_trip_duration_s: value }).success).toBe(true)
+  })
+})
+
+describe('Fuel Record Schema: the two free-text names say their cap in a translated line', () => {
+  // Both used zod's built-in English, which no translator ever sees.
+  it.each([
+    ['station_name_freetext', 150, 'common:validation.fuel.stationNameTooLong'],
+    ['driver_name_freetext', 100, 'common:validation.fuel.driverNameTooLong'],
+  ])('%s takes %i characters and refuses one more', (field, cap, key) => {
+    expect(fuelRecordSchema.safeParse({ ...REQUIRED, [field]: 'x'.repeat(cap) }).success).toBe(true)
+    const result = fuelRecordSchema.safeParse({ ...REQUIRED, [field]: 'x'.repeat(cap + 1) })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.find((issue) => issue.path[0] === field)?.message).toBe(key)
+    }
+  })
+})
+
+describe('Fuel Record Schema: the odometer cap is the server bound in the user unit', () => {
+  // The server takes up to 99,999,999.99 km; the client cap was 9,999,999 of whatever unit the field showed.
+  const tWithBound = ((key: string, values?: { bound?: string }) =>
+    values?.bound ? `${key} ${values.bound}` : key) as unknown as TFunction
+  const schemaFor = (units: typeof METRIC_UNITS) => {
+    const u = makeUnitFormat(units)
+    return makeFuelRecordSchema(tWithBound, units, u.temperature, u.distance)
+  }
+  const odometerMessage = (schema: ReturnType<typeof schemaFor>, odometer: number): string | null => {
+    const result = schema.safeParse({ ...REQUIRED, odometer_km: odometer })
+    if (result.success) return null
+    return result.error.issues.find((i) => i.path[0] === 'odometer_km')?.message ?? null
+  }
+
+  it('a km user at 12,345,678 km saves, and one past the bound is told it in km', () => {
+    const km = schemaFor(METRIC_UNITS)
+    expect(odometerMessage(km, 12_345_678)).toBeNull()
+    // A stored 99,999,999.99 km seeds the whole-number box as 100,000,000, so that has to pass.
+    expect(odometerMessage(km, 100_000_000)).toBeNull()
+    expect(odometerMessage(km, 100_000_001)).toBe('common:httpError.bound.atMost 99,999,999 km')
+  })
+
+  it('a miles user just under the converted bound saves, and one over is told it in miles', () => {
+    const miles = schemaFor(IMPERIAL_UNITS)
+    expect(odometerMessage(miles, 62_137_119)).toBeNull()
+    expect(odometerMessage(miles, 62_137_120)).toBe('common:httpError.bound.atMost 62,137,119 mi')
   })
 })

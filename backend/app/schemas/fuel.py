@@ -39,6 +39,9 @@ from app.constants.fuel import (
     FUEL_TYPE_VALUES,
     PAYMENT_METHOD_VALUES,
     TRIP_TYPE_VALUES,
+    UNKNOWN_FUEL_TYPE,
+    UNKNOWN_PAYMENT_METHOD,
+    UNKNOWN_TRIP_TYPE,
 )
 from app.schemas._figures import to_stored_tenth
 from app.schemas._money import OptionalMoney, OptionalUnitPrice
@@ -51,37 +54,37 @@ CHARGE_LOCATION_VALUES = ("home", "public")
 
 def _validate_payment_method(v: str | None) -> str | None:
     if v is not None and v not in PAYMENT_METHOD_VALUES:
-        raise ValueError(f"payment_method must be one of {PAYMENT_METHOD_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_PAYMENT_METHOD)
     return v
 
 
 def _validate_trip_type(v: str | None) -> str | None:
     if v is not None and v not in TRIP_TYPE_VALUES:
-        raise ValueError(f"trip_type must be one of {TRIP_TYPE_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_TRIP_TYPE)
     return v
 
 
 def _validate_fuel_type_enum(v: str | None) -> str | None:
     if v is not None and v not in FUEL_TYPE_VALUES:
-        raise ValueError(f"fuel_type_used must be one of {FUEL_TYPE_VALUES}, got {v!r}")
+        raise ValueError(UNKNOWN_FUEL_TYPE)
     return v
 
 
 def _validate_price_basis(v: str | None) -> str | None:
     if v is not None and v not in PRICE_BASIS_VALUES:
-        raise ValueError(f"price_basis must be one of {PRICE_BASIS_VALUES}, got {v!r}")
+        raise ValueError("That way of pricing a fill isn't one the app knows")
     return v
 
 
 def _validate_charge_level(v: str | None) -> str | None:
     if v is not None and v not in CHARGE_LEVEL_VALUES:
-        raise ValueError(f"charge_level must be one of {CHARGE_LEVEL_VALUES}, got {v!r}")
+        raise ValueError("The charging level has to be L1, L2 or DCFC")
     return v
 
 
 def _validate_charge_location(v: str | None) -> str | None:
     if v is not None and v not in CHARGE_LOCATION_VALUES:
-        raise ValueError(f"charge_location must be one of {CHARGE_LOCATION_VALUES}, got {v!r}")
+        raise ValueError("That charging location isn't one the app knows")
     return v
 
 
@@ -98,7 +101,7 @@ def _validate_octane(v: int | None) -> int | None:
     construct ORM rows directly and must run the same check per-row.
     """
     if v is not None and not (50 <= v <= 150):
-        raise ValueError(f"octane must be between 50 and 150, got {v!r}")
+        raise ValueError("The octane rating has to be between 50 and 150")
     return v
 
 
@@ -114,14 +117,14 @@ def _validate_octane_scale(v: str | None) -> str | None:
     if not cleaned:
         return None
     if cleaned not in OCTANE_SCALE_VALUES:
-        raise ValueError(f"octane_scale must be one of {OCTANE_SCALE_VALUES}, got {v!r}")
+        raise ValueError("The octane scale has to be RON or AKI")
     return cleaned
 
 
 def _validate_diesel_grade(v: str | None) -> str | None:
     """'onroad' | 'offroad': the US clear-vs-dyed (farm) distinction."""
     if v is not None and v not in DIESEL_GRADE_VALUES:
-        raise ValueError(f"diesel_grade must be one of {DIESEL_GRADE_VALUES}, got {v!r}")
+        raise ValueError("The diesel grade has to be onroad or offroad")
     return v
 
 
@@ -137,8 +140,16 @@ def _validate_fuel_grade(v: str | None) -> str | None:
     if not cleaned:
         return None
     if cleaned not in FUEL_GRADE_VALUES:
-        raise ValueError(f"fuel_grade must be one of {FUEL_GRADE_VALUES}, got {v!r}")
+        raise ValueError("That fuel grade isn't one the app knows")
     return cleaned
+
+
+#: 10,000 hours, past any trip timer an OBC shows and well inside the int4 column
+#: (2,147,483,647), which PostgreSQL's driver answered with a 500 past its top.
+OBC_TRIP_DURATION_MAX_S = 36_000_000
+
+#: What a trip duration the parser can't read gets told.
+OBC_DURATION_FORMAT = "Enter the trip duration as seconds, HH:MM or HH:MM:SS"
 
 
 def _parse_obc_trip_duration(v: object) -> int | None:
@@ -162,20 +173,24 @@ def _parse_obc_trip_duration(v: object) -> int | None:
         s = v.strip()
         if not s:
             return None
-        if s.isdigit():
-            return int(s)
         parts = s.split(":")
-        if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
-            hours = int(parts[0])
-            minutes = int(parts[1])
-            seconds = int(parts[2]) if len(parts) == 3 else 0
-            if minutes >= 60 or seconds >= 60:
-                raise ValueError(f"obc_trip_duration_s {v!r} has minute or second component ≥ 60")
-            return hours * 3600 + minutes * 60 + seconds
-        raise ValueError(
-            f"obc_trip_duration_s must be an int (seconds), 'HH:MM', or 'HH:MM:SS'; got {v!r}"
-        )
-    raise ValueError(f"obc_trip_duration_s must be int or str; got {type(v).__name__}")
+        if len(parts) not in (1, 2, 3) or not all(p.isdigit() for p in parts):
+            raise ValueError(OBC_DURATION_FORMAT)
+        try:
+            numbers = [int(p) for p in parts]
+        except ValueError:
+            # A superscript passes isdigit() but int() refuses it, in its own words.
+            raise ValueError(OBC_DURATION_FORMAT) from None
+        if len(numbers) == 1:
+            return numbers[0]
+        # Indexed, not unpacked: the body sweep can't prove an unpacking's length.
+        hours = numbers[0]
+        minutes = numbers[1]
+        seconds = numbers[2] if len(numbers) == 3 else 0
+        if minutes >= 60 or seconds >= 60:
+            raise ValueError("The trip duration's minutes and seconds have to be under 60")
+        return hours * 3600 + minutes * 60 + seconds
+    raise ValueError(OBC_DURATION_FORMAT)
 
 
 # The fields `check_reading_and_amount` reads, which an update must hold to
@@ -192,6 +207,14 @@ READING_AND_AMOUNT_FIELDS = frozenset(
         "missed_fillup",
     }
 )
+
+
+# The fill-up rule's words. The form's banner shows them as is, so plain words
+# only; an update's merged record gets the same ones from fuel_service.
+FILL_UP_NEEDS_READING = (
+    "A fill-up needs an odometer reading, or engine hours on a vehicle tracked by hours"
+)
+FILL_UP_NEEDS_AMOUNT = "A fill-up needs an amount, unless it's marked as missed"
 
 
 def check_reading_and_amount(
@@ -217,22 +240,14 @@ def check_reading_and_amount(
 
     has_reading = odometer_km is not None or engine_hours is not None
     if not has_reading and not is_tank_refill:
-        raise ValueError(
-            "odometer_km is required, or engine_hours for a vehicle tracked "
-            "by hours (set missed_fillup=True only if you also can't supply "
-            "a fuel amount)"
-        )
+        raise ValueError(FILL_UP_NEEDS_READING)
 
     if missed_fillup:
         return
 
     has_amount = liters is not None or kwh is not None or has_propane_amount
     if not has_amount:
-        raise ValueError(
-            "fuel record must include at least one of: liters, "
-            "propane_liters, kwh, or both tank_size_kg + tank_quantity. "
-            "Set missed_fillup=True if the actual amount is unavailable."
-        )
+        raise ValueError(FILL_UP_NEEDS_AMOUNT)
 
 
 class FuelRecordBase(BaseModel):
@@ -403,6 +418,7 @@ class FuelRecordBase(BaseModel):
         default=None,
         description="OBC reported trip duration in seconds",
         ge=0,
+        le=OBC_TRIP_DURATION_MAX_S,
     )
 
     @field_validator("obc_trip_duration_s", mode="before")
@@ -494,7 +510,7 @@ class FuelRecordCreate(FuelRecordBase):
         has_qty = v is not None
 
         if has_size != has_qty:
-            raise ValueError("Both tank_size_kg and tank_quantity must be provided together")
+            raise ValueError("Give both the tank size and the number of tanks, or neither")
 
         return v
 
@@ -668,7 +684,7 @@ class FuelRecordUpdate(BaseModel):
     outside_temp_c: Decimal | None = Field(default=None, ge=Decimal("-60.0"), le=Decimal("70.0"))
     obc_l_per_100km: Decimal | None = Field(default=None, ge=0, le=Decimal("999.9999"))
     obc_avg_speed_kmh: Decimal | None = Field(default=None, ge=0, le=9999.9)
-    obc_trip_duration_s: int | None = Field(default=None, ge=0)
+    obc_trip_duration_s: int | None = Field(default=None, ge=0, le=OBC_TRIP_DURATION_MAX_S)
 
     # NOT NULL columns: omitted keeps the stored value, null is a 422.
     _no_null = reject_null("date", "is_full_tank", "is_hauling", "missed_fillup")
@@ -737,7 +753,7 @@ class FuelRecordUpdate(BaseModel):
         has_qty = v is not None
 
         if has_size != has_qty:
-            raise ValueError("Both tank_size_kg and tank_quantity must be provided together")
+            raise ValueError("Give both the tank size and the number of tanks, or neither")
 
         return v
 
@@ -965,6 +981,13 @@ class FuelReceiptDraft(BaseModel):
     kwh: float | None = None
     cost: float | None = None
     price_per_unit: float | None = None
+    price_basis: str | None = Field(
+        default=None,
+        description=(
+            "What price_per_unit is per: per_kwh on a charge receipt (kWh, no litres), "
+            "else per_volume"
+        ),
+    )
     fuel_type_used: str | None = None
     octane: int | None = None
     notes: str | None = None

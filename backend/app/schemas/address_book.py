@@ -121,6 +121,30 @@ class AddressBookEntryUpdate(BaseModel):
     _no_null = reject_null("business_name", "source")
 
 
+class StationFuelKind(BaseModel):
+    """What the caller bought of one fuel kind at a station.
+
+    Only fills with a cost and a quantity count here, so `spent / quantity` is
+    the average price. Quantity is litres, or kWh for `electric`.
+    """
+
+    kind: str
+    quantity: Decimal
+    spent: Decimal
+
+
+class StationFuelStats(BaseModel):
+    """The caller's fill-ups at a station, over all time.
+
+    `fill_count` and `total_spent` take every fill on a vehicle the caller can
+    see, archived ones too; a fill with no cost adds to the count only.
+    """
+
+    fill_count: int
+    total_spent: Decimal
+    kinds: list[StationFuelKind]
+
+
 class AddressBookEntryResponse(AddressBookEntryBase):
     """Schema for address book entry response."""
 
@@ -142,6 +166,8 @@ class AddressBookEntryResponse(AddressBookEntryBase):
     id: int
     created_at: datetime
     updated_at: datetime
+    # Null when the caller has no fills here.
+    fuel_stats: StationFuelStats | None = None
 
     model_config = {"from_attributes": True}
 

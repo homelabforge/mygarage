@@ -27,6 +27,7 @@ vi.mock('../../hooks/queries/useTires', () => ({
   useUpdateTireReading: () => useUpdateTireReadingMock(),
   useTireSets: () => useTireSetsMock(),
   useCreateTireSet: () => writeMock(),
+  useImportTiresCSV: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTireSet: () => writeMock(),
   useDeleteTireSet: () => writeMock(),
   useMountTireSet: () => writeMock(),

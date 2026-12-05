@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 
 const drawerForm = (): HTMLFormElement =>
   screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -146,6 +147,7 @@ describe('FuelRecordForm — fill-up time (issue #109 / time-format)', () => {
     await openMoreDetails(user)
     // Raw compact value, NO blur — the field still holds "2200" at submit time.
     fireEvent.change(timeInput(), { target: { value: '2200' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -164,6 +166,7 @@ describe('FuelRecordForm — fill-up time (issue #109 / time-format)', () => {
     await openMoreDetails(user)
     fireEvent.change(timeInput(), { target: { value: '2:30' } })
     fireEvent.click(screen.getByRole('button', { name: 'PM' }))
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -182,6 +185,7 @@ describe('FuelRecordForm — fill-up time (issue #109 / time-format)', () => {
     await openMoreDetails(user)
     fireEvent.change(timeInput(), { target: { value: '12:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'AM' }))
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -351,6 +355,7 @@ describe('FuelRecordForm — footer lift (P3 Task 4)', () => {
 
     fireEvent.change(dateInput('date'), { target: { value: '2026-04-30' } }) // only hard-required field
     // Create lives in the sticky footer, a sibling of the <form>, wired via form="fuel-record-form".
+    fillReadingAndAmount()
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -419,6 +424,7 @@ describe('FuelRecordForm — engine-hours usage tracking (Task 13)', () => {
 
     fireEvent.change(dateInput('date'), { target: { value: '2026-04-30' } })
     fireEvent.change(engineHoursInput()!, { target: { value: '812.4' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -455,6 +461,7 @@ describe('FuelRecordForm — cost field on NumberInput (Task 8)', () => {
 
     fireEvent.change(dateInput('date'), { target: { value: '2026-04-30' } })
     await user.type(costInput, '42,99')
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -472,7 +479,7 @@ describe('FuelRecordForm — cost field on NumberInput (Task 8)', () => {
     await user.type(costInput, 'abc')
     fireEvent.submit(drawerForm())
 
-    await waitFor(() => expect(screen.getByText('common:checkFields')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('common:httpError.actionFailedCheckInput')).toBeInTheDocument())
     expect(mockedApiPost).not.toHaveBeenCalled()
   })
 })
