@@ -69,7 +69,7 @@ class TollTagCreate(TollTagBase):
         """Validate status."""
         valid_statuses = ["active", "inactive"]
         if v not in valid_statuses:
-            raise ValueError(f"Status must be one of: {', '.join(valid_statuses)}")
+            raise ValueError("A toll tag's status has to be active or inactive")
         return v
 
     model_config = {
@@ -122,7 +122,7 @@ class TollTagUpdate(BaseModel):
             return v
         valid_statuses = ["active", "inactive"]
         if v not in valid_statuses:
-            raise ValueError(f"Status must be one of: {', '.join(valid_statuses)}")
+            raise ValueError("A toll tag's status has to be active or inactive")
         return v
 
 

@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { downloadExport, householdDateStamp } from '../utils/downloadExport'
 import { Car, Wrench, Fuel, Shield, FileText, HelpCircle, Droplets, Landmark } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -27,6 +28,8 @@ import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { formatDateTime } from '../utils/parseAPITimestamp'
 import { getActiveDateOrder } from '../constants/i18n'
+import { useAuth } from '../contexts/AuthContext'
+import { analyticsCacheOwner, readCachedGarageAnalytics, rememberGarageAnalytics } from '../utils/analyticsCache'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_SURFACE, CHART_OTHER, ChartTooltipBox, categoryColor, chartLegendText, hasCategorySlot } from '../components/charts/chartTheme'
 
 // Running-cost total for one month: service, fuel and DEF. Financing has its
@@ -45,6 +48,8 @@ export default function GarageAnalytics() {
   const { t } = useTranslation('analytics')
   const { currencyCode, locale } = useCurrencyPreference()
   const { timeFormat } = useTimeFormat()
+  const { user, authMode } = useAuth()
+  const cacheOwner = analyticsCacheOwner(authMode, user?.id)
   const [analytics, setAnalytics] = useState<GarageAnalytics | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -112,7 +117,7 @@ export default function GarageAnalytics() {
     const link = document.createElement('a')
     const url = URL.createObjectURL(blob)
     link.setAttribute('href', url)
-    link.setAttribute('download', `garage-analytics-${Date.now()}.csv`)
+    link.setAttribute('download', `garage-analytics-${householdDateStamp()}.csv`)
     link.style.visibility = 'hidden'
     document.body.appendChild(link)
     link.click()
@@ -121,20 +126,9 @@ export default function GarageAnalytics() {
 
   const exportToPDF = async () => {
     try {
-      const response = await api.get('/analytics/garage/export', {
-        responseType: 'blob',
+      await downloadExport('/analytics/garage/export', `garage-analytics-${householdDateStamp()}.pdf`, {
         params: { currency_code: currencyCode, locale, date_format: getActiveDateOrder() },
       })
-
-      const blob = new Blob([response.data], { type: 'application/pdf' })
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', `garage-analytics-${Date.now()}.pdf`)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
     } catch (err) {
       console.error('PDF export failed:', err)
       toast.error(t('garage.exportPdfFailed'))
@@ -143,8 +137,6 @@ export default function GarageAnalytics() {
 
   useEffect(() => {
     const fetchAnalytics = async () => {
-      const cacheKey = 'garage-analytics-cache'
-
       try {
         setLoading(true)
         setError(null)
@@ -153,31 +145,19 @@ export default function GarageAnalytics() {
         const response = await api.get('/analytics/garage')
         const data: GarageAnalytics = response.data
         setAnalytics(data)
-
-        // Cache the data
-        localStorage.setItem(
-          cacheKey,
-          JSON.stringify({
-            timestamp: Date.now(),
-            data,
-          })
-        )
+        // Filed under this account, so the next one on the browser can't read it.
+        rememberGarageAnalytics(cacheOwner, data)
       } catch (err) {
         const errorMessage = getActionErrorMessage(err, t('garage.loadAction'))
         setError(errorMessage)
 
-        // If offline, try to load from cache
+        // If offline, fall back to this account's copy
         if (!navigator.onLine) {
-          const cached = localStorage.getItem(cacheKey)
+          const cached = readCachedGarageAnalytics(cacheOwner)
           if (cached) {
-            try {
-              const parsed = JSON.parse(cached)
-              setAnalytics(parsed.data)
-              setFromCache(true)
-              setError(t('garage.offlineCached'))
-            } catch {
-              // Invalid cache
-            }
+            setAnalytics(cached)
+            setFromCache(true)
+            setError(t('garage.offlineCached'))
           }
         }
       } finally {
@@ -186,7 +166,7 @@ export default function GarageAnalytics() {
     }
 
     fetchAnalytics()
-  }, [t])
+  }, [t, cacheOwner])
 
   if (loading) {
     return (
@@ -483,9 +463,10 @@ export default function GarageAnalytics() {
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-garage-border/40 overflow-hidden">
+                      {/* chart-bar-fill shades the colour in light mode so the thin bar clears 3:1. */}
                       <div
-                        className="h-full rounded-full"
-                        style={{ width: `${Math.max(c.percent, 2)}%`, backgroundColor: c.color }}
+                        className="h-full rounded-full chart-bar-fill"
+                        style={{ width: `${Math.max(c.percent, 2)}%`, ...({ '--bar-colour': c.color } as CSSProperties) }}
                       />
                     </div>
                   </div>
@@ -514,7 +495,7 @@ export default function GarageAnalytics() {
                     </div>
                     <div className="h-2 rounded-full bg-garage-border/40 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-(--accent-meter)"
                         style={{ width: `${maxVehicleCost > 0 ? (vehicle.totalCost / maxVehicleCost) * 100 : 0}%` }}
                       />
                     </div>

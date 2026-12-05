@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, type Resolver } from 'react-hook-form'
+import { useForm, type Resolver, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -14,6 +14,7 @@ import { formatDateForInput } from '../utils/dateUtils'
 import { useFormSubmit } from '../hooks/useFormSubmit'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
 import { withUnitSession } from '../contexts/UnitSession'
+import { syncedHint } from '../utils/readingSource'
 
 interface OdometerRecordFormProps {
   vin: string
@@ -22,9 +23,14 @@ interface OdometerRecordFormProps {
   onSuccess: () => void
 }
 
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<OdometerRecordFormData>> = ['date', 'odometer_km', 'notes']
+
 function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordFormProps) {
   const { t } = useTranslation('forms')
   const isEdit = !!record
+  // Says which record moves this reading, so an edit here isn't a surprise later.
+  const hint = record ? syncedHint(record, t) : null
   const createMutation = useCreateOdometerRecord(vin)
   const updateMutation = useUpdateOdometerRecord(vin)
   const u = useUnitFormat()
@@ -56,7 +62,7 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
       vin,
       date: data.date,
       odometer_km:
-        canonicalFromUnitField(String(odometerTyped ?? ''), odometerOrigin, u.distance) ??
+        canonicalFromUnitField(odometerTyped, odometerOrigin, u.distance) ??
         undefined,
       notes: data.notes,
     }
@@ -68,21 +74,16 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
     }
   }, [isEdit, vin, record, odometerOrigin, u.distance, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('odometer.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
-  const schema = useMemo(() => makeOdometerRecordSchema(t), [t])
+  const schema = useMemo(() => makeOdometerRecordSchema(t, u.distance), [t, u.distance])
 
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<OdometerRecordFormData>({
     resolver: zodResolver(schema) as Resolver<OdometerRecordFormData>,
     defaultValues: {
@@ -90,6 +91,13 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
       odometer_km: readNumber(odometerOrigin.display),
       notes: record?.notes || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('odometer.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS, units: { odometer_km: u.distance } },
   })
 
   return (
@@ -107,6 +115,8 @@ function OdometerRecordForm({ vin, record, onClose, onSuccess }: OdometerRecordF
       }
     >
         <form id="odometer-record-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {hint && <p className="text-sm text-text-mute">{hint}</p>}
+
           {error && (
             <div className="bg-danger/10 border border-danger rounded-lg p-3">
               <p className="text-sm text-danger">{error}</p>

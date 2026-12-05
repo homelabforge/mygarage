@@ -56,3 +56,27 @@ describe('HoursRecordForm — routing + exact dimensionless payload', () => {
     expect(document.getElementById('engine_hours')).toBeInTheDocument()
   })
 })
+
+describe('HoursRecordForm: a synced reading says what owns it', () => {
+  const reading = (source: string, synced: boolean): HoursRecord =>
+    ({
+      id: 7, vin: 'V1', date: '2026-01-01', engine_hours: '900.0', notes: 'mine', source, synced,
+      fuel_record_id: null, service_visit_id: null, created_at: '2026-01-01T00:00:00',
+    }) as unknown as HoursRecord
+
+  it('shows the hint for a fill-up row and keeps its note editable', () => {
+    render(<HoursRecordForm vin="V1" record={reading('fuel', true)} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    // main: no hint
+    expect(screen.getByText('common:readingSource.syncedHint')).toBeInTheDocument()
+    expect(document.getElementById('notes')).toBeEnabled()
+  })
+
+  it.each([
+    ['manual', false],
+    // A rotation has a tire source but no record to edit it from.
+    ['tire_rotation', false],
+  ])('shows no hint for a %s row (synced=%s)', (source, synced) => {
+    render(<HoursRecordForm vin="V1" record={reading(source, synced)} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.queryByText('common:readingSource.syncedHint')).toBeNull()
+  })
+})

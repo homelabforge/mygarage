@@ -606,10 +606,6 @@
     "notes": "Заметки",
     "recordCount": "Записей: {{count}}",
     "source": "Источник",
-    "sourceFuel": "Топливо",
-    "sourceManual": "Вручную",
-    "sourceServiceVisit": "Сервис",
-    "sourceTire": "Шина",
     "tableCaption": "История показаний моточасов",
     "title": "Показания моточасов",
     "loadAction": "загрузить показания моточасов"
@@ -898,6 +894,7 @@
     "noRecordsDesc": "Следите за пробегом автомобиля во времени",
     "notes": "Заметки",
     "recordCount": "Записей: {{count}}",
+    "source": "Источник",
     "tableCaption": "История показаний одометра",
     "title": "Показания одометра",
     "loadAction": "загрузить показания одометра"
@@ -1842,6 +1839,7 @@
       "fileTooLargeLimit": "Размер файла должен быть не более {{size}} МБ",
       "uploadSuccess": "Заводская наклейка загружена! Проверьте распознанные данные ниже.",
       "saveSuccess": "Данные заводской наклейки сохранены!",
+      "uploadUnconfirmed": "Не удалось подтвердить загрузку, поэтому она могла сохраниться. Закройте это окно, чтобы перезагрузить страницу, и проверьте наклейку, прежде чем загружать снова.",
       "dragDropPrompt": "Перетащите заводскую наклейку сюда или нажмите, чтобы выбрать",
       "selectFile": "Выбрать файл",
       "cancel": "Отмена",
@@ -1991,8 +1989,6 @@
     "confidenceHigh": "Высокая",
     "confidenceLow": "Низкая",
     "confidenceMedium": "Средняя",
-    "dragDrop": "Перетащите PDF полиса сюда",
-    "errorInvalidType": "Загрузите файл PDF",
     "extractedData": "Извлечённые данные",
     "or": "или",
     "parse": "Разобрать PDF",
@@ -2010,20 +2006,18 @@
     "vehicleNotInGarage": "Нет в гараже",
     "dragDropAny": "Перетащите PDF полиса или фото сюда",
     "errorInvalidTypeAny": "Загрузите файл PDF, JPEG, PNG или HEIC",
-    "aiNotConfigured": "Для чтения фото нужно распознавание документов ИИ (Настройки → Интеграции). Загрузите PDF или введите значения вручную.",
     "readByAi": "Прочитано визуальной моделью",
     "readFromPdf": "Прочитано из текста PDF",
     "vehicleMatchedByPlate": "Будет добавлен (сопоставлен по госномеру)",
     "confidenceRejected": "Отклонено"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Отслеживается автоматически через LiveLink",
     "importCompleted": "Импорт завершён: {{summary}}",
     "importErrored": "Ошибок: {{count}}",
-    "importErrorsLabel": "Ошибки",
+    "importErrors": "{{message}}. Ошибки: {{errors}}",
     "importImported": "Импортировано записей: {{count}}",
     "importSkipped": "Пропущено дубликатов: {{count}}",
-    "importWarningsLabel": "Предупреждения",
+    "importWarnings": "{{message}}. Предупреждения: {{warnings}}",
     "mileageColumn": "Пробег ({{unit}})"
   },
   "tollTransactionList": {

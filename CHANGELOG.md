@@ -9,9 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Log Reading on a tire takes notes, like editing a reading already did.
+- The odometer list shows where each reading came from, and a synced reading's edit form says which record it follows.
+- The engine hours list exports and imports its own CSV.
+- Financing records export to CSV, and the tax and financing lists both have an Export CSV button.
+- Export CSV on the Insurance page downloads every policy you can see, past ones included, one row per covered vehicle.
+- Policy photos are read without the vision model: with it off, the server reads them with OCR in English and French, upright, and says when a photo can't be read.
+- Search finds insurance policies by insurer, policy number or notes, expired ones included and accents matched in any case, and opens the Insurance page on that policy.
+- Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units (a fill with two fuels on one cost counts in spend, not the averages).
+- Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
 
 ### Changed
-- Every language now has every string: missing ones were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md).
+- Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
 - Existing translations got a full review: placeholder text, wrong meanings, typos and mixed terms fixed in all eight languages.
 - TRANSLATIONS.md shows each language's count of unreviewed drafts, including strings a machine kept in English.
 - The translation check also blocks empty strings, changed leading or trailing spaces, and placeholders English doesn't have, like `{{user.name}}`.
@@ -20,6 +28,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bun run i18n:stamp --draft-stale <lang>` marks a stale translation that still fits as a draft against today's English.
 - Confirmations use the app's own dialog instead of the browser's pop-up.
 - Family and user management open as side panels.
+- Driving insights come from one database query instead of reading every speed reading.
+- Unit conversions in forms and price columns go through one helper, and the units check refuses a `units-exempt` pragma that doesn't name a kind.
+- The LiveLink wiki explains how MyGarage reads the units in a Torque upload.
+- E2E installs no longer stall on font downloads.
+- The notification bell polls only while the tab has focus, and keeps its list when a poll fails.
+- Migration 097 no longer promises a later reminder check: a check it skipped stays off, and writes are still validated.
+- On-track reminder bars warm toward yellow once they're past half full.
+- Amber and teal progress bars are darker in light mode so they stay readable, Garage Analytics spend bars fill with the accent colour, and its category bars are shaded in light mode.
+- Uploaded PDFs are read from their first 20 pages of text or their first 5 scanned pages, read within 60 seconds (30 for a policy scan with AI reading on, so the model keeps its share), and a photo too big to fit in about 52 megapixels is refused with its own message, with AI reading on or off (a JPEG is read smaller instead).
+- PDF reads take turns, and an upload that waits more than 45 seconds is told to try again in a moment; a window sticker upload then says the sticker on file was kept and offers the retry.
+- A scanned policy that runs out of OCR time, or finds the PDF reader busy while rendering it, goes to the vision model with AI reading on; with it off, the pages read come back with a warning that the rest weren't. A reader busy before the scan is read, or with AI reading off, still says to try again.
+- A search hit or calendar link to a current policy opens the Insurance page with history off; only an expired policy turns it on.
+- CSV imports read column names in any case or spacing, and refuse a file with two columns for one name.
+- A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
+- A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
+- Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
@@ -34,6 +58,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drawer forms line up with their header.
 - Dashboard stat captions no longer split words.
 - The dashboard no longer scrolls sideways on phones narrower than 372px.
+- A vehicle's Analytics page loads once, with one spinner, in the vehicle's own distance unit.
+- LiveLink percentage readings get a fuel, engine or electrical category instead of Other; migration 165 files the existing ones.
+- Daily telemetry summaries cover household days instead of UTC days; migration 164 stores their date as a plain date.
+- The offline copy of Analytics is kept per account and cleared at logout.
+- Offline, the Analytics banner names the range the cached copy covers.
+- Restore refusals at startup read more plainly.
+- Report CSVs and the tax deduction PDF include service visits with no line items; their cost is blank when nothing was recorded.
+- PDF reports accept a lowercase currency code (gbp prints as GBP).
+- Report filters answer a malformed date or year 0 with a 422 naming the field, and an empty date or year means no filter.
+- A tire reading shows the corner the tire had on its date, in the API and the reading editor, where the mount history is dated.
+- The window sticker drawer reloads the vehicle page once, and after an upload it couldn't confirm it reloads on close instead of offering a retry that could race it.
+- A write no longer hangs when fetching the CSRF token stalls.
+- A tab still showing you signed in notices when sign-in was turned off elsewhere.
+- Signing out while a page was loading your account no longer marks this browser's offline data as yours.
+- A synced odometer or hour meter reading's note can be edited without cutting it loose from its record, a note can't fake that link, a same-day fill-up or visit adds its own reading instead of taking over one with a note, and editing the record never deletes a reading with a note.
+- Deleting a DEF record removes the odometer reading it synced, never a fill-up's, and editing a fill-up's DEF record no longer adds a second reading.
+- The notification bell says when it couldn't load your notifications, with a retry, instead of showing an empty inbox.
+- Deleting or re-dating a service visit, or clearing its reading, gives a same-day fill-up its reading back.
+- Editing a fill-up no longer leaves its DEF record's reading behind on the old date.
+- Export, report and analytics downloads, the Garage Analytics CSV included, are dated by the household's day instead of the server's or the browser's (the annual cost and tax deduction PDFs carry their report year), and the toll CSV keeps its dated name.
+- Importing the household insurance CSV on one vehicle is refused, since it would put every policy on that vehicle.
+- A tire CSV import refuses a file without a column only a tire file has (Size, DOT, Tread Depth, Min Tread, Pressure, Retired On or Position), so a DEF export can't come in as tires, imports a tire with a blank sidewall, skips blank rows, and doesn't count a retired tire as a stored one's duplicate.
+- A CSV import's out-of-range number is named by the file's column and unit, and NaN or Infinity is a row error instead of failing the upload.
+- A sideways window sticker photo is turned upright before it's read.
+- The API schema now describes the 422 body the server sends: `{error, message, details}` for a validation error, `{detail}` for anything else.
+- A server limit on a number shows under its field in your units (miles, gallons, °F), at the precision the field takes.
+- A rule the server checks, across the form, on a line item or coverage or on one field, shows its own words in the form's banner or toast instead of "check your input", and those words never name a field the way code does.
+- The warranty, engine hours, note and odometer forms show the server's message under the field it's about.
+- A new fill-up says it needs a reading and an amount before it's sent.
+- A reminder's interval can be negative for a mark already passed, as long as the target stays above zero; one at zero or below is refused before saving.
+- Agreeing to send a policy scan to an outside vision model sends only the file you agreed for, and a policy read that answers after you picked another file is dropped.
+- A policy link opens history only for a policy that has expired, checked against fresh lists, and a later link to a current policy doesn't keep it on.
+- A photo Pillow refuses as too large says so, and a little-endian BigTIFF fuel receipt is read.
+- An OBC trip duration over 10,000 hours is refused under its field; one past about 596,000 hours used to fail to save on PostgreSQL.
+- A save error on a field in a fuel record's closed More details panel opens the panel and shows the message; the save used to do nothing on screen.
+- A bad amount under folded « more coverages » on a policy opens the list and keeps it open while you fix it; the save used to do nothing on screen.
+- A fuel record on a range-extender EV has a litres box and one on a petrol plug-in with electric as its second fuel has a kWh box, a receipt read fills only the boxes the vehicle shows, and a charge receipt (kWh, no litres) is priced per kWh as printed, a fill per volume; a receipt price the vehicle has no box for is left out, and a receipt or pump price is cleared when the basis is changed.
+- A charge typed into the fuel form, on an EV, plug-in or range-extender, saves its price per kWh and a fuel fill per volume, the price basis offers only the amounts the vehicle has, and the total is worked out on the amount the price is for (none for a price per tank or per weight; an edit re-totals only when that amount, the price or the rebate changes, and saves once the vehicle has loaded; a new one priced on an empty or 0 amount asks for it before saving); a charge used to save as a per-volume price, divided by the gallon on gallon accounts.
+- EV charges saved per volume move to per kWh in migration 168 when they have no price, or when their own cost or two of the vehicle's other charges prove the price, restoring one the form divided by the gallon; the rest are left as they are.
+- A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
+- Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
 
 ## [3.11.3] - 2026-11-23
 

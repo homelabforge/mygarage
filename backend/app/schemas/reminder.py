@@ -35,6 +35,15 @@ DueStatus = Literal["overdue", "due_soon", "on_track", "snoozed"]
 ProgressBasis = Literal["date", "distance", "hours"]
 
 
+# The reminder rules, shown as is in the form's banner, so plain words only.
+# The service checks the merged state of an update with the same words.
+REMINDER_TYPE_REQUIRED = "Pick a reminder type, or make it repeat"
+DUE_DATE_REQUIRED = "This reminder needs a due date"
+DUE_MILEAGE_REQUIRED = "This reminder needs a due mileage"
+DUE_HOURS_REQUIRED = "This reminder needs due engine hours"
+SMART_NEEDS_ONE_TARGET = "A smart reminder needs a mileage or an engine hours target, not both"
+
+
 class ReminderCreate(BaseModel):
     """Schema for creating a vehicle reminder.
 
@@ -73,20 +82,18 @@ class ReminderCreate(BaseModel):
         if self.recurrence is not None:
             return self
         if self.reminder_type is None:
-            raise ValueError("reminder_type is required unless recurrence is given")
+            raise ValueError(REMINDER_TYPE_REQUIRED)
         if self.reminder_type in ("date", "both", "smart") and not self.due_date:
-            raise ValueError("due_date required for this reminder type")
+            raise ValueError(DUE_DATE_REQUIRED)
         if self.reminder_type in ("mileage", "both") and not self.due_mileage_km:
-            raise ValueError("due_mileage_km required for this reminder type")
+            raise ValueError(DUE_MILEAGE_REQUIRED)
         if self.reminder_type == "hours" and not self.due_hours:
-            raise ValueError("due_hours required for this reminder type")
+            raise ValueError(DUE_HOURS_REQUIRED)
         if self.reminder_type == "smart":
             has_mileage = self.due_mileage_km is not None
             has_hours = self.due_hours is not None
             if has_mileage == has_hours:
-                raise ValueError(
-                    "smart reminders require exactly one of due_mileage_km or due_hours"
-                )
+                raise ValueError(SMART_NEEDS_ONE_TARGET)
         return self
 
 

@@ -4,7 +4,7 @@ import calendar
 import logging
 from collections import defaultdict
 from datetime import date as date_type
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -75,7 +75,7 @@ from app.services.odometer_service import latest_odometer_km_and_date
 from app.services.service_visit_service import service_visit_cost_load_options
 from app.services.tire_service import TireService
 from app.utils.date_order import DATE_ORDER_PATTERN, resolve_date_order
-from app.utils.household_time import household_today
+from app.utils.household_time import household_now, household_today
 from app.utils.insurance_cost import accrued_cost, monthly_costs, paid_cost
 from app.utils.insurance_shares import effective_shares
 from app.utils.logging_utils import sanitize_for_log
@@ -1206,6 +1206,7 @@ async def get_vehicle_analytics(
         vin=vin,
         vehicle_name=vehicle_name,
         vehicle_type=vehicle.vehicle_type,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
+        distance_unit=vehicle.distance_unit,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
         statistics=statistics,
         statistics_as_paid=statistics_as_paid,
         cost_analysis=cost_analysis,
@@ -1572,7 +1573,9 @@ async def export_garage_analytics_pdf(
         pdf_buffer,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename=garage-analytics-{datetime.now().strftime('%Y%m%d-%H%M%S')}.pdf"
+            "Content-Disposition": (
+                f'attachment; filename="garage-analytics-{household_now():%Y%m%d-%H%M%S}.pdf"'
+            )
         },
     )
 
@@ -2010,10 +2013,10 @@ async def export_analytics_pdf(
     )
 
     # Return PDF as streaming response
-    filename = f"mygarage-analytics-{download_tag(vehicle, vehicle.nickname)}-{datetime.now().strftime('%Y%m%d')}.pdf"
+    filename = f"mygarage-analytics-{download_tag(vehicle, vehicle.nickname)}-{household_today().strftime('%Y%m%d')}.pdf"
 
     return StreamingResponse(
         pdf_buffer,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

@@ -13,17 +13,21 @@ from sqlalchemy.sql.base import ExecutableOption
 
 from app.models import (
     FuelRecord,
+    Tire,
 )
 from app.models._types import ScaledNumeric
-from app.routes.import_data._common import parse_decimal
+from app.routes.import_data._common import _RowError, parse_decimal
 from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
     MASS,
+    MIN_TREAD,
+    PRESSURE,
     PRICE_PER_VOLUME,
     PROPANE_VOLUME,
     SPEED,
     TEMPERATURE,
+    TREAD_DEPTH,
     VOLUME,
     CsvUnitContext,
 )
@@ -242,6 +246,9 @@ _COLUMN_SCALE: Mapping[str, Decimal] = {
     SPEED: _column_step(FuelRecord.obc_avg_speed_kmh),
     PROPANE_VOLUME: _column_step(FuelRecord.propane_liters),
     MASS: _column_step(FuelRecord.tank_size_kg),
+    TREAD_DEPTH: _column_step(Tire.tread_depth_mm),
+    MIN_TREAD: _column_step(Tire.min_tread_mm),
+    PRESSURE: _column_step(Tire.pressure_kpa),
 }
 
 
@@ -261,6 +268,25 @@ def _at_scale(value: Decimal | None, scale: Decimal) -> Decimal | None:
         return value
 
 
+def _finite(header: str, value: Decimal | None) -> Decimal | None:
+    """The cell's number, or a row error for NaN or Infinity. A signalling NaN
+    raises on the first sum, past every importer's ValueError catch."""
+    if value is not None and not value.is_finite():
+        raise _RowError(f"{header} must be a number")
+    return value
+
+
+def _converted(
+    units: CsvUnitContext, quantity: str, header: str, value: Decimal | None
+) -> Decimal | None:
+    """`value` in canonical storage, or a row error when it's no finite number
+    or too big to convert."""
+    try:
+        return units.to_canonical(quantity, _finite(header, value))
+    except ArithmeticError as e:  # decimal's Overflow and InvalidOperation
+        raise _RowError(f"{header} is too large") from e
+
+
 def _canonical_cell(units: CsvUnitContext, row: Mapping[str, Any], quantity: str) -> Decimal | None:
     """One row's `quantity`, converted into canonical metric storage.
 
@@ -272,7 +298,7 @@ def _canonical_cell(units: CsvUnitContext, row: Mapping[str, Any], quantity: str
     header = units.column(quantity)
     if header is None:
         return None
-    value = units.to_canonical(quantity, parse_decimal(row.get(header, "")))
+    value = _converted(units, quantity, header, parse_decimal(row.get(header, "")))
     # R7: a converted figure is rounded to its column's scale here, so the bounds
     # check and the key see what the bind will store; a canonical one is left as given.
     return _at_scale(value, _COLUMN_SCALE[quantity]) if units.converts(quantity) else value

@@ -212,10 +212,10 @@ describe('ServiceVisitForm — engine-hours usage tracking (Task 14)', () => {
 // "every line item needs a description" guard without touching the (here
 // real, unstubbed) LineItemEditor.
 describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () => {
-  const axios422 = (detail: unknown): unknown => ({
+  const axios422 = (details: unknown): unknown => ({
     isAxiosError: true,
     message: 'Request failed with status code 422',
-    response: { status: 422, data: { detail } },
+    response: { status: 422, data: { error: true, message: 'Validation error', details } },
   })
 
   function editableVisit(): ServiceVisit {
@@ -308,7 +308,43 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
-    expect(await screen.findByText('Failed to service.saveAction. Please check your input.')).toBeInTheDocument()
+    // A rule the server put into words says them, since no field can.
+    expect(await screen.findByText('Vendor not found')).toBeInTheDocument()
+  })
+
+  it("a line item reminder's rule reads in the banner in its own words, said once", async () => {
+    // ReminderCreate's rule on two line items answers at each one's own loc,
+    // which no field shows. The words are the server's, not "check your input".
+    mockedApiPut.mockRejectedValueOnce(axios422([
+      { type: 'value_error', loc: ['body', 'line_items', '0', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+      { type: 'value_error', loc: ['body', 'line_items', '1', 'reminder'], msg: 'Value error, This reminder needs a due date' },
+    ]))
+    render(<ServiceVisitForm {...DEFAULT_PROPS} visit={editableVisit()} />)
+    await waitFor(() => expect(odometerInput()).toBeInTheDocument())
+
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(await screen.findByText('This reminder needs a due date')).toBeInTheDocument()
+  })
+
+  it('a bound on the odometer reads in km for a km user', async () => {
+    mockedApiPut.mockRejectedValueOnce(axios422([
+      {
+        type: 'less_than_equal',
+        loc: ['body', 'odometer_km'],
+        msg: 'Input should be less than or equal to 99999999.99',
+        ctx: { le: 99999999.99 },
+      },
+    ]))
+    render(<ServiceVisitForm {...DEFAULT_PROPS} visit={editableVisit()} />)
+    await waitFor(() => expect(odometerInput()).toBeInTheDocument())
+
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() =>
+      expect(document.getElementById('service-odometer-error')).toHaveTextContent('Must be at most 99,999,999 km')
+    )
   })
 
   it('a 422 with one mapped field and one unmapped field shows BOTH the field message and the banner', async () => {
@@ -325,6 +361,6 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     await waitFor(() =>
       expect(screen.getByText('Notes must be 5000 characters or fewer')).toBeInTheDocument()
     )
-    expect(screen.getByText('Failed to service.saveAction. Please check your input.')).toBeInTheDocument()
+    expect(screen.getByText('Vendor not found')).toBeInTheDocument()
   })
 })

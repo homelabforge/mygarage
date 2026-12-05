@@ -43,6 +43,9 @@ from app.utils.csv_units import (
     MILEAGE_LIMIT_DISTANCE,
     ODOMETER_DISTANCE,
     READING_DISTANCE,
+    TIRE_MIN_TREAD,
+    TIRE_PRESSURE,
+    TIRE_TREAD_DEPTH,
     QuantitySpec,
     build_csv_unit_context,
     mass_factor,
@@ -420,6 +423,9 @@ class TestEmissionMeetsTheImporter:
         "OBC Avg Speed (km/h)": (FUEL_SPEED, "speed"),
         "Propane Volume (L)": (FUEL_PROPANE_VOLUME, "propane_volume"),
         "Tank Size (kg)": (FUEL_TANK_SIZE, "mass"),
+        "Tread Depth (mm)": (TIRE_TREAD_DEPTH, "tread_depth"),
+        "Min Tread (mm)": (TIRE_MIN_TREAD, "min_tread"),
+        "Pressure (kpa)": (TIRE_PRESSURE, "pressure"),
     }
 
     def test_every_emitted_column_is_declared_here(self) -> None:

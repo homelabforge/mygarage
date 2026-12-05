@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.utils import pdf_components, pdf_generator
+from app.utils import household_time
 
 PERIOD = {"start_date": "2026-01-02", "end_date": "2026-12-03"}
 # The report body's "Report Generated" line, numeric date and a 12-hour clock.
@@ -101,7 +101,7 @@ class TestReportDateOrder:
         path: str,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(pdf_generator, "datetime", _FrozenDatetime)
+        monkeypatch.setattr(household_time, "datetime", _FrozenDatetime)
         base = f"/api/vehicles/{test_vehicle['vin']}/reports/{path}"
         sep = "&" if "?" in path else "?"
         days = []
@@ -138,7 +138,7 @@ class TestReportDateOrder:
             if which == "vehicle"
             else "/api/analytics/garage/export"
         )
-        monkeypatch.setattr(pdf_components, "datetime", _FrozenDatetime)
+        monkeypatch.setattr(household_time, "datetime", _FrozenDatetime)
         dmy = await client.get(url, headers=auth_headers, params={"date_format": "dmy"})
         mdy = await client.get(url, headers=auth_headers, params={"date_format": "mdy"})
         assert dmy.status_code == 200, dmy.text

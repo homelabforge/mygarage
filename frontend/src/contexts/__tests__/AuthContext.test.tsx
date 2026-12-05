@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { useState } from 'react'
+import { useState, type ReactElement } from 'react'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { onlineManager } from '@tanstack/react-query'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
@@ -25,6 +25,7 @@ vi.mock('../../services/api', () => {
     getCSRFToken: vi.fn(),
     clearCSRFToken: vi.fn(),
     setApiAuthMode: vi.fn(),
+    setAuthStaleHandler: vi.fn(),
   }
 })
 
@@ -35,23 +36,27 @@ import { getHouseholdTimeZone, setHouseholdTimeZone } from '../../constants/i18n
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockedApi = api as any
 
+// Whose offline copies these are (utils/offlineData.ts).
+const MARKER = 'offline-data-owner'
+
 // Test component to expose auth context values
 function AuthConsumer() {
   const { user, isAuthenticated, isAdmin, loading, authMode, login, logout, register } = useAuth()
   // Captures whatever login()/register() reject with, unmodified, so tests can
   // inspect its shape (real AxiosError vs a pre-flattened plain Error).
   const [caughtError, setCaughtError] = useState<unknown>(null)
+  const [logoutResult, setLogoutResult] = useState<string>('pending')
   return (
     <div>
+      <span data-testid="logout-result">{logoutResult}</span>
       <span data-testid="loading">{String(loading)}</span>
       <span data-testid="authenticated">{String(isAuthenticated)}</span>
       <span data-testid="admin">{String(isAdmin)}</span>
       <span data-testid="auth-mode">{authMode}</span>
       <span data-testid="username">{user?.username || 'none'}</span>
-      <span data-testid="caught-error-detail">
+      <span data-testid="caught-error-body">
         {JSON.stringify(
-          (caughtError as { response?: { data?: { detail?: unknown } } } | null)?.response?.data
-            ?.detail ?? null
+          (caughtError as { response?: { data?: unknown } } | null)?.response?.data ?? null
         )}
       </span>
       <span data-testid="caught-error-is-axios">
@@ -61,7 +66,7 @@ function AuthConsumer() {
       <button onClick={() => login('testuser', 'wrongpass').catch(setCaughtError)}>
         Login (bad credentials)
       </button>
-      <button onClick={() => logout()}>Logout</button>
+      <button onClick={() => void logout().then((ok) => setLogoutResult(String(ok)))}>Logout</button>
       <button onClick={() => register('newuser', 'new@test.com', 'pass123')}>Register</button>
       <button onClick={() => register('newuser', 'new@test.com', 'weak').catch(setCaughtError)}>
         Register (weak password)
@@ -74,6 +79,7 @@ describe('AuthContext', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
+    localStorage.clear()
   })
 
   it('useAuth throws when used outside AuthProvider', () => {
@@ -246,7 +252,7 @@ describe('AuthContext', () => {
       return Promise.reject(new Error('Not found'))
     })
 
-    renderWithQueryClient(
+    const { client } = renderWithQueryClient(
       <AuthProvider>
         <AuthConsumer />
       </AuthProvider>
@@ -255,9 +261,16 @@ describe('AuthContext', () => {
     await waitFor(() => {
       expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
     })
+    expect(localStorage.getItem(MARKER)).toBe('1')
 
     // Mock logout API call
     mockedApi.post.mockResolvedValueOnce({})
+    // Offline copies: this account's analytics, an old VIN-only one, a vehicle,
+    // and what the pages had in memory.
+    localStorage.setItem('analytics-cache-1-V1', '{}')
+    localStorage.setItem('analytics-cache-V1', '{}')
+    localStorage.setItem('vehicle-cache-V1', '{}')
+    client.setQueryData(['vehicles'], [{ vin: 'V1' }])
 
     await act(async () => {
       screen.getByText('Logout').click()
@@ -266,9 +279,82 @@ describe('AuthContext', () => {
     await waitFor(() => {
       expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
       expect(screen.getByTestId('username')).toHaveTextContent('none')
+      expect(screen.getByTestId('logout-result')).toHaveTextContent('true')
     })
 
     expect(clearCSRFToken).toHaveBeenCalled()
+    // The next account on this browser mustn't read any of it, offline or not.
+    expect(localStorage.getItem('analytics-cache-1-V1')).toBeNull()
+    expect(localStorage.getItem('analytics-cache-V1')).toBeNull()
+    expect(localStorage.getItem('vehicle-cache-V1')).toBeNull()
+    expect(client.getQueryData(['vehicles'])).toBeUndefined()
+    expect(localStorage.getItem(MARKER)).toBeNull()
+  })
+
+  it('a logout the server already forgot (401) still signs out and wipes', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') {
+        return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      }
+      if (url === '/auth/me') {
+        return Promise.resolve({ data: { id: 1, username: 'testuser', is_admin: false } })
+      }
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('authenticated')).toHaveTextContent('true'))
+
+    mockedApi.post.mockRejectedValueOnce({ response: { status: 401 } })
+    localStorage.setItem('vehicle-cache-V1', '{}')
+    await act(async () => {
+      screen.getByText('Logout').click()
+    })
+
+    // Pins out a logout that treats every failure as "still signed in": the
+    // cookie's already dead, so staying would just strand the user.
+    await waitFor(() => expect(screen.getByTestId('logout-result')).toHaveTextContent('true'))
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
+    expect(localStorage.getItem('vehicle-cache-V1')).toBeNull()
+  })
+
+  it('a logout the server never heard keeps you signed in and keeps the copies', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') {
+        return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      }
+      if (url === '/auth/me') {
+        return Promise.resolve({ data: { id: 1, username: 'testuser', is_admin: false } })
+      }
+      return Promise.reject(new Error('Not found'))
+    })
+    const { client } = renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('authenticated')).toHaveTextContent('true'))
+
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockedApi.post.mockRejectedValueOnce(new Error('Network Error'))
+    localStorage.setItem('vehicle-cache-V1', '{}')
+    client.setQueryData(['vehicles'], [{ vin: 'V1' }])
+    await act(async () => {
+      screen.getByText('Logout').click()
+    })
+
+    // Pins out the old carry-on-anyway logout: the HttpOnly cookie is still
+    // live, so the browser would be this account again once it's back online.
+    await waitFor(() => expect(screen.getByTestId('logout-result')).toHaveTextContent('false'))
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+    expect(localStorage.getItem('vehicle-cache-V1')).toBe('{}')
+    expect(client.getQueryData(['vehicles'])).toEqual([{ vin: 'V1' }])
+    expect(clearCSRFToken).not.toHaveBeenCalled()
+    expect(logged).toHaveBeenCalled()
   })
 
   it('register calls API with correct payload', async () => {
@@ -307,7 +393,7 @@ describe('AuthContext', () => {
   // (needed by parseApiError/applyServerErrors downstream in Login.tsx/
   // Register.tsx) was destroyed. Both must now propagate the original error
   // untouched.
-  it('register propagates the original AxiosError (array detail intact) instead of collapsing it to a string Error', async () => {
+  it('register propagates the original AxiosError (validation list intact) instead of collapsing it to a string Error', async () => {
     mockedApi.get.mockResolvedValueOnce({
       data: { settings: [{ key: 'auth_mode', value: 'none' }] },
     })
@@ -328,7 +414,7 @@ describe('AuthContext', () => {
     mockedApi.post.mockRejectedValueOnce({
       isAxiosError: true,
       message: 'Request failed with status code 422',
-      response: { status: 422, data: { detail: problemDetail } },
+      response: { status: 422, data: { error: true, message: 'Validation error', details: problemDetail } },
     })
 
     await act(async () => {
@@ -340,9 +426,9 @@ describe('AuthContext', () => {
     })
     // The array survived intact — NOT stringified via `new Error(array)`
     // (which would render as "[object Object],[object Object]"), NOT dropped.
-    const rendered = screen.getByTestId('caught-error-detail').textContent
+    const rendered = screen.getByTestId('caught-error-body').textContent
     expect(rendered).not.toContain('[object Object]')
-    expect(JSON.parse(rendered ?? 'null')).toEqual(problemDetail)
+    expect(JSON.parse(rendered ?? 'null').details).toEqual(problemDetail)
   })
 
   it('login propagates the original AxiosError instead of collapsing it to a string Error', async () => {
@@ -373,7 +459,7 @@ describe('AuthContext', () => {
     await waitFor(() => {
       expect(screen.getByTestId('caught-error-is-axios')).toHaveTextContent('true')
     })
-    expect(screen.getByTestId('caught-error-detail')).toHaveTextContent(
+    expect(screen.getByTestId('caught-error-body')).toHaveTextContent(
       'Incorrect username or password'
     )
   })
@@ -813,5 +899,340 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     await settle()
     expect(screen.getByTestId('state')).toHaveTextContent('none|none|America/Chicago|US')
     expect(client.getQueryData(publicSettingsQuery.queryKey)).toEqual(OLD)
+  })
+})
+
+describe('AuthContext claims the offline copies before anyone sees the user', () => {
+  // Mounts only once there's a user and reads the vehicle copy on that first
+  // render, like a page landing straight after sign-in would.
+  function FirstSight(): ReactElement {
+    const [seen] = useState(() => localStorage.getItem('vehicle-cache-V1') ?? 'gone')
+    return <span data-testid="first-sight">{seen}</span>
+  }
+  function Probe(): ReactElement {
+    const { user, login } = useAuth()
+    return (
+      <div>
+        <span data-testid="who">{user?.username ?? 'none'}</span>
+        {user ? <FirstSight /> : null}
+        <button onClick={() => void login('bob', 'pw').catch(() => {})}>Login</button>
+      </div>
+    )
+  }
+
+  const settings = (mode: string): { data: { settings: { key: string; value: string }[] } } => ({
+    data: { settings: [{ key: 'auth_mode', value: mode }] },
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sessionStorage.clear()
+    localStorage.clear()
+    // User 1 was here last.
+    localStorage.setItem(MARKER, '1')
+    localStorage.setItem('vehicle-cache-V1', '{"owner":1}')
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it("booting user 2 drops user 1's copies first", async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return Promise.resolve({ data: { id: 2, username: 'bob', is_admin: false } })
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('bob'))
+    // Pins out a claim that runs after the user is set (in an effect, say):
+    // the first page to mount would read user 1's vehicle.
+    expect(screen.getByTestId('first-sight')).toHaveTextContent('gone')
+    expect(localStorage.getItem('vehicle-cache-V1')).toBeNull()
+    // Pins out a stale auth mode that files everyone under 'local'.
+    expect(localStorage.getItem(MARKER)).toBe('2')
+  })
+
+  it("signing in as user 2 drops user 1's copies first", async () => {
+    // User 1's session expired, so boot finds nobody and leaves the copies.
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return Promise.reject({ response: { status: 401 } })
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me'))
+    expect(localStorage.getItem('vehicle-cache-V1')).toBe('{"owner":1}')
+
+    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    vi.mocked(getCSRFToken).mockReturnValue('c')
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/auth/me'
+        ? Promise.resolve({ data: { id: 2, username: 'bob', is_admin: false } })
+        : Promise.reject(new Error('Not found')),
+    )
+    await act(async () => {
+      screen.getByText('Login').click()
+    })
+
+    // Pins out a claim on the boot path only: form login sets the user itself.
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('bob'))
+    expect(screen.getByTestId('first-sight')).toHaveTextContent('gone')
+    expect(localStorage.getItem('vehicle-cache-V1')).toBeNull()
+    expect(localStorage.getItem(MARKER)).toBe('2')
+  })
+
+  it("files the copies under 'local' with sign-in off", async () => {
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/settings/public' ? Promise.resolve(settings('none')) : Promise.reject(new Error('Not found')),
+    )
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    // Pins out a none branch that skips the claim, leaving user 1's copies to
+    // whoever uses the open instance next.
+    await waitFor(() => expect(localStorage.getItem(MARKER)).toBe('local'))
+    expect(localStorage.getItem('vehicle-cache-V1')).toBeNull()
+  })
+})
+
+describe('AuthContext keeps one account from landing on another', () => {
+  function Probe(): ReactElement {
+    const { user, login, logout, refreshUser, refreshPublicSettings } = useAuth()
+    const [results, setResults] = useState<string>('')
+    return (
+      <div>
+        <span data-testid="who">{user?.username ?? 'none'}</span>
+        <span data-testid="results">{results}</span>
+        <button onClick={() => void login('bob', 'pw').catch(() => {})}>Login</button>
+        <button onClick={() => void refreshUser()}>refresh user</button>
+        <button onClick={() => void refreshPublicSettings()}>refresh settings</button>
+        <button
+          onClick={() => {
+            const first = logout()
+            const second = logout()
+            void Promise.all([first, second]).then((oks) => setResults(oks.join(',')))
+          }}
+        >
+          Logout twice
+        </button>
+      </div>
+    )
+  }
+
+  const ALICE = { id: 1, username: 'alice', is_admin: false }
+  const BOB = { id: 2, username: 'bob', is_admin: false }
+  const settings = (mode: string): { data: { settings: { key: string; value: string }[] } } => ({
+    data: { settings: [{ key: 'auth_mode', value: mode }] },
+  })
+  const meCalls = (): number =>
+    mockedApi.get.mock.calls.filter((call: unknown[]) => call[0] === '/auth/me').length
+
+  function serve(mode: string, me: () => Promise<unknown>): void {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings(mode))
+      if (url === '/auth/me') return me()
+      return Promise.reject(new Error('Not found'))
+    })
+  }
+
+  async function bootAsAlice(): Promise<ReturnType<typeof renderWithQueryClient>> {
+    serve('local', () => Promise.resolve({ data: ALICE }))
+    const rendered = renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('alice'))
+    return rendered
+  }
+
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sessionStorage.clear()
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('a refresh that lands after logout signs nobody back in', async () => {
+    await bootAsAlice()
+
+    // The refresh's /auth/me goes out and stays out...
+    let answerMe: () => void = () => {}
+    serve('local', () => new Promise((resolve) => (answerMe = () => resolve({ data: ALICE }))))
+    screen.getByText('refresh user').click()
+    await waitFor(() => expect(meCalls()).toBe(2))
+
+    // ...a logout goes all the way through...
+    mockedApi.post.mockResolvedValueOnce({})
+    await act(async () => {
+      screen.getByText('Logout twice').click()
+    })
+    await waitFor(() => expect(screen.getByTestId('results')).toHaveTextContent('true,true'))
+    expect(localStorage.getItem(MARKER)).toBeNull()
+
+    // ...and the late answer changes nothing. Pins out an adopt that only asks
+    // about the auth mode: it reclaimed the marker and put alice back.
+    await act(async () => {
+      answerMe()
+    })
+    await settle()
+    expect(screen.getByTestId('who')).toHaveTextContent('none')
+    expect(localStorage.getItem(MARKER)).toBeNull()
+  })
+
+  it('a refresh whose claim is still out when logout lands signs nobody back in', async () => {
+    await bootAsAlice()
+    const sweeps: (() => void)[] = []
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => sweeps.push(() => resolve([]))),
+    })
+    // No marker, so the refresh's claim has to sweep and waits on it.
+    localStorage.removeItem(MARKER)
+    screen.getByText('refresh user').click()
+    await waitFor(() => expect(sweeps).toHaveLength(1))
+
+    mockedApi.post.mockResolvedValueOnce({})
+    await act(async () => {
+      screen.getByText('Logout twice').click()
+    })
+    await waitFor(() => expect(sweeps).toHaveLength(2))
+    expect(screen.getByTestId('who')).toHaveTextContent('none')
+    expect(localStorage.getItem(MARKER)).toBeNull()
+
+    // Pins out an adopt that checks for a logout only before its claim, and a
+    // claim that writes alice's marker back once its sweep finishes.
+    await act(async () => {
+      sweeps.forEach((sweep) => sweep())
+    })
+    await settle()
+    expect(screen.getByTestId('who')).toHaveTextContent('none')
+    expect(localStorage.getItem(MARKER)).toBeNull()
+  })
+
+  it('two logouts at once send one POST', async () => {
+    await bootAsAlice()
+    let finish: () => void = () => {}
+    mockedApi.post.mockReturnValueOnce(new Promise((resolve) => (finish = () => resolve({}))))
+    mockedApi.post.mockResolvedValue({})
+
+    await act(async () => {
+      screen.getByText('Logout twice').click()
+    })
+    await act(async () => {
+      finish()
+    })
+
+    await waitFor(() => expect(screen.getByTestId('results')).toHaveTextContent('true,true'))
+    // Pins out an uncoalesced logout, which posted once per click.
+    expect(mockedApi.post.mock.calls.filter((call: unknown[]) => call[0] === '/auth/logout')).toHaveLength(1)
+  })
+
+  it("signing in as someone else drops the last account's queries, a same-user reload keeps them", async () => {
+    const { client } = await bootAsAlice()
+    client.setQueryData(['vehicles'], [{ vin: 'ALICE1' }])
+
+    // Same account again: nothing to drop.
+    screen.getByText('refresh user').click()
+    await waitFor(() => expect(meCalls()).toBe(2))
+    await settle()
+    expect(client.getQueryData(['vehicles'])).toEqual([{ vin: 'ALICE1' }])
+
+    // Bob signs in on top, without a logout in between.
+    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    vi.mocked(getCSRFToken).mockReturnValue('c')
+    serve('local', () => Promise.resolve({ data: BOB }))
+    await act(async () => {
+      screen.getByText('Login').click()
+    })
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('bob'))
+    // Pins out an adopt that never touches the query cache: bob read alice's vehicles.
+    expect(client.getQueryData(['vehicles'])).toBeUndefined()
+    // Instance settings aren't alice's, so they stay.
+    expect(client.getQueryData(publicSettingsQuery.queryKey)).toEqual(settings('local').data.settings)
+  })
+
+  it('reloads when another tab signs in as someone else or signs out', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    await bootAsAlice()
+    expect(localStorage.getItem(MARKER)).toBe('1')
+
+    const fire = (newValue: string | null, storageArea: Storage = localStorage): void => {
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: MARKER, oldValue: '1', newValue, storageArea }),
+        )
+      })
+    }
+
+    // Same account, or the other store: nothing to follow.
+    fire('1')
+    fire('2', sessionStorage)
+    expect(reload).not.toHaveBeenCalled()
+
+    // Pins out a tab that never listens: it kept showing alice under bob's marker.
+    fire('2')
+    expect(reload).toHaveBeenCalledTimes(1)
+    fire(null)
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it("a sign-in-off load that lands after sign-in came back on doesn't drop the user", async () => {
+    // Each claim's cache sweep waits on its own answer, so the order can be picked.
+    const sweeps: (() => void)[] = []
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => sweeps.push(() => resolve([]))),
+    })
+
+    // Boot finds sign-in off and its claim stays out...
+    serve('none', () => Promise.reject(new Error('Not found')))
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(sweeps).toHaveLength(1))
+
+    // ...a refresh finds it on again and alice's claim goes out too...
+    serve('local', () => Promise.resolve({ data: ALICE }))
+    screen.getByText('refresh settings').click()
+    await waitFor(() => expect(sweeps).toHaveLength(2))
+
+    // ...alice's lands first...
+    await act(async () => {
+      sweeps[1]()
+    })
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('alice'))
+
+    // ...then the sign-in-off one. Pins out the 'none' guard: it nulled alice.
+    await act(async () => {
+      sweeps[0]()
+    })
+    await settle()
+    expect(screen.getByTestId('who')).toHaveTextContent('alice')
   })
 })

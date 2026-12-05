@@ -16,6 +16,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
+from app.constants.fuel import UNKNOWN_FUEL_TYPE
 from app.schemas.vehicle import VehicleCreate, VehicleResponse, VehicleUpdate
 
 VIN = "1HGBH41JXMN109186"
@@ -63,11 +64,8 @@ class TestVehicleCreateFuelTypeNormalization:
     def test_unrecognized_value_raises_422(self):
         with pytest.raises(ValidationError) as excinfo:
             VehicleCreate.model_validate({**_create_kwargs(fuel_type="warp-core")})
-        message = str(excinfo.value)
-        assert "warp-core" in message
-        # Canonical values must be listed to guide the caller.
-        assert "gasoline" in message
-        assert "diesel" in message
+        # Plain words: a form's banner or toast can show it with no field beside it.
+        assert [e["msg"] for e in excinfo.value.errors()] == [f"Value error, {UNKNOWN_FUEL_TYPE}"]
 
     def test_secondary_fuel_type_is_also_normalized(self):
         v = VehicleCreate.model_validate({**_create_kwargs(fuel_type_secondary="Electric")})

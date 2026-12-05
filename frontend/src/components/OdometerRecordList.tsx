@@ -1,15 +1,16 @@
-import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
-import { Gauge, Plus, Edit, Trash2, Download, Upload, Radio } from 'lucide-react'
+import { Gauge, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { OdometerRecord } from '../types/odometer'
-import api from '../services/api'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useOdometerRecords, useDeleteOdometerRecord, useImportOdometerCSV } from '../hooks/queries/useOdometerRecords'
+import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { importToastDuration, listMessages } from '../utils/importSummary'
-import { Button, IconButton, Card, Mono, Badge, DataTable, EmptyState, useConfirm } from './ui'
+import { ODOMETER_IMPORT_KEYS, importCountSummary } from '../utils/importSummary'
+import { readingSourceLabel } from '../utils/readingSource'
+import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 
 interface OdometerRecordListProps {
@@ -22,113 +23,40 @@ interface OdometerRecordListProps {
 export default function OdometerRecordList({ vin, onAddClick, onEditClick }: OdometerRecordListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
-  const [exporting, setExporting] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const u = useUnitFormat()
 
   const { data, isLoading, error } = useOdometerRecords(vin)
   const deleteMutation = useDeleteOdometerRecord(vin)
   const importMutation = useImportOdometerCSV(vin)
+  const { fileInputRef, openPicker, onFileChange } = useCsvImportHandler({
+    send: importMutation.mutate,
+    summarize: (result) => importCountSummary(result, t, ODOMETER_IMPORT_KEYS),
+    listKeys: ODOMETER_IMPORT_KEYS,
+    action: t('odometerList.importAction'),
+  })
 
   const records = data?.records ?? []
   const latestOdometerKm = data?.latest_odometer_km != null
     ? (typeof data.latest_odometer_km === 'string' ? parseFloat(data.latest_odometer_km) : data.latest_odometer_km)
     : null
 
-  const handleExportCSV = async () => {
-    setExporting(true)
-    try {
-      // Export in the units the user actually reads. Storage is
-      // metric-canonical, so without this an imperial account got a
-      // metric file (#128). The backend stamps a `unit_system` column
-      // so re-importing converts back correctly.
-      //
-      // `units` is deliberately NOT sent. It used to carry `system`, the
-      // binary metric/imperial collapse of the account's volume unit, which
-      // meant an account with mixed preferences (km with UK gallons, say)
-      // asked for a clean preset and never received its own units. Omitting
-      // the parameter tells the backend to export in the caller's resolved
-      // unit set, which CSV schema v6 spells out per column
-      // (`Odometer (km)`, `Volume (gal_uk)`).
-      const response = await api.get(`/export/vehicles/${vin}/odometer/csv`, {
-        responseType: 'blob'
-      })
-
-      // Get the filename from Content-Disposition header
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'odometer_records.csv'
-
-      // Download the file
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('odometerList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click()
-  }
-
-  const handleImportCSV = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('skip_duplicates', 'true')
-
-    importMutation.mutate(formData, {
-      onSuccess: (result) => {
-        // Show results. Each clause is its own key so translators can inflect
-        // the counts independently.
-        const parts = [t('odometerRecordList.importImported', { count: result.success_count })]
-        if (result.skipped_count > 0) {
-          parts.push(t('odometerRecordList.importSkipped', { count: result.skipped_count }))
-        }
-        if (result.error_count > 0) {
-          parts.push(t('odometerRecordList.importErrored', { count: result.error_count }))
-        }
-        let message = t('odometerRecordList.importCompleted', { summary: parts.join(', ') })
-        // Errors then warnings, five of each at most. Backend strings go in
-        // verbatim, never routed through t().
-        const errors = result.errors ?? []
-        const warnings = result.warnings ?? []
-        if (errors.length > 0) {
-          message = `${message} - ${t('odometerRecordList.importErrorsLabel')}: ${listMessages(errors, t, ', ')}`
-        }
-        if (warnings.length > 0) {
-          message = `${message} - ${t('odometerRecordList.importWarningsLabel')}: ${listMessages(warnings, t, ', ')}`
-        }
-
-        const options = { duration: importToastDuration(errors, warnings) }
-        if (errors.length > 0) {
-          toast.error(message, options)
-        } else {
-          toast.success(message, options)
-        }
-      },
-      onError: (err) => {
-        toast.error(getActionErrorMessage(err, t('odometerList.importAction')))
-      },
-      onSettled: () => {
-        // Reset file input
-        if (fileInputRef.current) {
-          fileInputRef.current.value = ''
-        }
-      },
-    })
-  }
+  // Export in the units the user actually reads. Storage is
+  // metric-canonical, so without this an imperial account got a
+  // metric file (#128). The backend stamps a `unit_system` column
+  // so re-importing converts back correctly.
+  //
+  // `units` is deliberately NOT sent. It used to carry `system`, the
+  // binary metric/imperial collapse of the account's volume unit, which
+  // meant an account with mixed preferences (km with UK gallons, say)
+  // asked for a clean preset and never received its own units. Omitting
+  // the parameter tells the backend to export in the caller's resolved
+  // unit set, which CSV schema v6 spells out per column
+  // (`Odometer (km)`, `Volume (gal_uk)`).
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/odometer/csv`,
+    'odometer_records.csv',
+    t('odometerList.exportAction'),
+  )
 
   const handleDelete = async (recordId: number): Promise<void> => {
     if (!(await confirm({ message: t('odometerList.confirmDelete'), confirmLabel: t('common:delete') }))) {
@@ -152,18 +80,10 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
       id: 'mileage',
       header: t('odometerRecordList.mileageColumn', { unit: u.distance.label }),
       align: 'right',
-      render: (r) => (
-        <span className="inline-flex items-center justify-end gap-2">
-          <Mono>{u.distance.format(parseFloat(String(r.odometer_km)))}</Mono>
-          {(r as Record<string, unknown>).source === 'livelink' && (
-            <Badge tone="info" icon={Radio}>
-              <span className="sr-only">{t('odometerRecordList.autoTrackedByLiveLink')}</span>
-            </Badge>
-          )}
-        </span>
-      ),
+      render: (r) => <Mono>{u.distance.format(parseFloat(String(r.odometer_km)))}</Mono>,
     },
     { id: 'notes', header: t('odometerList.notes'), render: (r) => (r.notes ? r.notes : <span className="text-text-mute">-</span>) },
+    { id: 'source', header: t('odometerList.source'), render: (r) => readingSourceLabel(r.source, t) },
     {
       id: 'actions',
       header: t('odometerList.actions'),
@@ -210,8 +130,8 @@ export default function OdometerRecordList({ vin, onAddClick, onEditClick }: Odo
           <span className="text-sm text-text-mute">({t('odometerList.recordCount', { count: records.length })})</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCSV} className="hidden" />
-          <Button variant="secondary" icon={Upload} onClick={handleImportClick} loading={importMutation.isPending} title={t('odometerList.importFromCSV')}>
+          <input ref={fileInputRef} type="file" accept=".csv" onChange={onFileChange} className="hidden" />
+          <Button variant="secondary" icon={Upload} onClick={openPicker} loading={importMutation.isPending} title={t('odometerList.importFromCSV')}>
             {importMutation.isPending ? t('odometerList.importing') : t('odometerList.importCSV')}
           </Button>
           {records.length > 0 && (

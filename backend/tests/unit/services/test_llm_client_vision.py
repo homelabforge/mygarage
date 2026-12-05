@@ -10,7 +10,10 @@ what it sent before the refactor.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,7 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
-from app.services import llm_client
+from app.services import llm_client, read_budget
+from app.services.read_budget import ReadTimedOutError
 
 LLM_KEYS = ("llm_base_url", "llm_model", "llm_api_key", "llm_vision_model")
 
@@ -306,3 +310,219 @@ class TestProbe:
             result = await llm_client.probe(llm_settings, check_vision=False)
         assert result.valid is False
         assert "empty" in result.message
+
+
+def _timing_out_client(error: httpx.TimeoutException | None = None) -> Any:
+    """A patched ``httpx.AsyncClient`` whose ``post`` times out."""
+    instance = AsyncMock()
+    instance.post = AsyncMock(side_effect=error or httpx.ReadTimeout("slow model"))
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    return patch("httpx.AsyncClient", return_value=instance)
+
+
+def _timeout_of(client_cls: Any) -> httpx.Timeout:
+    """The timeout the code handed ``httpx.AsyncClient``."""
+    timeout = client_cls.call_args.kwargs["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    return timeout
+
+
+def _slow_endpoint(seconds: float) -> Any:
+    """An ``_endpoint`` stand-in that takes ``seconds`` to read the settings."""
+
+    async def endpoint(_db: Any, base_url: str | None = None) -> tuple[str, dict[str, str]]:
+        await asyncio.sleep(seconds)
+        return "http://127.0.0.1:11434/v1", {}
+
+    return endpoint
+
+
+class _Trickle(httpx.AsyncByteStream):
+    """A reply that sends one byte every 0.1 s: no single read is slow."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for index in range(len(self._body)):
+            await asyncio.sleep(0.1)
+            yield self._body[index : index + 1]
+
+
+def _trickling_client() -> Any:
+    """A real ``httpx.AsyncClient`` on a transport that trickles a valid reply
+    for about four seconds."""
+    body = json.dumps({"choices": [{"message": {"content": "late"}}]}).encode()
+    body = body + b" " * max(0, 40 - len(body))
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_Trickle(body))
+
+    real = httpx.AsyncClient
+
+    def make(**kwargs: Any) -> httpx.AsyncClient:
+        return real(transport=httpx.MockTransport(handler), **kwargs)
+
+    return patch("httpx.AsyncClient", side_effect=make)
+
+
+@pytest.mark.asyncio
+class TestReadBudget:
+    """A document read shares one deadline; the model call draws it down.
+    Outside a read (Ask My Garage, the connection test) the call keeps its own
+    cap, now a bound on the whole request."""
+
+    async def test_too_little_time_left_sends_nothing(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", read_budget.MIN_MODEL_SECONDS - 1)
+        patcher, post = _mock_client()
+        with patcher as client_cls:
+            async with read_budget.read_budget():
+                with pytest.raises(ReadTimedOutError):
+                    await llm_client.chat_completion(llm_settings, system="s", user="u")
+        client_cls.assert_not_called()
+        assert post.await_count == 0
+
+    async def test_time_spent_reading_settings_counts(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Enough time when the call starts, not after the endpoint lookup: no POST."""
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", read_budget.MIN_MODEL_SECONDS + 0.3)
+        monkeypatch.setattr(llm_client, "_endpoint", _slow_endpoint(0.6))
+        patcher, post = _mock_client()
+        with patcher as client_cls:
+            async with read_budget.read_budget():
+                with pytest.raises(ReadTimedOutError):
+                    await llm_client.chat_completion(llm_settings, system="s", user="u")
+        client_cls.assert_not_called()
+        assert post.await_count == 0
+
+    async def test_the_call_gets_only_the_time_left_after_setup(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 30.0)
+        monkeypatch.setattr(llm_client, "_endpoint", _slow_endpoint(0.6))
+        patcher, post = _mock_client()
+        with patcher as client_cls:
+            async with read_budget.read_budget():
+                await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=60.0)
+        timeout = _timeout_of(client_cls)
+        assert timeout.read is not None
+        # The half second the settings took is gone from the cap.
+        assert read_budget.MIN_MODEL_SECONDS <= timeout.read <= 29.5
+        assert timeout.connect == llm_client.CONNECT_TIMEOUT_SECONDS
+        assert post.await_count == 1
+
+    async def test_outside_a_budget_the_call_keeps_its_own_cap(self, llm_settings):
+        patcher, _post = _mock_client()
+        with patcher as client_cls:
+            await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=60.0)
+        timeout = _timeout_of(client_cls)
+        assert (timeout.read, timeout.write, timeout.pool) == (60.0, 60.0, 60.0)
+        assert timeout.connect == 10.0
+
+    async def test_connect_never_waits_longer_than_the_cap(self, llm_settings):
+        patcher, _post = _mock_client()
+        with patcher as client_cls:
+            await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=4.0)
+        assert _timeout_of(client_cls).connect == 4.0
+
+    async def test_a_model_timeout_inside_a_budget_is_read_timed_out(
+        self, llm_settings, caplog: pytest.LogCaptureFixture
+    ):
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _timing_out_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.vision_completion(
+                            llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                        )
+        ours = [r for r in caplog.records if r.name == "app.services.llm_client"]
+        assert [r.levelno for r in ours] == [logging.WARNING]
+
+    async def test_the_models_own_cap_is_logged_as_the_model(
+        self, llm_settings, caplog: pytest.LogCaptureFixture
+    ):
+        """90 s of budget against a 60 s cap: the model was slow, the read wasn't."""
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _timing_out_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.chat_completion(
+                            llm_settings, system="s", user="u", timeout=60.0
+                        )
+        ours = [r.getMessage() for r in caplog.records if r.name == "app.services.llm_client"]
+        assert len(ours) == 1
+        assert "longer than its 60 s cap" in ours[0]
+
+    async def test_the_budget_running_out_is_logged_as_the_budget(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ):
+        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 30.0)
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _timing_out_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.chat_completion(
+                            llm_settings, system="s", user="u", timeout=60.0
+                        )
+        ours = [r.getMessage() for r in caplog.records if r.name == "app.services.llm_client"]
+        assert len(ours) == 1
+        assert "budget" in ours[0]
+        assert "longer than its" not in ours[0]
+
+    async def test_an_unreachable_endpoint_is_the_502_even_inside_a_budget(
+        self, llm_settings, caplog: pytest.LogCaptureFixture
+    ):
+        """A connect timeout is the endpoint being down, not a slow read."""
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _timing_out_client(httpx.ConnectTimeout("no route")):
+                async with read_budget.read_budget():
+                    with pytest.raises(HTTPException) as exc:
+                        await llm_client.chat_completion(llm_settings, system="s", user="u")
+        assert exc.value.status_code == 502
+        assert exc.value.detail == "LLM endpoint request failed"
+        ours = [r for r in caplog.records if r.name == "app.services.llm_client"]
+        assert [r.levelno for r in ours] == [logging.ERROR]
+
+    async def test_a_model_timeout_outside_a_budget_is_still_the_502(self, llm_settings):
+        with _timing_out_client():
+            with pytest.raises(HTTPException) as exc:
+                await llm_client.chat_completion(llm_settings, system="s", user="u")
+        assert exc.value.status_code == 502
+        assert exc.value.detail == "LLM endpoint request failed"
+
+    async def test_a_trickling_reply_is_cut_at_the_cap_outside_a_budget(self, llm_settings):
+        """Every byte comes quickly, so httpx's per-read timeout never fires;
+        the cap bounds the whole request."""
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with _trickling_client():
+            with pytest.raises(HTTPException) as exc:
+                await llm_client.chat_completion(llm_settings, system="s", user="u", timeout=0.5)
+        assert exc.value.status_code == 502
+        assert exc.value.detail == "LLM endpoint request failed"
+        assert loop.time() - started < 2.5
+
+    async def test_a_trickling_reply_inside_a_budget_is_read_timed_out(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ):
+        monkeypatch.setattr(read_budget, "MIN_MODEL_SECONDS", 0.0)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with caplog.at_level(logging.INFO, logger="app.services.llm_client"):
+            with _trickling_client():
+                async with read_budget.read_budget():
+                    with pytest.raises(ReadTimedOutError):
+                        await llm_client.chat_completion(
+                            llm_settings, system="s", user="u", timeout=0.5
+                        )
+        assert loop.time() - started < 2.5
+        ours = [r.getMessage() for r in caplog.records if r.name == "app.services.llm_client"]
+        assert len(ours) == 1
+        # The timer's TimeoutError has no text of its own; the line still says what happened.
+        assert not ours[0].rstrip().endswith(":")
+        # It names the cap once, and doesn't repeat it as the reason.
+        assert ours[0].count("0.5 s") == 1

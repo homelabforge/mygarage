@@ -307,7 +307,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Рассчитано автоматически",
   "characters": "символов",
-  "checkFields": "Проверьте эти поля: {{fields}}",
   "clear": "Очистить",
   "create": "Создать",
   "dashboard": "Панель управления",
@@ -520,7 +519,8 @@
       "partNumberTooLong": "Слишком длинный номер детали",
       "barcodeTooLong": "Слишком длинный штрихкод (не более 64 символов)",
       "categoryTooLong": "Слишком длинное название категории",
-      "notesTooLong": "Слишком длинные примечания"
+      "notesTooLong": "Слишком длинные примечания",
+      "volumeUnitInvalid": "Выберите единицу из списка."
     },
     "tollTag": {
       "countryRequired": "Выберите страну или «Другая», если нужной нет в списке",
@@ -710,5 +710,21 @@
   "numberInput": {
     "readAs": "Читается как {{value}}",
     "invalidField": "{{field}}: введите число"
+  },
+  "readingSource": {
+    "manual": "Вручную",
+    "livelink": "LiveLink",
+    "webhook": "Вебхук",
+    "fuel": "Заправка",
+    "service_visit": "Сервис",
+    "def": "Покупка DEF",
+    "tire": "Шина",
+    "syncedHint": "Синхронизировано из записи «{{source}}». Изменение записи «{{source}}» обновит это показание.",
+    "hint": {
+      "fuel": "заправка",
+      "service_visit": "сервисный визит",
+      "def": "покупка DEF",
+      "tire": "событие шины"
+    }
   }
 }

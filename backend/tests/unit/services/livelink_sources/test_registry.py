@@ -53,7 +53,7 @@ def test_valid_kinds_is_the_source_of_truth(reg):
 
 
 def test_registering_a_duplicate_kind_is_an_error(reg):
-    with pytest.raises(ValueError, match="alpha"):
+    with pytest.raises(RuntimeError, match="alpha"):
         reg.register(_Alpha())
 
 
@@ -123,7 +123,7 @@ def test_a_policy_that_reaches_sessions_without_the_capability_is_refused():
         async def parse(self, env):
             return None
 
-    with pytest.raises(ValueError, match="DRIVE_SESSION"):
+    with pytest.raises(RuntimeError, match="DRIVE_SESSION"):
         registry.SourceRegistry().register(_Sneaky())
 
 
@@ -138,7 +138,7 @@ def test_sync_odometer_without_the_capability_is_refused():
         async def parse(self, env):
             return None
 
-    with pytest.raises(ValueError, match="ODOMETER"):
+    with pytest.raises(RuntimeError, match="ODOMETER"):
         registry.SourceRegistry().register(_Sneaky2())
 
 

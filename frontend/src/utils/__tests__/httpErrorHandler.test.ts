@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseApiError, getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
+import { parseApiError, getActionErrorMessage, actionErrorMessage, statusDetail } from '@/utils/httpErrorHandler'
 
 const axios422 = (detail: unknown): unknown => ({
   isAxiosError: true,
@@ -7,7 +7,9 @@ const axios422 = (detail: unknown): unknown => ({
   response: { status: 422, data: { detail } },
 })
 
-describe('parseApiError on a FastAPI 422', () => {
+// FastAPI's default 422 (and a raised HTTPException) puts it under `detail`.
+// MyGarage's handler never sends this list shape, but the parser keeps the fallback.
+describe("parseApiError on FastAPI's default 422, the `detail` fallback", () => {
   it('extracts field problems instead of stringifying the array', () => {
     const parsed = parseApiError(axios422([
       { type: 'decimal_parsing', loc: ['body', 'deductible'], msg: 'Input should be a valid decimal', input: '' },
@@ -95,6 +97,61 @@ describe("parseApiError on MyGarage's own 422 envelope", () => {
     ])
     // Still never a toast string: the list is field content only.
     expect(parsed.detail).toBeUndefined()
+  })
+})
+
+describe('a 422 whose problem is the whole body', () => {
+  const envelope = (details: unknown): unknown => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: { status: 422, data: { error: true, message: 'Validation error', details } },
+  })
+
+  it("puts the model's own message in the banner, without Pydantic's prefix", () => {
+    const err = envelope([
+      { type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' },
+    ])
+    expect(getActionErrorMessage(err, 'save the record')).toBe('end date must be after start date')
+    expect(parseApiError(err).message).toBe('end date must be after start date')
+  })
+
+  it('says it, then "check your input" for a field problem nothing shows', () => {
+    const err = envelope([
+      { type: 'value_error', loc: ['body'], msg: 'Value error, end date must be after start date' },
+      { type: 'missing', loc: ['body', 'not_on_this_form'], msg: 'Field required' },
+    ])
+    expect(getActionErrorMessage(err, 'save the record')).toBe(
+      'end date must be after start date. Failed to save the record. Please check your input.'
+    )
+  })
+
+  it('joins two whole-body messages as sentences, with no double period', () => {
+    for (const first of ['Value error, The end date is too early', 'Value error, The end date is too early.']) {
+      const err = envelope([
+        { type: 'value_error', loc: ['body'], msg: first },
+        { type: 'assertion_error', loc: ['body'], msg: 'The start date is too late' },
+      ])
+      expect(getActionErrorMessage(err, 'save the record')).toBe('The end date is too early. The start date is too late')
+    }
+  })
+
+  it('keeps "check your input" for a body problem that is not a rule of the form', () => {
+    for (const problem of [
+      { type: 'missing', loc: ['body'], msg: 'Field required' },
+      { type: 'model_attributes_type', loc: ['body'], msg: 'Input should be a valid dictionary or object to extract fields from' },
+    ]) {
+      expect(getActionErrorMessage(envelope([problem]), 'save the record')).toBe(
+        'Failed to save the record. Please check your input.'
+      )
+    }
+  })
+
+  it('keeps "check your input" for a 422 whose problems all name fields', () => {
+    const err = envelope([{ type: 'missing', loc: ['body', 'not_on_this_form'], msg: 'Field required' }])
+    expect(getActionErrorMessage(err, 'save the record')).toBe(
+      'Failed to save the record. Please check your input.'
+    )
+    expect(parseApiError(err).detail).toBeUndefined()
   })
 })
 
@@ -265,5 +322,15 @@ describe('an already-parsed error', () => {
     // JSON drops the stamp, so the copy is parsed like any unknown value.
     const lookalike: unknown = JSON.parse(JSON.stringify(parseApiError(err403)))
     expect(parseApiError(lookalike).message).toBe('An unexpected error occurred.')
+  })
+})
+
+describe('statusDetail', () => {
+  it('hands back the detail only for the status asked about', () => {
+    const conflict = { response: { status: 409, data: { detail: 'ai_reading_not_configured' } } }
+    expect(statusDetail(conflict, 409)).toBe('ai_reading_not_configured')
+    expect(statusDetail(conflict, 422)).toBeUndefined()
+    expect(statusDetail(new Error('network'), 409)).toBeUndefined()
+    expect(statusDetail(null, 409)).toBeUndefined()
   })
 })

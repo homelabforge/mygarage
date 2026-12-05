@@ -49,6 +49,7 @@ vi.mock('../../hooks/queries/useTires', () => ({
   useDeleteTireReading: () => ({ mutate: vi.fn(), isPending: false }),
   useTireSets: () => useTireSetsMock(),
   useCreateTireSet: () => useCreateTireSetMock(),
+  useImportTiresCSV: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTireSet: () => noop(),
   useDeleteTireSet: () => noop(),
   useMountTireSet: () => useMountTireSetMock(),

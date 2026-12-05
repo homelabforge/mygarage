@@ -17,6 +17,7 @@
   "appearance": "Оформление",
   "accent": "Акцентный цвет",
   "accentError": "Ошибка сохранения акцентного цвета",
+  "logoutFailed": "Не удалось выйти. Вы всё ещё в системе.",
   "accents": {
     "blue": "Синий",
     "amber": "Янтарный",
@@ -42,6 +43,7 @@
   "notificationsEmptyTitle": "Нет уведомлений",
   "notificationsEmptyBody": "Всё просмотрено. Новые оповещения появятся здесь.",
   "notificationsLoading": "Загрузка уведомлений…",
+  "notificationsLoadError": "Не удалось загрузить уведомления.",
   "notificationsDismiss": "Скрыть",
   "notificationsDismissAll": "Скрыть все",
   "notificationsOverdue": "Просрочено",

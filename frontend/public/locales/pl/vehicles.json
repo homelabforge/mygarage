@@ -606,10 +606,6 @@
     "notes": "Notatki",
     "recordCount": "Wpisy: {{count}}",
     "source": "Źródło",
-    "sourceFuel": "Paliwo",
-    "sourceManual": "Ręcznie",
-    "sourceServiceVisit": "Serwis",
-    "sourceTire": "Opona",
     "tableCaption": "Historia odczytów motogodzin",
     "title": "Odczyty motogodzin",
     "loadAction": "wczytać odczytów motogodzin"
@@ -898,6 +894,7 @@
     "noRecordsDesc": "Śledź przebieg swojego pojazdu w czasie",
     "notes": "Notatki",
     "recordCount": "Wpisy: {{count}}",
+    "source": "Źródło",
     "tableCaption": "Historia stanów licznika",
     "title": "Odczyty stanu licznika",
     "loadAction": "załadować stanów licznika"
@@ -1842,6 +1839,7 @@
       "fileTooLargeLimit": "Rozmiar pliku nie może przekraczać {{size}} MB",
       "uploadSuccess": "Przesłano naklejkę na szybę! Sprawdź poniżej wyodrębnione dane.",
       "saveSuccess": "Zapisano dane naklejki na szybę!",
+      "uploadUnconfirmed": "Nie udało się potwierdzić przesłania, więc mogło zostać zapisane. Zamknij to okno, aby odświeżyć stronę, a potem sprawdź naklejkę, zanim prześlesz ją ponownie.",
       "dragDropPrompt": "Przeciągnij i upuść tutaj naklejkę na szybę lub kliknij, aby wybrać plik",
       "selectFile": "Wybierz plik",
       "cancel": "Anuluj",
@@ -1991,8 +1989,6 @@
     "confidenceHigh": "Wysoka",
     "confidenceLow": "Niska",
     "confidenceMedium": "Średnia",
-    "dragDrop": "Przeciągnij i upuść tutaj PDF polisy",
-    "errorInvalidType": "Prześlij plik PDF",
     "extractedData": "Wyodrębnione dane",
     "or": "lub",
     "parse": "Analizuj PDF",
@@ -2010,20 +2006,18 @@
     "vehicleNotInGarage": "Brak w Twoim garażu",
     "dragDropAny": "Przeciągnij i upuść tutaj PDF lub zdjęcie polisy",
     "errorInvalidTypeAny": "Prześlij plik PDF, JPEG, PNG lub HEIC",
-    "aiNotConfigured": "Odczyt zdjęcia wymaga odczytu dokumentów przez AI (Ustawienia → Integracje). Prześlij PDF lub wpisz wartości ręcznie.",
     "readByAi": "Odczytane przez model wizyjny",
     "readFromPdf": "Odczytane z tekstu PDF",
     "vehicleMatchedByPlate": "Zostanie dodany (dopasowano po numerze rejestracyjnym)",
     "confidenceRejected": "Odrzucono"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Śledzone automatycznie przez LiveLink",
     "importCompleted": "Import zakończony: {{summary}}",
     "importErrored": "błędy ({{count}})",
-    "importErrorsLabel": "Błędy",
+    "importErrors": "{{message}} - Błędy: {{errors}}",
     "importImported": "zaimportowane wpisy ({{count}})",
     "importSkipped": "pominięte duplikaty ({{count}})",
-    "importWarningsLabel": "Ostrzeżenia",
+    "importWarnings": "{{message}} - Ostrzeżenia: {{warnings}}",
     "mileageColumn": "Przebieg ({{unit}})"
   },
   "tollTransactionList": {

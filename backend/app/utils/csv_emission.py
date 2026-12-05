@@ -90,6 +90,15 @@ kilometre. The table below is derived from what each column's stored
 | price/mass   | NUMERIC(13,4)   | kg       | 4  | the stored scale             |
 |              |                 | lb       | 5  | a pound price is 0.4536x the |
 |              |                 |          |    | kilo price; 4 dp is coarser  |
+| tread        | NUMERIC(5,2)    | mm       | 2  | the stored scale             |
+|              |                 | in32     | 4  | 0.0001/32 in = 0.00008 mm    |
+| pressure     | NUMERIC(7,2)    | kpa      | 2  | the stored scale             |
+|              |                 | psi      | 4  | 0.0001 psi = 0.0007 kPa      |
+|              |                 | bar      | 5  | 0.00001 bar = 0.001 kPa      |
+
+Tread covers both tire tread columns, the depth and the minimum. Every row
+above lands back on the stored hundredth when the import rounds it, which is
+the whole point of the extra places.
 
 The three reciprocal consumption tokens have no fixed resolution: one step of
 MPG is worth more L/100km the thirstier the vehicle. Five decimals carries
@@ -124,10 +133,13 @@ from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
     MASS,
+    MIN_TREAD,
+    PRESSURE,
     PRICE_PER_VOLUME,
     PROPANE_VOLUME,
     SPEED,
     TEMPERATURE,
+    TREAD_DEPTH,
     VOLUME,
     mass_factor,
     spell_header,
@@ -172,19 +184,21 @@ _MASS_DECIMALS: Mapping[str, int] = {"kg": 3, "lb": 3}
 # Five for a pound: at four, 2.2047/kg goes out as 1.0000/lb and comes back
 # 2.2046. Five carry it home.
 _PRICE_PER_MASS_DECIMALS: Mapping[str, int] = {"kg": 4, "lb": 5}
+_TREAD_DECIMALS: Mapping[str, int] = {"mm": 2, "in32": 4}
+_PRESSURE_DECIMALS: Mapping[str, int] = {"kpa": 2, "psi": 4, "bar": 5}
 #: per_kwh and per_tank prices go out as stored.
 _UNITLESS_PRICE_DECIMALS = 4
 
-# Keyed by the CANONICAL header name the four export routes declare, which is
+# Keyed by the CANONICAL header name the export routes declare, which is
 # also the metric spelling v3 through v5 emitted. A header not in this map is
-# dimensionless and passes through untouched (R6: an allowlist, not a suffix
+# dimensionless and passes through untouched (an allowlist, not a suffix
 # parser -- `SOC Start (%)` and `OBC Trip Duration (s)` are real v4 headers
 # whose parentheses hold no unit token).
-# Named separately from the map below because `routes/reports.py` needs these
-# two by name: the report CSVs build their rows by hand rather than through
-# `apply_unit_set`, but their odometer and volume cells are the SAME columns
-# the backup exports write, so they resolve their token and their decimal
-# places from these definitions rather than from a second copy.
+# Named separately from the map below because `services/report_service.py`
+# needs these two by name: the report CSVs build their rows by hand rather
+# than through `apply_unit_set`, but their odometer and volume cells are the
+# SAME columns the backup exports write, so they resolve their token and their
+# decimal places from these definitions rather than from a second copy.
 ODOMETER_COLUMN = EmittedColumn(DISTANCE, "distance", "Odometer", _DISTANCE_DECIMALS)
 VOLUME_COLUMN = EmittedColumn(VOLUME, "volume", "Volume", _VOLUME_DECIMALS)
 _FUEL_PRICE_COLUMN = EmittedColumn(PRICE_PER_VOLUME, "volume", "Price Per Unit", _PRICE_DECIMALS)
@@ -214,6 +228,10 @@ EMITTED_COLUMNS: Mapping[str, EmittedColumn] = {
         PROPANE_VOLUME, "volume", "Propane Volume", _VOLUME_DECIMALS
     ),
     "Tank Size (kg)": EmittedColumn(MASS, "mass", "Tank Size", _MASS_DECIMALS),
+    # The tire CSV. Both tread columns follow the account's tread unit.
+    "Tread Depth (mm)": EmittedColumn(TREAD_DEPTH, "tread", "Tread Depth", _TREAD_DECIMALS),
+    "Min Tread (mm)": EmittedColumn(MIN_TREAD, "tread", "Min Tread", _TREAD_DECIMALS),
+    "Pressure (kpa)": EmittedColumn(PRESSURE, "pressure", "Pressure", _PRESSURE_DECIMALS),
 }
 
 

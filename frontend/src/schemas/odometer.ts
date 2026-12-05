@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { TFunction } from 'i18next'
+import type { QuantityFormat } from '@/utils/unitFormat'
 import { makeDateSchema, makeOdometerSchema, makeNotesSchema } from './shared'
 
 /**
@@ -14,12 +15,13 @@ import { makeDateSchema, makeOdometerSchema, makeNotesSchema } from './shared'
  * longer a second way to write this field.
  *
  * Factory, not a constant — see the header of schemas/auth.ts for why.
+ * `distance` is the formatter the reading is shown in (`u.distance`), for its cap.
  */
 
-export const makeOdometerRecordSchema = (t: TFunction) =>
+export const makeOdometerRecordSchema = (t: TFunction, distance: QuantityFormat) =>
   z.object({
     date: makeDateSchema(t),
-    odometer_km: makeOdometerSchema(t), // Required - min 0, max 9,999,999
+    odometer_km: makeOdometerSchema(t, distance), // Required, capped at the server's bound in `distance`
     notes: makeNotesSchema(t).optional(),
   })
 

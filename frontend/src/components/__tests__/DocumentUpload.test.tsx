@@ -116,7 +116,7 @@ describe('DocumentUpload — centered upload modal: guard + upload', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'value_error', loc: ['body', 'file'], msg: 'Unsupported file content' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'value_error', loc: ['body', 'file'], msg: 'Unsupported file content' }] },
       },
     })
     render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
@@ -124,9 +124,8 @@ describe('DocumentUpload — centered upload modal: guard + upload', () => {
     await user.upload(fileInput(), file)
     await user.click(screen.getByRole('button', { name: 'documentUpload.uploadBtn' }))
     await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1))
-    expect(
-      await screen.findByText('Failed to documentUpload.uploadAction. Please check your input.')
-    ).toBeInTheDocument()
+    // A rule the server put into words says them, since no field can.
+    expect(await screen.findByText('Unsupported file content')).toBeInTheDocument()
   })
 })
 

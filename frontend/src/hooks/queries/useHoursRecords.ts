@@ -64,6 +64,36 @@ export function useDeleteHoursRecord(vin: string) {
   })
 }
 
+interface ImportCSVResult {
+  success_count: number
+  skipped_count: number
+  error_count: number
+  errors: string[]
+  warnings?: string[]
+}
+
+/** Posts an hours CSV. Every row lands as a manual reading, whatever its Source column says. */
+export function useImportHoursCSV(vin: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (formData: FormData) => {
+      const { data } = await api.post<ImportCSVResult>(
+        `/import/vehicles/${vin}/hours/csv`,
+        formData,
+        {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+        }
+      )
+      return data
+    },
+    onSuccess: () => {
+      invalidateReadingViews(queryClient, vin)
+    },
+  })
+}
+
 /**
  * The vehicle's hours reading nearest to a date, for the hour meter field on
  * every tire dialog. Under the `['hoursRecords', vin]` prefix so every reading

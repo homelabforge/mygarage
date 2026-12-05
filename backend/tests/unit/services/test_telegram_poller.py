@@ -26,6 +26,7 @@ from app.services import telegram_poller as poller_module
 from app.services.telegram_fuel_commands import USAGE
 from app.services.telegram_poller import (
     BACKOFF_START_SECONDS,
+    BUSY_SKIPPED_REPLY,
     COMMITTED_REPLY,
     ERROR_WAIT_SECONDS,
     OFF_WAIT_SECONDS,
@@ -36,6 +37,7 @@ from app.services.telegram_poller import (
     is_outage,
     parse_stored_offset,
 )
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL, lock_vehicle_for_write
 
 TOKEN = "123456:TEST-token"
 BOT = "123456"
@@ -458,6 +460,104 @@ async def test_a_backlog_over_one_hundred_is_handled_over_rounds(db_session, swi
     assert len(fake.replies) == 100
     await _round(poller, fake)
     assert len(fake.replies) == 105
+
+
+@pytest.mark.asyncio
+async def test_the_offset_is_committed_with_the_fill_up_and_never_apart(
+    db_session, switches, sessions, test_vehicle
+):
+    """The fill-up takes the vehicle lock before its first write, so the offset
+    can't be staged ahead of it; it rides in the fill-up's own commit instead."""
+    fake = FakeTelegram()
+    poller = TelegramPoller()
+    await _round(poller, fake)
+    vin = test_vehicle["vin"]
+    update = fake.message(f"fuel {vin} 10000 40")
+    acknowledged = f"{BOT}:{update + 1}"
+    seen: list[tuple[str | None, int]] = []
+    real_commit = AsyncSession.commit
+
+    async def commit(self: AsyncSession) -> None:
+        offset = await self.scalar(select(Setting.value).where(Setting.key == OFFSET_KEY))
+        fill_ups = await self.scalar(
+            select(func.count())
+            .select_from(FuelRecord)
+            .where(FuelRecord.vin == vin, FuelRecord.notes == "via telegram")
+        )
+        seen.append((offset, fill_ups or 0))
+        await real_commit(self)
+
+    with patch.object(AsyncSession, "commit", commit):
+        await _round(poller, fake)
+
+    assert (acknowledged, 1) in seen, seen
+    # A commit carrying one without the other is the offset staged apart.
+    assert all((offset == acknowledged) == (count == 1) for offset, count in seen), seen
+
+
+def _busy() -> HTTPException:
+    return HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+
+
+@pytest.mark.asyncio
+async def test_a_busy_vehicle_is_tried_again_and_logs_once(
+    db_session, switches, sessions, test_vehicle
+):
+    fake = FakeTelegram()
+    poller = TelegramPoller()
+    await _round(poller, fake)
+    vin = test_vehicle["vin"]
+    update = fake.message(f"fuel {vin} 10000 40")
+    tries = 0
+
+    async def busy_then_free(db: AsyncSession, lock_vin: str) -> None:
+        nonlocal tries
+        tries += 1
+        if tries == 1:
+            raise _busy()
+        await lock_vehicle_for_write(db, lock_vin)
+
+    with patch("app.services.fuel_ingest.lock_vehicle_for_write", busy_then_free):
+        # main: replied "Could not log that" and moved the offset past it, unsaved
+        assert await _round(poller, fake) == BACKOFF_START_SECONDS
+        assert poller.status["error_code"] == "database_error"
+        assert fake.replies == []
+        assert await _stored(db_session) == f"{BOT}:0"
+        assert await _fill_ups(db_session, vin) == 0
+
+        await _round(poller, fake)
+
+    assert await _fill_ups(db_session, vin) == 1
+    assert await _stored(db_session) == f"{BOT}:{update + 1}"
+    assert tries == 2
+    assert len(fake.replies) == 1 and fake.replies[0].startswith("Logged 10,000 ")
+    assert poller.status["state"] == "listening"
+
+
+@pytest.mark.asyncio
+async def test_a_vehicle_busy_every_time_is_skipped_and_says_nothing_was_saved(
+    db_session, switches, sessions, test_vehicle
+):
+    fake = FakeTelegram()
+    poller = TelegramPoller()
+    await _round(poller, fake)
+    vin = test_vehicle["vin"]
+    fake.message(f"fuel {vin} 10000 40")
+    after = fake.message("help")
+    busy = AsyncMock(side_effect=_busy())
+
+    with patch("app.services.fuel_ingest.lock_vehicle_for_write", busy):
+        for _ in range(3):
+            await _round(poller, fake)
+            assert fake.replies == []
+            assert await _stored(db_session) == f"{BOT}:0"
+        await _round(poller, fake)
+
+    assert busy.await_count == 3
+    assert fake.replies == [BUSY_SKIPPED_REPLY, USAGE]
+    assert "not saved" in BUSY_SKIPPED_REPLY
+    assert await _stored(db_session) == f"{BOT}:{after + 1}"
+    assert await _fill_ups(db_session, vin) == 0
 
 
 @pytest.mark.asyncio

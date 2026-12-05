@@ -4,7 +4,6 @@ All components use the design system from pdf_styles.py.
 """
 
 import logging
-from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -24,7 +23,7 @@ from reportlab.platypus import (
 
 from app.config import settings
 from app.utils.date_order import DateOrder, format_date
-from app.utils.household_time import household_zone
+from app.utils.household_time import household_now
 from app.utils.pdf_styles import (
     ACCENT_AMBER,
     ACCENT_BAR_HEIGHT,
@@ -100,7 +99,7 @@ def draw_branded_header(
 
     # Date/time (right-aligned), in the household's zone with its real label.
     # This used to be the container's clock with "CST" stuck on the end.
-    now = datetime.now(household_zone())
+    now = household_now()
     date_str = format_date(now, date_order, "long")
     time_str = now.strftime("%I:%M %p %Z")
 
@@ -154,7 +153,7 @@ def draw_branded_footer(canvas: Any, doc: Any) -> None:
 
     # Right: version + report ID. Household time, like the header, so the two
     # dates on the page agree.
-    now = datetime.now(household_zone())
+    now = household_now()
     report_id = f"MG-{now.strftime('%Y%m%d-%H%M%S')}"
     canvas.setFont(mono, 11)
     canvas.setFillColor(TEXT_MUTED)

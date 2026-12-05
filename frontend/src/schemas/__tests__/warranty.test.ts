@@ -58,11 +58,9 @@ describe('Warranty Schema', () => {
     expect(result.success).toBe(false)
   })
 
-  // Review-response round 2: mileage_limit_km must NOT have picked up
-  // makeOptionalOdometerSchema's 9,999,999 km ceiling — this field never had
-  // an upper bound, and the backend (warranty.py) allows up to
-  // 99,999,999.99. A value above the borrowed-factory ceiling but still
-  // realistic must pass.
+  // Review-response round 2: mileage_limit_km must NOT have picked up the
+  // odometer factory's old 9,999,999 ceiling. This field never had an upper
+  // bound, and the backend (warranty.py) allows up to 99,999,999.99.
   it('accepts a mileage_limit_km above the odometer factory\'s ceiling (the field itself has no upper bound)', () => {
     const result = warrantySchema.safeParse({
       ...validWarranty,

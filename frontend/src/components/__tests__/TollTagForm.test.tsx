@@ -308,7 +308,7 @@ describe('TollTagForm: review focus', () => {
       message: 'Request failed with status code 422',
       response: {
         status: 422,
-        data: { detail: [{ type: 'string_too_long', loc: ['body', 'toll_system'], msg: 'String should have at most 50 characters' }] },
+        data: { error: true, message: 'Validation error', details: [{ type: 'string_too_long', loc: ['body', 'toll_system'], msg: 'String should have at most 50 characters' }] },
       },
     })
     const user = userEvent.setup()

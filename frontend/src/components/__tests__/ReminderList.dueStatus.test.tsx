@@ -86,8 +86,32 @@ describe('ReminderList: where each reminder stands (#192)', () => {
     show(onTrack)
     expect(screen.queryByText(/^reminderList\.status(Overdue|DueSoon)$/)).not.toBeInTheDocument()
     expect(card('Coolant').className).not.toMatch(/border-l-(danger|warning)/)
-    expect(meter('Coolant').firstElementChild).toHaveClass('bg-(--accent-solid)')
+    expect(meter('Coolant').firstElementChild).toHaveClass('bg-(--accent-meter)')
     expect(screen.getByText('reminderList.daysLeft|12')).toBeInTheDocument()
+  })
+
+  it('an on-track bar warms toward caution past halfway; due-soon and snoozed bars keep their tone', () => {
+    show(
+      row({ id: 21, title: 'Early', reminder_type: 'date', due_status: 'on_track', progress: 0.49, progress_basis: 'date', days_until_due: 40 }),
+      row({ id: 22, title: 'Halfway on', reminder_type: 'date', due_status: 'on_track', progress: 0.75, progress_basis: 'date', days_until_due: 20 }),
+      row({ id: 23, title: 'Nearly', reminder_type: 'date', due_status: 'on_track', progress: 0.99, progress_basis: 'date', days_until_due: 1 }),
+      row({ id: 24, title: 'Full', reminder_type: 'date', due_status: 'on_track', progress: 1, progress_basis: 'date', days_until_due: 0 }),
+      { ...dueSoon, id: 25, title: 'Soon' },
+      { ...snoozed, id: 26, title: 'Napping', progress: 0.9 },
+    )
+    const fill = (title: string): HTMLElement => meter(title).firstElementChild as HTMLElement
+    const mix = (caution: number): string =>
+      `color-mix(in oklab, var(--accent-meter) ${100 - caution}%, var(--caution) ${caution}%)`
+    expect(fill('Early')).toHaveClass('bg-(--accent-meter)')
+    expect(fill('Early').style.backgroundColor).toBe('')
+    expect(fill('Halfway on').style.backgroundColor).toBe(mix(50))
+    expect(fill('Nearly').style.backgroundColor).toBe(mix(98))
+    expect(fill('Full').style.backgroundColor).toBe(mix(100))
+    expect(fill('Soon')).toHaveClass('bg-warning')
+    expect(fill('Soon').style.backgroundColor).toBe('')
+    expect(card('Soon')).toHaveClass('border-l-warning')
+    expect(fill('Napping')).toHaveClass('bg-text-mute')
+    expect(fill('Napping').style.backgroundColor).toBe('')
   })
 
   it('a snoozed row keeps its snooze chip and gets a muted bar, no status chip or stripe', () => {

@@ -28,7 +28,7 @@ from app.models.livelink_device import LiveLinkDevice
 from app.models.odometer import OdometerRecord
 from app.models.vehicle import Vehicle
 from app.services.telemetry_service import TelemetryService
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import owner_tag, tag
 
 DAY = date(2026, 6, 21)
 NOON = datetime(2026, 6, 21, 12, 0)
@@ -87,7 +87,7 @@ async def _rows(db_session, vin: str) -> list[Row]:
         .scalars()
         .all()
     )
-    return [(r.date, r.odometer_km, r.notes, r.source) for r in records]
+    return [(r.date, r.odometer_km, tag(r), r.source) for r in records]
 
 
 def _livelink(km: str, verb: str) -> Row:
@@ -167,7 +167,7 @@ class TestLiveLinkOwnsOnlyItsOwnRows:
         tire_row: Row = (
             DAY,
             Decimal("61005"),
-            auto_sync_marker("tire", tire_id),
+            owner_tag("tire", tire_id),
             "tire",
         )
         assert await _rows(db_session, vin) == [_livelink("61000", "recorded"), tire_row]

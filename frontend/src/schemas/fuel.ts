@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { TFunction } from 'i18next'
 import type { UnitSet } from '@/types/units'
-import type { QuantityFormat } from '@/utils/unitFormat'
+import { formatAtPrecision, withUnitLabel, type QuantityFormat } from '@/utils/unitFormat'
+import type { DisplayUnit } from '@/utils/apiFormErrors'
 import {
   checkUnitPriceCap,
   makeDateSchema,
@@ -21,6 +22,16 @@ import {
   TRIP_TYPE_VALUES,
 } from '../constants/fuel'
 
+/** The server's top for a trip duration: 10,000 hours, in seconds (app/schemas/fuel.py). */
+export const OBC_TRIP_DURATION_MAX_S = 36_000_000
+
+/** The trip duration is typed in whole seconds, which no unit set converts. */
+export const OBC_TRIP_SECONDS: DisplayUnit = {
+  label: 's', // i18n-exempt: the SI symbol, like km and L
+  precision: 0,
+  toDisplay: (seconds) => seconds ?? null,
+}
+
 /**
  * Fuel record schema matching backend Pydantic validators.
  * See: backend/app/schemas/fuel.py
@@ -34,7 +45,8 @@ import {
  * changes.
  *
  * `temperature` is the form's own formatter for the outside temperature, so
- * the range's message names the unit the user typed in.
+ * the range's message names the unit the user typed in. `distance` does the
+ * same for the odometer cap.
  */
 
 export const PRICE_BASIS_VALUES = ['per_volume', 'per_weight', 'per_kwh', 'per_tank'] as const
@@ -69,11 +81,16 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
 const OUTSIDE_TEMP_MIN_C = -60
 const OUTSIDE_TEMP_MAX_C = 70
 
-export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: QuantityFormat) =>
+export const makeFuelRecordSchema = (
+  t: TFunction,
+  units: UnitSet,
+  temperature: QuantityFormat,
+  distance: QuantityFormat
+) =>
   z.object({
     date: makeDateSchema(t),
     filled_at: z.string().optional(),
-    odometer_km: makeOptionalOdometerSchema(t),
+    odometer_km: makeOptionalOdometerSchema(t, distance),
     engine_hours: makeOptionalEngineHoursSchema(t),
     liters: makeOptionalVolumeSchema(t),
     propane_liters: makeOptionalVolumeSchema(t),
@@ -145,7 +162,7 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
       .or(z.nan())
       .transform((val) => (isNaN(val) ? undefined : val))
       .optional(),
-    station_name_freetext: z.string().max(150).optional(),
+    station_name_freetext: z.string().max(150, t('common:validation.fuel.stationNameTooLong')).optional(),
     one_time_visit: z.boolean().optional(),
     driver_user_id: z
       .number()
@@ -154,7 +171,7 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
       .or(z.nan())
       .transform((val) => (isNaN(val) ? undefined : val))
       .optional(),
-    driver_name_freetext: z.string().max(100).optional(),
+    driver_name_freetext: z.string().max(100, t('common:validation.fuel.driverNameTooLong')).optional(),
     payment_method: optionalEnum(PAYMENT_METHOD_VALUES),
     trip_type: optionalEnum(TRIP_TYPE_VALUES),
     // Held in Celsius (the form converts as you type), but the message names
@@ -198,6 +215,13 @@ export const makeFuelRecordSchema = (t: TFunction, units: UnitSet, temperature: 
         /^(\s*|\d+|\d{1,3}:\d{2}(?::\d{2})?)$/,
         t('common:validation.fuel.obcTripDurationFormat')
       )
+      // Only plain seconds can get there: HH:MM:SS tops out at 999:59:59.
+      .refine((value) => !/^\d+$/.test(value) || Number(value) <= OBC_TRIP_DURATION_MAX_S, {
+        // The server bound's own sentence, so translators see it once.
+        message: t('common:httpError.bound.atMost', {
+          bound: withUnitLabel(formatAtPrecision(OBC_TRIP_DURATION_MAX_S, 0), OBC_TRIP_SECONDS.label),
+        }),
+      })
       .optional()
       .or(z.literal('')),
   })

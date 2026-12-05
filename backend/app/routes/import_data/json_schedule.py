@@ -172,12 +172,14 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         raise _RowError("title is missing")
     maintenance_type = _blank_to_none(row.get("maintenance_type"))
     if maintenance_type is not None:
+        # The file's own key, like every other row error here; the schema's words are for forms.
+        not_a_code = "maintenance_type must be a lowercase snake_case code (2-50 chars)"
         if not isinstance(maintenance_type, str):
-            raise _RowError("maintenance_type must be a lowercase snake_case code (2-50 chars)")
+            raise _RowError(not_a_code)
         try:
             validate_maintenance_type(maintenance_type)
         except ValueError as e:
-            raise _RowError(str(e)) from e
+            raise _RowError(not_a_code) from e
     interval_km = _json_decimal(row, "interval_km")
     interval_months = _json_int(row, "interval_months")
     interval_days = _json_int(row, "interval_days")

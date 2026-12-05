@@ -3,12 +3,29 @@
  * field with no banner, and anything else shows the banner. Plus the guard that
  * every field a 422 can name shows it somewhere.
  */
+import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { registeredFieldNames, validationError, whereA422Lands, type Landing, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, validationError, whereA422Lands, type Landing, dropQueuedOnces } from '../../__tests__/serverErrors'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
+
+// The global mock hands back the bare key, so a field name passed in as an
+// interpolation value never reaches the page. A test that checks no code name
+// leaks turns `interpolate` on and gets the values printed after the key.
+const i18nMock = vi.hoisted(() => ({ interpolate: false }))
+vi.mock('react-i18next', () => {
+  const t = (key: string, options?: Record<string, unknown>): string =>
+    i18nMock.interpolate && options ? `${key} ${JSON.stringify(options)}` : key
+  const i18n = { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() }
+  return {
+    useTranslation: () => ({ t, i18n }),
+    Trans: ({ children }: { children: ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
 
 const drawerForm = (): HTMLFormElement =>
   screen.getByRole('dialog').querySelector('form') as HTMLFormElement
@@ -79,6 +96,7 @@ const banner = (): HTMLElement | null => screen.queryByText(/^Failed to fuel\.sa
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  i18nMock.interpolate = false
 })
 
 // A rejection a failed test queued but never used mustn't reach the next one.
@@ -91,6 +109,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('octane')).not.toBeNull())
     fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     expect(await screen.findByText('Failed to fuel.saveAction. Network Error')).toBeInTheDocument()
@@ -103,6 +122,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('octane')).not.toBeNull())
     fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(control('cost-error')).not.toBeNull())
@@ -116,6 +136,7 @@ describe('FuelRecordForm: a rejected save', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('soc_start_pct')).not.toBeNull())
     fireEvent.change(control('soc_start_pct')!, { target: { value: '20' } })
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -130,6 +151,7 @@ describe('FuelRecordForm: a rejected save', () => {
     mockedApiPost.mockRejectedValueOnce(validationError({ driver_name_freetext: 'String should have at most 100 characters' }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('driver_name_freetext')).not.toBeNull())
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
@@ -143,6 +165,7 @@ describe('FuelRecordForm: a rejected save', () => {
     mockedApiPost.mockRejectedValueOnce(validationError({ is_full_tank: 'Input should be a valid boolean' }))
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('is_full_tank')).not.toBeNull())
+    fillReadingAndAmount()
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(banner()).not.toBeNull())
@@ -193,6 +216,7 @@ describe('FuelRecordForm: every field a 422 can name shows it', () => {
       if (shape === 'dieselMultiFuel') await waitFor(() => expect(control('diesel_grade')).not.toBeNull())
       if (shape === 'gasoline') await waitFor(() => expect(control('octane')).not.toBeNull())
       if (shape === 'propane') await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+      fillReadingAndAmount()
 
       const names = [...registeredFieldNames(drawerForm(), UI_ONLY), ...CONTROLLED].filter((n) => !checked.has(n))
       for (const [i, name] of names.entries()) {
@@ -212,5 +236,324 @@ describe('FuelRecordForm: every field a 422 can name shows it', () => {
         'driver_name_freetext', 'obc_trip_duration_s', ...BANNER_ROUTED, ...CONTROLLED,
       ])
     )
+  })
+})
+
+// The units guard: each field the form shows converted says a server bound in
+// its own unit. Metric here, so the number is the server's and the label says
+// which unit the field was handed. Mutant: drop a field from the form's units.
+describe('FuelRecordForm: a server bound reads in the unit its field shows', () => {
+  const CASES: Array<[shape: 'gasoline' | 'propane', name: string, le: number, expected: string]> = [
+    ['gasoline', 'odometer_km', 99999999.99, 'Must be at most 99,999,999 km'],
+    ['gasoline', 'liters', 9999.999, 'Must be at most 9,999.999 L'],
+    ['gasoline', 'outside_temp_c', 70, 'Must be at most 70.0 °C'],
+    ['gasoline', 'obc_l_per_100km', 999.9999, 'Must be at most 999.99 L/100km'],
+    ['gasoline', 'obc_avg_speed_kmh', 9999.9, 'Must be at most 9,999 km/h'],
+    // Not converted, but typed in seconds, so the bound reads in seconds too.
+    ['gasoline', 'obc_trip_duration_s', 36000000, 'Must be at most 36,000,000 s'],
+    ['propane', 'propane_liters', 9999.999, 'Must be at most 9,999.999 L'],
+  ]
+
+  it('guard: every converted field', async () => {
+    const wrong: string[] = []
+    for (const shape of ['gasoline', 'propane'] as const) {
+      vi.clearAllMocks()
+      localStorage.setItem('fuel_form:more_details_expanded', '1')
+      mockGets(mockVehicle({ fuel_type: shape === 'propane' ? 'propane_lpg' : 'gasoline' }))
+      render(<FuelRecordForm {...DEFAULT_PROPS} />)
+      await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+      await waitFor(() => expect(control('obc_trip_duration_s')).not.toBeNull())
+      if (shape === 'propane') await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+      fillReadingAndAmount()
+      for (const [caseShape, name, le, expected] of CASES) {
+        if (caseShape !== shape) continue
+        if (!(await boundReads(drawerForm(), mockedApiPost, name, le, expected))) wrong.push(name)
+      }
+      cleanup()
+    }
+    expect(wrong).toEqual([])
+  })
+})
+
+// The bound above reads 9,999.999 L because the field takes three places. The
+// number it quotes has to be one the form sends as is, or the message lies.
+describe('FuelRecordForm: the volume a bound quotes is one the form sends', () => {
+  it('9,999.999 L goes out as typed', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.change(control('liters')!, { target: { value: '9999.999' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() =>
+      expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true)
+    )
+    const sent = mockedApiPost.mock.calls.find((c) => String(c[0]).endsWith('/fuel'))![1]
+    // The API's own cap, `le=9999.999` in schemas/fuel.py: this is the most it takes.
+    expect(sent.liters).toBe(9999.999)
+  })
+})
+
+// The server's fill-up rule, said before a new record is sent. Mutant: drop
+// the check in onSubmit and the save goes out (and comes back as a 422).
+describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
+  const open = async (vehicle: TestVehicle = mockVehicle()): Promise<void> => {
+    mockGets(vehicle)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+  }
+  const posted = (): boolean => mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))
+
+  it('says so when there is no reading', async () => {
+    await open()
+    fireEvent.change(control('cost')!, { target: { value: '42.00' } })
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.needsReading')).toBeInTheDocument()
+    expect(posted()).toBe(false)
+  })
+
+  it('says so when there is no amount', async () => {
+    await open()
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.needsAmount')).toBeInTheDocument()
+    expect(posted()).toBe(false)
+  })
+
+  it('lets a missed fill-up go without an amount', async () => {
+    await open()
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.click(control('missed_fillup')!)
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(posted()).toBe(true))
+  })
+
+  it('lets a propane tank refill go without a reading', async () => {
+    await open(mockVehicle({ fuel_type: 'propane_lpg' }))
+    await waitFor(() => expect(control('propane_liters')).not.toBeNull())
+    fireEvent.change(control('propane_liters')!, { target: { value: '35.7' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(posted()).toBe(true))
+  })
+
+  it('leaves an edit to the server, which only holds an old record to it when the reading or amount changes', async () => {
+    mockGets(mockVehicle())
+    const legacy = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', notes: 'old' }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={legacy as never} />)
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+  })
+
+  it('saves an edit on an hours-only machine whose stored reading is past the old client cap', async () => {
+    // An imported 12,345,678 km is inside the server's bound, but the hidden odometer box
+    // held it against the old 9,999,999 cap and blocked the save with nothing marked.
+    mockGets(mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>))
+    const imported = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 12345678, engine_hours: 120 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={imported as never} />)
+    await waitFor(() => expect(control('engine_hours')).not.toBeNull())
+    expect(control('odometer_km')).toBeNull()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 12345678 })
+  })
+
+  // The 422 list was static, so a hidden box "took" the error and nothing showed.
+  const hiddenOdometer422 = (type: string, msg: string, ctx?: Record<string, unknown>) => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: { status: 422, data: { error: true, message: 'Validation error', details: [{ type, loc: ['body', 'odometer_km'], msg, ctx }] } },
+  })
+  const editHoursOnly = async (): Promise<void> => {
+    mockGets(mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>))
+    const imported = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 12345678, engine_hours: 120 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={imported as never} />)
+    await waitFor(() => expect(control('engine_hours')).not.toBeNull())
+    expect(control('odometer_km')).toBeNull()
+    fireEvent.submit(drawerForm())
+  }
+
+  it('a server rule on a field the vehicle hides goes to the banner in its own words', async () => {
+    mockedApiPut.mockRejectedValueOnce(hiddenOdometer422('value_error', 'Value error, That reading is lower than the last one'))
+    await editHoursOnly()
+
+    // A rule's own words are the whole banner, with no "Failed to" in front.
+    expect(await screen.findByText('That reading is lower than the last one')).toBeInTheDocument()
+    expect(mockedApiPut).toHaveBeenCalled()
+  })
+
+  it('a server bound on a field the vehicle hides still shows the banner', async () => {
+    mockedApiPut.mockRejectedValueOnce(
+      hiddenOdometer422('less_than_equal', 'Input should be less than or equal to 99999999.99', { le: 99999999.99 })
+    )
+    await editHoursOnly()
+
+    await waitFor(() => expect(banner()).not.toBeNull())
+    expect(banner()).toHaveTextContent('Please check your input.')
+  })
+})
+
+// More details closes by default and unmounts its fields, but they stay
+// registered: an error on one used to land on a field nobody could see.
+describe('FuelRecordForm: an error on a More details field opens the panel', () => {
+  const toggle = (): HTMLElement => screen.getByRole('button', { name: /fuel\.moreDetails/ })
+
+  it('a server 422 on a closed panel field opens it and shows the message', async () => {
+    mockGets(mockVehicle())
+    mockedApiPost.mockRejectedValueOnce(validationError({ obc_avg_speed_kmh: 'Too fast for a fill-up' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('obc_avg_speed_kmh-error')).not.toBeNull())
+    expect(control('obc_avg_speed_kmh-error')).toHaveTextContent('Too fast for a fill-up')
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('the client check on a closed panel field opens it, shows the message and names no field by code', async () => {
+    i18nMock.interpolate = true
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('obc_trip_duration_s')!, { target: { value: '36000001' } })
+    fireEvent.click(toggle())
+    expect(control('obc_trip_duration_s')).toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('obc_trip_duration_s-error')).not.toBeNull())
+    expect(control('obc_trip_duration_s-error')).toHaveTextContent('common:httpError.bound.atMost')
+    expect(mockedApiPost).not.toHaveBeenCalled()
+    expect(screen.getByText(/^common:httpError\.actionFailedCheckInput /)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('obc_trip_duration_s')
+  })
+})
+
+// The station box is a custom autocomplete, not a Field, so a name over the cap
+// used to stop the save with nothing marked anywhere.
+describe('FuelRecordForm: a station name over the cap', () => {
+  const toggle = (): HTMLElement => screen.getByRole('button', { name: /fuel\.moreDetails/ })
+
+  it('shows its error under the station box, marks the box and posts nothing', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('station_name_freetext')!, { target: { value: 'x'.repeat(151) } })
+    fireEvent.click(toggle())
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(control('station_name_freetext-error')).not.toBeNull())
+    expect(control('station_name_freetext-error')).toHaveTextContent('common:validation.fuel.stationNameTooLong')
+    expect(control('station_name_freetext')).toHaveAttribute('aria-invalid', 'true')
+    expect(control('station_name_freetext')?.getAttribute('aria-describedby')).toContain('station_name_freetext-error')
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it('150 characters is still a station name', async () => {
+    mockGets(mockVehicle())
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.click(toggle())
+    fireEvent.change(control('station_name_freetext')!, { target: { value: 'x'.repeat(150) } })
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
+    expect(control('station_name_freetext-error')).toBeNull()
+  })
+})
+
+// A receipt draft used to land every number it had, shown or not, so an EV got
+// litres and a bad one blocked the save from a field nobody could see.
+describe('FuelRecordForm: a receipt draft lands only in the fields the vehicle shows', () => {
+  function mockReceipt(vehicle: TestVehicle, draft: Record<string, unknown>): void {
+    mockedApiGet.mockImplementation((url: string) => {
+      if (String(url).includes('/settings/public')) {
+        return Promise.resolve({ data: { settings: [{ key: 'llm_receipt_parse_enabled', value: 'true' }] } })
+      }
+      if (String(url).includes('/fuel')) return Promise.resolve({ data: { records: [] } })
+      return Promise.resolve({ data: vehicle })
+    })
+    mockedApiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: String(url).includes('parse-receipt') ? { draft, source: 'llm' } : {} })
+    )
+  }
+  const saved = (): Record<string, unknown> | undefined =>
+    mockedApiPost.mock.calls.find(([url]) => !String(url).includes('parse-receipt'))?.[1] as
+      | Record<string, unknown>
+      | undefined
+
+  afterEach(() => mockedApiPost.mockReset().mockResolvedValue({ data: {} }))
+
+  it.each([
+    ['litres on an EV', mockVehicle({ fuel_type: 'electric' }), { liters: 12345, kwh: 40, cost: 20 }, 'liters'],
+    ['kWh on a petrol car', mockVehicle(), { liters: 40, kwh: 999999, cost: 60 }, 'kwh'],
+    ['an odometer on an hours-only machine', mockVehicle({ usage_unit: 'hours' } as Partial<TestVehicle>), { odometer_km: 99999999, liters: 40 }, 'odometer_km'],
+  ])('%s stays out of the form and the save', async (_name, vehicle, draft, hidden) => {
+    mockReceipt(vehicle, draft)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('receipt_text')).not.toBeNull())
+    fireEvent.change(control('receipt_text')!, { target: { value: 'a receipt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    expect(control(hidden)).toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()?.[hidden]).toBeUndefined()
+  })
+
+  // The fields follow both fuels, so the receipt gate above follows them too.
+  const acceptReceipt = async (vehicle: TestVehicle, draft: Record<string, unknown>): Promise<void> => {
+    mockReceipt(vehicle, draft)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('receipt_text')).not.toBeNull())
+    fireEvent.change(control('receipt_text')!, { target: { value: 'a receipt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+  }
+
+  it('a range-extender EV shows litres and kWh, and saves both from a receipt', async () => {
+    // Primary electric, secondary petrol (an i3 REx): litres used to be hidden, so the petrol never landed.
+    await acceptReceipt(mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'gasoline' }), { liters: 30, kwh: 12, cost: 50 })
+    expect(control('liters')).not.toBeNull()
+    expect(control('kwh')).not.toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()).toMatchObject({ liters: 30, kwh: 12 })
+  })
+
+  it('a petrol plug-in with electric as its second fuel shows kWh and saves it from a receipt', async () => {
+    await acceptReceipt(mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric' }), { kwh: 12, cost: 5 })
+    expect(control('kwh')).not.toBeNull()
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(saved()).toBeDefined())
+    expect(saved()).toMatchObject({ kwh: 12 })
+  })
+
+  it('a petrol car with no second fuel still hides kWh', async () => {
+    await acceptReceipt(mockVehicle({ fuel_type: 'gasoline' }), { liters: 40, kwh: 12, cost: 60 })
+    expect(control('liters')).not.toBeNull()
+    expect(control('kwh')).toBeNull()
   })
 })

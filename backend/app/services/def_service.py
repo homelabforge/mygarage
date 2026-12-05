@@ -18,6 +18,7 @@ from app.schemas.def_record import (
     DEFRecordResponse,
     DEFRecordUpdate,
 )
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.def_sync import ensure_def_capable
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import remove_synced_odometer, sync_odometer_from_record
@@ -107,6 +108,8 @@ class DEFRecordService:
 
         try:
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # The odometer sync reads the day before it writes.
+            await lock_vehicle_for_write(self.db, vin)
             ensure_def_capable(vehicle)
 
             record_dict = record_data.model_dump()
@@ -114,6 +117,22 @@ class DEFRecordService:
 
             record = DEFRecord(**record_dict)
             self.db.add(record)
+            await self.db.flush()
+
+            # A DEF purchase is a side reading: it never takes over another
+            # source's row, and adds nothing when the day already reads that high.
+            # Same commit as the record, so a failed sync leaves no record behind.
+            if record.date and record.odometer_km:
+                await sync_odometer_from_record(
+                    db=self.db,
+                    vin=vin,
+                    date=record.date,
+                    odometer_km=record.odometer_km,
+                    source_type="def",
+                    source_id=record.id,
+                    commit=False,
+                    claim_other_records=False,
+                )
             await self.db.commit()
             await self.db.refresh(record)
 
@@ -122,25 +141,6 @@ class DEFRecordService:
                 record.id,
                 sanitize_for_log(vin),
             )
-
-            # Auto-sync odometer if odometer_km provided
-            if record.date and record.odometer_km:
-                try:
-                    await sync_odometer_from_record(
-                        db=self.db,
-                        vin=vin,
-                        date=record.date,
-                        odometer_km=record.odometer_km,
-                        source_type="def",
-                        source_id=record.id,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Failed to auto-sync odometer for DEF record %s: %s",
-                        record.id,
-                        sanitize_for_log(e),
-                    )
-
             return record
 
         except HTTPException:
@@ -176,6 +176,8 @@ class DEFRecordService:
 
         try:
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # A moved or lowered reading hands its day back, which reads the day.
+            await lock_vehicle_for_write(self.db, vin)
             ensure_def_capable(vehicle)
 
             result = await self.db.execute(
@@ -189,45 +191,33 @@ class DEFRecordService:
             update_data = record_data.model_dump(exclude_unset=True)
             for field, value in update_data.items():
                 setattr(record, field, value)
+            await self.db.flush()
 
+            # Same rule as create: never another source's row. A fill-up's DEF
+            # record edited here would otherwise add a second reading on its date.
+            # One commit with the edit, so a failed sync rolls it back too.
+            if record.date and record.odometer_km:
+                await sync_odometer_from_record(
+                    db=self.db,
+                    vin=vin,
+                    date=record.date,
+                    odometer_km=record.odometer_km,
+                    source_type="def",
+                    source_id=record.id,
+                    commit=False,
+                    operation="update",
+                    claim_other_records=False,
+                )
+            elif "odometer_km" in update_data and not record.odometer_km:
+                # Cleared on edit (or set to 0, which a create never syncs): take
+                # the reading it synced with it.
+                await remove_synced_odometer(self.db, vin, "def", record.id)
             await self.db.commit()
             await self.db.refresh(record)
 
             logger.info(
                 "Updated DEF record %s for %s", sanitize_for_log(record_id), sanitize_for_log(vin)
             )
-
-            # Auto-sync odometer if odometer_km and date are present
-            if record.date and record.odometer_km:
-                try:
-                    await sync_odometer_from_record(
-                        db=self.db,
-                        vin=vin,
-                        date=record.date,
-                        odometer_km=record.odometer_km,
-                        source_type="def",
-                        source_id=record.id,
-                        operation="update",
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Failed to auto-sync odometer for DEF record %s: %s",
-                        sanitize_for_log(record_id),
-                        sanitize_for_log(e),
-                    )
-            elif "odometer_km" in update_data and not record.odometer_km:
-                # Cleared on edit (or set to 0, which a create never syncs): take
-                # the reading it synced with it. Best-effort, like the sync above.
-                try:
-                    await remove_synced_odometer(self.db, vin, "def", record.id)
-                    await self.db.commit()
-                except Exception as e:
-                    logger.warning(
-                        "Failed to remove the synced odometer for DEF record %s: %s",
-                        sanitize_for_log(record_id),
-                        sanitize_for_log(e),
-                    )
-
             return record
 
         except HTTPException:
@@ -259,6 +249,8 @@ class DEFRecordService:
 
         try:
             await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # The freed day gets its reading back, which reads the day.
+            await lock_vehicle_for_write(self.db, vin)
 
             result = await self.db.execute(
                 select(DEFRecord).where(DEFRecord.id == record_id).where(DEFRecord.vin == vin)
@@ -268,6 +260,9 @@ class DEFRecordService:
             if not record:
                 raise HTTPException(status_code=404, detail=f"DEF record {record_id} not found")
 
+            # By hand rather than by cascade: the day it frees may owe a
+            # same-day record its reading back.
+            await remove_synced_odometer(self.db, vin, "def", record_id)
             await self.db.execute(
                 delete(DEFRecord).where(DEFRecord.id == record_id).where(DEFRecord.vin == vin)
             )

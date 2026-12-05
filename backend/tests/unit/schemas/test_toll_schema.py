@@ -19,7 +19,7 @@ def test_create_refuses_a_status_outside_the_vocabulary():
 
     Mutant: delete the base's validator without adding it to the create.
     """
-    with pytest.raises(ValidationError, match="Status must be one of"):
+    with pytest.raises(ValidationError, match="status has to be active or inactive"):
         TollTagCreate(vin=VIN, toll_system="EZ TAG", tag_number="0012345678", status="lost")
 
 
@@ -66,7 +66,7 @@ def test_update_tidies_an_off_list_name_and_counts_length_after():
 
 
 def test_update_still_refuses_null_and_keeps_omission():
-    with pytest.raises(ValidationError, match="cannot be null"):
+    with pytest.raises(ValidationError, match="can't be cleared"):
         TollTagUpdate(toll_system=None)
     assert "toll_system" not in TollTagUpdate(status="active").model_dump(exclude_unset=True)
 

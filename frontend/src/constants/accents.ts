@@ -14,6 +14,9 @@
  * - fgLight  accent-coloured TEXT on the light surface (darkened base), dark
  *            enough for a /20 chip tint over the light page background
  * - soft/line 15% and 45% tonal fills, derived from `accent`
+ * - meterLight progress bar fill in light mode (dark mode uses `solid`); only
+ *            amber and teal differ, since their solid is under 3:1 on the
+ *            light track
  */
 export type AccentKey = 'blue' | 'amber' | 'teal' | 'red' | 'violet' | 'green'
 
@@ -31,6 +34,7 @@ export interface AccentRoles {
   fgLight: string
   soft: string
   line: string
+  meterLight: string
 }
 
 export const ACCENTS: Record<AccentKey, AccentRoles> = {
@@ -38,6 +42,7 @@ export const ACCENTS: Record<AccentKey, AccentRoles> = {
     accent: '#4f8cff', solid: '#2f6fe4', onSolid: '#ffffff',
     fgDark: '#7aa8ff', fgLight: '#1d4ed8',
     soft: 'rgba(79,140,255,.15)', line: 'rgba(79,140,255,.45)',
+    meterLight: '#2f6fe4',
   },
   amber: {
     // Two deviations from the handoff's #f5a524, both forced by
@@ -60,6 +65,9 @@ export const ACCENTS: Record<AccentKey, AccentRoles> = {
     accent: '#f9aa0b', solid: '#f9aa0b', onSolid: '#3a2600',
     fgDark: '#f7b953', fgLight: '#8c5c0a',
     soft: 'rgba(249,170,11,.15)', line: 'rgba(249,170,11,.45)',
+    // The solid is 1.83:1 on the light track. 80% of it toward black in
+    // OKLab clears 3:1 all the way to caution.
+    meterLight: '#b97d06',
   },
   teal: {
     // Handoff's #2dd4bf, unchanged: 38.65 units from fixed success
@@ -72,6 +80,8 @@ export const ACCENTS: Record<AccentKey, AccentRoles> = {
     accent: '#2dd4bf', solid: '#2dd4bf', onSolid: '#04231d',
     fgDark: '#5ce0d0', fgLight: '#0f726b',
     soft: 'rgba(45,212,191,.15)', line: 'rgba(45,212,191,.45)',
+    // Same story as amber: 1.75:1 on the light track, so 79% toward black.
+    meterLight: '#1e9a8b',
   },
   red: {
     // Handoff's #f43f5e (Tailwind rose-500), unchanged: 40.01 units from
@@ -86,11 +96,13 @@ export const ACCENTS: Record<AccentKey, AccentRoles> = {
     accent: '#f43f5e', solid: '#e11d48', onSolid: '#ffffff',
     fgDark: '#fb7185', fgLight: '#b8113a',
     soft: 'rgba(244,63,94,.15)', line: 'rgba(244,63,94,.45)',
+    meterLight: '#e11d48',
   },
   violet: {
     accent: '#a78bfa', solid: '#7c5cf0', onSolid: '#ffffff',
     fgDark: '#bda6ff', fgLight: '#6d28d9',
     soft: 'rgba(167,139,250,.15)', line: 'rgba(167,139,250,.45)',
+    meterLight: '#7c5cf0',
   },
   green: {
     // The handoff's #34d399 IS the fixed success colour (byte-identical), so
@@ -110,6 +122,7 @@ export const ACCENTS: Record<AccentKey, AccentRoles> = {
     accent: '#51cd76', solid: '#257e40', onSolid: '#ffffff',
     fgDark: '#88dda2', fgLight: '#21743b',
     soft: 'rgba(81,205,118,.15)', line: 'rgba(81,205,118,.45)',
+    meterLight: '#257e40',
   },
 }
 
@@ -146,5 +159,6 @@ export function accentCssVars(
     '--accent-fg': theme === 'light' ? r.fgLight : r.fgDark,
     '--accent-soft': r.soft,
     '--accent-line': r.line,
+    '--accent-meter': theme === 'light' ? r.meterLight : r.solid,
   }
 }

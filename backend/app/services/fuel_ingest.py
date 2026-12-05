@@ -6,6 +6,7 @@ import a route module's private helpers.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import date as date_type
 from decimal import Decimal
 from typing import Any, Self
@@ -15,10 +16,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.fuel import FUEL_GRADE_VALUES, FUEL_TYPE_VALUES
 from app.models.fuel import FuelRecord
 from app.models.vehicle import Vehicle
 from app.schemas._money import OptionalMoney, OptionalUnitPrice
 from app.schemas.fuel import (
+    CHARGE_LEVEL_VALUES,
+    CHARGE_LOCATION_VALUES,
+    DIESEL_GRADE_VALUES,
+    PRICE_BASIS_VALUES,
     _validate_charge_level,
     _validate_charge_location,
     _validate_diesel_grade,
@@ -28,7 +34,13 @@ from app.schemas.fuel import (
     _validate_price_basis,
 )
 from app.services.fuel_side_effects import apply_fuel_record_side_effects
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.household_time import household_today
+
+
+def _one_of(values: tuple[str, ...]) -> str:
+    """A field description naming what it takes, for /openapi.json: the 422 doesn't list it."""
+    return "One of: " + ", ".join(values)
 
 
 class WebhookVehicleRef(BaseModel):
@@ -42,7 +54,7 @@ class WebhookVehicleRef(BaseModel):
     @model_validator(mode="after")
     def _one_reference(self) -> Self:
         if not (self.vin or "").strip() and not (self.vehicle or "").strip():
-            raise ValueError("vin or vehicle is required")
+            raise ValueError("Say which vehicle: give its VIN or its name")
         return self
 
     @property
@@ -68,18 +80,28 @@ class WebhookFuelPayload(WebhookVehicleRef):
     kwh: Decimal | None = Field(default=None, ge=0, le=99999.999)
     cost: OptionalMoney = None
     price_per_unit: OptionalUnitPrice = None
-    price_basis: str | None = Field(default=None, max_length=12)
+    price_basis: str | None = Field(
+        default=None, max_length=12, description=_one_of(PRICE_BASIS_VALUES)
+    )
     is_full_tank: bool = True
     notes: str | None = None
     soc_start_pct: Decimal | None = Field(default=None, ge=0, le=100)
     soc_end_pct: Decimal | None = Field(default=None, ge=0, le=100)
-    charge_level: str | None = Field(default=None, max_length=10)
-    charge_location: str | None = Field(default=None, max_length=20)
+    charge_level: str | None = Field(
+        default=None, max_length=10, description=_one_of(CHARGE_LEVEL_VALUES)
+    )
+    charge_location: str | None = Field(
+        default=None, max_length=20, description=_one_of(CHARGE_LOCATION_VALUES)
+    )
     battery_soh_pct: Decimal | None = Field(default=None, ge=0, le=100)
-    fuel_type_used: str | None = Field(default=None, max_length=20)
+    fuel_type_used: str | None = Field(
+        default=None, max_length=20, description=_one_of(FUEL_TYPE_VALUES)
+    )
     # #164 — same validators as the fuel input schemas.
-    octane: int | None = None
-    diesel_grade: str | None = Field(default=None, max_length=10)
+    octane: int | None = Field(default=None, description="A whole number from 50 to 150")
+    diesel_grade: str | None = Field(
+        default=None, max_length=10, description=_one_of(DIESEL_GRADE_VALUES)
+    )
 
     @field_validator("octane")
     @classmethod
@@ -92,7 +114,11 @@ class WebhookFuelPayload(WebhookVehicleRef):
         return _validate_diesel_grade(v)
 
     # #211 — EN 16942 pump label, same validator as the fuel input schemas.
-    fuel_grade: str | None = Field(default=None, max_length=10)
+    fuel_grade: str | None = Field(
+        default=None,
+        max_length=10,
+        description="An EN 16942 pump label, any case. " + _one_of(FUEL_GRADE_VALUES),
+    )
 
     @field_validator("fuel_grade")
     @classmethod
@@ -158,13 +184,22 @@ async def resolve_vehicle(db: AsyncSession, vin_or_nick: str) -> Vehicle:
     return matches[0]
 
 
-async def create_fuel_record(db: AsyncSession, payload: WebhookFuelPayload) -> dict[str, Any]:
+async def create_fuel_record(
+    db: AsyncSession,
+    payload: WebhookFuelPayload,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
     """Log a fill-up and its side effects in ONE commit; returns its id, VIN and date.
 
-    Anything the session already holds (the Telegram poller stages its offset
-    there) is committed with it. No date means today in the household zone.
+    Takes the vehicle's write lock before anything writes, so the session must
+    hold no write yet. A caller with its own write to ride along (the Telegram
+    poller's offset) passes it as `before_commit`, which runs inside the lock
+    just before the commit. No date means today in the household zone.
     """
     vehicle = await resolve_vehicle(db, payload.vehicle_ref)
+    # The odometer sync's claim reads the day before it writes.
+    await lock_vehicle_for_write(db, vehicle.vin)
     fill_date = payload.date or household_today()
     price_basis = payload.price_basis
     if price_basis is None and payload.kwh is not None:
@@ -196,6 +231,8 @@ async def create_fuel_record(db: AsyncSession, payload: WebhookFuelPayload) -> d
     db.add(record)
     await db.flush()  # populate record.id without committing
     await apply_fuel_record_side_effects(db, record)
+    if before_commit is not None:
+        await before_commit()
     await db.commit()
     await db.refresh(record)
     return {"id": record.id, "vin": record.vin, "date": str(record.date)}

@@ -1,9 +1,8 @@
 import { useState, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../services/api'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut, statusDetail } from '../utils/httpErrorHandler'
 import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
-import { useAiDocumentReading } from '../hooks/queries/useAiDocumentReading'
 import type { InsurancePDFParseResponse } from '../types/insurance'
 import { CloudUpload, AlertTriangle, CheckCircle } from 'lucide-react'
 import { Button, Card, Chip, Dialog } from './ui'
@@ -20,17 +19,21 @@ const CONFIDENCE_TONE: Record<'high' | 'medium' | 'low' | 'rejected', Tone> = {
   rejected: 'danger',
 }
 
-const PDF_ACCEPT = '.pdf,application/pdf'
-/** With AI document reading on, a photo or a scan of the policy is read by
- *  the vision model (#211); a PDF with a text layer is read on the server
- *  either way. */
-const ANY_ACCEPT = `${PDF_ACCEPT},image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif`
+/** A PDF with a text layer is read on the server. A photo goes to the vision
+ *  model with AI document reading on, else to Tesseract, so it's always welcome. */
+const ANY_ACCEPT = '.pdf,application/pdf,image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif'
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/heic', 'image/heif']
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|heic|heif)$/i
 
 const isPdfFile = (file: File) =>
   file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 const isImageFile = (file: File) => IMAGE_TYPES.includes(file.type) || IMAGE_EXTENSIONS.test(file.name)
+const acceptable = (file: File): boolean => isPdfFile(file) || isImageFile(file)
+
+/** The 422 detail the parse answers with when Tesseract got nothing out of a photo. */
+const PHOTO_UNREADABLE = 'photo_unreadable'
+
+const isPhotoUnreadable = (error: unknown): boolean => statusDetail(error, 422) === PHOTO_UNREADABLE
 
 /**
  * Parsed-policy field name -> translation key.
@@ -80,16 +83,13 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
   const [parseResult, setParseResult] = useState<InsurancePDFParseResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
-  // Set while the server waits for a yes before sending a scan to this host.
-  const [consentHost, setConsentHost] = useState<string | null>(null)
+  // Set while the server waits for a yes before sending a scan to this host,
+  // with the file it asked about: a yes only ever sends that one.
+  const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
+  // The file picked right now, for a request that answers after the pick changed.
+  const selectedRef = useRef<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const { enabled: aiEnabled } = useAiDocumentReading()
-
-  // A PDF is always welcome; a photo only when a vision model can read it.
-  const acceptable = (candidate: File) => isPdfFile(candidate) || (aiEnabled && isImageFile(candidate))
-  const invalidTypeMessage = aiEnabled
-    ? t('insurancePdfUpload.errorInvalidTypeAny')
-    : t('insurancePdfUpload.errorInvalidType')
+  const invalidTypeMessage = t('insurancePdfUpload.errorInvalidTypeAny')
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault()
@@ -109,9 +109,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const droppedFile = e.dataTransfer.files[0]
       if (acceptable(droppedFile)) {
-        setFile(droppedFile)
-        setError(null)
-        setConsentHost(null)
+        select(droppedFile)
       } else {
         setError(invalidTypeMessage)
       }
@@ -122,26 +120,35 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0]
       if (acceptable(selectedFile)) {
-        setFile(selectedFile)
-        setError(null)
-        setConsentHost(null)
+        select(selectedFile)
       } else {
         setError(invalidTypeMessage)
       }
     }
   }
 
-  const handleUpload = async (allowExternalVision = false) => {
-    if (!file) return
+  // A new pick drops any consent asked about the old one.
+  const select = (picked: File): void => {
+    selectedRef.current = picked
+    setFile(picked)
+    setError(null)
+    setConsent(null)
+  }
+
+  const handleUpload = async (consented: File | null = null) => {
+    // With consent, only the file it was asked for, and only while it's still the pick.
+    const submitted = consented ?? file
+    if (!submitted || (consented !== null && consented !== selectedRef.current)) return
+    const allowExternalVision = consented !== null
 
     setUploading(true)
     setError(null)
     setParseResult(null)
-    setConsentHost(null)
+    setConsent(null)
 
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      formData.append('file', submitted)
 
       const response = await api.post('/insurance/parse-pdf', formData, {
         headers: {
@@ -151,13 +158,24 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
         ...(allowExternalVision ? { params: { allow_external_vision: true } } : {}),
       })
 
+      // An answer about a file that's no longer picked never fills the form.
+      if (submitted !== selectedRef.current) return
       setParseResult(response.data)
     } catch (err) {
+      // Same for a failure, consent included: the new pick parses on its own.
+      if (submitted !== selectedRef.current) return
       const host = visionConsentHost(err)
       if (host !== null) {
-        setConsentHost(host)
+        setConsent({ host, file: submitted })
+      } else if (isPhotoUnreadable(err)) {
+        setError(t('insurancePdfUpload.photoUnreadable'))
+      } else if (isPhotoTooLarge(err)) {
+        setError(t('insurancePdfUpload.photoTooLarge'))
+      } else if (isReadTimedOut(err)) {
+        setError(t('common:errors.readTimedOut'))
       } else if (isAiNotConfigured(err)) {
-        setError(t('insurancePdfUpload.aiNotConfigured'))
+        // Only a scanned PDF gets here now: a photo is read offline or is unreadable.
+        setError(t('insurancePdfUpload.scanNeedsAi'))
       } else {
         setError(getActionErrorMessage(err, t('insurancePdfUpload.parseAction')))
       }
@@ -171,6 +189,9 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     onDataExtracted(parseResult)
     onClose()
   }
+
+  // A result only lands for the file still picked, so that's the one it read.
+  const readPhoto = file !== null && !isPdfFile(file)
 
   const getConfidenceBadge = (field: string) => {
     const confidence = parseResult?.confidence[CONFIDENCE_ALIAS[field] ?? field]
@@ -214,7 +235,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
           >
             <CloudUpload aria-hidden="true" className="w-12 h-12 mx-auto text-text-mute mb-4" />
             <p className="text-text mb-2">
-              {file ? file.name : aiEnabled ? t('insurancePdfUpload.dragDropAny') : t('insurancePdfUpload.dragDrop')}
+              {file ? file.name : t('insurancePdfUpload.dragDropAny')}
             </p>
             <p className="text-sm text-text-mute mb-4">{t('insurancePdfUpload.or')}</p>
             {/* B3/M6/G4(b): the Choose-File affordance is a real focusable <Button> that clicks
@@ -233,7 +254,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
               id="insurance-pdf-file"
               ref={fileInputRef}
               type="file"
-              accept={aiEnabled ? ANY_ACCEPT : PDF_ACCEPT}
+              accept={ANY_ACCEPT}
               onChange={handleFileChange}
               className="hidden"
             />
@@ -245,7 +266,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
                 variant="secondary"
                 className="w-full"
                 loading={uploading}
-                disabled={consentHost !== null}
+                disabled={consent !== null}
                 onClick={() => void handleUpload()}
               >
                 {uploading ? t('insurancePdfUpload.parsing') : t('insurancePdfUpload.parse')}
@@ -253,12 +274,12 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
             </div>
           )}
 
-          {consentHost !== null && (
+          {consent !== null && (
             <div className="mt-4">
               <VisionConsentPrompt
-                host={consentHost}
-                onConfirm={() => void handleUpload(true)}
-                onCancel={() => setConsentHost(null)}
+                host={consent.host}
+                onConfirm={() => void handleUpload(consent.file)}
+                onCancel={() => setConsent(null)}
               />
             </div>
           )}
@@ -310,7 +331,9 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
                     <Chip tone={parseResult.source === 'llm' ? 'accent' : 'muted'}>
                       {parseResult.source === 'llm'
                         ? t('insurancePdfUpload.readByAi')
-                        : t('insurancePdfUpload.readFromPdf')}
+                        : readPhoto
+                          ? t('insurancePdfUpload.readFromPhoto')
+                          : t('insurancePdfUpload.readFromPdf')}
                     </Chip>
                   )}
                   {parseResult.parser_used && (

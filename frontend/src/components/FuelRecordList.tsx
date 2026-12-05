@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Fuel, Plus, Edit, Trash2, TrendingUp, Search, Download, Upload, Truck, Gauge, ChevronLeft, ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,11 +17,13 @@ import {
   formatFuelRate,
   fuelRateLabel,
 } from '../utils/unitFormat'
-import { priceToDisplay } from '../utils/decimalSafe'
+import { formatPricePerUnit } from '../utils/decimalSafe'
 import { getUsageTracking } from '../utils/usageTracking'
 import { useFuelRecords, useDeleteFuelRecord, useImportFuelCSV } from '../hooks/queries/useFuelRecords'
+import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
-import { importToastDuration, listMessages } from '../utils/importSummary'
+import { FUEL_IMPORT_KEYS } from '../utils/importSummary'
 import { Button, IconButton, Card, Mono, DataTable, Badge, SearchField, EmptyState, Checkbox, Select, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 import FuelImportOptionsDrawer, { type FuelImportOptions } from './FuelImportOptionsDrawer'
@@ -38,7 +40,6 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
   const [searchQuery, setSearchQuery] = useState('')
-  const [exporting, setExporting] = useState(false)
   const [includeHauling, setIncludeHauling] = useState(false)
   const [vehicleFuelType, setVehicleFuelType] = useState<string>('')
   // Task 13 — which usage dimension(s) this vehicle tracks, driving mileage
@@ -47,7 +48,6 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   // flash the wrong columns before the vehicle fetch resolves.
   const [vehicleUsageUnit, setVehicleUsageUnit] = useState<string>('distance')
   const [vehicleSecondaryUsageEnabled, setVehicleSecondaryUsageEnabled] = useState<boolean>(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const [importFormat, setImportFormat] = useState<ImportFormat>('csv')
   // A third-party file waits here while the options drawer asks how to read it.
   const [pendingFile, setPendingFile] = useState<File | null>(null)
@@ -76,6 +76,18 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   })
   const deleteMutation = useDeleteFuelRecord(vin)
   const importMutation = useImportFuelCSV(vin)
+  const { fileInputRef, openPicker, clearPicker, post } = useCsvImportHandler({
+    send: (formData, callbacks) => importMutation.mutate({ formData, format: importFormat }, callbacks),
+    // Fuel's count line is one key with all three counts.
+    summarize: (result) =>
+      t('fuelList.importCompleted', {
+        success: result.success_count,
+        skipped: result.skipped_count,
+        errors: result.error_count,
+      }),
+    listKeys: FUEL_IMPORT_KEYS,
+    action: t('fuelList.importAction'),
+  })
 
   const records = useMemo(() => data?.records ?? [], [data?.records])
   const totalRecords = data?.total ?? records.length
@@ -128,99 +140,23 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     )
   }, [records, searchQuery])
 
-  const handleExportCSV = async () => {
-    setExporting(true)
-    try {
-      // Export in the units the user actually reads. Storage is
-      // metric-canonical, so without this an imperial account got a
-      // metric file (#128). The backend stamps a `unit_system` column
-      // so re-importing converts back correctly.
-      //
-      // `units` is deliberately NOT sent. It used to carry `system`, the
-      // binary metric/imperial collapse of the account's volume unit, which
-      // meant an account with mixed preferences (km with UK gallons, say)
-      // asked for a clean preset and never received its own units. Omitting
-      // the parameter tells the backend to export in the caller's resolved
-      // unit set, which CSV schema v6 spells out per column
-      // (`Odometer (km)`, `Volume (gal_uk)`).
-      const response = await api.get(`/export/vehicles/${vin}/fuel/csv`, {
-        responseType: 'blob'
-      })
-
-      // Get the filename from Content-Disposition header
-      const contentDisposition = response.headers['content-disposition']
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/)
-      const filename = filenameMatch ? filenameMatch[1] : 'fuel_records.csv'
-
-      // Download the file
-      const blob = response.data
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('fuelList.exportAction')))
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click()
-  }
-
-  const clearFileInput = (): void => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
-  }
-
-  const postImport = (file: File, opts?: FuelImportOptions): void => {
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('skip_duplicates', 'true')
-    if (opts) {
-      formData.append('odometer_unit', opts.odometerUnit)
-      formData.append('decimal_separator', opts.decimalSeparator)
-    }
-
-    importMutation.mutate(
-      { formData, format: importFormat },
-      {
-        onSuccess: (result) => {
-          const summary = t('fuelList.importCompleted', {
-            success: result.success_count,
-            skipped: result.skipped_count,
-            errors: result.error_count,
-          })
-          // Errors then warnings, five of each at most: a moved history warns on every row.
-          const errors = result.errors ?? []
-          const warnings = result.warnings ?? []
-          const withErrors =
-            errors.length > 0 ? t('fuelList.importErrors', { message: summary, errors: listMessages(errors, t, ', ') }) : summary
-          const message =
-            warnings.length > 0
-              ? t('fuelList.importWarnings', { message: withErrors, warnings: listMessages(warnings, t, ', ') })
-              : withErrors
-
-          const options = { duration: importToastDuration(errors, warnings) }
-          if (errors.length > 0) {
-            toast.error(message, options)
-          } else {
-            toast.success(message, options)
-          }
-        },
-        onError: (err) => {
-          toast.error(getActionErrorMessage(err, t('fuelList.importAction')))
-        },
-        onSettled: clearFileInput,
-      },
-    )
-  }
+  // Export in the units the user actually reads. Storage is
+  // metric-canonical, so without this an imperial account got a
+  // metric file (#128). The backend stamps a `unit_system` column
+  // so re-importing converts back correctly.
+  //
+  // `units` is deliberately NOT sent. It used to carry `system`, the
+  // binary metric/imperial collapse of the account's volume unit, which
+  // meant an account with mixed preferences (km with UK gallons, say)
+  // asked for a clean preset and never received its own units. Omitting
+  // the parameter tells the backend to export in the caller's resolved
+  // unit set, which CSV schema v6 spells out per column
+  // (`Odometer (km)`, `Volume (gal_uk)`).
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/fuel/csv`,
+    'fuel_records.csv',
+    t('fuelList.exportAction'),
+  )
 
   const handleImportCSV = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -229,7 +165,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     // Our own CSV names its units in the headers. The others don't, so a
     // miles export would land as km unless somebody says otherwise.
     if (importFormat === 'csv') {
-      postImport(file)
+      post(file)
       return
     }
     setPendingFile(file)
@@ -237,14 +173,14 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
 
   const handleImportOptionsConfirm = (opts: FuelImportOptions): void => {
     if (!pendingFile) return
-    postImport(pendingFile, opts)
+    post(pendingFile, { odometer_unit: opts.odometerUnit, decimal_separator: opts.decimalSeparator })
     setPendingFile(null)
   }
 
   // Clearing the input is what lets the same file be picked again.
   const handleImportOptionsClose = (): void => {
     setPendingFile(null)
-    clearFileInput()
+    clearPicker()
   }
 
   const handleDelete = async (recordId: number): Promise<void> => {
@@ -294,11 +230,11 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
       render: (r: FuelRecord) =>
         r.octane != null ? (r.octane_scale ? `${r.octane} ${r.octane_scale}` : String(r.octane)) : '-',
     }] : []),
-    // B8: generic truthful header — the row value already respects every price_basis
-    // via priceToDisplay(…, r.price_basis), so a volume-only "Price/L" heading would
+    // B8: generic truthful header. The row value already respects every price_basis
+    // via formatPricePerUnit(…, r.price_basis), so a volume-only "Price/L" heading would
     // lie for per_weight/per_kwh/per_tank rows. "Unit price" is honest across all four.
     { id: 'price', header: t('fuelList.unitPrice'), align: 'right', mono: true,
-      render: (r) => r.price_per_unit ? formatCurrency(priceToDisplay(r.price_per_unit, units, r.price_basis) ?? 0, { currencyCode, locale, fractionDigits: RATE_DIGITS }) : '-' },
+      render: (r) => formatPricePerUnit(r.price_per_unit, units, r.price_basis, { currencyCode, locale }) },
     { id: 'cost', header: t('fuelList.totalCost'), align: 'right', mono: true,
       render: (r) => r.cost ? formatCurrency(parseFloat(r.cost.toString()), { currencyCode, locale }) : '-' },
     ...(tracksDistance ? [{
@@ -394,7 +330,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
             options={importFormatOptions}
             className="w-40"
           />
-          <Button variant="secondary" icon={Upload} onClick={handleImportClick} loading={importMutation.isPending} title={t('fuelList.importFromCSV')}>
+          <Button variant="secondary" icon={Upload} onClick={openPicker} loading={importMutation.isPending} title={t('fuelList.importFromCSV')}>
             {importMutation.isPending ? t('fuelList.importing') : t('fuelList.importCSV')}
           </Button>
           {records.length > 0 && (

@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next'
 import { useForm } from 'react-hook-form'
 import { AlertTriangle, Download, FileX, History, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import api from '@/services/api'
 import {
   useSupplyHistory,
   useAddPurchase,
@@ -17,12 +16,15 @@ import {
 import { useAddressBookEntries } from '@/hooks/queries/useAddressBook'
 import { useUnitPreference } from '@/hooks/useUnitPreference'
 import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
+import { useDownloadExport } from '@/hooks/useDownloadExport'
 import {
   costDecimals,
+  displayDecimals,
   formatSupplyAmount,
   formatSupplyQuantity,
   supplyDisplayUnit,
   toCanonical,
+  toDisplay,
   unitCostToDisplay,
   unitLabel,
   type SupplyUnit,
@@ -36,7 +38,7 @@ import type { Supply } from '@/types/supplies'
 import type { AddressBookEntry } from '@/types/addressBook'
 import type { components } from '@/types/api.generated'
 import { getActiveLocale } from '@/constants/i18n'
-import { applyServerErrors } from '@/utils/apiFormErrors'
+import { applyServerErrors, type FieldUnits } from '@/utils/apiFormErrors'
 import { getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
 import { moneyError } from '@/schemas/shared'
 import { withUnitSession } from '@/contexts/UnitSession'
@@ -73,7 +75,7 @@ function SupplyHistoryModal({ supply, onClose, initialForm }: SupplyHistoryModal
   const { formatCurrency } = useCurrencyPreference()
   const { data, isLoading, error } = useSupplyHistory(supply.id)
 
-  // Which inline "log" form is expanded — a single field instead of two
+  // Which inline "log" form is expanded. A single field instead of two
   // independent booleans so only one can be open at a time.
   const [activeForm, setActiveForm] = useState<'purchase' | 'adjustment' | null>(initialForm ?? null)
 
@@ -165,7 +167,7 @@ function SupplyHistoryModal({ supply, onClose, initialForm }: SupplyHistoryModal
 }
 
 // ---------------------------------------------------------------------------
-// Ledger rows — each owns its own mutations (mirrors how SupplyForm/
+// Ledger rows. Each owns its own mutations (mirrors how SupplyForm/
 // DEFRecordForm own their create/update mutations locally) rather than
 // threading hoisted mutations + per-row pending flags down as props.
 // ---------------------------------------------------------------------------
@@ -184,31 +186,17 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
   const deleteReceipt = useDeleteReceipt(supply.id)
   const uploadReceipt = useUploadReceipt(supply.id)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [downloading, setDownloading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inputId = `receipt-upload-${entry.id}`
 
-  const handleDownload = async () => {
-    setDownloading(true)
-    try {
-      const response = await api.get(`/supplies/${supply.id}/purchases/${entry.id}/receipt`, {
-        responseType: 'blob',
-      })
-      const url = window.URL.createObjectURL(response.data)
-      const a = document.createElement('a')
-      a.href = url
-      const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
-      a.download = `receipt-${entry.id}.${ext}`
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err) {
-      toast.error(getActionErrorMessage(err, t('supplies.history.downloadAction')))
-    } finally {
-      setDownloading(false)
-    }
-  }
+  // The receipt's name comes from its purchase, never from the server.
+  const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
+  const { exporting: downloading, run: handleDownload } = useDownloadExport(
+    `/supplies/${supply.id}/purchases/${entry.id}/receipt`,
+    `receipt-${entry.id}.${ext}`,
+    t('supplies.history.downloadAction'),
+    { ignoreServerFilename: true },
+  )
 
   const handleDeletePurchase = async (): Promise<void> => {
     if (!(await confirm({ message: t('supplies.history.confirmDeletePurchase'), confirmLabel: t('common:delete') }))) return
@@ -334,9 +322,8 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
   const { formatCurrency } = useCurrencyPreference()
   const deleteAdjustment = useDeleteAdjustment(supply.id)
   const isJob = entry.service_visit_id != null
-  // Owning-vehicle deep-linking for job usages is Task 18's concern — this
-  // shows the visit date as a plain label, not a link (the supply itself
-  // isn't scoped to a single vehicle).
+  // Job usages show the visit date as a plain label, not a link to the
+  // owning vehicle (the supply itself isn't scoped to a single vehicle).
   const isStandaloneAdjustment = entry.service_line_item_id == null
 
   const handleDeleteAdjustment = async (): Promise<void> => {
@@ -392,10 +379,22 @@ function UsageRow({ entry, supply, unit }: LedgerRowProps) {
 // Log purchase / adjustment forms
 // ---------------------------------------------------------------------------
 
+/** The quantity field reads in the supply's unit, so a server bound should too. A count has none. */
+function quantityUnits(unit: SupplyUnit): FieldUnits<'quantity'> | undefined {
+  if (unit === 'count') return undefined
+  return {
+    quantity: {
+      label: unitLabel(unit),
+      precision: displayDecimals(unit),
+      toDisplay: (canonical) => (canonical == null ? null : toDisplay(canonical, unit)),
+    },
+  }
+}
+
 /**
  * Neither inline form below has a zod resolver, so RHF's own `min` rule is
  * what normally enforces a positive quantity. But RHF's built-in min/max
- * check coerces the field value with unary `+` to compare it — which throws
+ * check coerces the field value with unary `+` to compare it, which throws
  * a TypeError when the value is the `INVALID_NUMBER` symbol `registerDecimal`
  * emits for unparseable text (e.g. typing "abc"). A `validate` function
  * receives the raw value without that coercion, so it can reject the same
@@ -514,7 +513,7 @@ function PurchaseForm({
         'total_cost',
         'supplier_id',
         'part_number',
-      ])
+      ], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logPurchaseAction')))
       }
@@ -523,7 +522,7 @@ function PurchaseForm({
 
   return (
     <form
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => void handleSubmit(onSubmit)(event)}
       className="border border-garage-border rounded-lg p-4 space-y-3 bg-garage-surface"
     >
       <h4 className="text-sm font-semibold text-garage-text">{t('supplies.history.logPurchase')}</h4>
@@ -686,7 +685,7 @@ function AdjustmentForm({
       // attached.length === 0 catches a non-422 failure (network drop, 500):
       // it carries no field problems at all, so `unhandled` alone would stay
       // empty and this banner would never show.
-      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'])
+      const { parsed, attached, unhandled } = applyServerErrors<AdjustmentFormValues>(setFieldError, err, ['quantity'], quantityUnits(unit))
       if (attached.length === 0 || unhandled.length > 0) {
         setError(actionErrorMessage(parsed, t('supplies.history.logAdjustmentAction')))
       }
@@ -742,5 +741,5 @@ function AdjustmentForm({
   )
 }
 
-// Pins its units for as long as it is open (R4).
+// Pins its units for as long as it is open.
 export default withUnitSession(SupplyHistoryModal)

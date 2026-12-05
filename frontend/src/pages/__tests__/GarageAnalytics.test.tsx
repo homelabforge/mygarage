@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 import type { ReactNode } from 'react'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -57,11 +58,19 @@ vi.mock('../../hooks/useCurrencyPreference', () => ({
 }))
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '12h' }) }))
 vi.mock('../../components/GarageAnalyticsHelpDrawer', () => ({ default: () => null }))
+// The offline copy is filed by account, so a test can switch who's signed in.
+const auth = vi.hoisted(() => ({ value: { user: { id: 1 } as { id: number } | null, authMode: 'local' } }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.value }))
 vi.mock('../../components/ExportMenu', () => ({
-  default: ({ onExportPDF }: { onExportPDF: () => void }) => (
-    <button type="button" onClick={onExportPDF}>
-      export-pdf
-    </button>
+  default: ({ onExportPDF, onExportCSV }: { onExportPDF: () => void; onExportCSV: () => void }) => (
+    <>
+      <button type="button" onClick={onExportPDF}>
+        export-pdf
+      </button>
+      <button type="button" onClick={onExportCSV}>
+        export-csv
+      </button>
+    </>
   ),
 }))
 // t() returns the key (deterministic); data values render as themselves.
@@ -82,7 +91,7 @@ vi.mock('react-i18next', () => {
 import api from '../../services/api'
 import { toast } from 'sonner'
 import GarageAnalytics from '../GarageAnalytics'
-import { setActiveDateFormat } from '../../constants/i18n'
+import { setActiveDateFormat, setHouseholdTimeZone } from '../../constants/i18n'
 
 const mockedGet = vi.mocked(api).get
 
@@ -126,6 +135,7 @@ const GARAGE = {
 }
 
 beforeEach(() => {
+  auth.value = { user: { id: 1 }, authMode: 'local' }
   captured.barCharts = []
   captured.pies = []
   captured.tooltips = {}
@@ -151,6 +161,20 @@ describe('GarageAnalytics — Cost by Category donut + sidebar', () => {
     expect(screen.getByText('<1%')).toBeInTheDocument()
   })
 
+  it('fills each category bar with its chart colour, shaded by the theme, on the pale track', async () => {
+    render(<GarageAnalytics />)
+    await screen.findByText('$13,200.00')
+    const tracks = document.querySelectorAll('[class~="h-1.5"][class~="bg-garage-border/40"]')
+    expect(tracks.length).toBeGreaterThan(0)
+    for (const track of tracks) {
+      // accent-contrast.test.ts holds this mix to 3:1 on the same track.
+      const fill = track.firstElementChild as HTMLElement
+      expect(fill).toHaveClass('chart-bar-fill')
+      expect(fill.style.getPropertyValue('--bar-colour')).toMatch(/^var\(--color-chart-(\d|other)\)$/)
+      expect(track.closest('.bg-garage-surface')).not.toBeNull()
+    }
+  })
+
   it('does not render the Largest or Avg/vehicle tiles (removed)', async () => {
     render(<GarageAnalytics />)
     await screen.findByText('$13,200.00')
@@ -169,6 +193,19 @@ describe('GarageAnalytics — Running Costs by Vehicle', () => {
     // Nickname shows once in the bar list and once in the table row.
     expect(screen.getAllByText('Mirage')).toHaveLength(2)
     expect(screen.getAllByText('Ram')).toHaveLength(2)
+  })
+
+  it('fills each spend bar with the accent meter on a border track in the card', async () => {
+    render(<GarageAnalytics />)
+    await screen.findByText('$13,200.00')
+    // The category rows share the track class but fill in chart colours.
+    const tracks = document.querySelectorAll('[class~="h-2"][class~="bg-garage-border/40"]')
+    expect(tracks).toHaveLength(3)
+    for (const track of tracks) {
+      expect(track.firstElementChild).toHaveClass('bg-(--accent-meter)')
+      expect(track.firstElementChild).not.toHaveClass('bg-primary')
+      expect(track.closest('.bg-garage-surface')).not.toBeNull()
+    }
   })
 
   it('keeps all 9 table columns, including Inspection and Detailing', async () => {
@@ -400,10 +437,12 @@ describe('GarageAnalytics: fixed 12-month trend window', () => {
 })
 
 describe('GarageAnalytics PDF export', () => {
+  const dl = installDownloadStubs()
+
   it('asks for the date order the page shows (#278)', async () => {
-    Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-    Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    mockedGet.mockImplementation((url: string) =>
+      Promise.resolve(url === '/analytics/garage/export' ? { data: new Blob(['%PDF']), headers: {} } : { data: GARAGE }),
+    )
     setActiveDateFormat('dmy')
     try {
       render(<GarageAnalytics />)
@@ -414,8 +453,39 @@ describe('GarageAnalytics PDF export', () => {
           params: { currency_code: 'USD', locale: 'en-US', date_format: 'dmy' },
         })
       )
+      // No server name here, so the page's own, dated like the server dates it.
+      await waitFor(() => expect(dl.downloads).toHaveLength(1))
+      expect(dl.downloads[0]).toMatch(/^garage-analytics-\d{8}\.pdf$/)
     } finally {
       setActiveDateFormat('mdy')
+    }
+  })
+
+  it('saves the PDF under the server\'s household-clock name', async () => {
+    mockedGet.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/analytics/garage/export'
+          ? { data: new Blob(['%PDF']), headers: { 'content-disposition': 'attachment; filename="garage-analytics-20261201-0130.pdf"' } }
+          : { data: GARAGE },
+      ),
+    )
+    render(<GarageAnalytics />)
+    fireEvent.click(await screen.findByRole('button', { name: 'export-pdf' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['garage-analytics-20261201-0130.pdf']))
+  })
+
+  it('dates the CSV by the household\'s day, not the browser\'s clock', async () => {
+    // Late on the 30th in UTC is already the 1st in Kiribati.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T12:00:00Z'))
+    setHouseholdTimeZone('Pacific/Kiritimati')
+    try {
+      render(<GarageAnalytics />)
+      fireEvent.click(await screen.findByRole('button', { name: 'export-csv' }))
+      expect(dl.downloads).toEqual(['garage-analytics-20261201.csv'])
+    } finally {
+      setHouseholdTimeZone(null)
+      vi.useRealTimers()
     }
   })
 
@@ -562,5 +632,54 @@ describe('GarageAnalytics: category colours and the Other fold', () => {
       DEF: 'var(--color-chart-3)',
       Financing: 'var(--color-chart-6)',
     })
+  })
+})
+
+describe('GarageAnalytics offline: the cached copy stays with its account', () => {
+  const setOnline = (value: boolean): void => {
+    Object.defineProperty(navigator, 'onLine', { value, configurable: true })
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    mockedGet.mockRejectedValue(new Error('offline'))
+    setOnline(false)
+  })
+
+  afterEach(() => {
+    setOnline(true)
+    localStorage.clear()
+  })
+
+  it("owner 1 reads its own copy and owner 2 doesn't see it", async () => {
+    // Owner 1 loads online, which writes the copy.
+    setOnline(true)
+    mockedGet.mockResolvedValue({ data: GARAGE })
+    const first = render(<GarageAnalytics />)
+    await screen.findByText('$13,200.00')
+    first.unmount()
+
+    // Offline, owner 1 gets it back.
+    setOnline(false)
+    mockedGet.mockRejectedValue(new Error('offline'))
+    const again = render(<GarageAnalytics />)
+    expect(await screen.findByText('$13,200.00')).toBeInTheDocument()
+    expect(screen.getByText('garage.offlineCached')).toBeInTheDocument()
+    again.unmount()
+
+    // Pins out the old unscoped key: owner 2 on the same browser got owner 1's garage.
+    auth.value = { user: { id: 2 }, authMode: 'local' }
+    render(<GarageAnalytics />)
+    expect(await screen.findByText('garage.empty.title')).toBeInTheDocument()
+    expect(screen.queryByText('$13,200.00')).not.toBeInTheDocument()
+  })
+
+  it('never reads a lone copy under the old unscoped key', async () => {
+    localStorage.setItem('garage-analytics-cache', JSON.stringify({ timestamp: Date.now(), data: GARAGE }))
+
+    // Pins out a fallback to the legacy key when the scoped one is missing.
+    render(<GarageAnalytics />)
+    expect(await screen.findByText('garage.empty.title')).toBeInTheDocument()
+    expect(screen.queryByText('$13,200.00')).not.toBeInTheDocument()
   })
 })

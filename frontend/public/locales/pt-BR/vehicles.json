@@ -606,10 +606,6 @@
     "notes": "Notas",
     "recordCount": "{{count}} registro(s)",
     "source": "Origem",
-    "sourceFuel": "Combustível",
-    "sourceManual": "Manual",
-    "sourceServiceVisit": "Serviço",
-    "sourceTire": "Pneu",
     "tableCaption": "Histórico de leituras de horas do motor",
     "title": "Leituras de horas do motor",
     "loadAction": "carregar as leituras de horas do motor"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Acompanhe a quilometragem do seu veículo ao longo do tempo",
     "notes": "Notas",
     "recordCount": "{{count}} registro(s)",
+    "source": "Origem",
     "tableCaption": "Histórico de leituras do odômetro",
     "title": "Leituras do odômetro",
     "loadAction": "carregar as leituras do odômetro"
@@ -1835,6 +1832,7 @@
       "fileTooLargeLimit": "O arquivo deve ter no máximo {{size}} MB",
       "uploadSuccess": "Etiqueta do vidro enviada! Revise os dados extraídos abaixo.",
       "saveSuccess": "Dados da etiqueta do vidro salvos!",
+      "uploadUnconfirmed": "Não foi possível confirmar o envio, então ele pode ter sido salvo. Feche isto para recarregar a página e confira a etiqueta antes de enviar de novo.",
       "dragDropPrompt": "Arraste e solte a etiqueta do vidro aqui ou clique para selecionar",
       "selectFile": "Selecionar arquivo",
       "cancel": "Cancelar",
@@ -1984,8 +1982,6 @@
     "confidenceHigh": "Alta",
     "confidenceLow": "Baixa",
     "confidenceMedium": "Média",
-    "dragDrop": "Arraste e solte o PDF do seguro aqui",
-    "errorInvalidType": "Envie um arquivo PDF",
     "extractedData": "Dados extraídos",
     "or": "ou",
     "parse": "Analisar PDF",
@@ -2003,20 +1999,18 @@
     "vehicleNotInGarage": "Não está na sua garagem",
     "dragDropAny": "Arraste e solte o PDF ou a foto do seguro aqui",
     "errorInvalidTypeAny": "Envie um arquivo PDF, JPEG, PNG ou HEIC",
-    "aiNotConfigured": "Ler uma foto requer a leitura de documentos por IA (Configurações → Integrações). Envie um PDF ou digite os valores manualmente.",
     "readByAi": "Lido pelo modelo de visão",
     "readFromPdf": "Lido a partir do texto do PDF",
     "vehicleMatchedByPlate": "Será adicionado (identificado pela placa)",
     "confidenceRejected": "Rejeitada"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Registrado automaticamente pelo LiveLink",
     "importCompleted": "Importação concluída: {{summary}}",
     "importErrored": "{{count}} erro(s)",
-    "importErrorsLabel": "Erros",
+    "importErrors": "{{message}} - Erros: {{errors}}",
     "importImported": "{{count}} registro(s) importado(s)",
     "importSkipped": "{{count}} duplicado(s) ignorado(s)",
-    "importWarningsLabel": "Avisos",
+    "importWarnings": "{{message}} - Avisos: {{warnings}}",
     "mileageColumn": "Quilometragem ({{unit}})"
   },
   "tollTransactionList": {

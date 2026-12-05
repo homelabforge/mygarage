@@ -87,9 +87,9 @@ def usable_pack_name(value: str) -> str:
     """
     stripped = value.strip()
     if not stripped:
-        raise ValueError("name must not be blank")
+        raise ValueError("A pack name can't be blank")
     if not pack_slug(stripped):
-        raise ValueError("name must contain at least one letter or digit")
+        raise ValueError("A pack name needs at least one letter or digit")
     return stripped
 
 

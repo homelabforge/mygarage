@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import api from '@/services/api'
 import { invalidateReadingViews } from '@/hooks/useReminders'
+import type { CsvImportResult } from '@/utils/importSummary'
 import type {
   MountPeriodCreate,
   MountPeriodUpdate,
@@ -368,6 +369,24 @@ export function useMountTireSet(vin: string) {
         `/vehicles/${vin}/tire-sets/${setId}/mount`,
         payload
       )
+      return data
+    },
+    onSuccess: () => invalidateTireViews(queryClient, vin),
+  })
+}
+
+/**
+ * Post a tire CSV. Every row lands in storage, and a Set cell can make a set,
+ * so the sets and the list both refresh. The tire analytics panel has no
+ * cache key to drop: it fetches on mount.
+ */
+export function useImportTiresCSV(vin: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (formData: FormData) => {
+      const { data } = await api.post<CsvImportResult>(`/import/vehicles/${vin}/tires/csv`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
       return data
     },
     onSuccess: () => invalidateTireViews(queryClient, vin),

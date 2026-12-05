@@ -173,3 +173,8 @@ migrations must swallow their own operational errors.
 | `161_price_unpriced_supply_usages` | Price the supply usages that were logged before their supply had a cost (#301). |
 | `162_add_supply_usage_cost_estimated` | **FATAL**: Add supply_usages.cost_estimated: a usage priced from the all-time average (#307). |
 | `163_price_visit_usages_as_of` | Price stranded visit usages as of their visit's date (#307). |
+| `164_daily_summary_household_date` | Store telemetry_daily_summary.date as a DATE, keyed by household day. |
+| `165_categorize_percentage_parameters` | Give percentage parameters a real category instead of other (B-9). |
+| `166_reading_owner_columns` | **FATAL**: Give odometer and hours rows a FK column per owner table. |
+| `167_backfill_reading_owners` | **FATAL**: Fill the reading owner columns from the sync markers, and drop the markers. |
+| `168_repair_kwh_price_basis` | Repair EV charges saved on the per volume price basis, where the data proves the price. |

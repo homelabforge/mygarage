@@ -7,11 +7,6 @@ import api from '../../services/api'
 
 vi.mock('../../services/api', () => ({ default: { post: vi.fn() } }))
 const postMock = api.post as unknown as ReturnType<typeof vi.fn>
-// #211: a photo is accepted only when the vision model can read it.
-const aiState = { enabled: false }
-vi.mock('../../hooks/queries/useAiDocumentReading', () => ({
-  useAiDocumentReading: () => ({ enabled: aiState.enabled, isLoading: false }),
-}))
 
 // B5: the component imports Chip from './ui'. Keep the REAL Button/IconButton (importOriginal)
 // and replace ONLY Chip with a probe that surfaces its `tone` prop as data-tone, so the LD3
@@ -24,7 +19,8 @@ vi.mock('../ui', async (importOriginal) => {
   }
 })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => vi.resetAllMocks())
+afterEach(() => vi.restoreAllMocks())
 
 const emptyData = {
   provider: null, policy_number: null, policy_type: null, start_date: null, end_date: null,
@@ -58,7 +54,7 @@ describe('InsurancePDFUpload — labelled dropzone: upload guard + parse + confi
     const user = userEvent.setup({ applyAccept: false })
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: 'text/plain' }))
-    expect(screen.getByText('insurancePdfUpload.errorInvalidType')).toBeInTheDocument()
+    expect(screen.getByText('insurancePdfUpload.errorInvalidTypeAny')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'insurancePdfUpload.parse' })).not.toBeInTheDocument()
     expect(postMock).not.toHaveBeenCalled()
   })
@@ -219,17 +215,8 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     ...over,
   })
 
-  it('rejects a photo while AI document reading is off, and accepts it once it is on', async () => {
+  it('the picker takes a photo whatever the AI reading setting, and still refuses a text file (the server read is the backend tests\' job)', async () => {
     const user = userEvent.setup({ applyAccept: false })
-    aiState.enabled = false
-    const { unmount } = render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
-    expect(fileInput().accept).toBe('.pdf,application/pdf')
-    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
-    expect(screen.getByText('insurancePdfUpload.errorInvalidType')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'insurancePdfUpload.parse' })).not.toBeInTheDocument()
-    unmount()
-
-    aiState.enabled = true
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     expect(fileInput().accept).toContain('image/heic')
     expect(screen.getByText('insurancePdfUpload.dragDropAny')).toBeInTheDocument()
@@ -238,7 +225,51 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     expect(screen.getByRole('button', { name: 'insurancePdfUpload.parse' })).toBeInTheDocument()
     await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: 'text/plain' }))
     expect(screen.getByText('insurancePdfUpload.errorInvalidTypeAny')).toBeInTheDocument()
-    aiState.enabled = false
+  })
+
+  it('a photo the server could not read says so, not that it needs AI', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({ response: { status: 422, data: { detail: 'photo_unreadable' } } })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('insurancePdfUpload.photoUnreadable')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.scanNeedsAi')).not.toBeInTheDocument()
+  })
+
+  it('a photo over the server\'s pixel budget says it is too large, not unreadable', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({ response: { status: 422, data: { detail: 'photo_too_large' } } })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'huge.png', { type: 'image/png' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('insurancePdfUpload.photoTooLarge')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
+  })
+
+  it('a read that ran out of time says so, not unreadable and not the generic error', async () => {
+    const user = userEvent.setup()
+    postMock.mockRejectedValue({
+      message: 'Request failed with status code 422',
+      response: { status: 422, data: { detail: 'read_timed_out' } },
+    })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'policy.pdf', { type: 'application/pdf' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    expect(await screen.findByText('common:errors.readTimedOut')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
+    expect(screen.queryByText(/read_timed_out|insurancePdfUpload\.parseAction|httpError/)).not.toBeInTheDocument()
+  })
+
+  it('a photo read on the server is labelled as read from the photo, not the PDF', async () => {
+    const user = userEvent.setup()
+    postMock.mockResolvedValue({ data: parsed() })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await screen.findByText('insurancePdfUpload.parseSuccess')
+    expect(screen.getByText('insurancePdfUpload.readFromPhoto')).toHaveAttribute('data-tone', 'muted')
+    expect(screen.queryByText('insurancePdfUpload.readFromPdf')).not.toBeInTheDocument()
   })
 
   it('says what to do when the reader answers that no vision model is configured', async () => {
@@ -247,7 +278,7 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['%PDF-1.4'], 'scan.pdf', { type: 'application/pdf' }))
     await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
-    expect(await screen.findByText('insurancePdfUpload.aiNotConfigured')).toBeInTheDocument()
+    expect(await screen.findByText('insurancePdfUpload.scanNeedsAi')).toBeInTheDocument()
   })
 
   it('asks before a scan goes to a vision model outside the network, and retries with consent', async () => {
@@ -275,6 +306,57 @@ describe('InsurancePDFUpload — Europe and photos (#211)', () => {
       headers: { 'Content-Type': 'multipart/form-data' },
       params: { allow_external_vision: true },
     })
+  })
+
+  it('a consent asked for one file can never send a file picked while it was pending', async () => {
+    // The first parse is still out when the person picks another file. Its
+    // consent answer then lands: it was for the first file, so it's dropped.
+    const user = userEvent.setup()
+    let answerFirst: (reason: unknown) => void = () => {}
+    postMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { answerFirst = reject })
+    )
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    const first = new File(['%PDF-1.4 first'], 'first.pdf', { type: 'application/pdf' })
+    const second = new File(['%PDF-1.4 second'], 'second.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput(), first)
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await user.upload(fileInput(), second)
+
+    answerFirst({
+      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+    })
+    await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'visionConsent.send' })).not.toBeInTheDocument()
+    // Nothing went out with consent attached, the second file least of all.
+    const consented = postMock.mock.calls.filter(
+      ([, , opts]) => (opts as { params?: unknown } | undefined)?.params !== undefined
+    )
+    expect(consented).toEqual([])
+  })
+
+  it('confirming sends the file the consent was asked for', async () => {
+    const user = userEvent.setup()
+    postMock
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+      })
+      .mockResolvedValueOnce({
+        data: { success: true, source: 'llm', data: { ...emptyData, provider: 'MAIF' }, confidence: {}, vehicles: [], confidence_score: 60, parser_used: 'vision:llava', warnings: [] },
+      })
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    const scan = new File(['%PDF-1.4 scan'], 'scan.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput(), scan)
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await screen.findByRole('alertdialog')
+    await user.click(screen.getByRole('button', { name: 'visionConsent.send' }))
+    await screen.findByText('MAIF')
+
+    const [, sent, opts] = postMock.mock.calls[1] as [string, FormData, Record<string, unknown>]
+    expect(sent.get('file')).toBe(scan)
+    expect(opts).toMatchObject({ params: { allow_external_vision: true } })
   })
 
   it('cancelling the consent question sends nothing more', async () => {
@@ -346,6 +428,46 @@ describe('InsurancePDFUpload as a dialog', () => {
 })
 
 describe('InsurancePDFUpload mid-parse', () => {
+  // Pick A, parse, pick B while A is out: A's answer is about a file that's
+  // gone, so it never shows under B's name or fills the form from A.
+  const parseThenRepick = async (): Promise<{ answer: (outcome: { ok: unknown } | { err: unknown }) => void }> => {
+    let settle: (outcome: { ok: unknown } | { err: unknown }) => void = () => {}
+    postMock.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        settle = (outcome) => ('ok' in outcome ? resolve(outcome.ok) : reject(outcome.err))
+      })
+    )
+    const user = userEvent.setup()
+    render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'avis.jpg', { type: 'image/jpeg' }))
+    await user.click(screen.getByRole('button', { name: 'insurancePdfUpload.parse' }))
+    await vi.waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+    fireEvent.change(fileInput(), {
+      target: { files: [new File(['%PDF-1.4'], 'policy.pdf', { type: 'application/pdf' })] },
+    })
+    return { answer: settle }
+  }
+
+  it("a result for a file that's no longer picked is dropped", async () => {
+    const { answer } = await parseThenRepick()
+    answer({ ok: { data: { success: true, source: 'text', data: { ...emptyData, provider: 'Old Insurer' }, confidence: {}, vehicles: [], confidence_score: 0, parser_used: 'generic', warnings: [] } } })
+
+    // The parse button comes back for the new pick once the old request is done.
+    expect(await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })).toBeEnabled()
+    expect(screen.getByText('policy.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.parseSuccess')).not.toBeInTheDocument()
+    expect(screen.queryByText('Old Insurer')).not.toBeInTheDocument()
+  })
+
+  it("an error for a file that's no longer picked is dropped", async () => {
+    const { answer } = await parseThenRepick()
+    answer({ err: { isAxiosError: true, response: { status: 422, data: { detail: 'photo_unreadable' } } } })
+
+    expect(await screen.findByRole('button', { name: 'insurancePdfUpload.parse' })).toBeEnabled()
+    expect(screen.getByText('policy.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('insurancePdfUpload.photoUnreadable')).not.toBeInTheDocument()
+  })
+
   it('Escape and the close X leave it open while the parse runs', async () => {
     let finish: (value: unknown) => void = () => {}
     postMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))

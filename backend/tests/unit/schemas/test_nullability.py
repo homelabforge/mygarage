@@ -8,7 +8,7 @@ while an explicit null is refused.
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from app.schemas._nullability import reject_null
+from app.schemas._nullability import NULL_REFUSED, reject_null
 from app.schemas.external_vehicle import ExternalVehicleUpdate
 
 
@@ -30,7 +30,7 @@ def test_explicit_null_is_refused_at_that_field():
         _Update.model_validate({"name": None})
     errors = exc.value.errors()
     assert [e["loc"] for e in errors] == [("name",)]
-    assert "name cannot be null" in errors[0]["msg"]
+    assert NULL_REFUSED in errors[0]["msg"]
 
 
 def test_every_named_field_is_guarded():
@@ -55,5 +55,5 @@ def test_external_vehicle_nickname_uses_the_helper():
     with pytest.raises(ValidationError) as exc:
         ExternalVehicleUpdate.model_validate({"nickname": None})
     assert [e["loc"] for e in exc.value.errors()] == [("nickname",)]
-    assert "nickname cannot be null" in exc.value.errors()[0]["msg"]
+    assert NULL_REFUSED in exc.value.errors()[0]["msg"]
     assert not hasattr(ExternalVehicleUpdate, "reject_null_nickname")

@@ -41,7 +41,7 @@ def validate_maintenance_type(value: str | None) -> str | None:
     if value is None:
         return None
     if not is_valid_code(value):
-        raise ValueError("maintenance_type must be a lowercase snake_case code (2-50 chars)")
+        raise ValueError("That maintenance type isn't one the app can store")
     return value
 
 
@@ -64,9 +64,11 @@ class RecurrenceSpec(BaseModel):
             and self.interval_days is None
             and self.interval_hours is None
         ):
-            raise ValueError("recurrence needs at least one interval")
+            raise ValueError("A repeating reminder needs at least one interval")
         if self.interval_km is not None and self.interval_hours is not None:
-            raise ValueError("recurrence may use a distance or an hours interval, not both")
+            raise ValueError(
+                "A repeating reminder repeats by distance or by engine hours, not both"
+            )
         return self
 
 
@@ -183,9 +185,9 @@ class ReminderCompleteRequest(BaseModel):
     def validate_mode(self) -> ReminderCompleteRequest:
         """`link_visit` names the visit; the other modes must not."""
         if self.mode == "link_visit" and self.service_visit_id is None:
-            raise ValueError("service_visit_id is required to link an existing visit")
+            raise ValueError("Pick the service visit to link")
         if self.mode != "link_visit" and self.service_visit_id is not None:
-            raise ValueError("service_visit_id is only used with mode 'link_visit'")
+            raise ValueError("A service visit is only picked when linking an existing visit")
         return self
 
 
@@ -225,7 +227,7 @@ class AnchorChoice(BaseModel):
     def validate_choice(self) -> AnchorChoice:
         """Exactly one of the two."""
         if (self.line_item_id is None) == (not self.done_today):
-            raise ValueError("choose either line_item_id or done_today")
+            raise ValueError("Pick one: the service it was done at, or done today")
         return self
 
 
@@ -285,7 +287,7 @@ class ReconcileDuplicatesRequest(BaseModel):
     def validate_ids(self) -> ReconcileDuplicatesRequest:
         """The keeper is never in the list it supersedes."""
         if self.keep_id in self.supersede_ids:
-            raise ValueError("keep_id cannot also be superseded")
+            raise ValueError("The reminder you keep can't also be one of the duplicates")
         if len(set(self.supersede_ids)) != len(self.supersede_ids):
-            raise ValueError("supersede_ids must be unique")
+            raise ValueError("Each duplicate can only be listed once")
         return self

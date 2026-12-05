@@ -3,12 +3,13 @@ import type { TFunction } from 'i18next'
 import { makeDefRecordSchema } from '../def'
 import { INVALID_NUMBER, UNIT_PRICE_MAX } from '../shared'
 import { IMPERIAL_UNITS, METRIC_UNITS } from '@/__tests__/factories'
+import { makeUnitFormat } from '@/utils/unitFormat'
 
 // Same shape as the global react-i18next mock in src/__tests__/setup.ts:
 // messages come back as their i18n key, which is all these tests need.
 const t = ((key: string) => key) as unknown as TFunction
 
-const defRecordSchema = makeDefRecordSchema(t, METRIC_UNITS)
+const defRecordSchema = makeDefRecordSchema(t, METRIC_UNITS, makeUnitFormat(METRIC_UNITS).distance)
 
 describe('DEF Record Schema', () => {
   const validDef = {
@@ -115,8 +116,27 @@ describe('DEF Record Schema: the unit-price cap is in canonical units', () => {
   })
 
   it('a gallon price is capped at what it converts to per litre', () => {
-    const gallons = makeDefRecordSchema(t, IMPERIAL_UNITS)
+    const gallons = makeDefRecordSchema(t, IMPERIAL_UNITS, makeUnitFormat(IMPERIAL_UNITS).distance)
     expect(priceMessages(gallons, 3_000_000_000)).toEqual([])
     expect(priceMessages(gallons, 3_785_411_785)).toEqual(['price_per_unit: common:validation.price.tooLarge'])
+  })
+})
+
+describe('DEF Record Schema: the odometer cap is the server bound in the user unit', () => {
+  // Same bound as fuel and odometer records: 99,999,999.99 km, said in the box's unit.
+  const tWithBound = ((key: string, values?: { bound?: string }) =>
+    values?.bound ? `${key} ${values.bound}` : key) as unknown as TFunction
+  it.each([
+    [METRIC_UNITS, 12_345_678, null],
+    [METRIC_UNITS, 100_000_001, 'common:httpError.bound.atMost 99,999,999 km'],
+    [IMPERIAL_UNITS, 62_137_119, null],
+    [IMPERIAL_UNITS, 62_137_120, 'common:httpError.bound.atMost 62,137,119 mi'],
+  ])('caps the reading at the server bound in the user unit (%#)', (units, reading, message) => {
+    const result = makeDefRecordSchema(tWithBound, units, makeUnitFormat(units).distance).safeParse({
+      date: '2024-04-10',
+      odometer_km: reading,
+    })
+    const got = result.success ? null : (result.error.issues.find((i) => i.path[0] === 'odometer_km')?.message ?? null)
+    expect(got).toBe(message)
   })
 })

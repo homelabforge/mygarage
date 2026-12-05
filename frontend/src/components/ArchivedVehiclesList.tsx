@@ -17,6 +17,7 @@ import type { Vehicle, VehicleListResponse } from '@/types/vehicle'
 import { identifierValue, keyForFilename } from '../utils/vehicleIdentifier'
 import { getActiveDateLocale, getActiveDateOrder } from '@/constants/i18n'
 import { useCurrencyPreference } from '@/hooks/useCurrencyPreference'
+import { downloadExport, householdDateStamp } from '@/utils/downloadExport'
 
 export default function ArchivedVehiclesList() {
   const { t } = useTranslation('vehicles')
@@ -31,7 +32,9 @@ export default function ArchivedVehiclesList() {
   // a new identity on language switch would re-run the effect and refetch the
   // list. Same shape as the mid-edit reset bug fixed in VehicleEdit.
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
 
   // Load archived vehicles
   const loadArchivedVehicles = useCallback(async () => {
@@ -92,18 +95,9 @@ export default function ArchivedVehiclesList() {
       reportType === 'service-history'
         ? { currency_code: currencyCode, locale, date_format: getActiveDateOrder() }
         : { date_format: getActiveDateOrder() }
-    const response = await api.get(`/vehicles/${vin}/reports/${reportType}-pdf`, {
-      responseType: 'blob',
+    await downloadExport(`/vehicles/${vin}/reports/${reportType}-pdf`, `${reportType}_${keyForFilename(vin)}_${householdDateStamp()}.pdf`, {
       params,
     })
-    const downloadUrl = window.URL.createObjectURL(response.data)
-    const a = document.createElement('a')
-    a.href = downloadUrl
-    a.download = `${reportType}_${keyForFilename(vin)}_${Date.now()}.pdf`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    window.URL.revokeObjectURL(downloadUrl)
   }
 
   const handleExportBeforeDelete = async (reportType: 'sale-history' | 'service-history') => {

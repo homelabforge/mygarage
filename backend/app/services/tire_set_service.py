@@ -70,6 +70,18 @@ def remembered_position(tire: Tire) -> str | None:
     return max(periods, key=lambda period: period.id).position
 
 
+async def add_tire_set(db: AsyncSession, vin: str, name: str, notes: str | None = None) -> TireSet:
+    """Add an empty set and flush it so it has an id. Never commits.
+
+    The create route commits right after; the tire CSV import keeps going and
+    commits once for the whole file.
+    """
+    tire_set = TireSet(vin=vin, name=name, notes=notes)
+    db.add(tire_set)
+    await db.flush()
+    return tire_set
+
+
 def _describe(tire: Tire) -> str:
     """Name a tire in an error a user has to act on.
 
@@ -159,8 +171,7 @@ class TireSetService:
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
-        tire_set = TireSet(vin=vin, name=data.name, notes=data.notes)
-        self.db.add(tire_set)
+        tire_set = await add_tire_set(self.db, vin, data.name, data.notes)
         await self.db.commit()
         await self.db.refresh(tire_set)
         return await self._reload(vin, tire_set.id)
@@ -333,10 +344,11 @@ class TireSetService:
                 open_before[tid] | TireService.open_period_ids(tire),
                 axes,
             )
-        # ONE reading for the whole swap. Marked as a set fit rather than as a
-        # per-tire operation, so deleting any one tire in the set does not take
-        # the vehicle's odometer reading with it. Published like every other
-        # tire event: a day that already has a record keeps it untouched.
+        # ONE reading for the whole swap. Owned by the set rather than by a
+        # tire, so deleting any one tire in the set doesn't take the vehicle's
+        # odometer reading with it, and deleting the set leaves it as a plain
+        # reading. Published like every other tire event: a day that already
+        # has a record keeps it untouched.
         await publish_tire_odometer(
             self.db, vin, when, data.odometer_km, ODOMETER_SOURCE_SET, tire_set.id
         )

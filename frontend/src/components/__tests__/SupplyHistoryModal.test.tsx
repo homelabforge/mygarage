@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { render, screen } from '../../__tests__/test-utils'
 import type { Supply } from '../../types/supplies'
 import { setActiveLocale } from '../../constants/i18n'
-import { registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
 
 // Mock the supplies query hooks so this stays a unit test — no real network
 // calls needed. The api layer itself is already mocked globally (setup.ts
@@ -46,6 +46,9 @@ vi.mock('../../contexts/AuthContext', () => ({
 
 import SupplyHistoryModal from '../SupplyHistoryModal'
 import { answerConfirm, escapeConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
+import api from '../../services/api'
+import { toast } from 'sonner'
 
 const mockSupply: Supply = {
   id: 1,
@@ -244,6 +247,44 @@ describe('SupplyHistoryModal', () => {
 
     expect(screen.getByLabelText('supplies.history.chooseReceipt')).toBeInTheDocument()
     expect(screen.queryByLabelText('supplies.history.downloadReceipt')).not.toBeInTheDocument()
+  })
+
+  describe('a purchase with a receipt', () => {
+    const dl = installDownloadStubs()
+    const withReceipt = () =>
+      useSupplyHistoryMock.mockReturnValue({
+        data: {
+          supply_id: 1,
+          on_hand: '3.500',
+          avg_unit_cost: '5.25',
+          entries: [{ ...mockEntries[0], receipt: { file_name: 'scan.png', file_type: 'image/png' } }],
+        },
+        isLoading: false,
+        error: null,
+      })
+
+    it('downloads the receipt under a name built from the purchase, not the server\'s', async () => {
+      withReceipt()
+      const get = vi.spyOn(api, 'get').mockResolvedValue({
+        data: new Blob(['png']),
+        headers: { 'content-disposition': 'attachment; filename="stored_10.png"' },
+      })
+      render(<SupplyHistoryModal supply={mockSupply} onClose={vi.fn()} />)
+      fireEvent.click(screen.getByLabelText('supplies.history.downloadReceipt'))
+      await waitFor(() => expect(dl.downloads).toEqual(['receipt-10.png']))
+      expect(get).toHaveBeenCalledWith('/supplies/1/purchases/10/receipt', { responseType: 'blob' })
+    })
+
+    it('toasts the download action when it fails', async () => {
+      withReceipt()
+      vi.spyOn(api, 'get').mockRejectedValue(new Error('boom'))
+      const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+      render(<SupplyHistoryModal supply={mockSupply} onClose={vi.fn()} />)
+      fireEvent.click(screen.getByLabelText('supplies.history.downloadReceipt'))
+      await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+      expect(toastError.mock.calls[0][0]).toContain('supplies.history.downloadAction')
+      expect(dl.downloads).toEqual([])
+    })
   })
 
   it('shows the on-hand and average unit cost header', () => {
@@ -686,6 +727,13 @@ describe('SupplyHistoryModal: a rejected purchase', () => {
     }
     expect(wrong).toEqual([])
   })
+
+  it("says a server bound in the supply's own unit", async () => {
+    // The cap is in litres: 1e12 L / 0.946352946 L per qt = 1056688209432.59 qt.
+    render(<SupplyHistoryModal supply={{ ...mockSupply, volume_unit: 'qt_us' }} onClose={vi.fn()} initialForm="purchase" />)
+    fireEvent.change(document.getElementById('purchase-quantity')!, { target: { value: '2' } })
+    expect(await boundReads(purchaseForm(), addPurchaseMock, 'quantity', 1e12, 'Must be at most 1,056,688,209,432.59 qt')).toBe(true)
+  })
 })
 
 describe('SupplyHistoryModal: a rejected adjustment', () => {
@@ -732,5 +780,11 @@ describe('SupplyHistoryModal: a rejected adjustment', () => {
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+
+  it("says a server bound in the supply's own unit", async () => {
+    render(<SupplyHistoryModal supply={{ ...mockSupply, volume_unit: 'qt_us' }} onClose={vi.fn()} initialForm="adjustment" />)
+    fireEvent.change(document.getElementById('adjustment-quantity')!, { target: { value: '1' } })
+    expect(await boundReads(adjustmentForm(), addAdjustmentMock, 'quantity', 1e12, 'Must be at most 1,056,688,209,432.59 qt')).toBe(true)
   })
 })

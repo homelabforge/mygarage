@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
+import { stubDownloads, type DownloadRecord } from '../../__tests__/downloadStubs'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { MonthlyCostSummary, VehicleAnalytics } from '../../types/analytics'
@@ -81,6 +82,8 @@ vi.mock('../../hooks/useUnitPreference', () => ({
   useUnitPreference: () => ({ system: 'metric', showBoth: false, units: METRIC_UNITS }),
   useAccountUnitPreference: () => ({ system: 'metric', showBoth: false, units: METRIC_UNITS }),
 }))
+// The page files its offline copy under the signed-in account.
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, authMode: 'local' }) }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({
   useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US' }),
 }))
@@ -120,6 +123,7 @@ function analyticsWith(monthly: MonthlyCostSummary[], totalFinancing: string): V
   return {
     vehicle_name: 'Test Car',
     vehicle_type: 'Car',
+    distance_unit: null,
     vin: 'V1',
     days_owned: 100,
     total_km_driven: null,
@@ -300,22 +304,15 @@ describe('Analytics — financing in the monthly cost trend', () => {
 
 describe('Analytics — financing in the CSV export', () => {
   async function exportedCsv(): Promise<string> {
-    const blobs: Blob[] = []
-    const createObjectURL = vi
-      .spyOn(URL, 'createObjectURL')
-      .mockImplementation((blob: Blob | MediaSource) => {
-        blobs.push(blob as Blob)
-        return 'blob:mock'
-      })
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const dl: DownloadRecord = { downloads: [], blobs: [], revoked: [] }
+    const restore = stubDownloads(dl)
     try {
       fireEvent.click(screen.getByRole('button', { name: 'exportMenu.export' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV' }))
-      await waitFor(() => expect(blobs).toHaveLength(1))
-      return await blobs[0].text()
+      await waitFor(() => expect(dl.blobs).toHaveLength(1))
+      return await dl.blobs[0].text()
     } finally {
-      createObjectURL.mockRestore()
-      click.mockRestore()
+      restore()
     }
   }
 

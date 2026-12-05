@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { FieldPath, FieldValues, UseFormSubscribe } from 'react-hook-form'
 
 /**
@@ -29,9 +29,10 @@ export function useOnUserEdit<T extends FieldValues>(
   handler: (values: T, name: FieldPath<T>) => void,
 ): void {
   // Held in a ref so callers can pass an inline closure over props and state
-  // without re-subscribing on every render.
+  // without re-subscribing on every render. Synced in a layout effect, so a keystroke
+  // right after a commit can't reach the previous render's handler.
   const handlerRef = useRef(handler)
-  useEffect(() => {
+  useLayoutEffect(() => {
     handlerRef.current = handler
   })
 

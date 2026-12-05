@@ -5,13 +5,15 @@
 import csv
 import io
 import operator
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from datetime import date as date_type
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, TypedDict, get_args
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -25,10 +27,14 @@ from app.schemas.service_visit import (
 from app.schemas.tax import TaxType
 from app.utils.csv_safe import unquote_csv_cell
 from app.utils.csv_units import (
+    PRICE_PER_VOLUME,
     CsvUnitContext,
     QuantitySpec,
     build_csv_unit_context,
+    fold_header,
+    volume_factor,
 )
+from app.utils.unit_adapters import ADAPTERS, InverseUnitAdapter
 
 router = APIRouter(prefix="/api/import", tags=["import"])
 
@@ -131,7 +137,24 @@ _API_BOUNDS = (
 
 
 class _ImportBoundError(_RowError):
-    """An imported number the API would refuse, with a reason the user sees."""
+    """An imported number the API would refuse, with a reason the user sees.
+
+    `field`, `reads` and `limit` say which bound it broke, so a CSV importer can
+    reword it in the file's own header and unit (`_bounds_in_file_terms`).
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        field: str | None = None,
+        reads: str | None = None,
+        limit: Decimal | None = None,
+    ) -> None:
+        super().__init__(reason)
+        self.field = field
+        self.reads = reads
+        self.limit = limit
 
 
 def _within_api_bounds(schema: type[BaseModel], **values: Decimal | int | None) -> None:
@@ -174,7 +197,7 @@ def _check_bounds(name: str, value: Decimal | int, metadata: Iterable[Any]) -> N
     number = value if isinstance(value, Decimal) else Decimal(str(value))
     # Before the bounds: comparing a NaN raises InvalidOperation, not a row error.
     if not number.is_finite():
-        raise _ImportBoundError(f"{name} must be a number")
+        raise _ImportBoundError(f"{name} must be a number", field=name)
     for bound in metadata:
         for attr, holds, reads in _API_BOUNDS:
             limit = getattr(bound, attr, None)
@@ -186,8 +209,82 @@ def _check_bounds(name: str, value: Decimal | int, metadata: Iterable[Any]) -> N
             if not holds(number, exact):
                 # Plain digits: str() of Decimal("1e12") reads 1E+12.
                 raise _ImportBoundError(
-                    f"{name} must be {reads} {exact}, not {format(number, 'f')}"
+                    f"{name} must be {reads} {exact}, not {format(number, 'f')}",
+                    field=name,
+                    reads=reads,
+                    limit=Decimal(exact),
                 )
+
+
+def _as_is(value: Decimal) -> Decimal | None:
+    return value
+
+
+@dataclass(frozen=True)
+class _FileColumn:
+    """Where a checked figure came from: its header, and how a canonical value
+    reads in that column's unit. `flips` for a reciprocal unit (mpg), where
+    "at most" in L/100km is "at least" in the file."""
+
+    header: str
+    to_file: Callable[[Decimal], Decimal | None] = _as_is
+    flips: bool = False
+
+
+def _unit_column(units: CsvUnitContext, quantity: str) -> _FileColumn | None:
+    """The file's column for `quantity`, in its own unit. None when it has none."""
+    header = units.column(quantity)
+    token = units.token(quantity)
+    if header is None or not token:
+        return None
+    if quantity == PRICE_PER_VOLUME:
+        # Per gallon is per litre times the litres in a gallon.
+        factor = volume_factor(token)
+        return _FileColumn(header, lambda value: value * factor)
+    adapter = ADAPTERS[token]
+    return _FileColumn(header, adapter.to_display, isinstance(adapter, InverseUnitAdapter))
+
+
+_FLIPPED = {
+    "at least": "at most",
+    "at most": "at least",
+    "more than": "less than",
+    "less than": "more than",
+}
+
+
+@contextmanager
+def _bounds_in_file_terms(
+    row: Mapping[str, Any], **columns: _FileColumn | str | None
+) -> Generator[None]:
+    """Word a bounds error the way the file wrote the figure: its header, its
+    unit, its cell. `columns` maps a checked field to its `_FileColumn`, or to
+    a plain header for a figure with no unit. A field missing here keeps the
+    API's wording.
+    """
+    try:
+        yield
+    except _ImportBoundError as e:
+        named = columns.get(e.field or "")
+        column = _FileColumn(named) if isinstance(named, str) else named
+        if column is None:
+            raise
+        if e.reads is None or e.limit is None:
+            raise _ImportBoundError(f"{column.header} must be a number") from e
+        limit = column.to_file(e.limit)
+        try:
+            typed = Decimal(str(row.get(column.header) or "").strip())
+        except InvalidOperation:
+            typed = None
+        if limit is None or typed is None:
+            raise
+        reads = _FLIPPED[e.reads] if column.flips else e.reads
+        # Rounded inwards, so a figure that matches the shown limit passes.
+        rounding = ROUND_FLOOR if reads in ("at most", "less than") else ROUND_CEILING
+        shown = limit.quantize(Decimal("0.0001"), rounding=rounding).normalize()
+        raise _ImportBoundError(
+            f"{column.header} must be {reads} {format(shown, 'f')}, not {format(typed, 'f')}"
+        ) from e
 
 
 def _in_vocabulary(value: Any, field: str, vocabulary: tuple[str, ...]) -> str | None:
@@ -401,21 +498,98 @@ def parse_bool(value: str) -> bool:
     return value in ("true", "yes", "1", "y")
 
 
+class CsvHeaders(tuple[str, ...]):
+    """A file's header row. `in` matches whatever the case or spacing.
+
+    Only text names count: a row's spare cells sit under a None key, which
+    isn't a column.
+    """
+
+    def __new__(cls, names: Iterable[object] = ()) -> CsvHeaders:
+        return super().__new__(cls, (name for name in names if isinstance(name, str)))
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and fold_header(key) in {fold_header(h) for h in self}
+
+
+class _CsvRow(dict[str, Any]):
+    """One row's cells by header. A lookup that misses falls back to the
+    header the file spelled differently, so `Date` finds a ` date ` column."""
+
+    def __init__(self, cells: Mapping[str, Any], spelled: Mapping[str, str]) -> None:
+        super().__init__(cells)
+        self._spelled = spelled
+
+    def _key(self, key: str) -> str:
+        if super().__contains__(key):
+            return key
+        return self._spelled.get(fold_header(key), key)
+
+    def __contains__(self, key: object) -> bool:
+        return super().__contains__(self._key(key) if isinstance(key, str) else key)
+
+    def __getitem__(self, key: str) -> Any:
+        return super().__getitem__(self._key(key))
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return super().get(self._key(key), default)
+
+
+def _refuse_twin_headers(fieldnames: Sequence[object]) -> None:
+    """Two named columns that fold to one name (the same, or only differing in
+    case or spacing) would share a cell, the later quietly overwriting the
+    first. There's no telling which one the row means, so the file is refused.
+    Read off the raw header row, before spacing is tidied away."""
+    seen: dict[str, str] = {}
+    for header in fieldnames:
+        if not isinstance(header, str) or not header.strip():
+            continue
+        folded = fold_header(header)
+        if folded not in seen:
+            seen[folded] = header
+            continue
+        first = seen[folded]
+        # Same wording as the unit columns' own duplicate check.
+        detail = (
+            f"CSV has a duplicate {header!r} column. Remove the duplicate and re-import."
+            if first == header
+            else f"CSV has both {first!r} and {header!r} columns. Keep one and re-import."
+        )
+        raise HTTPException(status_code=400, detail=detail)
+
+
+def _spelled_headers(fieldnames: Sequence[str]) -> dict[str, str]:
+    """Each header's folded form to the header itself."""
+    return {fold_header(header): header for header in fieldnames if header}
+
+
 def _read_mygarage_csv(csv_data: str) -> tuple[list[dict[str, Any]], Sequence[str] | None]:
     """A MyGarage CSV's rows, each text cell with the export's formula quote taken off once.
 
     Done here and nowhere else (P-2): a pair that skipped it stored the quote
     and grew another one every round trip, and a second unquote eats a typed one.
+
+    Headers are read whatever their case or spacing: a hand-typed `tread depth
+    (mm)` or a stray trailing space used to drop that column without a word.
     """
     reader = csv.DictReader(io.StringIO(csv_data))
-    rows = [
-        {
-            key: unquote_csv_cell(value) if isinstance(value, str) else value
-            for key, value in row.items()
-        }
+    if reader.fieldnames is None:
+        return [], None
+    _refuse_twin_headers(reader.fieldnames)
+    headers = CsvHeaders(" ".join(h.split()) for h in reader.fieldnames)
+    reader.fieldnames = list(headers)
+    spelled = _spelled_headers(headers)
+    rows: list[dict[str, Any]] = [
+        _CsvRow(
+            {
+                key: unquote_csv_cell(value) if isinstance(value, str) else value
+                for key, value in row.items()
+            },
+            spelled,
+        )
         for row in reader
     ]
-    return rows, reader.fieldnames
+    return rows, headers
 
 
 def _read_csv_with_units(

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import { makeUnitFormat } from '../../utils/unitFormat'
 import { METRIC_UNITS } from '../../__tests__/factories'
 import type { OdometerRecord } from '../../types/odometer'
@@ -7,13 +7,14 @@ import type { OdometerRecord } from '../../types/odometer'
 const useOdometerRecordsMock = vi.fn()
 const deleteMutate = vi.fn()
 const importMutate = vi.fn()
+const apiGet = vi.hoisted(() => vi.fn())
 
 vi.mock('../../hooks/queries/useOdometerRecords', () => ({
   useOdometerRecords: () => useOdometerRecordsMock(),
   useDeleteOdometerRecord: () => ({ mutate: deleteMutate, isPending: false, variables: undefined }),
   useImportOdometerCSV: () => ({ mutate: importMutate, isPending: false }),
 }))
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }))
+vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('../../hooks/useUnitPreference', () => ({
   useUnitPreference: () => ({
     system: 'metric',
@@ -25,13 +26,35 @@ vi.mock('../../hooks/useUnitPreference', () => ({
   }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// A t that shows the import keys' values, so the toast's counts and lists are
+// visible. Hoisted so t keeps one identity across renders, like the global mock.
+const i18n = vi.hoisted(() => ({
+  t: (key: string, params?: Record<string, unknown>): string => {
+    // The clause separator reads as the English it ships as.
+    if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
+    return params && key.includes('import') ? `${key} (${Object.values(params).join(' | ')})` : key
+  },
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: i18n.t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 import { toast } from 'sonner'
 
 import OdometerRecordList from '../OdometerRecordList'
 import { answerConfirm, withConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
-const record = { id: 1, vin: 'V1', date: '2026-03-01', odometer_km: '80467', notes: 'road trip' } as unknown as OdometerRecord
-const livelink = { id: 2, vin: 'V1', date: '2026-03-02', odometer_km: '80500', notes: null, source: 'livelink' } as unknown as OdometerRecord
+const record = {
+  id: 1, vin: 'V1', date: '2026-03-01', odometer_km: '80467', notes: 'road trip', source: 'manual', synced: false,
+} as unknown as OdometerRecord
+const livelink = {
+  id: 2, vin: 'V1', date: '2026-03-02', odometer_km: '80500', notes: null, source: 'livelink', synced: false,
+} as unknown as OdometerRecord
+const fuel = {
+  id: 3, vin: 'V1', date: '2026-03-03', odometer_km: '80600', notes: null, source: 'fuel', synced: true,
+} as unknown as OdometerRecord
 const onAddClick = vi.fn()
 const onEditClick = vi.fn()
 const PROPS = { vin: 'V1', onAddClick, onEditClick }
@@ -48,10 +71,15 @@ const table = () => screen.getByRole('table', { name: 'odometerList.tableCaption
 const km = (canonical: number): string => makeUnitFormat(METRIC_UNITS).distance.format(canonical)
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  // A reset, not a clear: a mockImplementation from one test mustn't answer the next.
+  vi.resetAllMocks()
   // latest (80500) is deliberately DISTINCT from the single row (80467) so the hero
   // test proves the hero binds to latest_odometer_km, not to a row value.
   useOdometerRecordsMock.mockReturnValue({ data: { records: [record], latest_odometer_km: '80500' }, isLoading: false, error: null })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('OdometerRecordList — DataTable rows scoped to the named table', () => {
@@ -77,17 +105,22 @@ describe('OdometerRecordList — DataTable rows scoped to the named table', () =
   })
 })
 
-describe('OdometerRecordList — LiveLink source badge', () => {
-  it('renders the info badge on the livelink row and NOT on the ordinary row (fails if the badge is always-/never-shown, sits on the wrong row, or loses its accessible text)', () => {
-    useOdometerRecordsMock.mockReturnValue({ data: { records: [record, livelink], latest_odometer_km: '80500' }, isLoading: false, error: null })
+describe('OdometerRecordList: the source column', () => {
+  it('says where each row came from, in its own column', () => {
+    useOdometerRecordsMock.mockReturnValue({
+      data: { records: [record, livelink, fuel], latest_odometer_km: '80600' },
+      isLoading: false,
+      error: null,
+    })
     render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
-    // Identify each row by content unique to it: the ordinary row by its notes,
-    // the livelink row by its distinct mileage (80500, scoped inside the table so the
-    // hero's 80500 does not interfere).
+    // main: no source column, and the LiveLink badge never showed (the API sent no source)
+    expect(within(table()).getByRole('columnheader', { name: 'odometerList.source' })).toBeInTheDocument()
     const ordinaryRow = within(table()).getByText('road trip').closest('tr') as HTMLElement
     const livelinkRow = within(table()).getByText(km(80500)).closest('tr') as HTMLElement
-    expect(within(livelinkRow).getByText('odometerRecordList.autoTrackedByLiveLink')).toBeInTheDocument()
-    expect(within(ordinaryRow).queryByText('odometerRecordList.autoTrackedByLiveLink')).not.toBeInTheDocument()
+    const fuelRow = within(table()).getByText(km(80600)).closest('tr') as HTMLElement
+    expect(within(ordinaryRow).getByText('common:readingSource.manual')).toBeInTheDocument()
+    expect(within(livelinkRow).getByText('common:readingSource.livelink')).toBeInTheDocument()
+    expect(within(fuelRow).getByText('common:readingSource.fuel')).toBeInTheDocument()
   })
 })
 
@@ -111,6 +144,31 @@ describe('OdometerRecordList — row actions + empty state', () => {
     expect(screen.getByText('odometerList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'odometerList.addFirstReading' }))
     expect(onAddClick).toHaveBeenCalled()
+  })
+})
+
+describe('OdometerRecordList: CSV export', () => {
+  const dl = installDownloadStubs()
+
+  it('fetches the odometer CSV as a blob and saves it under the server\'s filename', async () => {
+    apiGet.mockResolvedValue({
+      data: new Blob(['Date,Odometer (km)\n']),
+      headers: { 'content-disposition': 'attachment; filename="2018_Honda_Accord_odometer_records_20261130.csv"' },
+    })
+    render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'odometerList.exportCSV' }))
+    await waitFor(() => expect(dl.downloads).toEqual(['2018_Honda_Accord_odometer_records_20261130.csv']))
+    // No `units` param: the backend exports in the caller's own unit set.
+    expect(apiGet).toHaveBeenCalledWith('/export/vehicles/V1/odometer/csv', { responseType: 'blob' })
+  })
+
+  it('toasts the export action when the download fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'))
+    render(<OdometerRecordList {...PROPS} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'odometerList.exportCSV' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('odometerList.exportAction')
+    expect(dl.downloads).toEqual([])
   })
 })
 
@@ -142,7 +200,7 @@ describe('OdometerRecordList: the CSV import toast', () => {
     // main: 'odometerRecordList.importCompleted', the warning dropped
     // c304a690: no options, so sonner's 4s for a list
     expect(toast.success).toHaveBeenCalledWith(
-      'odometerRecordList.importCompleted - odometerRecordList.importWarningsLabel: Row 2: kept as text',
+      'odometerRecordList.importWarnings (odometerRecordList.importCompleted (odometerRecordList.importImported (1)) | Row 2: kept as text)',
       { duration: 10_000 },
     )
   })
@@ -162,9 +220,11 @@ describe('OdometerRecordList: the CSV import toast', () => {
     fireEvent.change(input, { target: { files: [new File(['Date\n'], 'odometer.csv')] } })
     // Before: warnings first, and all seven of them.
     expect(toast.error).toHaveBeenCalledWith(
-      'odometerRecordList.importCompleted' +
-        ' - odometerRecordList.importErrorsLabel: Row 9: bad date' +
-        ' - odometerRecordList.importWarningsLabel: w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount',
+      'odometerRecordList.importWarnings (' +
+        'odometerRecordList.importErrors (' +
+        'odometerRecordList.importCompleted (odometerRecordList.importImported (7), odometerRecordList.importErrored (1))' +
+        ' | Row 9: bad date)' +
+        ' | w1, w2, w3, w4, w5, vehicles:detail.misc.importMoreCount (2))',
       { duration: 10_000 },
     )
   })

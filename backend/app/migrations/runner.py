@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 #: shrugged off. A renumber at merge has to update this too.
 TIMESTAMP_REPAIR_STEM = "134_pg_timestamp_repair_utc"
 
+#: The reading owner backfill. It drops the sync markers the app used to find
+#: owned rows by, so ``init_db`` won't start without it. Renumber with it too.
+READING_OWNERS_STEM = "167_backfill_reading_owners"
+
 
 def pins_sessions(dialect_name: str, applied: Container[str]) -> bool:
     """Whether sync sessions on this database should be pinned to UTC.

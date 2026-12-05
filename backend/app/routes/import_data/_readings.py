@@ -1,9 +1,8 @@
-"""The odometer and hours readings an import collects, and the sync markers they carry."""
+"""The odometer and hours readings an import collects, and the old sync markers they carry."""
 
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
-import re
 from dataclasses import dataclass
 from datetime import date as date_type
 from decimal import Decimal
@@ -11,19 +10,15 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.routes.import_data._marker_strip import is_whole_sync_marker, without_sync_marker
 from app.utils.hours_sync import same_day_hours, sync_hours_from_record
 from app.utils.hours_tolerance import hours_below
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import sync_odometer_from_record
+from app.utils.reading_owner import OWNER_COLUMN
 
 logger = logging.getLogger(__name__)
 
-
-#: Every sync marker: `auto_sync_marker` writes `[AUTO-SYNC from <source> #<id>]`
-#: (utils/odometer_sync.py:51-59, utils/hours_sync.py:142), and the odometer
-#: claim rule treats any note containing `[AUTO-SYNC from` as auto-synced
-#: (odometer_sync.py:228).
-_SYNC_MARKER = re.compile(r"\[AUTO-SYNC from [^\]]*\]")
 
 #: The odometer sources a reading keeps through a move. The rest (fuel,
 #: service_visit, def, the legacy service, and tire, tire_rotation, tire_set,
@@ -32,15 +27,30 @@ _SYNC_MARKER = re.compile(r"\[AUTO-SYNC from [^\]]*\]")
 _PORTABLE_ODOMETER_SOURCES = frozenset({"manual", "livelink", "webhook"})
 
 
-def _without_sync_marker(notes: Any) -> Any:
-    """Notes with every sync marker taken out, None when nothing else is left.
+#: The sources a sync wrote, the legacy service included. A marker in one of
+#: their notes is sync leftover.
+_SYNC_SOURCES = frozenset(OWNER_COLUMN) | {"service"}
 
-    A copied marker made the reading look owned: the next same-day fill-up took
-    it over, and a delete of a record with the marker's id removed it (N-2).
+
+def _without_sync_marker(notes: Any, *, source: Any) -> Any:
+    """Notes as an import keeps them: old sync markers cut, a user's own text kept.
+
+    A file from before 167 carries its synced readings' markers as notes, cut the
+    way 167 cut them. On a row a sync wrote, any marker text goes. On a manual or
+    sourceless row only a note that's one whole marker goes: old synced rows with
+    `manual` held exactly that, and anything else there is the user's. Every other
+    source keeps its note.
     """
     if not isinstance(notes, str):
         return notes
-    return _SYNC_MARKER.sub("", notes).strip() or None
+    notes = notes.strip() or None
+    if notes is None:
+        return None
+    if source in _SYNC_SOURCES:
+        return without_sync_marker(notes)
+    if source in (None, "manual") and is_whole_sync_marker(notes):
+        return None
+    return notes
 
 
 def _portable_odometer_source(source: Any) -> str:

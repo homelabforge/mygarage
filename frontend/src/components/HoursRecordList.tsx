@@ -1,11 +1,15 @@
 import { useTranslation } from 'react-i18next'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatHours } from '../utils/hoursFormat'
-import { Clock, Plus, Edit, Trash2 } from 'lucide-react'
+import { Clock, Plus, Edit, Trash2, Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import type { HoursRecord, HoursSource } from '../types/hours'
-import { useHoursRecords, useDeleteHoursRecord } from '../hooks/queries/useHoursRecords'
+import type { HoursRecord } from '../types/hours'
+import { useHoursRecords, useDeleteHoursRecord, useImportHoursCSV } from '../hooks/queries/useHoursRecords'
+import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
+import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { HOURS_IMPORT_KEYS, importCountSummary } from '../utils/importSummary'
+import { readingSourceLabel } from '../utils/readingSource'
 import { Button, IconButton, Card, Mono, DataTable, EmptyState, useConfirm } from './ui'
 import type { DataTableColumn } from './ui'
 
@@ -20,7 +24,7 @@ interface HoursRecordListProps {
  * -- no UnitFormatter/UnitPreference conversion anywhere, unlike odometer_km
  * -- so values are formatted directly as "{n} hr" (same fixed, untranslated
  * unit symbol convention as FuelRecordForm/ServiceVisitList's engine_hours
- * fields). No CSV import/export -- out of scope for this task.
+ * fields).
  */
 export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursRecordListProps) {
   const { t } = useTranslation('vehicles')
@@ -28,11 +32,25 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
 
   const { data, isLoading, error } = useHoursRecords(vin)
   const deleteMutation = useDeleteHoursRecord(vin)
+  const importMutation = useImportHoursCSV(vin)
+  const { fileInputRef, openPicker, onFileChange } = useCsvImportHandler({
+    send: importMutation.mutate,
+    summarize: (result) => importCountSummary(result, t, HOURS_IMPORT_KEYS),
+    listKeys: HOURS_IMPORT_KEYS,
+    action: t('hoursList.importAction'),
+  })
 
   const records = data?.records ?? []
   const latestEngineHours = data?.latest_engine_hours != null
     ? (typeof data.latest_engine_hours === 'string' ? parseFloat(data.latest_engine_hours) : data.latest_engine_hours)
     : null
+
+  // Hours have no unit, so unlike the odometer CSV the file reads the same for everyone.
+  const { exporting, run: handleExportCSV } = useDownloadExport(
+    `/export/vehicles/${vin}/hours/csv`,
+    'hours_records.csv',
+    t('hoursList.exportAction'),
+  )
 
   const handleDelete = async (recordId: number): Promise<void> => {
     if (!(await confirm({ message: t('hoursList.confirmDelete'), confirmLabel: t('common:delete') }))) {
@@ -50,20 +68,6 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
     return formatDateForDisplay(dateString)
   }
 
-  const sourceLabel = (source: string): string => {
-    // Tire events publish under their own sources (#217).
-    if (source.startsWith('tire')) return t('hoursList.sourceTire')
-    switch (source as HoursSource) {
-      case 'fuel':
-        return t('hoursList.sourceFuel')
-      case 'service_visit':
-        return t('hoursList.sourceServiceVisit')
-      case 'manual':
-      default:
-        return t('hoursList.sourceManual')
-    }
-  }
-
   const columns: DataTableColumn<HoursRecord>[] = [
     { id: 'date', header: t('hoursList.date'), mono: true, render: (r) => formatDate(r.date) },
     {
@@ -73,7 +77,7 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
       render: (r) => <Mono>{formatHours(r.engine_hours)}</Mono>,
     },
     { id: 'notes', header: t('hoursList.notes'), render: (r) => (r.notes ? r.notes : <span className="text-text-mute">-</span>) },
-    { id: 'source', header: t('hoursList.source'), render: (r) => sourceLabel(r.source) },
+    { id: 'source', header: t('hoursList.source'), render: (r) => readingSourceLabel(r.source, t) },
     {
       id: 'actions',
       header: t('hoursList.actions'),
@@ -112,13 +116,23 @@ export default function HoursRecordList({ vin, onAddClick, onEditClick }: HoursR
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
+      {/* Stacks and wraps on a phone, so the page never widens. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2">
           <Clock aria-hidden="true" className="w-5 h-5 text-text-mute" />
           <h3 className="text-lg font-semibold text-text">{t('hoursList.title')}</h3>
           <span className="text-sm text-text-mute">({t('hoursList.recordCount', { count: records.length })})</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={fileInputRef} type="file" accept=".csv" onChange={onFileChange} className="hidden" />
+          <Button variant="secondary" icon={Upload} onClick={openPicker} loading={importMutation.isPending} title={t('hoursList.importFromCSV')}>
+            {importMutation.isPending ? t('hoursList.importing') : t('hoursList.importCSV')}
+          </Button>
+          {records.length > 0 && (
+            <Button variant="secondary" icon={Download} onClick={() => void handleExportCSV()} loading={exporting} title={t('hoursList.exportToCSV')}>
+              {exporting ? t('hoursList.exporting') : t('hoursList.exportCSV')}
+            </Button>
+          )}
           <Button variant="primary" icon={Plus} onClick={onAddClick}>{t('hoursList.addReading')}</Button>
         </div>
       </div>

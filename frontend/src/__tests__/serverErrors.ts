@@ -1,7 +1,7 @@
 /**
  * Helpers for the rejected-submit tests.
  *
- * `validationError` builds the axios-shaped 422 FastAPI sends, one problem per
+ * `validationError` builds the axios-shaped 422 MyGarage sends, one problem per
  * field, so a test can aim a server error at a named control.
  * `registeredFieldNames` reads the names react-hook-form put on a rendered
  * form, which is what the knownFields guards compare against.
@@ -11,12 +11,17 @@
  */
 import { fireEvent, waitFor, within } from '@testing-library/react'
 import { expect, type Mock } from 'vitest'
+import type { components } from '@/types/api.generated'
 
-/** An axios-shaped 422 whose body names each field once, under `body`. */
+/**
+ * An axios-shaped 422 whose body names each field once, under `body`. The
+ * type is a plain field check, not a validator's own rule: a rule nothing
+ * places is said in the banner in its own words, which would read as placed.
+ */
 export function validationError(problems: Record<string, string>): {
   isAxiosError: true
   message: string
-  response: { status: 422; data: { detail: { type: string; loc: string[]; msg: string }[] } }
+  response: { status: 422; data: components['schemas']['ValidationProblem'] }
 } {
   return {
     isAxiosError: true,
@@ -24,8 +29,10 @@ export function validationError(problems: Record<string, string>): {
     response: {
       status: 422,
       data: {
-        detail: Object.entries(problems).map(([field, msg]) => ({
-          type: 'value_error',
+        error: true,
+        message: 'Validation error',
+        details: Object.entries(problems).map(([field, msg]) => ({
+          type: 'string_too_long',
           loc: ['body', field],
           msg,
         })),
@@ -108,4 +115,31 @@ export function dropQueuedOnces(...mocks: Mock[]): () => void {
       if (fallback) mock.mockImplementation(fallback)
     })
   }
+}
+
+/** An axios-shaped 422 with an upper bound on one field, `ctx` and all, the way the server sends it. */
+export function boundError(field: string, le: number): ReturnType<typeof validationError> {
+  const error = validationError({})
+  error.response.data.details = [
+    { type: 'less_than_equal', loc: ['body', field], msg: `Input should be less than or equal to ${le}`, ctx: { le } },
+  ]
+  return error
+}
+
+/**
+ * Reject the next save with an upper bound of `le` on `name`, submit, and say
+ * whether the form shows `expected`: the bound in the unit the field reads in.
+ */
+export async function boundReads(
+  form: HTMLFormElement,
+  save: Mock,
+  name: string,
+  le: number,
+  expected: string
+): Promise<boolean> {
+  const calls = save.mock.calls.length
+  save.mockRejectedValueOnce(boundError(name, le))
+  await submitAndSettle(form)
+  expect(save, `${name}: the save never ran`).toHaveBeenCalledTimes(calls + 1)
+  return within(form).queryByText(expected) !== null
 }

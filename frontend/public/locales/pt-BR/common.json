@@ -307,7 +307,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Calculado automaticamente",
   "characters": "caracteres",
-  "checkFields": "Verifique estes campos: {{fields}}",
   "clear": "Limpar",
   "create": "Criar",
   "dashboard": "Painel",
@@ -519,7 +518,8 @@
       "partNumberTooLong": "Número da peça muito longo",
       "barcodeTooLong": "Código de barras muito longo (máx. 64 caracteres)",
       "categoryTooLong": "Categoria muito longa",
-      "notesTooLong": "Notas muito longas"
+      "notesTooLong": "Notas muito longas",
+      "volumeUnitInvalid": "Escolha uma unidade da lista."
     },
     "tollTag": {
       "countryRequired": "Escolha um país, ou Outro se o seu não estiver na lista",
@@ -709,5 +709,21 @@
   "numberInput": {
     "readAs": "Interpretado como {{value}}",
     "invalidField": "{{field}}: insira um número válido"
+  },
+  "readingSource": {
+    "manual": "Manual",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Abastecimento",
+    "service_visit": "Serviço",
+    "def": "Compra de DEF",
+    "tire": "Pneu",
+    "syncedHint": "Sincronizado do registro “{{source}}”. Editar “{{source}}” atualiza esta leitura.",
+    "hint": {
+      "fuel": "abastecimento",
+      "service_visit": "visita de serviço",
+      "def": "compra de DEF",
+      "tire": "evento de pneu"
+    }
   }
 }

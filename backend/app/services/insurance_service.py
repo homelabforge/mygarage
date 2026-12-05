@@ -39,6 +39,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.schemas.insurance import (
+    POLICY_END_BEFORE_START,
     CoverageEntry,
     CoverageEntryResponse,
     InsurancePolicyCreate,
@@ -55,7 +56,7 @@ from app.schemas.insurance import (
     PolicyVehicleUpdate,
     PolicyVehicleUpsert,
 )
-from app.services.auth import get_vehicle_or_403
+from app.services.auth import get_vehicle_or_403, restricted_user
 from app.services.vehicle_lock import LOCK_BUSY_DETAIL, is_lock_contention
 from app.utils.household_time import household_today
 from app.utils.insurance_coverages import COVERAGE_BY_KEY, COVERAGE_ORDER
@@ -189,26 +190,24 @@ class InsuranceService:
     # ------------------------------------------------------------------ access
 
     async def _resolve_access(self, current_user: User | None) -> _Access:
-        if current_user is None or current_user.is_admin:
+        if (me := restricted_user(current_user)) is None:
             return _Access(everything=True, user_id=getattr(current_user, "id", None))
 
         owned = (
-            (await self.db.execute(select(Vehicle.vin).where(Vehicle.user_id == current_user.id)))
+            (await self.db.execute(select(Vehicle.vin).where(Vehicle.user_id == me.id)))
             .scalars()
             .all()
         )
         shares = (
             await self.db.execute(
                 select(VehicleShare.vehicle_vin, VehicleShare.permission).where(
-                    VehicleShare.user_id == current_user.id
+                    VehicleShare.user_id == me.id
                 )
             )
         ).all()
         read_vins = set(owned) | {vin for vin, _ in shares}
         write_vins = set(owned) | {vin for vin, permission in shares if permission == "write"}
-        return _Access(
-            everything=False, user_id=current_user.id, read_vins=read_vins, write_vins=write_vins
-        )
+        return _Access(everything=False, user_id=me.id, read_vins=read_vins, write_vins=write_vins)
 
     async def _lock(self, policy_id: int | None = None) -> None:
         """Serialise this policy's writers for the rest of the transaction.
@@ -646,7 +645,7 @@ class InsuranceService:
         for name, value in changes.items():
             setattr(policy, name, value.strip() if isinstance(value, str) else value)
         if policy.end_date < policy.start_date:
-            raise HTTPException(status_code=422, detail="end_date must not be before start_date")
+            raise HTTPException(status_code=422, detail=POLICY_END_BEFORE_START)
 
         if vehicles is not None:
             await self._apply_vehicles(policy, data.vehicles or [], access, current_user)
@@ -901,7 +900,7 @@ class InsuranceService:
         start = data.start_date or old.end_date
         end = data.end_date or (start + (old.end_date - old.start_date))
         if end < start:
-            raise HTTPException(status_code=422, detail="end_date must not be before start_date")
+            raise HTTPException(status_code=422, detail=POLICY_END_BEFORE_START)
         if start < old.end_date:
             # An overlapping "next term" leaves both terms active at once, and
             # analytics accrues both premiums for the overlap.
@@ -997,14 +996,14 @@ class InsuranceService:
             )
         if data.end_old_on is not None and not (old.start_date <= data.end_old_on <= old.end_date):
             raise HTTPException(
-                status_code=422, detail="end_old_on must fall within the old policy's term"
+                status_code=422, detail="The old policy can only end on a date within its term."
             )
         switch_date = data.end_old_on or old.end_date
         if data.start_date < switch_date:
             raise HTTPException(
                 status_code=422,
                 detail="The new policy starts before the old one ends. For a mid-term switch, "
-                "set the date the old policy ends (end_old_on)",
+                "set the date the old policy ends.",
             )
 
         # A vehicle whose cover ended earlier in the term is not on the policy

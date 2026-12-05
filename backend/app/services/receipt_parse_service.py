@@ -19,6 +19,46 @@ from app.utils.units import UnitConverter
 logger = logging.getLogger(__name__)
 
 OCR_FAILED_DETAIL = "Could not read any text from the image. Paste the receipt text instead."
+RECEIPT_TYPE_DETAIL = (
+    "A receipt has to be a PDF or an image: JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF."
+)
+
+#: The bytes an image a receipt may be starts with. The name and the declared
+#: type don't count: phones save .jfif, .jpe or no extension at all.
+_IMAGE_MAGIC = (
+    b"\xff\xd8\xff",  # JPEG
+    b"\x89PNG\r\n\x1a\n",
+    b"GIF87a",
+    b"GIF89a",
+    b"II*\x00",  # TIFF, little-endian
+    b"MM\x00*",  # TIFF, big-endian
+    # BigTIFF, little-endian. Pillow can't read a big-endian one (MM\0+), so
+    # that one stays a 400 instead of failing later as "no text".
+    b"II+\x00",
+)
+#: The DIB header sizes a real BMP carries at byte 14, so "BMW service" text isn't one.
+_BMP_DIB_SIZES = frozenset({12, 40, 52, 56, 64, 108, 124})
+#: ISO base media brands a HEIC or HEIF photo carries after `ftyp`.
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
+
+
+def receipt_is_pdf(data: bytes) -> bool:
+    """Whether the upload is a PDF or an image OCR reads, by its bytes alone. A
+    PDF's marker may sit anywhere in its first 1024 bytes, as MuPDF allows.
+    Image signatures are tried first, so a photo whose metadata mentions %PDF
+    is still a photo. Anything else is a 400 naming what a receipt can be."""
+    head = data[:32]
+    if (
+        head.startswith(_IMAGE_MAGIC)
+        or (head[:2] == b"BM" and int.from_bytes(head[14:18], "little") in _BMP_DIB_SIZES)
+        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+        or (head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS)
+    ):
+        return False
+    if b"%PDF" in data[:1024]:
+        return True
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=RECEIPT_TYPE_DETAIL)
+
 
 # What we ask the LLM for: numbers and units exactly as printed. Models are bad
 # at unit math, so the server does the converting (D4).
@@ -154,17 +194,28 @@ def _non_negative(value: Decimal | None) -> Decimal | None:
 def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
     """Turn the LLM's as-printed reply into the canonical draft."""
     odometer = _converted(raw.get("odometer"), raw.get("odometer_unit"), ("km", "mi"))
-    liters = _converted(raw.get("volume"), raw.get("volume_unit"), ("L", "gal"))
-    price = _price_per_liter(raw.get("price_per_unit"), raw.get("price_volume_unit"))
+    liters = _positive(
+        _stored(_LITERS_COL, _converted(raw.get("volume"), raw.get("volume_unit"), ("L", "gal")))
+    )
+    kwh = _stored(_KWH_COL, _non_negative(_number(raw.get("kwh"))))
+    # A charge receipt (kWh above 0 and no litres) prices the kWh, so its price is read as printed.
+    per_kwh = kwh is not None and kwh > 0 and liters is None
+    price = (
+        _number(raw.get("price_per_unit"))
+        if per_kwh
+        else _price_per_liter(raw.get("price_per_unit"), raw.get("price_volume_unit"))
+    )
+    price_per_unit = _positive(_stored(_PRICE_COL, price))
     # A number where text belongs used to fail the response model with a 500.
     draft: dict[str, Any] = {
         key: value if isinstance(value := raw.get(key), str) else None for key in _TEXT_KEYS
     }
     draft.update(
         odometer_km=_positive(_stored(_ODOMETER_COL, odometer)),
-        liters=_positive(_stored(_LITERS_COL, liters)),
-        price_per_unit=_positive(_stored(_PRICE_COL, price)),
-        kwh=_stored(_KWH_COL, _non_negative(_number(raw.get("kwh")))),
+        liters=liters,
+        price_per_unit=price_per_unit,
+        price_basis=None if price_per_unit is None else ("per_kwh" if per_kwh else "per_volume"),
+        kwh=kwh,
         cost=_stored(_COST_COL, _non_negative(_number(raw.get("cost")))),
     )
     return draft
@@ -175,10 +226,12 @@ async def parse_receipt_draft(
     *,
     text: str | None = None,
     file_bytes: bytes | None = None,
-    filename: str | None = None,
-    content_type: str | None = None,
 ) -> dict[str, Any]:
-    """Return ``{"draft": {...}, "source": "llm"}``. Raises 403 when disabled."""
+    """Return ``{"draft": {...}, "source": "llm"}``. Raises 403 when disabled.
+
+    Typed text wins over a file. A file is read as a PDF or an image by its
+    bytes, not its name; anything else is a 400, a photo over the pixel budget
+    a 422 ``photo_too_large``."""
     if not await SettingsService.get_bool(db, "llm_receipt_parse_enabled"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -187,15 +240,26 @@ async def parse_receipt_draft(
 
     receipt_text = (text or "").strip()
     if not receipt_text and file_bytes:
+        from app.services.document_images import (
+            RECEIPT_FORMATS,
+            PdfBusyError,
+            PhotoTooLargeError,
+        )
         from app.services.document_ocr import DocumentOCRService
 
         ocr = DocumentOCRService()
-        name = (filename or "").lower()
-        is_pdf = name.endswith(".pdf") or (content_type or "").endswith("pdf")
+        is_pdf = receipt_is_pdf(file_bytes)
         try:
             receipt_text = (
-                await ocr.extract_text_from_bytes(file_bytes, is_pdf=is_pdf) or ""
+                await ocr.extract_text_from_bytes(
+                    file_bytes, is_pdf=is_pdf, image_formats=RECEIPT_FORMATS
+                )
+                or ""
             ).strip()
+        except PdfBusyError, PhotoTooLargeError:
+            # A busy reader is a 503 with Retry-After, a huge photo its own 422,
+            # not "OCR failed": neither is a receipt with nothing on it.
+            raise
         except Exception as exc:  # noqa: BLE001 - OCR backends raise broadly
             # Deliberately NOT falling through with a placeholder. That spent a
             # 60s LLM call on text we never had, then returned an all-null draft
@@ -220,7 +284,7 @@ async def parse_receipt_draft(
         + ", ".join(_PROMPT_KEYS)
         + ". Give every number exactly as printed and never convert units. "
         "odometer_unit is km or mi, volume_unit is L or gal, and price_volume_unit "
-        "is the unit price_per_unit is per (L or gal). Gallons are US gallons. "
+        "is the unit price_per_unit is per (L, gal or kWh). Gallons are US gallons. "
         "Use null for anything the receipt doesn't say, including a unit."
     )
     content = await llm_client.chat_completion(

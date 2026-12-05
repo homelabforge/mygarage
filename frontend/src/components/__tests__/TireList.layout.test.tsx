@@ -32,6 +32,7 @@ vi.mock('../../hooks/queries/useTires', () => ({
   useDeleteTireReading: () => noop(),
   useTireSets: () => ({ data: { sets: [], total: 0 }, isLoading: false, error: null }),
   useCreateTireSet: () => noop(),
+  useImportTiresCSV: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTireSet: () => noop(),
   useDeleteTireSet: () => noop(),
   useMountTireSet: () => noop(),

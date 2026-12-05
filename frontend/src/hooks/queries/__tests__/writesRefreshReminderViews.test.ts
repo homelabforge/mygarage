@@ -14,7 +14,7 @@ import {
   useDeleteOdometerRecord,
   useImportOdometerCSV,
 } from '../useOdometerRecords'
-import { useCreateHoursRecord, useUpdateHoursRecord, useDeleteHoursRecord } from '../useHoursRecords'
+import { useCreateHoursRecord, useUpdateHoursRecord, useDeleteHoursRecord, useImportHoursCSV } from '../useHoursRecords'
 import {
   useCreateFuelRecord,
   useUpdateFuelRecord,
@@ -79,6 +79,7 @@ const CASES: [string, AnyMutationHook, unknown][] = [
   ['hours create', useCreateHoursRecord, { date: '2026-10-01', engine_hours: 10 }],
   ['hours update', useUpdateHoursRecord, { id: 1, engine_hours: 10 }],
   ['hours delete', useDeleteHoursRecord, 1],
+  ['hours import', useImportHoursCSV, new FormData()],
   ['fuel create', useCreateFuelRecord, { date: '2026-10-01' }],
   ['fuel update', useUpdateFuelRecord, { id: 1 }],
   ['fuel delete', useDeleteFuelRecord, 1],

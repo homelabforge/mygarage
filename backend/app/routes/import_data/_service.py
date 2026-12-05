@@ -3,7 +3,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date as date_type
 from decimal import Decimal
@@ -26,12 +26,14 @@ from app.routes.import_data._common import (
     _SERVICE_CATEGORIES,
     VALID_SERVICE_CATEGORIES,
     _blank_to_none,
+    _bounds_in_file_terms,
     _ImportBoundError,
     _in_vocabulary,
     _json_bool,
     _json_decimal,
     _json_text,
     _RowError,
+    _unit_column,
     _within_api_bounds,
     _within_length,
     parse_date,
@@ -286,15 +288,24 @@ def _parse_service_row(
     tax_amount = parse_decimal(row.get("Tax") or "")
     shop_supplies = parse_decimal(row.get("Shop Supplies") or "")
     misc_fees = parse_decimal(row.get("Misc Fees") or "")
-    _within_api_bounds(
-        ServiceVisitCreate,
-        odometer_km=odometer_km,
-        engine_hours=engine_hours,
-        tax_amount=tax_amount,
-        shop_supplies=shop_supplies,
-        misc_fees=misc_fees,
-    )
-    _within_api_bounds(ServiceLineItemCreate, cost=cost)
+    with _bounds_in_file_terms(
+        row,
+        odometer_km=_unit_column(units, DISTANCE),
+        engine_hours="Engine Hours",
+        tax_amount="Tax",
+        shop_supplies="Shop Supplies",
+        misc_fees="Misc Fees",
+        cost="Cost",
+    ):
+        _within_api_bounds(
+            ServiceVisitCreate,
+            odometer_km=odometer_km,
+            engine_hours=engine_hours,
+            tax_amount=tax_amount,
+            shop_supplies=shop_supplies,
+            misc_fees=misc_fees,
+        )
+        _within_api_bounds(ServiceLineItemCreate, cost=cost)
 
     split_notes = "Item Notes" in row or "Visit Notes" in row
     if split_notes:
@@ -350,7 +361,7 @@ async def _vendor_id_for(db: AsyncSession, name: str | None) -> int | None:
     return vendor.id
 
 
-def _visit_fee_key(row: _ServiceCsvRow, header: set[str]) -> list[ColumnElement[bool]]:
+def _visit_fee_key(row: _ServiceCsvRow, header: Container[str]) -> list[ColumnElement[bool]]:
     """A visit's own amounts and claim number as match conditions; 0 and NULL alike.
 
     Without them two visits that differ only in tax match the same stored

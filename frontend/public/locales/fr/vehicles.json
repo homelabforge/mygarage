@@ -606,10 +606,6 @@
     "notes": "Notes",
     "recordCount": "{{count}} enregistrement(s)",
     "source": "Source",
-    "sourceFuel": "Carburant",
-    "sourceManual": "Manuel",
-    "sourceServiceVisit": "Entretien",
-    "sourceTire": "Pneu",
     "tableCaption": "Historique des relevés d’heures moteur",
     "title": "Relevés d’heures moteur",
     "loadAction": "de charger les relevés d’heures moteur"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Suivez le kilométrage de votre véhicule au fil du temps",
     "notes": "Notes",
     "recordCount": "{{count}} enregistrement(s)",
+    "source": "Source",
     "tableCaption": "Historique des relevés de compteur",
     "title": "Relevés de compteur",
     "loadAction": "de charger les relevés de compteur"
@@ -1835,6 +1832,7 @@
       "fileTooLargeLimit": "La taille du fichier ne doit pas dépasser {{size}} Mo",
       "uploadSuccess": "Fiche constructeur téléversée avec succès ! Vérifiez les données extraites ci-dessous.",
       "saveSuccess": "Données de la fiche constructeur enregistrées avec succès !",
+      "uploadUnconfirmed": "Nous n’avons pas pu confirmer le téléversement : il a peut-être été enregistré. Fermez ce panneau pour recharger la page, puis vérifiez la fiche constructeur avant de la téléverser à nouveau.",
       "dragDropPrompt": "Glissez-déposez votre fiche constructeur ici ou cliquez pour le sélectionner",
       "selectFile": "Sélectionner un fichier",
       "cancel": "Annuler",
@@ -1984,8 +1982,6 @@
     "confidenceHigh": "Élevée",
     "confidenceLow": "Faible",
     "confidenceMedium": "Moyenne",
-    "dragDrop": "Glissez-déposez votre PDF d’assurance ici",
-    "errorInvalidType": "Veuillez téléverser un fichier PDF",
     "extractedData": "Données extraites",
     "or": "ou",
     "parse": "Analyser le PDF",
@@ -2003,20 +1999,18 @@
     "vehicleNotInGarage": "Absent de votre garage",
     "dragDropAny": "Glissez-déposez le PDF ou la photo de votre assurance ici",
     "errorInvalidTypeAny": "Veuillez téléverser un fichier PDF, JPEG, PNG ou HEIC",
-    "aiNotConfigured": "La lecture d’une photo nécessite la lecture de documents par IA (Réglages → Intégrations). Téléversez un PDF ou saisissez les valeurs à la main.",
     "readByAi": "Lu par le modèle de vision",
     "readFromPdf": "Lu depuis le texte du PDF",
     "vehicleMatchedByPlate": "Sera ajouté (reconnu par la plaque)",
     "confidenceRejected": "Rejetée"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Suivi automatique par LiveLink",
     "importCompleted": "Import terminé : {{summary}}",
     "importErrored": "{{count}} erreur(s)",
-    "importErrorsLabel": "Erreurs",
+    "importErrors": "{{message}} - Erreurs : {{errors}}",
     "importImported": "{{count}} enregistrement(s) importé(s)",
     "importSkipped": "{{count}} doublon(s) ignoré(s)",
-    "importWarningsLabel": "Avertissements",
+    "importWarnings": "{{message}} - Avertissements : {{warnings}}",
     "mileageColumn": "Compteur ({{unit}})"
   },
   "tollTransactionList": {

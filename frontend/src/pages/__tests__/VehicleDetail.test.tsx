@@ -150,6 +150,8 @@ import VehicleDetail from '../VehicleDetail'
 import { rememberVehicle } from '../../utils/vehicleCache'
 import { IMPERIAL_UNITS, makeUser, makeDetailStats } from '../../__tests__/factories'
 import { withConfirm } from '../../__tests__/confirmHelpers'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
+import { toast } from 'sonner'
 
 const mockedVehicleService = vi.mocked(vehicleService)
 const mockedLivelinkService = vi.mocked(livelinkService)
@@ -1234,5 +1236,35 @@ describe('VehicleDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'detail.hero.optional' }))
     const dialog = await screen.findByRole('dialog', { name: 'detail.optionalEquipment' })
     expect(within(dialog).getByText('Spare')).toBeInTheDocument()
+  })
+
+  describe('the JSON export', () => {
+    const dl = installDownloadStubs()
+    const EXPORT_PATH = '/export/vehicles/TEST12345678901234/json'
+
+    it('fetches the backup as a blob, saves it under the server\'s name, and says so', async () => {
+      vi.mocked(api.get).mockImplementation(((url: string) =>
+        url === EXPORT_PATH
+          ? Promise.resolve({ data: new Blob(['{}']), headers: { 'content-disposition': 'attachment; filename="2024_Toyota_Camry_complete_data_20261130.json"' } })
+          : undefined) as typeof api.get)
+      renderVehicleDetail()
+      await waitFor(() => expect(screen.getByText('Test Car')).toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: 'detail.export' }))
+      await waitFor(() => expect(dl.downloads).toEqual(['2024_Toyota_Camry_complete_data_20261130.json']))
+      expect(api.get).toHaveBeenCalledWith(EXPORT_PATH, { responseType: 'blob' })
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('detail.exportSuccess'))
+    })
+
+    it('toasts the export action, and no success, when it fails', async () => {
+      vi.mocked(api.get).mockImplementation(((url: string) =>
+        url === EXPORT_PATH ? Promise.reject(new Error('boom')) : undefined) as typeof api.get)
+      renderVehicleDetail()
+      await waitFor(() => expect(screen.getByText('Test Car')).toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: 'detail.export' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('detail.exportAction')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(dl.downloads).toEqual([])
+    })
   })
 })

@@ -1,9 +1,9 @@
-"""Per-event markers for a no-period retire and dismount, and the day backer (S2-01, S2-02).
+"""Per-event owners for a no-period retire and dismount, and the day backer.
 
-A retire or dismount with no period to close used to publish under the tire's
-own marker, the one its readings use, so withdrawing a same-day reading at the
+A retire or dismount with no period to close used to publish as the tire's
+own row, the one its readings use, so withdrawing a same-day reading at the
 same figure took the event's row with it. They now publish under their own
-markers. And when a tire row goes (a deleted tire, a withdrawn reading, a
+kinds. And when a tire row goes (a deleted tire, a withdrawn reading, a
 follower moving its row off a day, a set fit lowering its row in place), the
 highest tire figure left on that day, a reading's or a period bound's, is
 published again so the day never reads below something still on file.
@@ -27,7 +27,7 @@ from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
 from app.models.tire import Tire
 from app.models.vehicle import Vehicle
-from app.utils.odometer_sync import auto_sync_marker
+from tests._readings import owner_tag, tag
 
 E = date(2026, 6, 1)
 D0 = date(2026, 6, 15)
@@ -105,7 +105,7 @@ async def _rows(db_session, ax: Axis, vin: str) -> list[Row]:
         .scalars()
         .all()
     )
-    return [(r.date, Decimal(getattr(r, ax.column)), r.notes, r.source) for r in found]
+    return [(r.date, Decimal(getattr(r, ax.column)), tag(r), r.source) for r in found]
 
 
 def _on(rows: list[Row], day: date) -> list[tuple[Decimal, str | None]]:
@@ -117,7 +117,7 @@ def _reads(rows: list[Row], day: date) -> Decimal | None:
 
 
 def _mark(source: str, source_id: int) -> str:
-    return auto_sync_marker(source, source_id)
+    return owner_tag(source, source_id)
 
 
 async def _create_mount(
@@ -205,22 +205,24 @@ async def _edit_period(client: AsyncClient, headers, vin: str, tire: dict, **fie
     assert edited.status_code == 200, edited.text
 
 
-async def _hand_set(db_session, ax: Axis, vin: str, notes: str, value: Decimal) -> None:
-    """What a user does through the odometer or hours page: correct a tire-owned row."""
+async def _owned_row(db_session, ax: Axis, vin: str, owner: str) -> OdometerRecord | HoursRecord:
+    """The one row `tag` names `owner`."""
     model = ax.model
-    row = (
-        await db_session.execute(select(model).where(model.vin == vin, model.notes == notes))
-    ).scalar_one()
+    found = (await db_session.execute(select(model).where(model.vin == vin))).scalars().all()
+    (row,) = [r for r in found if tag(r) == owner]
+    return row
+
+
+async def _hand_set(db_session, ax: Axis, vin: str, owner: str, value: Decimal) -> None:
+    """What a user does through the odometer or hours page: correct a tire-owned row."""
+    row = await _owned_row(db_session, ax, vin, owner)
     setattr(row, ax.column, value)
     await db_session.commit()
 
 
-async def _hand_move(client: AsyncClient, headers, db_session, ax: Axis, vin, notes, day) -> None:
+async def _hand_move(client: AsyncClient, headers, db_session, ax: Axis, vin, owner, day) -> None:
     """Move a tire-owned row to another date through the odometer or hours edit route."""
-    model = ax.model
-    row_id = (
-        await db_session.execute(select(model.id).where(model.vin == vin, model.notes == notes))
-    ).scalar_one()
+    row_id = (await _owned_row(db_session, ax, vin, owner)).id
     moved = await client.put(
         f"/api/vehicles/{vin}/{ax.route}/{row_id}", headers=headers, json={"date": day.isoformat()}
     )
@@ -300,7 +302,7 @@ class TestEventRowsHaveTheirOwnMarker:
     async def test_a_deleted_tire_takes_its_event_row(
         self, client, auth_headers, db_session, ax, vin, event, source
     ):
-        # guard: the old tire-marked row went with the tire too; this pins the new markers.
+        # guard: the tire's own row went with the tire too; this pins the per-event owners.
         tire_id = await _event_tire(db_session, client, auth_headers, vin, event)
         await _off(client, auth_headers, ax, vin, tire_id, event, D1, X)
 
@@ -352,7 +354,7 @@ class TestTheDayBacker:
     async def test_a_withdrawn_reading_falls_back_to_a_dismount_bound(
         self, client, auth_headers, db_session, ax, vin
     ):
-        # The dismount half of the bound lookup: its date, figure and marker.
+        # The dismount half of the bound lookup: its date, figure and owner.
         a = (await _create_mount(client, auth_headers, ax, vin, "FL", E))["id"]
         reading_id = await _reading(client, auth_headers, ax, vin, a, D1, X)
         b = await _create_mount(client, auth_headers, ax, vin, "FR", E)

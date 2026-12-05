@@ -17,6 +17,7 @@
   "appearance": "Penampilan",
   "accent": "Warna aksen",
   "accentError": "Warna aksen anda tidak dapat disimpan",
+  "logoutFailed": "Tidak dapat log keluar. Anda masih log masuk.",
   "accents": {
     "blue": "Biru",
     "amber": "Ambar",
@@ -42,6 +43,7 @@
   "notificationsEmptyTitle": "Tiada pemberitahuan",
   "notificationsEmptyBody": "Tiada perkara baharu untuk perhatian anda. Makluman baharu akan dipaparkan di sini.",
   "notificationsLoading": "Memuatkan pemberitahuan…",
+  "notificationsLoadError": "Tidak dapat memuatkan pemberitahuan.",
   "notificationsDismiss": "Abaikan",
   "notificationsDismissAll": "Abaikan semua",
   "notificationsOverdue": "Lewat",

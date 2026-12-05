@@ -606,10 +606,6 @@
     "notes": "Note",
     "recordCount": "{{count}} record",
     "source": "Fonte",
-    "sourceFuel": "Carburante",
-    "sourceManual": "Manuale",
-    "sourceServiceVisit": "Tagliando",
-    "sourceTire": "Pneumatico",
     "tableCaption": "Cronologia letture ore motore",
     "title": "Letture ore motore",
     "loadAction": "caricare le letture delle ore motore"
@@ -897,6 +893,7 @@
     "noRecordsDesc": "Monitora il chilometraggio del tuo veicolo nel tempo",
     "notes": "Note",
     "recordCount": "{{count}} record",
+    "source": "Fonte",
     "tableCaption": "Cronologia letture contachilometri",
     "title": "Letture contachilometri",
     "loadAction": "caricare le letture del contachilometri"
@@ -1835,6 +1832,7 @@
       "fileTooLargeLimit": "La dimensione del file non deve superare {{size}} MB",
       "uploadSuccess": "Scheda tecnica caricata con successo! Verifica i dati estratti qui sotto.",
       "saveSuccess": "Dati della scheda tecnica salvati con successo!",
+      "uploadUnconfirmed": "Non è stato possibile confermare il caricamento: potrebbe essere stato salvato. Chiudi questo pannello per ricaricare la pagina, poi controlla la scheda tecnica prima di caricarla di nuovo.",
       "dragDropPrompt": "Trascina qui la tua scheda tecnica oppure fai clic per selezionarla",
       "selectFile": "Seleziona file",
       "cancel": "Annulla",
@@ -1984,8 +1982,6 @@
     "confidenceHigh": "Alta",
     "confidenceLow": "Bassa",
     "confidenceMedium": "Media",
-    "dragDrop": "Trascina qui il file PDF della tua assicurazione",
-    "errorInvalidType": "Carica un file PDF",
     "extractedData": "Dati estratti",
     "or": "oppure",
     "parse": "Analizza PDF",
@@ -2003,20 +1999,18 @@
     "vehicleNotInGarage": "Non presente nel tuo garage",
     "dragDropAny": "Trascina qui il PDF o la foto della tua assicurazione",
     "errorInvalidTypeAny": "Carica un file PDF, JPEG, PNG o HEIC",
-    "aiNotConfigured": "Per leggere una foto serve la lettura dei documenti con IA (Impostazioni → Integrazioni). Carica un PDF, oppure inserisci i valori manualmente.",
     "readByAi": "Letto dal modello di visione",
     "readFromPdf": "Letto dal testo del PDF",
     "vehicleMatchedByPlate": "Verrà aggiunto (abbinato tramite targa)",
     "confidenceRejected": "Rifiutato"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Monitorato automaticamente da LiveLink",
     "importCompleted": "Importazione completata: {{summary}}",
     "importErrored": "{{count}} errore/i",
-    "importErrorsLabel": "Errori",
+    "importErrors": "{{message}} - Errori: {{errors}}",
     "importImported": "{{count}} record importati",
     "importSkipped": "{{count}} duplicati ignorati",
-    "importWarningsLabel": "Avvisi",
+    "importWarnings": "{{message}} - Avvisi: {{warnings}}",
     "mileageColumn": "Chilometraggio ({{unit}})"
   },
   "tollTransactionList": {

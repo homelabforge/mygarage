@@ -89,7 +89,7 @@ describe('Register — server-side 422 field-error wiring', () => {
       response: {
         status: 422,
         data: {
-          detail: [
+          error: true, message: 'Validation error', details: [
             {
               type: 'value_error',
               loc: ['body', 'password'],
@@ -137,7 +137,7 @@ describe('Register — server-side 422 field-error wiring', () => {
       response: {
         status: 422,
         data: {
-          detail: [
+          error: true, message: 'Validation error', details: [
             { type: 'value_error', loc: ['body', 'password'], msg: 'Too weak' },
           ],
         },

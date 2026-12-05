@@ -15,18 +15,17 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import ArchivedVehiclesList from '../ArchivedVehiclesList'
 import { setActiveDateFormat } from '@/constants/i18n'
+import { installDownloadStubs } from '../../__tests__/downloadStubs'
 
 const VIN = '1HGCM82633A004352'
+const dl = installDownloadStubs()
 
 beforeEach(() => {
   vi.clearAllMocks()
-  Object.defineProperty(window.URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), writable: true, configurable: true })
-  Object.defineProperty(window.URL, 'revokeObjectURL', { value: vi.fn(), writable: true, configurable: true })
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   apiGet.mockImplementation(async (url: string) =>
     url === '/vehicles/archived/list'
       ? { data: { vehicles: [{ vin: VIN, year: 2018, make: 'Honda', model: 'Accord', archived_visible: false }] } }
-      : { data: new Blob(['x'], { type: 'application/pdf' }) }
+      : { data: new Blob(['x'], { type: 'application/pdf' }), headers: { 'content-disposition': 'attachment; filename="service_history_Accord_20261130.pdf"' } }
   )
   setActiveDateFormat('dmy')
 })
@@ -40,6 +39,9 @@ async function exportAs(button: string): Promise<unknown[]> {
   fireEvent.click(screen.getByRole('button', { name: /archivedVehiclesList\.deleteSelected/ }))
   fireEvent.click(screen.getByRole('button', { name: new RegExp(button) }))
   await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2))
+  // One PDF saved, under the server's household-dated name.
+  await waitFor(() => expect(dl.downloads).toHaveLength(1))
+  expect(dl.downloads[0]).toBe('service_history_Accord_20261130.pdf')
   return apiGet.mock.calls[1]
 }
 

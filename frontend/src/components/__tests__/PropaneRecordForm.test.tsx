@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
+import { boundReads, registeredFieldNames, submitAndSettle, validationError, whereA422Lands, dropQueuedOnces } from '../../__tests__/serverErrors'
 
 const createMock = vi.fn().mockResolvedValue({})
 const updateMock = vi.fn().mockResolvedValue({})
@@ -377,6 +377,21 @@ describe('PropaneRecordForm: a rejected save', () => {
     for (const name of names) {
       const got = await whereA422Lands(propaneForm(), createMock, name, `bad ${name}`, banner)
       if (got !== 'field') wrong.push(`${name}: ${got}`)
+    }
+    expect(wrong).toEqual([])
+  })
+
+  // The server's bound is in kg and L. 9999.999 kg is 22046.224 lb and
+  // 9999.999 L is 2641.720 gal, floored at the three places the field takes.
+  it('guard: a server bound on each converted field reads in the imperial unit', async () => {
+    unitPrefMock.system = 'imperial'
+    openFilled()
+    const wrong: string[] = []
+    for (const [name, expected] of [
+      ['tank_size_kg', 'Must be at most 22,046.22 lb'],
+      ['propane_liters', 'Must be at most 2,641.720 gal'],
+    ]) {
+      if (!(await boundReads(propaneForm(), createMock, name, 9999.999, expected))) wrong.push(name)
     }
     expect(wrong).toEqual([])
   })

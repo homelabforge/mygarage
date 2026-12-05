@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, type Resolver } from 'react-hook-form'
+import { useForm, type Resolver, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -10,6 +10,7 @@ import { useCreateHoursRecord, useUpdateHoursRecord } from '../hooks/queries/use
 import { formatDateForInput } from '../utils/dateUtils'
 import { useFormSubmit } from '../hooks/useFormSubmit'
 import { Button, Field, Input, NumberInput, Textarea, registerDecimal } from './ui'
+import { syncedHint } from '../utils/readingSource'
 
 interface HoursRecordFormProps {
   vin: string
@@ -17,6 +18,9 @@ interface HoursRecordFormProps {
   onClose: () => void
   onSuccess: () => void
 }
+
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<HoursRecordFormData>> = ['date', 'engine_hours', 'notes']
 
 /**
  * Engine-hours analog of OdometerRecordForm. Engine hours are dimensionless
@@ -27,6 +31,8 @@ interface HoursRecordFormProps {
 export default function HoursRecordForm({ vin, record, onClose, onSuccess }: HoursRecordFormProps) {
   const { t } = useTranslation('forms')
   const isEdit = !!record
+  // Says which record moves this reading, so an edit here isn't a surprise later.
+  const hint = record ? syncedHint(record, t) : null
   const createMutation = useCreateHoursRecord(vin)
   const updateMutation = useUpdateHoursRecord(vin)
 
@@ -45,12 +51,6 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
     }
   }, [isEdit, vin, record, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('hours.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
@@ -60,6 +60,7 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<HoursRecordFormData>({
     resolver: zodResolver(schema) as Resolver<HoursRecordFormData>,
     defaultValues: {
@@ -71,6 +72,13 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
       })(),
       notes: record?.notes || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('hours.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS },
   })
 
   return (
@@ -88,6 +96,8 @@ export default function HoursRecordForm({ vin, record, onClose, onSuccess }: Hou
       }
     >
         <form id="hours-record-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {hint && <p className="text-sm text-text-mute">{hint}</p>}
+
           {error && (
             <div className="bg-danger/10 border border-danger rounded-lg p-3">
               <p className="text-sm text-danger">{error}</p>

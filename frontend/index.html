@@ -26,12 +26,12 @@
       (function () {
         try {
           var A = {
-            blue:   ['#4f8cff', '#2f6fe4', '#ffffff', '#7aa8ff', '#1d4ed8', 'rgba(79,140,255,.15)', 'rgba(79,140,255,.45)'],
-            amber:  ['#f9aa0b', '#f9aa0b', '#3a2600', '#f7b953', '#8c5c0a', 'rgba(249,170,11,.15)', 'rgba(249,170,11,.45)'],
-            teal:   ['#2dd4bf', '#2dd4bf', '#04231d', '#5ce0d0', '#0f726b', 'rgba(45,212,191,.15)', 'rgba(45,212,191,.45)'],
-            red:    ['#f43f5e', '#e11d48', '#ffffff', '#fb7185', '#b8113a', 'rgba(244,63,94,.15)', 'rgba(244,63,94,.45)'],
-            violet: ['#a78bfa', '#7c5cf0', '#ffffff', '#bda6ff', '#6d28d9', 'rgba(167,139,250,.15)', 'rgba(167,139,250,.45)'],
-            green:  ['#51cd76', '#257e40', '#ffffff', '#88dda2', '#21743b', 'rgba(81,205,118,.15)', 'rgba(81,205,118,.45)']
+            blue:   ['#4f8cff', '#2f6fe4', '#ffffff', '#7aa8ff', '#1d4ed8', 'rgba(79,140,255,.15)', 'rgba(79,140,255,.45)', '#2f6fe4'],
+            amber:  ['#f9aa0b', '#f9aa0b', '#3a2600', '#f7b953', '#8c5c0a', 'rgba(249,170,11,.15)', 'rgba(249,170,11,.45)', '#b97d06'],
+            teal:   ['#2dd4bf', '#2dd4bf', '#04231d', '#5ce0d0', '#0f726b', 'rgba(45,212,191,.15)', 'rgba(45,212,191,.45)', '#1e9a8b'],
+            red:    ['#f43f5e', '#e11d48', '#ffffff', '#fb7185', '#b8113a', 'rgba(244,63,94,.15)', 'rgba(244,63,94,.45)', '#e11d48'],
+            violet: ['#a78bfa', '#7c5cf0', '#ffffff', '#bda6ff', '#6d28d9', 'rgba(167,139,250,.15)', 'rgba(167,139,250,.45)', '#7c5cf0'],
+            green:  ['#51cd76', '#257e40', '#ffffff', '#88dda2', '#21743b', 'rgba(81,205,118,.15)', 'rgba(81,205,118,.45)', '#257e40']
           };
           var d = document.documentElement;
           var theme = localStorage.getItem('theme');
@@ -46,6 +46,7 @@
           d.style.setProperty('--accent-fg', theme === 'light' ? r[4] : r[3]);
           d.style.setProperty('--accent-soft', r[5]);
           d.style.setProperty('--accent-line', r[6]);
+          d.style.setProperty('--accent-meter', theme === 'light' ? r[7] : r[1]);
         } catch (e) {
           /* localStorage unavailable (private mode) — CSS defaults apply. */
         }

@@ -307,7 +307,6 @@
   "appName": "MyGarage",
   "autoCalculated": "Calculé automatiquement",
   "characters": "caractères",
-  "checkFields": "Veuillez vérifier ces champs : {{fields}}",
   "clear": "Effacer",
   "create": "Créer",
   "dashboard": "Tableau de bord",
@@ -519,7 +518,8 @@
       "partNumberTooLong": "Numéro de pièce trop long",
       "barcodeTooLong": "Code-barres trop long (max. 64 caractères)",
       "categoryTooLong": "Catégorie trop longue",
-      "notesTooLong": "Notes trop longues"
+      "notesTooLong": "Notes trop longues",
+      "volumeUnitInvalid": "Choisissez une unité dans la liste."
     },
     "tollTag": {
       "countryRequired": "Choisissez un pays, ou « Autre » si le vôtre n’est pas dans la liste",
@@ -709,5 +709,21 @@
   "numberInput": {
     "readAs": "Lu comme {{value}}",
     "invalidField": "{{field}} : saisissez un nombre valide"
+  },
+  "readingSource": {
+    "manual": "Manuel",
+    "livelink": "LiveLink",
+    "webhook": "Webhook",
+    "fuel": "Plein",
+    "service_visit": "Entretien",
+    "def": "Achat de DEF",
+    "tire": "Pneu",
+    "syncedHint": "Synchronisé depuis l’enregistrement « {{source}} ». Modifier « {{source}} » met à jour ce relevé.",
+    "hint": {
+      "fuel": "plein",
+      "service_visit": "visite d’entretien",
+      "def": "achat de DEF",
+      "tire": "événement de pneu"
+    }
   }
 }

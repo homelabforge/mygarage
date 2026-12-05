@@ -134,6 +134,69 @@ describe('ReminderForm — hours reminder type (Task 15)', () => {
     })
   })
 
+  it('a negative hours interval that leaves a target above zero saves: 100 h now, -50 is due at 50', async () => {
+    render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Hydraulic service' } })
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+    fireEvent.change(screen.getByLabelText('reminder.hoursUntilDue * (hr)'), { target: { value: '-50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0]).toMatchObject({ reminder_type: 'hours', due_hours: 50 })
+  })
+
+  it.each(['-100', '-150', '-99.96'])(
+    'refuses an hours interval of %s that puts the target at zero or below (100 h now)',
+    async (interval) => {
+      // -99.96 leaves 0.04 h, which the server's tenth rounds to 0.
+      render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)
+      await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+
+      fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Hydraulic service' } })
+      fireEvent.click(typeButton('reminderForm.typeHours'))
+      fireEvent.change(screen.getByLabelText('reminder.hoursUntilDue * (hr)'), { target: { value: interval } })
+      fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+      expect(await screen.findByText('reminder.hoursTargetNotPositive')).toBeInTheDocument()
+      expect(createMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a server bound on the hours target reads as an interval past the current hours', async () => {
+    // The cap is on the absolute target: 999,999,999.9 h less the 100 h on the clock.
+    createMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: [{
+            type: 'less_than_equal',
+            loc: ['body', 'due_hours'],
+            msg: 'Input should be less than or equal to 999999999.9',
+            ctx: { le: 999999999.9 },
+          }],
+        },
+      },
+    })
+    render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+
+    fireEvent.change(screen.getByLabelText('common:title *'), { target: { value: 'Hydraulic service' } })
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+    fireEvent.change(screen.getByLabelText('reminder.hoursUntilDue * (hr)'), { target: { value: '9999999999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(document.getElementById('reminder-hours-error')).toHaveTextContent('Must be at most 999,999,899.9 hr')
+    )
+  })
+
   it('with a currentHours baseline, the entered value is an INTERVAL added to currentHours to produce due_hours (mirrors the mileage currentMileage + interval math, Task 15 parity fix)', async () => {
     const user = userEvent.setup()
     render(<ReminderForm {...DEFAULT_PROPS} currentHours={100} />)

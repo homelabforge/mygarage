@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useCallback, useMemo, useState } from 'react'
-import { useForm, type Resolver } from 'react-hook-form'
+import { useForm, type Resolver, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -21,6 +21,9 @@ interface WarrantyFormProps {
   onClose: () => void
   onSuccess: () => void
 }
+
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<WarrantyFormData>> = ['warranty_type', 'provider', 'start_date', 'end_date', 'mileage_limit_km', 'policy_number', 'coverage_details', 'notes']
 
 function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
   const { t } = useTranslation('forms')
@@ -61,7 +64,7 @@ function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
       // route skips keys that aren't sent, so neither could clear the field.
       end_date: data.end_date || null,
       mileage_limit_km:
-        canonicalFromUnitField(String(limitTyped ?? ''), mileageLimitOrigin, u.distance) ??
+        canonicalFromUnitField(limitTyped, mileageLimitOrigin, u.distance) ??
         null,
       coverage_details: data.coverage_details,
       policy_number: data.policy_number,
@@ -75,12 +78,6 @@ function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
     }
   }, [isEdit, record, mileageLimitOrigin, u.distance, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('warranty.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
@@ -90,6 +87,7 @@ function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<WarrantyFormData>({
     resolver: zodResolver(schema) as Resolver<WarrantyFormData>,
     defaultValues: {
@@ -104,6 +102,13 @@ function WarrantyForm({ vin, record, onClose, onSuccess }: WarrantyFormProps) {
       policy_number: record?.policy_number || '',
       notes: record?.notes || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('warranty.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS, units: { mileage_limit_km: u.distance } },
   })
 
   return (

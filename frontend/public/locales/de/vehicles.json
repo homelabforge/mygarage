@@ -606,10 +606,6 @@
     "notes": "Notizen",
     "recordCount": "{{count}} Eintrag/Einträge",
     "source": "Quelle",
-    "sourceFuel": "Kraftstoff",
-    "sourceManual": "Manuell",
-    "sourceServiceVisit": "Service",
-    "sourceTire": "Reifen",
     "tableCaption": "Historie der Motorbetriebsstunden",
     "title": "Motorbetriebsstunden-Zählerstände",
     "loadAction": "Motorbetriebsstunden-Zählerstände laden"
@@ -896,6 +892,7 @@
     "noRecordsDesc": "Erfasse den Kilometerstand deines Fahrzeugs im Zeitverlauf",
     "notes": "Notizen",
     "recordCount": "{{count}} Eintrag/Einträge",
+    "source": "Quelle",
     "tableCaption": "Historie der Kilometerstände",
     "title": "Kilometerstände",
     "loadAction": "Kilometerstände laden"
@@ -1828,6 +1825,7 @@
       "fileTooLargeLimit": "Die Datei darf höchstens {{size}} MB groß sein",
       "uploadSuccess": "Window Sticker erfolgreich hochgeladen! Überprüfe die extrahierten Daten unten.",
       "saveSuccess": "Window-Sticker-Daten erfolgreich gespeichert!",
+      "uploadUnconfirmed": "Wir konnten den Upload nicht bestätigen, er ist vielleicht trotzdem gespeichert. Schließ das hier, damit die Seite neu lädt, und prüf dann den Window Sticker, bevor du noch einmal hochlädst.",
       "dragDropPrompt": "Ziehe deinen Window Sticker hierher oder klicke zum Auswählen",
       "selectFile": "Datei auswählen",
       "cancel": "Abbrechen",
@@ -1977,8 +1975,6 @@
     "confidenceHigh": "Hoch",
     "confidenceLow": "Niedrig",
     "confidenceMedium": "Mittel",
-    "dragDrop": "Ziehe dein Versicherungs-PDF hierher",
-    "errorInvalidType": "Bitte lade eine PDF-Datei hoch",
     "extractedData": "Extrahierte Daten",
     "or": "oder",
     "parse": "PDF auslesen",
@@ -1996,20 +1992,18 @@
     "vehicleNotInGarage": "Nicht in deiner Garage",
     "dragDropAny": "Zieh dein Versicherungs-PDF oder -Foto hierher",
     "errorInvalidTypeAny": "Bitte lade eine PDF-, JPEG-, PNG- oder HEIC-Datei hoch",
-    "aiNotConfigured": "Zum Auslesen eines Fotos brauchst du die KI-Dokumentenerkennung (Einstellungen → Integrationen). Lade ein PDF hoch oder gib die Werte von Hand ein.",
     "readByAi": "Vom Vision-Modell gelesen",
     "readFromPdf": "Aus dem PDF-Text gelesen",
     "vehicleMatchedByPlate": "Wird hinzugefügt (über Kennzeichen zugeordnet)",
     "confidenceRejected": "Abgelehnt"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Automatisch erfasst durch LiveLink",
     "importCompleted": "Import abgeschlossen: {{summary}}",
     "importErrored": "{{count}} Fehler",
-    "importErrorsLabel": "Fehler",
+    "importErrors": "{{message}} - Fehler: {{errors}}",
     "importImported": "{{count}} Eintrag/Einträge importiert",
     "importSkipped": "{{count}} Duplikat(e) übersprungen",
-    "importWarningsLabel": "Warnungen",
+    "importWarnings": "{{message}} - Warnungen: {{warnings}}",
     "mileageColumn": "Kilometerstand ({{unit}})"
   },
   "tollTransactionList": {

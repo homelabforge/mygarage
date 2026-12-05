@@ -38,7 +38,6 @@ from httpx import ASGITransport, AsyncClient
 from slowapi import Limiter
 from sqlalchemy import Engine, create_engine, delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.database import Base, get_db
@@ -100,13 +99,16 @@ TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///./test_m
 async def test_engine():
     """Create async engine for tests.
 
-    Uses NullPool for PostgreSQL/asyncpg to avoid event loop binding issues
-    with starlette middleware sub-tasks in pytest. PG sessions are pinned to
-    UTC like the app's, so a test reads what production would store.
+    PG sessions are pinned to UTC like the app's, so a test reads what
+    production would store.
     """
-    pool_kwargs = {}
+    pool_kwargs: dict[str, Any] = {}
     if "asyncpg" in TEST_DATABASE_URL:
-        pool_kwargs["poolclass"] = NullPool
+        # Pooled like the app's engine. NullPool reconnected on every commit,
+        # ~40k connects a run. Safe because this fixture and both pytest loop
+        # defaults (pytest.ini) are session-scoped, so a pooled connection
+        # never crosses event loops (#77).
+        pool_kwargs = {"pool_size": 5, "max_overflow": 10, "pool_pre_ping": False}
     engine = create_utc_async_engine(TEST_DATABASE_URL, echo=False, **pool_kwargs)
     if "sqlite" in TEST_DATABASE_URL:
         # Mirror production connection pragmas (WAL + foreign_keys=ON) so FK
@@ -241,19 +243,19 @@ def _no_session_refresh_debounce() -> Generator[None]:
     window would park in the drain below for 2 to 30 s. A test
     that measures the debounce sets the real values itself.
     """
-    from app.services import telemetry_service
+    from app.services.telemetry import session_refresh
 
     saved = (
-        telemetry_service.SESSION_REFRESH_DEBOUNCE_SECONDS,
-        telemetry_service.SESSION_REFRESH_MAX_DELAY_SECONDS,
+        session_refresh.SESSION_REFRESH_DEBOUNCE_SECONDS,
+        session_refresh.SESSION_REFRESH_MAX_DELAY_SECONDS,
     )
-    telemetry_service.SESSION_REFRESH_DEBOUNCE_SECONDS = 0.0
-    telemetry_service.SESSION_REFRESH_MAX_DELAY_SECONDS = 0.0
-    telemetry_service._REFRESH_DUE.clear()
+    session_refresh.SESSION_REFRESH_DEBOUNCE_SECONDS = 0.0
+    session_refresh.SESSION_REFRESH_MAX_DELAY_SECONDS = 0.0
+    session_refresh._REFRESH_DUE.clear()
     yield
     (
-        telemetry_service.SESSION_REFRESH_DEBOUNCE_SECONDS,
-        telemetry_service.SESSION_REFRESH_MAX_DELAY_SECONDS,
+        session_refresh.SESSION_REFRESH_DEBOUNCE_SECONDS,
+        session_refresh.SESSION_REFRESH_MAX_DELAY_SECONDS,
     ) = saved
 
 
@@ -500,8 +502,7 @@ async def client(db_session, test_data_dir: Path) -> AsyncGenerator[AsyncClient]
     """Provide an async HTTP client for testing API endpoints."""
     from app.routes import documents as documents_route
     from app.routes import photos as photos_route
-    from app.routes import window_sticker as window_sticker_route
-    from app.services import file_upload_service
+    from app.services import file_upload_service, window_sticker_service
 
     # Override the get_db dependency to use our test session
     async def override_get_db():
@@ -534,14 +535,14 @@ async def client(db_session, test_data_dir: Path) -> AsyncGenerator[AsyncClient]
     original_attachment_base_dir = file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir
     original_doc_storage_path = documents_route.DOCUMENT_STORAGE_PATH
     original_photo_dir = photos_route.PHOTO_DIR
-    original_sticker_storage_path = window_sticker_route.STICKER_STORAGE_PATH
+    original_sticker_storage_path = window_sticker_service.STICKER_STORAGE_PATH
 
     file_upload_service.PHOTO_UPLOAD_CONFIG.base_dir = test_data_dir / "photos"
     file_upload_service.DOCUMENT_UPLOAD_CONFIG.base_dir = test_data_dir / "documents"
     file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir = test_data_dir / "attachments"
     documents_route.DOCUMENT_STORAGE_PATH = test_data_dir / "documents"
     photos_route.PHOTO_DIR = test_data_dir / "photos"
-    window_sticker_route.STICKER_STORAGE_PATH = test_data_dir / "documents"
+    window_sticker_service.STICKER_STORAGE_PATH = test_data_dir / "documents"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
@@ -558,7 +559,7 @@ async def client(db_session, test_data_dir: Path) -> AsyncGenerator[AsyncClient]
     file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir = original_attachment_base_dir
     documents_route.DOCUMENT_STORAGE_PATH = original_doc_storage_path
     photos_route.PHOTO_DIR = original_photo_dir
-    window_sticker_route.STICKER_STORAGE_PATH = original_sticker_storage_path
+    window_sticker_service.STICKER_STORAGE_PATH = original_sticker_storage_path
 
     # Clean up overrides
     app.dependency_overrides.clear()
@@ -775,9 +776,9 @@ def non_admin_headers(non_admin_user: dict[str, object]) -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _reset_household_zone():
     """Per-test reset of the household-zone globals (plan 4.7)."""
-    from app.utils import household_time
+    from app.utils import household_time, zone_resolve
 
     household_time.household_zone_var.set(None)
-    household_time._warned_values.clear()
+    zone_resolve._warned_values.clear()
     yield
     household_time.household_zone_var.set(None)

@@ -26,9 +26,15 @@ from app.schemas.fuel import (
     FuelRecordUpdate,
     check_reading_and_amount,
 )
-from app.utils.def_sync import ensure_def_capable, sync_def_from_fuel_record
+from app.services.vehicle_lock import lock_vehicle_for_write
+from app.utils.def_sync import (
+    delete_def_for_fuel_record,
+    ensure_def_capable,
+    follow_fuel_edit,
+    sync_def_from_fuel_record,
+)
 from app.utils.fuel_station_sync import resolve_fuel_station
-from app.utils.hours_sync import sync_hours_from_record
+from app.utils.hours_sync import remove_synced_hours, sync_hours_from_record
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_sync import remove_synced_odometer, sync_odometer_from_record
 
@@ -841,6 +847,9 @@ class FuelRecordService:
 
         try:
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # The odometer sync's claim reads the day first, so no other write
+            # to this vehicle may land in between.
+            await lock_vehicle_for_write(self.db, vin)
 
             record_dict = record_data.model_dump()
             record_dict["vin"] = vin
@@ -1000,6 +1009,8 @@ class FuelRecordService:
 
         try:
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # A moved or lowered reading hands its day back, which reads the day.
+            await lock_vehicle_for_write(self.db, vin)
 
             result = await self.db.execute(
                 select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
@@ -1008,6 +1019,7 @@ class FuelRecordService:
 
             if not record:
                 raise HTTPException(status_code=404, detail=f"Fuel record {record_id} not found")
+            old_reading = (record.date, record.odometer_km)
 
             update_data = record_data.model_dump(exclude_unset=True)
             # Only a changed driver is checked, so a fill-up keeps its driver
@@ -1171,11 +1183,7 @@ class FuelRecordService:
                             commit=False,
                         )
                     else:
-                        from app.models.def_record import DEFRecord
-
-                        await self.db.execute(
-                            delete(DEFRecord).where(DEFRecord.origin_fuel_record_id == record_id)
-                        )
+                        await delete_def_for_fuel_record(self.db, vin, record_id)
                 except Exception as e:
                     logger.warning(
                         "Failed to auto-sync DEF for fuel record %s (rolling back): %s",
@@ -1183,6 +1191,10 @@ class FuelRecordService:
                         sanitize_for_log(e),
                     )
                     raise
+            elif (record.date, record.odometer_km) != old_reading:
+                # The form doesn't send a DEF level, but the fill-up's DEF record
+                # still has to move with it.
+                await follow_fuel_edit(self.db, vin, record.id, record.date, record.odometer_km)
 
             await self.db.commit()
             await self.db.refresh(record)
@@ -1225,6 +1237,8 @@ class FuelRecordService:
 
         try:
             await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            # The freed day gets its reading back, which reads the day.
+            await lock_vehicle_for_write(self.db, vin)
 
             result = await self.db.execute(
                 select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
@@ -1234,22 +1248,12 @@ class FuelRecordService:
             if not record:
                 raise HTTPException(status_code=404, detail=f"Fuel record {record_id} not found")
 
-            from app.models.def_record import DEFRecord
-            from app.models.odometer import OdometerRecord
-
-            await self.db.execute(
-                delete(DEFRecord).where(DEFRecord.origin_fuel_record_id == record_id)
-            )
-            # Clean up the synced odometer row. PG enforces this via the FK
-            # ``fk_odometer_records_fuel_record`` (ON DELETE CASCADE) added
-            # in migration 055, but SQLite doesn't enforce FKs without
-            # PRAGMA foreign_keys=ON, so we sweep at the service layer too.
-            # Issuing the delete on both engines is harmless (idempotent
-            # on PG since the row is already gone by the time the cascade
-            # fires below) and keeps a single code path.
-            await self.db.execute(
-                delete(OdometerRecord).where(OdometerRecord.fuel_record_id == record_id)
-            )
+            # This order matters. The DEF records go first, and the fill-up's own
+            # rows after, so a row the DEF step hands the fill-up goes too. Those
+            # go by hand, not by cascade: a freed day may owe another record its reading.
+            await delete_def_for_fuel_record(self.db, vin, record_id)
+            await remove_synced_odometer(self.db, vin, "fuel", record_id)
+            await remove_synced_hours(self.db, "fuel", record_id, commit=False)
             await self.db.execute(
                 delete(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
             )

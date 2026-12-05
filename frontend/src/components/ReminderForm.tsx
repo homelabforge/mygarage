@@ -31,7 +31,7 @@ import { parseOptionalDecimal } from '../utils/decimalInput'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
-import { applyControlledFieldErrors } from '../utils/apiFormErrors'
+import { applyControlledFieldErrors, pastBaseline, type DisplayUnit } from '../utils/apiFormErrors'
 import { getActiveLocale } from '@/constants/i18n'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -63,6 +63,13 @@ export const REMINDER_TYPE_DEFS: Record<ReminderType, { labelKey: string; descri
 
 // The reminder types that carry a due date (the backend's rule too).
 const DATED_TYPES = new Set<string>(['date', 'both', 'smart'])
+
+// Engine hours aren't converted; the field reads to the tenth the server keeps.
+const ENGINE_HOURS: DisplayUnit = {
+  label: 'hr', // i18n-exempt: the unit symbol every hours field shows
+  precision: 1,
+  toDisplay: (hours) => hours ?? null,
+}
 
 function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, onSuccess }: ReminderFormProps) {
   const { t } = useTranslation('forms')
@@ -382,21 +389,27 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
     // it is what the field shows and what the target hint quotes; an untouched
     // field matches its origin exactly and returns the stored canonical.
     const intervalKm = canonicalFromUnitField(
-      String(mileageInterval ?? ''),
+      mileageInterval,
       mileageIntervalOrigin,
       u.distance,
     )
     let due_mileage_km: number | undefined
+    // What the interval field counts from, so a server bound on the target
+    // can be said as an interval too.
+    let mileageBaselineKm = 0
     if (needsMileageField && mileageUntouched) {
       due_mileage_km = readNumber(reminder?.due_mileage_km) ?? undefined
+      mileageBaselineKm = currentMileage ?? 0
     } else if (needsMileageField) {
       if (mileageFromLast && lastDoneMileage != null && intervalKm != null) {
         // The baseline is typed, never seeded, so there is no origin to
         // preserve and the plain adapter is the whole conversion.
         const lastKm = u.distance.toCanonical(lastDoneMileage)
         due_mileage_km = lastKm != null ? lastKm + intervalKm : undefined
+        mileageBaselineKm = lastKm ?? 0
       } else if (hasMileage && intervalKm != null && !mileageFromLast) {
         due_mileage_km = currentMileage! + intervalKm
+        mileageBaselineKm = currentMileage!
       } else {
         due_mileage_km = intervalKm ?? undefined
       }
@@ -404,16 +417,32 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
 
     // due_hours mirrors due_mileage_km's baseline + interval conversion.
     let due_hours: number | undefined
+    let hoursBaseline = 0
     if (needsHoursField && hoursUntouched) {
       due_hours = readNumber(reminder?.due_hours) ?? undefined
+      hoursBaseline = currentHours ?? 0
     } else if (needsHoursField) {
       if (hoursFromLast && lastDoneHours != null && hoursInterval != null) {
         due_hours = lastDoneHours + hoursInterval
+        hoursBaseline = lastDoneHours
       } else if (hasHours && hoursInterval != null && !hoursFromLast) {
         due_hours = currentHours! + hoursInterval
+        hoursBaseline = currentHours!
       } else {
         due_hours = hoursInterval ?? undefined
       }
+    }
+
+    // A negative interval is fine (a mark already passed) as long as the
+    // target it lands on is above zero, which is all the server asks.
+    if (needsMileageField && !mileageUntouched && due_mileage_km != null && due_mileage_km <= 0) {
+      setError(t('reminder.distanceTargetNotPositive'))
+      return
+    }
+    // The server keeps a tenth of an hour, so 0.04 h counts as zero there too.
+    if (needsHoursField && !hoursUntouched && due_hours != null && Math.round(due_hours * 10) <= 0) {
+      setError(t('reminder.hoursTargetNotPositive'))
+      return
     }
 
     setSubmitting(true)
@@ -460,7 +489,10 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
         'due_mileage_km',
         'due_hours',
         'notes',
-      ])
+      ], {
+        due_mileage_km: pastBaseline(u.distance, mileageBaselineKm),
+        due_hours: pastBaseline(ENGINE_HOURS, hoursBaseline),
+      })
       if (attached.length > 0) {
         setFieldErrors(errorsByField)
       }

@@ -79,8 +79,10 @@ from app.constants.units import (
     ConsumptionUnit,
     DistanceUnit,
     MassUnit,
+    PressureUnit,
     SpeedUnit,
     TemperatureUnit,
+    TreadUnit,
     VolumeUnit,
 )
 from app.utils.unit_adapters import ADAPTERS
@@ -95,6 +97,11 @@ SPEED = "speed"
 # because a file binds one column per quantity and a fuel CSV carries both.
 PROPANE_VOLUME = "propane_volume"
 MASS = "mass"
+# The tire CSV. Tread and its minimum are two quantities for the same reason
+# propane is: a file binds one column per quantity.
+TREAD_DEPTH = "tread_depth"
+MIN_TREAD = "min_tread"
+PRESSURE = "pressure"
 
 # R7: a recognised token for the WRONG quantity is an error, not a fallback.
 # `Odometer (gal_us)` and `Volume (mi)` are both real `ADAPTERS` keys and
@@ -111,6 +118,9 @@ QUANTITY_TOKENS: Mapping[str, frozenset[str]] = {
     SPEED: frozenset(get_args(SpeedUnit)),
     PROPANE_VOLUME: frozenset(get_args(VolumeUnit)),
     MASS: frozenset(get_args(MassUnit)),
+    TREAD_DEPTH: frozenset(get_args(TreadUnit)),
+    MIN_TREAD: frozenset(get_args(TreadUnit)),
+    PRESSURE: frozenset(get_args(PressureUnit)),
 }
 
 # The token a metric-canonical file's values are already in.
@@ -123,6 +133,9 @@ _CANONICAL_TOKEN: Mapping[str, str] = {
     SPEED: "kmh",
     PROPANE_VOLUME: "L",
     MASS: "kg",
+    TREAD_DEPTH: "mm",
+    MIN_TREAD: "mm",
+    PRESSURE: "kpa",
 }
 
 # The token a legacy-imperial file's values are in, as (US, UK). Only the
@@ -137,6 +150,9 @@ _IMPERIAL_TOKEN: Mapping[str, tuple[str, str]] = {
     SPEED: ("mph", "mph"),
     PROPANE_VOLUME: ("gal_us", "gal_uk"),
     MASS: ("lb", "lb"),
+    TREAD_DEPTH: ("in32", "in32"),
+    MIN_TREAD: ("in32", "in32"),
+    PRESSURE: ("psi", "psi"),
 }
 
 # R8: exactly these, and nothing else. Until this task anything starting
@@ -189,6 +205,9 @@ class QuantitySpec:
     quantity: str
     bases: tuple[str, ...]
     legacy: tuple[LegacyHeader, ...] = ()
+    #: A bare base name with no unit is refused rather than passed over, so a
+    #: hand-typed `Tread Depth` can't quietly import every tire without one.
+    needs_token: bool = False
 
 
 @dataclass(frozen=True)
@@ -265,6 +284,11 @@ FUEL_SPEED = QuantitySpec(
 # the tokenised spelling is the only one.
 FUEL_PROPANE_VOLUME = QuantitySpec(PROPANE_VOLUME, ("Propane Volume",))
 FUEL_TANK_SIZE = QuantitySpec(MASS, ("Tank Size",))
+
+# The tire CSV's three unit columns. New with it, so tokenised only, like the above.
+TIRE_TREAD_DEPTH = QuantitySpec(TREAD_DEPTH, ("Tread Depth",), needs_token=True)
+TIRE_MIN_TREAD = QuantitySpec(MIN_TREAD, ("Min Tread",), needs_token=True)
+TIRE_PRESSURE = QuantitySpec(PRESSURE, ("Pressure",), needs_token=True)
 
 
 def _reject(detail: str) -> NoReturn:
@@ -455,21 +479,40 @@ def spell_header(base: str, token: str) -> str:
     return f"{base} ({token})"
 
 
+def fold_header(header: str) -> str:
+    """A header the way matching compares it: spacing collapsed and the name
+    case-folded, so a hand-typed `tread depth  (mm)` still finds its column.
+    A trailing `(unit)` keeps its case: `L` (litres) and `l` are different units.
+    """
+    text = " ".join(header.split())
+    open_paren = text.rfind(" (")
+    if text.endswith(")") and open_paren > 0:
+        return f"{text[:open_paren].casefold()} ({text[open_paren + 2 : -1].strip()})"
+    return text.casefold()
+
+
+def _same_header(a: str, b: str) -> bool:
+    return fold_header(a) == fold_header(b)
+
+
 def _split_token(header: str, bases: tuple[str, ...]) -> tuple[str, str] | None:
     """`("Odometer", "mi")` for `"Odometer (mi)"`, else None.
 
-    Case-preserving throughout: the token is never lowercased, because `L`
-    (litres) and `l` are different vocabulary entries.
+    The base matches whatever its case or spacing and comes back spelled as
+    `bases` has it. The token is never lowercased, because `L` (litres) and
+    `l` are different vocabulary entries.
     """
-    if not header.endswith(")"):
+    text = " ".join(header.split())
+    if not text.endswith(")"):
         return None
-    open_paren = header.rfind(" (")
+    open_paren = text.rfind(" (")
     if open_paren <= 0:
         return None
-    base = header[:open_paren]
-    if base not in bases:
+    named = text[:open_paren].casefold()
+    base = next((b for b in bases if b.casefold() == named), None)
+    if base is None:
         return None
-    return base, header[open_paren + 2 : -1]
+    return base, text[open_paren + 2 : -1].strip()
 
 
 def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBinding | None:
@@ -480,7 +523,7 @@ def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBi
     an unrecognised token.
     """
     for entry in spec.legacy:
-        if entry.header != header:
+        if not _same_header(entry.header, header):
             continue
         if entry.declared is not None:
             return ColumnBinding(header, spec.quantity, entry.declared)
@@ -493,6 +536,11 @@ def _candidate_binding(header: str, spec: QuantitySpec, marker: str) -> ColumnBi
             )
         # The name establishes nothing; the file context decides later.
         return ColumnBinding(header, spec.quantity, "")
+
+    if spec.needs_token and any(_same_header(header, base) for base in spec.bases):
+        _reject(
+            f"{header} needs a unit, like {spell_header(header, _CANONICAL_TOKEN[spec.quantity])}."
+        )
 
     split = _split_token(header, spec.bases)
     if split is None:
@@ -549,13 +597,13 @@ def _is_legacy_imperial(marker: str, version: str, bound: Mapping[str, ColumnBin
     # R9's definition, stated rather than inferred: the v2 standalone odometer
     # export was a bare `Reading` column of miles with no marker and no version.
     distance = bound.get(DISTANCE)
-    if distance is not None and distance.header == V2_ODOMETER_READING_HEADER:
+    if distance is not None and _same_header(distance.header, V2_ODOMETER_READING_HEADER):
         return True
 
     # Column shape: the imperial names present without their metric siblings.
-    headers = {binding.header for binding in bound.values()}
-    has_imperial = bool(headers & {"Mileage", "Gallons"})
-    has_metric = bool(headers & {"Odometer (km)", "Liters"})
+    headers = {fold_header(binding.header) for binding in bound.values()}
+    has_imperial = bool(headers & {"mileage", "gallons"})
+    has_metric = bool(headers & {"odometer (km)", "liters"})
     return has_imperial and not has_metric
 
 
@@ -575,7 +623,7 @@ def build_csv_unit_context(
     service-history report, and either of the two v6 report exports.
     """
     headers = list(fieldnames or [])
-    rejection = REJECTED_HEADER_TUPLES.get(tuple(headers))
+    rejection = _REJECTED_FOLDED.get(tuple(fold_header(h) for h in headers))
     if rejection is not None:
         _reject(rejection)
 
@@ -638,15 +686,17 @@ def build_csv_unit_context(
 
 # --- The report exports, and why they are not importable --------------------
 #
-# `routes/reports.py` emits two CSVs that are printable summaries rather than
-# backups. Both are rejected on import, and both spell their unit-bearing
-# columns with the same v6 vocabulary tokens the backup exports use.
+# `services/report_service.py` builds two CSVs that are printable summaries
+# rather than backups. Both are rejected on import, and both spell their
+# unit-bearing columns with the same v6 vocabulary tokens the backup exports
+# use.
 #
-# The templates below are the ONE source for those header rows: `reports.py`
-# emits from them via `report_header_row`, and `REJECTED_HEADER_TUPLES` is
-# derived from them by `_report_header_variants`. Renaming a report column
-# therefore updates the guard by construction, instead of leaving a
-# hand-maintained literal to fall out of step with the emitter.
+# The templates below are the ONE source for those header rows:
+# `report_service.py` emits from them via `report_header_row`, and
+# `REJECTED_HEADER_TUPLES` is derived from them by `_report_header_variants`.
+# Renaming a report column therefore updates the guard by construction,
+# instead of leaving a hand-maintained literal to fall out of step with the
+# emitter.
 
 
 @dataclass(frozen=True)
@@ -749,11 +799,12 @@ def _report_header_variants(template: ReportHeaderTemplate) -> set[tuple[str, ..
 
 # --- Which report shapes are refused on import, and why ---------------------
 #
-# A report CSV is never importable, in ANY era. `routes/reports.py` writes
-# printable summaries, not backups: both endpoints flatten each service visit
-# into one row per line item and carry columns the service importer does not
-# consume, and `download_all_records_csv` additionally interleaves fuel rows
-# into what that importer reads as a service file.
+# A report CSV is never importable, in ANY era. `services/report_service.py`
+# writes printable summaries, not backups: both endpoints flatten each service
+# visit into one row per line item (one for a visit with none) and carry
+# columns the service importer does not consume, and `download_all_records_csv`
+# additionally interleaves fuel rows into what that importer reads as a
+# service file.
 #
 # That flat rule REPLACES a narrower one that refused only the shapes whose
 # UNITS were ambiguous. The narrower rule left the worst case wide open:
@@ -873,5 +924,13 @@ REJECTED_HEADER_TUPLES: Mapping[tuple[str, ...], str] = MappingProxyType(
             headers: _ALL_RECORDS_REPORT_DETAIL
             for headers in _report_header_variants(ALL_RECORDS_REPORT_HEADERS)
         },
+    }
+)
+# The same tuples as `fold_header` reads them, so a case or spacing change
+# can't slip a report past the guard.
+_REJECTED_FOLDED: Mapping[tuple[str, ...], str] = MappingProxyType(
+    {
+        tuple(fold_header(h) for h in headers): detail
+        for headers, detail in REJECTED_HEADER_TUPLES.items()
     }
 )

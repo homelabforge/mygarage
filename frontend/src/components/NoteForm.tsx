@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useCallback, useMemo } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import FormModalWrapper from './FormModalWrapper'
@@ -17,6 +17,9 @@ interface NoteFormProps {
   onClose: () => void
   onSuccess: () => void
 }
+
+// What a server 422 can name and this form can show under a field.
+const SERVER_FIELDS: ReadonlyArray<Path<NoteFormData>> = ['date', 'title', 'content']
 
 export default function NoteForm({ vin, note, onClose, onSuccess }: NoteFormProps) {
   const { t } = useTranslation('forms')
@@ -39,12 +42,6 @@ export default function NoteForm({ vin, note, onClose, onSuccess }: NoteFormProp
     }
   }, [isEdit, vin, note, createMutation, updateMutation])
 
-  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
-    onSuccess,
-    onClose,
-    action: t('note.saveAction'),
-  })
-
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
   // reset() — so a rebuild can't discard what the user typed.
@@ -55,6 +52,7 @@ export default function NoteForm({ vin, note, onClose, onSuccess }: NoteFormProp
     handleSubmit,
     watch,
     formState: { errors, isSubmitting },
+    setError: setFieldError,
   } = useForm<NoteFormData>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -62,6 +60,13 @@ export default function NoteForm({ vin, note, onClose, onSuccess }: NoteFormProp
       title: note?.title || '',
       content: note?.content || '',
     },
+  })
+
+  const { error, handleSubmit: onSubmit } = useFormSubmit(submitFn, {
+    onSuccess,
+    onClose,
+    action: t('note.saveAction'),
+    fields: { setError: setFieldError, known: SERVER_FIELDS },
   })
 
   const title = watch('title', '')

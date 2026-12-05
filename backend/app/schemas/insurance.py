@@ -146,19 +146,19 @@ class CoverageEntry(BaseModel):
 
     @model_validator(mode="after")
     def _only_the_slots_this_coverage_has(self):
-        slots = dict(COVERAGE_BY_KEY[self.coverage_key].slots())
+        slots = {name: slot for name, slot in COVERAGE_BY_KEY[self.coverage_key].slots()}
         for name in ("limit_primary", "limit_secondary", "deductible", "premium"):
             value = getattr(self, name)
             if value is None:
                 continue
             slot = slots.get(name)
             if slot is None:
-                raise ValueError(f"{self.coverage_key} has no {name}")
+                raise ValueError("A coverage was given an amount it doesn't have")
             # A count slot is a number of days, not money. Accepting 30.5 here
             # would store what the flat exports, which write counts whole,
             # cannot render back.
             if slot.kind == "count" and value != value.to_integral_value():
-                raise ValueError(f"{self.coverage_key} {name} must be a whole number")
+                raise ValueError("A coverage's number of days has to be a whole number")
         return self
 
 
@@ -183,15 +183,16 @@ def no_repeated_coverage(entries: list[CoverageEntry] | None) -> list[CoverageEn
     """Reject a vehicle carrying the same coverage twice.
 
     The database's UNIQUE would catch it as a 409 at commit time, after the
-    premium arithmetic has already run; this says which key, before anything
-    is written. A plain function attached per schema, the way the reminder and
+    premium arithmetic has already run; this refuses it before anything is
+    written. The message can't say which coverage: the coverage names live in
+    the frontend. A plain function attached per schema, the way the reminder and
     maintenance schemas share their validators, so the check names the field it
     guards instead of riding on a base class a schema can forget to inherit.
     """
     seen = set()
     for entry in entries or []:
         if entry.coverage_key in seen:
-            raise ValueError(f"{entry.coverage_key} is listed more than once")
+            raise ValueError("A coverage is listed more than once")
         seen.add(entry.coverage_key)
     return entries
 
@@ -311,13 +312,17 @@ class PolicyVehicleResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+#: Shown as is in the form's banner, so it reads as plain words, no field names.
+POLICY_END_BEFORE_START = "The end date can't be before the start date"
+
+
 class _PolicyDates(BaseModel):
     @model_validator(mode="after")
     def _end_not_before_start(self):
         start = getattr(self, "start_date", None)
         end = getattr(self, "end_date", None)
         if start is not None and end is not None and end < start:
-            raise ValueError("end_date must not be before start_date")
+            raise ValueError(POLICY_END_BEFORE_START)
         return self
 
 

@@ -435,6 +435,10 @@ def _injected(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("injected failure")
 
 
+async def _nothing() -> None:
+    return None
+
+
 @pytest.mark.parametrize("seam", ["_ensure_migration_tracking_table", "_get_applied_migrations"])
 async def test_pg_init_db_stops_when_the_runner_fails_outside_its_handler(
     pg_engine: Engine,
@@ -470,15 +474,22 @@ async def test_pg_init_db_goes_on_once_the_repair_is_stamped(
     Kills a check that refuses on PG whatever it finds, or that looks for a name
     other than the runner's constant.
     """
-    await _init_db_on(_migrations(tmp_path, {repair_stem: _NOOP}), monkeypatch)
+    # The reading owner backfill has to be stamped too, or its own check stops the start.
+    owners = runner_module.READING_OWNERS_STEM
+    await _init_db_on(_migrations(tmp_path, {repair_stem: _NOOP, owners: _NOOP}), monkeypatch)
 
-    assert _applied(pg_engine) == {repair_stem}
+    assert _applied(pg_engine) == {repair_stem, owners}
 
 
 async def test_sqlite_init_db_still_logs_a_bootstrap_failure_and_goes_on(
     tmp_path: Path, repair_stem: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Guard: SQLite keeps today's policy. Kills dropping the dialect test from the check."""
+    """Guard: the timestamp repair check is PG-only, so it doesn't stop a SQLite start.
+
+    Kills dropping the dialect test from that check. The reading owner check does
+    stop this start (no history to read), so it's stubbed out here and tested in
+    test_require_reading_owners.py.
+    """
     from sqlalchemy.ext.asyncio import create_async_engine
 
     from app import database
@@ -489,6 +500,9 @@ async def test_sqlite_init_db_still_logs_a_bootstrap_failure_and_goes_on(
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(settings, "database_url", url)
     monkeypatch.setattr(MigrationRunner, "_ensure_migration_tracking_table", _injected)
+    # With no history the reading owner check stops this start on any dialect;
+    # test_require_reading_owners covers that, so it's out of the way here.
+    monkeypatch.setattr(database, "require_reading_owners", _nothing)
     d = _migrations(tmp_path, {repair_stem: _NOOP})
     run = runner_module.run_migrations
     monkeypatch.setattr(runner_module, "run_migrations", lambda u, _dir: run(u, d))

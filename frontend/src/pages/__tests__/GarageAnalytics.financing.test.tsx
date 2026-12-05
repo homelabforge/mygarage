@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { stubDownloads, type DownloadRecord } from '../../__tests__/downloadStubs'
 import type { ReactNode } from 'react'
 
 const captured = vi.hoisted(() => ({ charts: [] as unknown[] }))
@@ -32,6 +33,7 @@ vi.mock('../../hooks/useCurrencyPreference', () => ({
 }))
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '12h' }) }))
 vi.mock('../../components/GarageAnalyticsHelpDrawer', () => ({ default: () => null }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, authMode: 'local' }) }))
 // Real react-i18next keeps `t` stable. A new one per render re-runs the page's
 // [t] fetch effect, which flips it back to loading and remounts the header.
 vi.mock('react-i18next', () => {
@@ -210,14 +212,8 @@ describe('GarageAnalytics — financing in the category legend', () => {
 
 describe('GarageAnalytics — financing in the CSV export', () => {
   it('exports the financing total, the per-vehicle column and the monthly column', async () => {
-    const blobs: Blob[] = []
-    const createObjectURL = vi
-      .spyOn(URL, 'createObjectURL')
-      .mockImplementation((blob: Blob | MediaSource) => {
-        blobs.push(blob as Blob)
-        return 'blob:mock'
-      })
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const dl: DownloadRecord = { downloads: [], blobs: [], revoked: [] }
+    const restore = stubDownloads(dl)
     try {
       render(<GarageAnalytics />)
       await screen.findByText('garage.table.financing')
@@ -225,8 +221,8 @@ describe('GarageAnalytics — financing in the CSV export', () => {
       expect(mockedGet).toHaveBeenCalledTimes(1)
       fireEvent.click(screen.getByRole('button', { name: /export/i }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV' }))
-      await waitFor(() => expect(blobs).toHaveLength(1))
-      const csv = await blobs[0].text()
+      await waitFor(() => expect(dl.blobs).toHaveLength(1))
+      const csv = await dl.blobs[0].text()
 
       expect(csv).toContain('Financing,1450.00')
       expect(csv).toContain('Fuel,DEF,Financing,Running Costs')
@@ -235,8 +231,7 @@ describe('GarageAnalytics — financing in the CSV export', () => {
       // Total excludes financing (Fuel only): 50.00, not 1050.00.
       expect(csv).toContain('Feb 2026,0.00,50.00,0.00,1000.00,50.00')
     } finally {
-      createObjectURL.mockRestore()
-      click.mockRestore()
+      restore()
     }
   })
 })
@@ -244,25 +239,18 @@ describe('GarageAnalytics — financing in the CSV export', () => {
 describe('GarageAnalytics: trend rows in the CSV export', () => {
   // The API now always sends 12 months, so an all-zero window has to read as no trend.
   const exportCsv = async (data: GarageAnalyticsData): Promise<string> => {
-    const blobs: Blob[] = []
-    const createObjectURL = vi
-      .spyOn(URL, 'createObjectURL')
-      .mockImplementation((blob: Blob | MediaSource) => {
-        blobs.push(blob as Blob)
-        return 'blob:mock'
-      })
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const dl: DownloadRecord = { downloads: [], blobs: [], revoked: [] }
+    const restore = stubDownloads(dl)
     try {
       mockedGet.mockResolvedValue({ data })
       render(<GarageAnalytics />)
       await screen.findByText('garage.table.financing')
       fireEvent.click(screen.getByRole('button', { name: /export/i }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV' }))
-      await waitFor(() => expect(blobs).toHaveLength(1))
-      return await blobs[0].text()
+      await waitFor(() => expect(dl.blobs).toHaveLength(1))
+      return await dl.blobs[0].text()
     } finally {
-      createObjectURL.mockRestore()
-      click.mockRestore()
+      restore()
     }
   }
 

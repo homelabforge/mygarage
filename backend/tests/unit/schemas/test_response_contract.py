@@ -259,6 +259,7 @@ def test_no_response_constrains_text():
 #: Twins that differ from the field they shadow on purpose: (model, field) -> why.
 DELIBERATE_TWINS: dict[tuple[str, str], str] = {
     ("AddressBookEntryResponse", "email"): "a plain str: EmailStr refuses a local-domain address",
+    ("SupplyReceiptResponse", "file_type"): "required: an upload always says what it stored",
     ("UserResponse", "email"): "a plain str: EmailStr refuses an SSO email at a local domain",
 }
 
@@ -352,6 +353,10 @@ READ_TOLERANT: dict[tuple[str, str], str] = {
     ("FuelRecordBase", "_parse_obc_trip_duration_create"): (
         "an Integer column hands it an int, which passes straight through"
     ),
+    ("HoursRecordResponse", "_null_source_is_manual"): "reads a NULL source as manual",
+    ("NearestHoursResponse", "_null_source_is_manual"): "reads a NULL source as manual",
+    ("NearestOdometerResponse", "_null_source_is_manual"): "reads a NULL source as manual",
+    ("OdometerRecordResponse", "_null_source_is_manual"): "reads a NULL source as manual",
     ("TollTagBase", "validate_toll_system"): "only rewrites a known spelling, never raises",
     ("TopicMapBase", "canonicalize"): "uppercases, never raises",
     ("UserResponse", "discard_out_of_vocabulary_unit"): "built to drop a bad stored unit",

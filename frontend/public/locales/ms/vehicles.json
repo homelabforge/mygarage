@@ -606,10 +606,6 @@
     "notes": "Nota",
     "recordCount": "{{count}} rekod",
     "source": "Sumber",
-    "sourceFuel": "Bahan Api",
-    "sourceManual": "Manual",
-    "sourceServiceVisit": "Servis",
-    "sourceTire": "Tayar",
     "tableCaption": "Sejarah bacaan jam enjin",
     "title": "Bacaan Jam Enjin",
     "loadAction": "memuatkan bacaan jam enjin"
@@ -895,6 +891,7 @@
     "noRecordsDesc": "Jejaki perbatuan kenderaan anda dari semasa ke semasa",
     "notes": "Nota",
     "recordCount": "{{count}} rekod",
+    "source": "Sumber",
     "tableCaption": "Sejarah bacaan odometer",
     "title": "Bacaan Odometer",
     "loadAction": "memuatkan bacaan odometer"
@@ -1821,6 +1818,7 @@
       "fileTooLargeLimit": "Saiz fail mestilah {{size}} MB atau kurang",
       "uploadSuccess": "Pelekat tingkap berjaya dimuat naik! Semak data yang diekstrak di bawah.",
       "saveSuccess": "Data pelekat tingkap berjaya disimpan!",
+      "uploadUnconfirmed": "Kami tidak dapat mengesahkan muat naik, jadi ia mungkin sudah disimpan. Tutup ini untuk memuat semula halaman, kemudian semak pelekat tingkap sebelum anda memuat naik semula.",
       "dragDropPrompt": "Seret dan lepaskan pelekat tingkap anda di sini, atau klik untuk memilih",
       "selectFile": "Pilih Fail",
       "cancel": "Batal",
@@ -1970,8 +1968,6 @@
     "confidenceHigh": "Tinggi",
     "confidenceLow": "Rendah",
     "confidenceMedium": "Sederhana",
-    "dragDrop": "Seret dan lepaskan PDF insurans anda di sini",
-    "errorInvalidType": "Sila muat naik fail PDF",
     "extractedData": "Data Diekstrak",
     "or": "atau",
     "parse": "Urai PDF",
@@ -1989,20 +1985,18 @@
     "vehicleNotInGarage": "Tiada dalam garaj anda",
     "dragDropAny": "Seret dan lepaskan PDF atau foto insurans anda di sini",
     "errorInvalidTypeAny": "Sila muat naik fail PDF, JPEG, PNG atau HEIC",
-    "aiNotConfigured": "Membaca foto memerlukan pembacaan dokumen AI (Tetapan → Integrasi). Muat naik PDF, atau taip nilai secara manual.",
     "readByAi": "Dibaca oleh model penglihatan",
     "readFromPdf": "Dibaca daripada teks PDF",
     "vehicleMatchedByPlate": "Akan ditambah (dipadankan mengikut nombor plat)",
     "confidenceRejected": "Ditolak"
   },
   "odometerRecordList": {
-    "autoTrackedByLiveLink": "Dijejaki automatik oleh LiveLink",
     "importCompleted": "Import selesai: {{summary}}",
     "importErrored": "{{count}} ralat",
-    "importErrorsLabel": "Ralat",
+    "importErrors": "{{message}} - Ralat: {{errors}}",
     "importImported": "{{count}} rekod diimport",
     "importSkipped": "{{count}} pendua dilangkau",
-    "importWarningsLabel": "Amaran",
+    "importWarnings": "{{message}} - Amaran: {{warnings}}",
     "mileageColumn": "Perbatuan ({{unit}})"
   },
   "tollTransactionList": {

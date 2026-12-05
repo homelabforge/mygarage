@@ -3,14 +3,18 @@
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
-from typing import cast
+from decimal import Decimal
+from typing import Any, cast
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+from app.services.document_images import PdfBusyError, PhotoTooLargeError
+from app.services.read_budget import ReadTimedOutError
 from app.utils.logging_utils import sanitize_for_log
+from app.utils.openapi_errors import VALIDATION_PROBLEM_REF
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
     SettingsKeyUnavailable,
@@ -145,6 +149,45 @@ def _is_secret_field(loc: object) -> bool:
     return any(marker in name for marker in _SECRET_FIELD_MARKERS)
 
 
+#: Upper bounds: the field takes values below them.
+_UPPER_BOUNDS = frozenset({"le", "lt"})
+#: Lower bounds: the field takes values above them.
+_LOWER_BOUNDS = frozenset({"ge", "gt"})
+
+
+def _decimal_as_json(name: str, value: Decimal) -> int | float:
+    """A finite Decimal as a JSON number, nudged onto the side its bound accepts.
+
+    float() rounds to the nearest double, which can land past the bound: the
+    supply cap 999999999999.9999999999999 comes out as 1e12, which the field
+    refuses. The form quotes this number, so it has to be one the field takes.
+    """
+    if value == value.to_integral_value():
+        return int(value)
+    near = float(value)
+    if name in _UPPER_BOUNDS and Decimal(near) > value:
+        return math.nextafter(near, -math.inf)
+    if name in _LOWER_BOUNDS and Decimal(near) < value:
+        return math.nextafter(near, math.inf)
+    return near
+
+
+def _json_ctx_value(name: str, value: object) -> object:
+    """One `ctx` value as JSON: a finite number, string, bool or null stays, anything else is its string.
+
+    A bound stays a number so the form can say it in the user's units. A
+    Decimal bound (Pydantic keeps a Decimal field's bounds as Decimal) goes out
+    as an int or a float on the side the bound accepts.
+    """
+    if value is None or isinstance(value, str | bool | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return _decimal_as_json(name, value)
+    return str(value)
+
+
 def _is_fixed_rule(error: Mapping[str, object]) -> bool:
     """Whether a validator error came from a FixedRuleError, whose text is safe to show."""
     ctx = error.get("ctx")
@@ -156,7 +199,8 @@ def _is_fixed_rule(error: Mapping[str, object]) -> bool:
 async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Handle validation errors.
 
-    The 422 body keeps each error's `input` and `ctx`, except for a field named
+    The 422 body keeps each error's `input` and `ctx` (an object whose values
+    are JSON scalars, anything else as its string), except for a field named
     like a secret, which loses both, and except for an `input` that is a dict
     or a list (the whole parent object, on a missing field), which is dropped
     for any field. A secret-named field's validator error also gets a generic
@@ -182,7 +226,10 @@ async def handle_validation_error(request: Request, exc: RequestValidationError)
             # Convert any non-serializable objects to strings. NaN and
             # infinity are floats JSON has no spelling for: echoed back as
             # the rejected input, they turned this 422 into a 500.
-            if isinstance(value, float) and not math.isfinite(value):
+            if key == "ctx" and isinstance(value, dict):
+                ctx = cast("dict[str, object]", value)
+                json_error[key] = {name: _json_ctx_value(name, item) for name, item in ctx.items()}
+            elif isinstance(value, float) and not math.isfinite(value):
                 json_error[key] = str(value)
             elif isinstance(value, (str, int, float, bool, type(None))):
                 json_error[key] = value
@@ -327,6 +374,28 @@ async def handle_settings_key_unavailable(
     )
 
 
+#: The 503's code when another upload held the PDF reader. Pages match on it,
+#: not on the sentence, to say a retry is safe.
+PDF_BUSY = "pdf_busy"
+
+
+async def handle_pdf_busy(request: Request, exc: PdfBusyError) -> JSONResponse:
+    """Another upload held the PDF reader past its wait: 503, try again shortly.
+
+    Raised from the document readers so it can't be mistaken for a file with no text.
+    """
+    logger.warning(
+        "Gave up waiting for the PDF reader on %s %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": str(exc), "code": PDF_BUSY},
+        headers={"Retry-After": "30"},
+    )
+
+
 async def handle_setting_ciphertext_value(
     request: Request, exc: SettingCiphertextValue
 ) -> JSONResponse:
@@ -377,6 +446,81 @@ async def handle_plaintext_secrets_remain(
     )
 
 
+#: The detail a photo over the pixel budget answers with.
+PHOTO_TOO_LARGE = "photo_too_large"
+
+
+async def handle_photo_too_large(request: Request, exc: PhotoTooLargeError) -> JSONResponse:
+    """A photo with more pixels than OCR reads: 422, with a code the page words.
+
+    The user's file, not a fault here, so it's logged at info.
+    """
+    logger.info(
+        "Refused a photo over the pixel budget on %s %s: %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+        sanitize_for_log(str(exc)),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": PHOTO_TOO_LARGE},
+    )
+
+
+#: The detail a document read past its deadline answers with.
+READ_TIMED_OUT = "read_timed_out"
+
+
+async def handle_read_timed_out(request: Request, exc: ReadTimedOutError) -> JSONResponse:
+    """A document read ran out of its 90 s budget: 422, with a code the page words.
+
+    Not a 504: Cloudflare swaps a 502 or 504 body for its own page, and the
+    code would be lost. A slow model is worth a look, so it's a warning.
+    """
+    logger.warning(
+        "Document read ran out of time on %s %s: %s",
+        request.method,
+        sanitize_for_log(request.url.path),
+        sanitize_for_log(str(exc)),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": READ_TIMED_OUT},
+    )
+
+
+def document_read_422(*codes: str) -> dict[int | str, dict[str, Any]]:
+    """A document read's 422 for its route's ``responses``: the app's validation
+    error, or ``{"detail": code}`` for one of the read's own ``codes``.
+
+    Declaring a 422 replaces FastAPI's own, so the validation error is named
+    here too. ``install_error_schemas`` always adds the ``ValidationProblem``
+    component, so the reference resolves.
+    """
+    return {
+        422: {
+            "description": (
+                "Validation error, or a document read the server refused or couldn't finish"
+            ),
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "anyOf": [
+                            {"$ref": VALIDATION_PROBLEM_REF},
+                            {
+                                "title": "DocumentReadError",
+                                "type": "object",
+                                "properties": {"detail": {"type": "string", "enum": list(codes)}},
+                                "required": ["detail"],
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+    }
+
+
 def register_exception_handler[E: Exception](
     app: FastAPI,
     exc_class: type[E],
@@ -389,7 +533,10 @@ def register_exception_handler[E: Exception](
     class. Here the class and the handler are tied by `E` instead, and the
     mismatch is ignored once, in this one place.
     """
-    app.add_exception_handler(exc_class, handler)  # pyright: ignore[reportArgumentType]  # Starlette calls it only with exc_class
+    app.add_exception_handler(
+        exc_class,
+        handler,  # pyright: ignore[reportArgumentType]  # only ever called with exc_class
+    )
 
 
 def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
@@ -399,11 +546,11 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     in debug too: an overflow is the client's number, so it's a 422 either way.
     Validation stays the fence; this is the backstop for a path it missed.
 
-    The four secret-setting mappings are registered after the branch, in either
-    mode. Starlette picks a handler by walking the exception's MRO, so their
-    order against the production ``Exception`` catch-all doesn't matter; but
-    debug registers no catch-all, and without them would answer with a
-    traceback 500 (R2-3).
+    The secret-setting, document-reader and read-deadline mappings are
+    registered after the branch, in either mode. Starlette picks a handler by
+    walking the exception's MRO, so their order against the production
+    ``Exception`` catch-all doesn't matter; but debug registers no catch-all,
+    and without them would answer with a traceback 500.
     """
     if debug:
         register_exception_handler(app, DBAPIError, handle_dbapi_error_debug)
@@ -417,6 +564,9 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
     register_exception_handler(app, SettingCiphertextValue, handle_setting_ciphertext_value)
     register_exception_handler(app, SettingValueNotText, handle_setting_value_not_text)
     register_exception_handler(app, PlaintextSecretsRemain, handle_plaintext_secrets_remain)
+    register_exception_handler(app, PdfBusyError, handle_pdf_busy)
+    register_exception_handler(app, PhotoTooLargeError, handle_photo_too_large)
+    register_exception_handler(app, ReadTimedOutError, handle_read_timed_out)
 
 
 def safe_error_detail(exc: Exception, development_mode: bool = False) -> str:

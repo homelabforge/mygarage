@@ -9,8 +9,9 @@ Phase 4 mirrors fuel's engine_hours wiring (see test_fuel_hours_sync.py):
 Phase 4b fixes a pre-existing bug: deleting a service visit never cleaned up
 the odometer_records row it auto-synced (only fuel-linked odometer rows
 cascade, via odometer_records.fuel_record_id; service-sourced rows have no
-FK). The fix is marker-guarded — it must NEVER delete a manual odometer
-reading, even one sharing the exact same (vin, date) as the synced row.
+FK). Rows are found by their owner column now (`service_visit_id`), so the
+delete must NEVER touch a manual odometer reading, even one sharing the exact
+same (vin, date) as the synced row.
 """
 
 from __future__ import annotations
@@ -215,13 +216,17 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
                 )
             )
         ).scalar_one()
-        assert synced_odo.notes == f"[AUTO-SYNC from service_visit #{visit_id}]"
+        assert (synced_odo.source, synced_odo.service_visit_id, synced_odo.notes) == (
+            "service_visit",
+            visit_id,
+            None,
+        )
         synced_odo_id = synced_odo.id
 
         # A manual odometer row sharing the EXACT same (vin, date) as the
-        # synced row -- must survive the marker guard even under a direct
-        # (vin, date) collision (deliberately constructed to prove the
-        # guard matches on the marker, not just (vin, date)).
+        # synced row -- must survive even under a direct (vin, date)
+        # collision (deliberately constructed to prove the delete matches on
+        # the owner, not just (vin, date)).
         db_session.add(
             OdometerRecord(
                 vin=vin,
@@ -283,12 +288,12 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
         self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
     ) -> None:
         """A date edit MOVES the visit's synced row (issue #171), and delete
-        cleans by marker alone, without a date predicate.
+        cleans by owner alone, without a date predicate.
 
         Pre-#171 the sync matched on (vin, date), so a date edit left the
         old-date row behind and created a second one; this test used to pin
         that duplication to prove delete cleaned BOTH. The duplication is
-        fixed, but the marker-only delete still matters for rows the buggy
+        fixed, but the owner-only delete still matters for rows the buggy
         era left in the wild (migration 106 repairs stocks, this guards the
         path), so a legacy duplicate is seeded directly."""
         vin = "SVCHOURS000000007"
@@ -308,7 +313,6 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
             )
         ).json()
         visit_id = created["id"]
-        marker = f"[AUTO-SYNC from service_visit #{visit_id}]"
 
         # Synced row lands at the ORIGINAL date.
         old_odo = (
@@ -318,7 +322,7 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
                 )
             )
         ).scalar_one()
-        assert old_odo.notes == marker
+        assert (old_odo.service_visit_id, old_odo.notes) == (visit_id, None)
 
         # A manual odometer row at an unrelated date -- never a candidate,
         # must survive the eventual delete.
@@ -333,15 +337,15 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
         )
         await db_session.commit()
 
-        # A legacy duplicate from the pre-#171 era: same marker, stranded on
+        # A legacy duplicate from the pre-#171 era: same owner, stranded on
         # an in-between date, as the (vin, date) lookup used to leave behind.
         db_session.add(
             OdometerRecord(
                 vin=vin,
                 date=date(2026, 3, 20),
                 odometer_km=Decimal("3000.00"),
-                notes=marker,
                 source="service_visit",
+                service_visit_id=visit_id,
             )
         )
         await db_session.commit()
@@ -356,7 +360,7 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
         assert resp.status_code == 200, resp.text
 
         synced_after_edit = {
-            r.date for r in await _odometer_rows(db_session, vin) if r.notes == marker
+            r.date for r in await _odometer_rows(db_session, vin) if r.service_visit_id == visit_id
         }
         assert synced_after_edit == {new_date}, (
             "a date edit must move the visit's one synced row to the new date "
@@ -370,9 +374,9 @@ class TestServiceVisitDeleteCleansUpSyncedRecords:
 
         remaining = await _odometer_rows(db_session, vin)
         # The synced row is gone wherever it sat -- delete filters on the
-        # marker with no date predicate, so a row a pre-fix edit stranded on
+        # owner with no date predicate, so a row a pre-fix edit stranded on
         # another date would be caught too.
-        assert all(r.notes != marker for r in remaining)
+        assert all(r.service_visit_id != visit_id for r in remaining)
         # The unrelated manual row survives.
         assert len(remaining) == 1
         assert remaining[0].notes == "Manual reading, unrelated date"

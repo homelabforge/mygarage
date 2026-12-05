@@ -246,7 +246,7 @@ describe('ServiceVisitForm: a server 422 on a ref', () => {
   const axios422 = (field: string, msg: string): unknown => ({
     isAxiosError: true,
     message: 'Request failed with status code 422',
-    response: { status: 422, data: { detail: [{ type: 'string_too_long', loc: ['body', field], msg }] } },
+    response: { status: 422, data: { error: true, message: 'Validation error', details: [{ type: 'string_too_long', loc: ['body', field], msg }] } },
   })
 
   beforeEach(() => {

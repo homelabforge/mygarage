@@ -165,10 +165,57 @@ export function formatAtPrecision(value: number, precision: number): string {
 }
 
 /**
- * Render one adapter's view of a canonical value, label included.
+ * Put a unit label after an already formatted number.
  *
  * The separating space is suppressed for a label that starts with `/`, so tread
- * reads `'9/32 in'` rather than `'9 /32 in'`.
+ * reads `'9/32 in'` rather than `'9 /32 in'`. Exported for text that converts
+ * its own number first (a server bound rounded toward the safe side).
+ *
+ * @param number The formatted number.
+ * @param label The unit's display label.
+ * @returns The labelled string.
+ */
+export function withUnitLabel(number: string, label: string): string {
+  return label.startsWith('/') ? `${number}${label}` : `${number} ${label}`
+}
+
+// Float dust from a conversion shouldn't push a whole number over the next step.
+const ROUNDING_SLACK = 1e-9
+
+/**
+ * A canonical bound in a field's unit, rounded at the field's precision toward
+ * the side the bound allows, so the number shown is one the bound takes.
+ *
+ * `upper` and `inclusive` are in DISPLAY terms: an "at most" floors and an "at
+ * least" ceils; "less than" ceils and "more than" floors, so the next step in
+ * is one it takes. The 422 path and the client caps both say a bound through
+ * here, so the two can't drift.
+ *
+ * @param canonical The bound in canonical units (km, L, °C).
+ * @param unit The field's unit: its label, precision and conversion.
+ * @param upper Whether the bound is a top in the field's unit.
+ * @param inclusive Whether the bound itself is allowed.
+ * @returns The rounded number and its labelled text, or null when it doesn't convert.
+ */
+export function boundInUnit(
+  canonical: number,
+  unit: Pick<QuantityFormat, 'label' | 'precision' | 'toDisplay'>,
+  upper: boolean,
+  inclusive: boolean
+): { value: number; text: string } | null {
+  const display = unit.toDisplay(canonical)
+  if (display === null || !Number.isFinite(display)) return null
+  const step = 10 ** unit.precision
+  const rounded = upper !== inclusive
+    ? Math.ceil(display * step - ROUNDING_SLACK) / step
+    : Math.floor(display * step + ROUNDING_SLACK) / step
+  // + 0 turns a -0 from the rounding into 0, or a zero bound reads "-0".
+  const value = rounded + 0
+  return { value, text: withUnitLabel(formatAtPrecision(value, unit.precision), unit.label) }
+}
+
+/**
+ * Render one adapter's view of a canonical value, label included.
  *
  * @param adapter The adapter to render through.
  * @param canonical The canonical value.
@@ -177,8 +224,7 @@ export function formatAtPrecision(value: number, precision: number): string {
 function render(adapter: UnitAdapter, canonical: number | null | undefined): string {
   const display = adapter.toDisplay(canonical)
   if (display === null) return NOT_AVAILABLE
-  const number = formatAtPrecision(display, adapter.precision)
-  return adapter.label.startsWith('/') ? `${number}${adapter.label}` : `${number} ${adapter.label}`
+  return withUnitLabel(formatAtPrecision(display, adapter.precision), adapter.label)
 }
 
 /**
@@ -712,20 +758,29 @@ export function seedUnitField(
  * The empty-origin guard is load bearing: `Number('')` is 0, so without it a
  * field that started empty would read a typed `0` as unchanged and store null.
  *
- * @param typed What the input currently holds.
+ * Takes a number too, since that's what a form's number field hands back, and
+ * null or undefined read as an empty box. NaN, Infinity and junk text come
+ * back null so none of it ever reaches the wire.
+ *
+ * @param typed What the input currently holds, as text or as a number.
  * @param origin What `seedUnitField` recorded for this field.
  * @param quantity The formatter for the field's quantity.
  * @returns The canonical value to store, or null when the field is empty or
- *   holds something that is not a number.
+ *   holds something that is not a finite number.
  */
 export function canonicalFromUnitField(
-  typed: string,
+  typed: string | number | null | undefined,
   origin: UnitFieldOrigin,
   quantity: QuantityFormat
 ): number | null {
-  if (unitFieldUnchanged(typed, origin)) return origin.canonical
-  if (typed.trim() === '') return null
-  return quantity.toCanonical(Number(typed))
+  const text = typed == null ? '' : String(typed)
+  if (unitFieldUnchanged(text, origin)) return origin.canonical
+  if (text.trim() === '') return null
+  const value = Number(text)
+  if (!Number.isFinite(value)) return null
+  // A finite entry can still overflow on the way: 1e308 mi is Infinity km.
+  const out = quantity.toCanonical(value)
+  return out !== null && Number.isFinite(out) ? out : null
 }
 
 /**
@@ -750,7 +805,7 @@ export function canonicalFromTypedUnitField(
   const parsed = parseDecimalInput(typed, getActiveLocale())
   if (parsed.kind !== 'value') return null
   // Hand the parsed number on, so an untouched value spelled differently still keeps its origin.
-  return canonicalFromUnitField(String(parsed.value), origin, quantity)
+  return canonicalFromUnitField(parsed.value, origin, quantity)
 }
 
 /**

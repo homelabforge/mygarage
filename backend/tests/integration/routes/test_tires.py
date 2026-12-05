@@ -557,7 +557,7 @@ class TestPressureOnlyTireReadings:
         warning. Against the naive change (column nullable, service untouched)
         the pressure-only reading falls through the unconditional
         ``tire.tread_depth_mm = data.tread_depth_mm`` assignment, nulls the
-        parent tire's tread, and ``_sync_low_tread_reminder`` reads the missing
+        parent tire's tread, and ``sync_low_tread_reminder`` reads the missing
         measurement as "not below" and marks the reminder done.
 
         Both directions are asserted: the reminder must survive an unknown
@@ -626,7 +626,7 @@ class TestPressureOnlyTireReadings:
     ):
         """An unknown tread is a third state, not "fine".
 
-        This reaches ``_sync_low_tread_reminder`` through the upsert path rather
+        This reaches ``sync_low_tread_reminder`` through the upsert path rather
         than the reading path, where ``Tire.tread_depth_mm`` has been nullable
         since 085, so the "unknown completes a live reminder" defect is
         reachable today, before any part of this change. Clearing the tread

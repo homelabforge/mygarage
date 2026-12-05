@@ -567,6 +567,34 @@ describe('PolicyForm: a rejected submit (G1b-69)', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('a coverage rule no field shows toasts in its own words', async () => {
+    // CoverageEntry's model rule answers at the coverage's own loc, which has no field.
+    createMutateAsync.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: [{
+            type: 'value_error',
+            loc: ['body', 'vehicles', '0', 'coverages', '1'],
+            msg: "Value error, A coverage was given an amount it doesn't have",
+          }],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await fillPolicy(user)
+    await addVehicle(user, RAM, 'Full Coverage', 0)
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenCalledWith("A coverage was given an amount it doesn't have")
+  })
+
   it('saves a comma-decimal premium as a number', async () => {
     const user = userEvent.setup()
     render(<PolicyForm mode="create" onClose={vi.fn()} onSuccess={vi.fn()} />)
@@ -659,6 +687,87 @@ describe('PolicyForm — Europe (#211)', () => {
     await user.click(more)
     expect(screen.getByLabelText('forms:insuranceCoverages.collision')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' })).toBeInTheDocument()
+  })
+
+  it('a bad amount under « more coverages » opens the list again when the client check stops a save on it', async () => {
+    // Folded away, the row's error landed on nothing and the save did nothing.
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" initialVin={RAM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await fillPolicy(user)
+    await user.selectOptions(screen.getAllByLabelText('insurance.policyType *')[0], 'Full Coverage')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.moreCoverages' }))
+    await user.click(screen.getByLabelText('forms:insuranceCoverages.collision'))
+    const deductible = '#vehicle-0-coverage-collision-deductible'
+    await user.type(screen.getByLabelText('forms:insurance.deductible', { selector: deductible }), '-1')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' }))
+    expect(document.querySelector(deductible)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(document.querySelector(deductible)).not.toBeNull())
+    expect(document.querySelector(deductible)).toHaveAttribute('aria-invalid', 'true')
+    expect(createMutateAsync).not.toHaveBeenCalled()
+  })
+
+  // Folds « more coverages » with a bad collision deductible in it, then saves, so the list
+  // reopens on the error. Same setup as the test above.
+  const reopenOnBadDeductible = async (user: ReturnType<typeof userEvent.setup>): Promise<string> => {
+    await fillPolicy(user)
+    await user.selectOptions(screen.getAllByLabelText('insurance.policyType *')[0], 'Full Coverage')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.moreCoverages' }))
+    await user.click(screen.getByLabelText('forms:insuranceCoverages.collision'))
+    const deductible = '#vehicle-0-coverage-collision-deductible'
+    await user.type(screen.getByLabelText('forms:insurance.deductible', { selector: deductible }), '-1')
+    await user.click(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' }))
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+    await waitFor(() => expect(document.querySelector(deductible)).toHaveAttribute('aria-invalid', 'true'))
+    return deductible
+  }
+
+  it('clearing the bad amount under « more coverages » leaves its input on screen', async () => {
+    // The list used to fold the moment the error cleared, taking the input out from under the cursor.
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" initialVin={RAM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const deductible = await reopenOnBadDeductible(user)
+
+    await user.clear(document.querySelector(deductible) as HTMLInputElement)
+    expect(document.querySelector(deductible)).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('retyping the bad amount under « more coverages » saves what was typed', async () => {
+    // The first valid keystroke folded the list, so "500" saved as 5.
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" initialVin={RAM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const deductible = await reopenOnBadDeductible(user)
+
+    const input = document.querySelector(deductible) as HTMLInputElement
+    await user.tripleClick(input)
+    await user.keyboard('500')
+    await user.click(screen.getByRole('button', { name: 'common:create' }))
+
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1))
+    const collision = createMutateAsync.mock.calls[0][0].vehicles[0].coverages.find(
+      (c: { coverage_key: string }) => c.coverage_key === 'collision'
+    )
+    expect(collision).toMatchObject({ deductible: '500' })
+  })
+
+  it('« less coverages » does nothing while an error sits in the list, so fixing it later folds nothing', async () => {
+    // The click used to look dead and then fold the list on the next valid keystroke.
+    const user = userEvent.setup()
+    render(<PolicyForm mode="create" initialVin={RAM} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const deductible = await reopenOnBadDeductible(user)
+
+    const less = screen.getByRole('button', { name: 'insuranceCoverages.lessCoverages' })
+    expect(less).toBeDisabled()
+    await user.click(less)
+    expect(document.querySelector(deductible)).not.toBeNull()
+    const input = document.querySelector(deductible) as HTMLInputElement
+    await user.tripleClick(input)
+    await user.keyboard('500')
+    expect(document.querySelector(deductible)).not.toBeNull()
+    expect(document.querySelector(deductible)).toHaveValue('500')
+    expect(document.querySelector(deductible)).not.toHaveAttribute('aria-invalid', 'true')
   })
 
   it('a vehicle a French document named by its plate is attached with the document’s class and coverages', async () => {

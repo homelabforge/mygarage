@@ -4,6 +4,7 @@ import { getActiveLocale } from '@/constants/i18n'
 import type { UnitSet } from '@/types/units'
 import { parseDecimalInput } from '@/utils/decimalInput'
 import { priceOverCanonicalMax, type PriceBasis } from '@/utils/decimalSafe'
+import { boundInUnit, formatAtPrecision, withUnitLabel, type QuantityFormat } from '@/utils/unitFormat'
 
 /**
  * Shared validation schemas for common field types across the application.
@@ -112,17 +113,43 @@ export const makeNumericField = (t: TFunction, opts: NumericFieldOptions) =>
     })
     .transform(val => (typeof val === 'number' && !Number.isNaN(val) ? val : undefined))
 
+/**
+ * The API's odometer bound in km. Fuel, DEF and odometer records all take up to
+ * this (backend `le=99999999.99`, a ScaledNumeric(10, 2) column).
+ */
+export const ODOMETER_KM_MAX = 99_999_999.99
+
+/**
+ * The odometer box's cap and its "at most" line, in the box's own unit, so the
+ * cap means the same distance for a km user and a miles user.
+ */
+const odometerCap = (distance: QuantityFormat): { max: number; messageValues: Record<string, string> } => {
+  // A unit that can't convert falls back to the server's own km bound, so a broken
+  // adapter shows up as a wrong number instead of no cap at all.
+  const atMost = boundInUnit(ODOMETER_KM_MAX, distance, true, true) ?? {
+    value: ODOMETER_KM_MAX,
+    text: withUnitLabel(formatAtPrecision(ODOMETER_KM_MAX, 2), 'km'),
+  }
+  // A stored maximum seeds a whole-km box as 100,000,000, one step past the floored
+  // bound, so that step passes too and the server has the last word on it. A seed that
+  // isn't a finite number can't widen the cap.
+  const seeded = Number(distance.toInputValue(ODOMETER_KM_MAX))
+  const max = Number.isFinite(seeded) ? Math.max(atMost.value, seeded) : atMost.value
+  return { max, messageValues: { bound: atMost.text } }
+}
+
 // Numeric validators - required number fields
 // Odometer stored in km (Decimal) on backend; form accepts decimals. Imperial
 // users enter miles (displayed via `u.distance`, the resolved-set formatter)
 // and the submit path converts to km via `canonicalFromUnitField`. The binary
 // `toCanonicalKm` this path used to call was deleted in phase 3b task 5 (R8).
-export const makeOdometerSchema = (t: TFunction) =>
+// `distance` is the formatter the box is shown in, for the cap.
+export const makeOdometerSchema = (t: TFunction, distance: QuantityFormat) =>
   makeNumericField(t, {
     min: 0,
-    max: 9999999,
+    ...odometerCap(distance),
     negativeKey: 'common:validation.odometer.negative',
-    tooLargeKey: 'common:validation.odometer.tooLarge',
+    tooLargeKey: 'common:httpError.bound.atMost',
     invalidKey: 'common:validation.odometer.invalid',
     requiredKey: 'common:validation.odometer.required',
   })
@@ -199,12 +226,12 @@ export const makeVehicleKeySchema = (t: TFunction) =>
 // Optional numeric fields
 // Forms use valueAsNumber: true, so empty fields become NaN; NumberInput can
 // also emit INVALID_NUMBER for genuinely unparseable text.
-export const makeOptionalOdometerSchema = (t: TFunction) =>
+export const makeOptionalOdometerSchema = (t: TFunction, distance: QuantityFormat) =>
   makeNumericField(t, {
     min: 0,
-    max: 9999999,
+    ...odometerCap(distance),
     negativeKey: 'common:validation.odometer.negative',
-    tooLargeKey: 'common:validation.odometer.tooLarge',
+    tooLargeKey: 'common:httpError.bound.atMost',
     invalidKey: 'common:validation.odometer.invalid',
   })
 
