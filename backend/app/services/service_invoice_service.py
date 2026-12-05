@@ -74,7 +74,8 @@ MAX_TEXT_CHARS = 14_000
 MIN_OCR_CHARS = 150
 #: Less text than this on a page of a searchable PDF: a scanned page, OCR'd.
 MIN_PAGE_CHARS = 40
-MAX_PAGES = 4
+#: The pages read, by text, OCR or the vision model alike.
+MAX_PAGES = prompt_for(KIND).max_pages
 MAX_LINES = 80
 DESCRIPTION_MAX = 200
 CENT = Decimal("0.01")
@@ -92,57 +93,92 @@ _KIND_ALIASES = {
 # --- Values ------------------------------------------------------------------
 
 
-def _number(value: Any, *, whole: bool = False) -> Decimal | None:
+#: One printed number: digit groups joined by "," or ".", or by a space or an
+#: apostrophe before exactly three digits (thousands). A string holding two
+#: ("2 x 45.00", "12 34.00", "1e5") is a misread, not one number.
+_NUMBER_TOKEN = re.compile(r"\d+(?:(?:[.,]|[\s'’](?=\d{3}(?!\d)))\d+)*")
+
+
+class _Parsed(NamedTuple):
+    number: Decimal
+    #: One separator before exactly three digits, and nothing to say which it
+    #: is: "1,234" or "112.625", a thousand and more or a fraction.
+    ambiguous: bool = False
+
+
+def _parse(value: Any, *, whole: bool = False, signed: bool = True) -> _Parsed | None:
     """A number the model gave, as a Decimal; "R1 913,00"-style strings too.
 
     With both separators the last one is the decimal point ("1.234,56",
-    "1,234.56"). One used more than once groups thousands ("1.234.567"). One
-    used once is the decimal point ("1,5", "181,5"), unless three digits
-    follow it: "1,234" is a thousand. ``whole`` is for a reading with no
-    fraction (an odometer), where a lone "." before three digits groups them
-    too: "112.625" km. NaN, an infinity and anything past what a money
-    column holds (``MONEY_MAX``) are misreads, not numbers.
+    "1,234.56"), and so is the one left after a space grouped the thousands
+    ("1 913,00"). One used more than once groups thousands ("1.234.567"). One
+    used once is the decimal point ("1,5", "181,5"), unless one to three
+    digits come before it and three after: "1,234" is a thousand. ``whole``
+    is for a reading with no fraction (an odometer), where a lone "." there
+    groups them too: "112.625" km. A reading isn't ``signed``: the dash in
+    "KM-112625" is the label's, any other sign a misread. NaN, an infinity,
+    a percentage and anything past what a money column holds (``MONEY_MAX``)
+    are misreads, not numbers.
     """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
-        number = Decimal(value)
+        parsed = _Parsed(Decimal(value))
     elif isinstance(value, float):
         number = Decimal(repr(value))  # "nan" and "inf" too: not finite, below
-        if whole and number.as_tuple().exponent == -3 and abs(number) >= 1:
+        if whole and number.as_tuple().exponent == -3 and 1 <= abs(number) < 1000:
             number = number.scaleb(3)
+        parsed = _Parsed(number)
     elif isinstance(value, str):
-        parsed = _parse_number_text(value, whole=whole)
-        if parsed is None:
-            return None
-        number = parsed
+        parsed = _parse_number_text(value, whole=whole, signed=signed)
     else:
         return None
-    return number if number.is_finite() and abs(number) <= MONEY_MAX else None
-
-
-def _parse_number_text(value: str, *, whole: bool) -> Decimal | None:
-    # A letter or a symbol between digits is a misread ("1e5", "1/2"), not a
-    # unit or a currency around the number.
-    if re.search(r"\d[^\d\s,.'’\u00a0\u202f-]+\d", value):
+    if parsed is None or not parsed.number.is_finite() or abs(parsed.number) > MONEY_MAX:
         return None
-    # Anything Decimal can't read (no digits, "1.2.3,4") is None below; a
-    # separator after the last digit is punctuation ("440.00.").
-    text = re.sub(r"[^\d,.\-]", "", value).rstrip(",.")
-    if "," in text and "." in text:
-        point = "," if text.rfind(",") > text.rfind(".") else "."
-        text = text.replace("." if point == "," else ",", "").replace(point, ".")
-    elif "," in text or "." in text:
-        sep = "," if "," in text else "."
-        head, _, tail = text.rpartition(sep)
-        groups = text.count(sep) > 1 or (
-            len(tail) == 3 and (sep == "," or whole) and head.lstrip("-") not in ("", "0")
-        )
-        text = text.replace(sep, "") if groups else text.replace(sep, ".")
+    return None if parsed.number < 0 and not signed else parsed
+
+
+def _number(value: Any, *, whole: bool = False) -> Decimal | None:
+    """``_parse``'s number."""
+    return parsed.number if (parsed := _parse(value, whole=whole)) else None
+
+
+def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | None:
+    tokens = list(_NUMBER_TOKEN.finditer(value))
+    if len(tokens) != 1:
+        return None
+    token = tokens[0]
+    head, tail = value[: token.start()], value[token.end() :]
+    if re.match(r"\s*%", tail):
+        return None
+    # A minus is "-50", "R -50", "(50.00)" or "50.00-"; "85,-" is whole units
+    # (its tail starts at the comma).
+    negative = "-" in head or ("(" in head and ")" in tail) or tail.lstrip().startswith("-")
+    if negative and not signed:
+        if not re.search(r"[^\W\d_]-$", head):
+            return None
+        negative = False
+    # A space or an apostrophe only ever joins a group of three: it's gone, and
+    # what's left before a lone separator then has four digits or more.
+    digits = re.sub(r"[\s'’]", "", token[0])
+    ambiguous = False
+    if "," in digits and "." in digits:
+        point = "," if digits.rfind(",") > digits.rfind(".") else "."
+        digits = digits.replace("." if point == "," else ",", "").replace(point, ".")
+    elif "," in digits or "." in digits:
+        sep = "," if "," in digits else "."
+        before, _, after = digits.rpartition(sep)
+        if digits.count(sep) > 1:
+            groups = True
+        else:
+            ambiguous = len(after) == 3 and len(before) <= 3 and before not in ("", "0")
+            groups = ambiguous and (sep == "," or whole)
+        digits = digits.replace(sep, "") if groups else digits.replace(sep, ".")
     try:
-        return Decimal(text)
+        number = Decimal(digits)
     except InvalidOperation:
         return None
+    return _Parsed(-number if negative else number, ambiguous)
 
 
 def _money(value: Decimal | None) -> Decimal | None:
@@ -263,18 +299,19 @@ def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
         end = at_months[n + 1] if n + 1 < len(at_months) else len(words)
         before = [i for i in range(max(start, at - 2), at) if words[i].isdigit()][-1:]
         after = [i for i in range(at + 1, min(end, at + 4)) if words[i].isdigit()]
-        if before and after:
-            first = before[0]
-            year_at, day_at = (
-                (before[0], after[0]) if int(words[before[0]]) > 31 else (after[0], before[0])
-            )
-        elif len(after) >= 2:
-            first, day_at, year_at = at, after[0], after[1]
-        else:
-            continue
-        year = int(words[year_at])
-        if found := _date(year, _MONTHS[words[at]], int(words[day_at]), today):
-            yield _Found(year < 100, tokens[first][1], found)
+        # (where it starts, the day, the year): before and after the month name
+        # both, when both fit; ``parse_date`` ranks them.
+        readings: list[tuple[int, int, int]] = []
+        if before and after and int(words[before[0]]) > 31:  # "2025 Nov 19"
+            readings.append((before[0], after[0], before[0]))
+        elif before and after:  # "19 Nov 2025", "26 Nov 26"
+            readings.append((before[0], before[0], after[0]))
+        if len(after) >= 2:  # "Nov 19, 2025"
+            readings.append((at, after[0], after[1]))
+        for first, day_at, year_at in readings:
+            year = int(words[year_at])
+            if found := _date(year, _MONTHS[words[at]], int(words[day_at]), today):
+                yield _Found(year < 100, tokens[first][1], found)
 
 
 def parse_date(value: Any, *, month_first: bool = False, today: date | None = None) -> date | None:
@@ -498,17 +535,15 @@ def reconcile(
         vote = _tax_vote(lines, best.tax / (total - best.tax))
         if vote is False and subtotal is not None and _exact(subtotal, _sum(best.values), n):
             return _misread_total(best.values, tax=best.tax, total=total)
-        costs = _without_tax(best.values, lines, total, best.tax)
+        costs, guessed = _without_tax(best.values, lines, total, best.tax)
         consistent = subtotal is not None and _exact(subtotal + best.tax, total, n)
-        if vote is True:
-            pass
-        elif not consistent and (vote is False or subtotal is not None):
+        if vote is not True and not consistent and (vote is False or subtotal is not None):
             warnings.append(
                 f"The lines add up to the total, so the tax ({best.tax:.2f}) was taken out of "
                 "each. If the invoice prints them before tax, its total was misread: check "
                 "the lines before saving."
             )
-        elif sum(1 for c in costs if c) > 1:
+        elif guessed:
             warnings.append(
                 f"The lines carry the tax ({best.tax:.2f}), so it was taken out of each in "
                 "proportion. If some lines are tax-free or taxed at another rate, adjust their "
@@ -518,6 +553,14 @@ def reconcile(
         costs = [_money(v) for v in best.values]
         if exact:
             _settle(costs, total - (best.tax or 0))
+    # Close enough to settle, but no line could take the rest without going
+    # below zero (three 0.01 lines and a total of 0.01).
+    if exact and (
+        off := (_sum(costs) + (_money(best.tax) or 0) - total).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+    ):
+        warnings.append(_mismatch(total, off))
     if inferred is not None and best.tax is None:
         warnings.append(
             f"No tax was read, but the subtotal ({subtotal:.2f}) is less than the total "
@@ -542,20 +585,21 @@ def _misread_total(values: list[Decimal | None], *, tax: Decimal, total: Decimal
     )
 
 
-def _settle(costs: list[Decimal | None], net: Decimal, among: list[int] | None = None) -> None:
+def _settle(costs: list[Decimal | None], net: Decimal, among: Sequence[int] = ()) -> None:
     """Put what the costs are short of (or over) ``net`` on the largest line
-    of ``among`` (every line when none of those has a cost), so they add up
-    to it to the cent. Never below zero: that rounding is left as it is."""
+    of ``among`` that can take it, else of every line, so they add up to it
+    to the cent. A line keeps its sign: a charge never goes below zero, a
+    discount never above. When none can take it, it's left, and ``reconcile``
+    says the lines don't add up."""
     rest = (net - _sum(costs)).quantize(CENT, rounding=ROUND_HALF_UP)
-    pool = [i for i in among or [] if costs[i] is not None] or [
-        i for i, c in enumerate(costs) if c is not None
-    ]
-    if not rest or not pool:
+    if not rest:
         return
-    target = max(pool, key=lambda i: costs[i] or 0)
-    settled = (costs[target] or Decimal(0)) + rest
-    if settled >= 0:
-        costs[target] = settled
+    for pool in (among, range(len(costs))):
+        fits = {i: c for i in pool if (c := costs[i]) is not None and (c + rest < 0) == (c < 0)}
+        if fits:
+            target = max(fits, key=fits.__getitem__)
+            costs[target] = fits[target] + rest
+            return
 
 
 def _line_by_line(lines: list[DraftLine], *, total: Decimal, tax: Decimal | None) -> Reconciled:
@@ -612,32 +656,50 @@ def _tax_vote(lines: list[DraftLine], rate: Decimal) -> bool | None:
 
 def _without_tax(
     reading: list[Decimal | None], lines: list[DraftLine], total: Decimal, tax: Decimal
-) -> list[Decimal | None]:
-    """Tax-inclusive line amounts → before tax, summing to ``total - tax``.
+) -> tuple[list[Decimal | None], bool]:
+    """Tax-inclusive line amounts → before tax, summing to ``total - tax``,
+    and whether that's a guess.
 
-    Scaling leaves a cent of drift on lines whose tax was rounded per line,
-    so a line whose quantity × unit price agrees with its scaled amount takes
-    that exact figure; the rounding left over goes to the largest line that
-    didn't agree (or the largest line)."""
+    A line whose quantity × unit price agrees with its amount less the
+    invoice's rate takes that exact figure (its own tax was rounded per
+    line). The other lines share what's left in proportion to their amounts,
+    the rounding going to the largest. For two or more of them that share is
+    a guess unless it's at the rate the exact lines show: nothing printed
+    says which of them is exempt, and an exempt one pulls the rate down."""
     net = (total - tax).quantize(CENT, rounding=ROUND_HALF_UP)
     gross = _sum(reading)
     factor = net / gross if gross else Decimal(1)
     costs: list[Decimal | None] = []
-    exact: list[bool] = []
     for value, line in zip(reading, lines, strict=True):
-        if value is None:
-            costs.append(None)
-            exact.append(False)
-            continue
-        scaled = value * factor
         product = line.product
-        snapped = (
-            product is not None and abs(product - scaled) <= abs(scaled) * Decimal("0.001") + CENT
+        scaled = None if value is None else value * factor
+        exact = (
+            scaled is not None
+            and product is not None
+            and abs(product - scaled) <= abs(scaled) * Decimal("0.001") + CENT
         )
-        costs.append(_money(product if snapped else scaled))
-        exact.append(snapped)
-    _settle(costs, net, among=[i for i, snapped in enumerate(exact) if not snapped])
-    return costs
+        costs.append(_money(product) if exact else None)
+    pinned = [i for i, cost in enumerate(costs) if cost is not None and reading[i]]
+    others = {i: v for i, v in enumerate(reading) if v is not None and costs[i] is None}
+    others_gross = sum(others.values(), Decimal(0))
+    share = (net - _sum(costs)) / others_gross if others_gross else factor
+    if share <= 0:  # the exact lines took more than there is: every line alike
+        share = factor
+    for i, value in others.items():
+        costs[i] = _money(value * share)
+    _settle(costs, net, among=list(others))
+    priced = [i for i in others if costs[i]]
+    if len(priced) < 2:
+        return costs, False  # one line takes what's left: no split to guess
+    # The exact lines set the rate, unless they cancel out (a charge and its
+    # reversal).
+    if pinned_gross := _sum([reading[i] for i in pinned]):
+        expected = (
+            _sum([reading[i] for i in priced]) * _sum([costs[i] for i in pinned]) / pinned_gross
+        )
+        if _exact(_sum([costs[i] for i in priced]), expected, len(priced) + len(pinned)):
+            return costs, False
+    return costs, True
 
 
 def _line_note(line: DraftLine, cost: Decimal | None) -> str | None:
@@ -768,9 +830,11 @@ def build_draft(
     subtotal = _number(raw.get("subtotal"))
     rec = reconcile(lines, subtotal=subtotal, tax=tax, total=total)
     warnings.extend(rec.warnings)
-    currency = (_text(raw.get("currency")) or "").upper()[:3] or None
+    printed_currency = (_text(raw.get("currency")) or "").upper()
+    # A code, not a word cut to three letters: "Rand" isn't "RAN".
+    currency = printed_currency if is_valid_currency_code(printed_currency) else None
     counted_in = page_currency(currency_code, None)
-    if is_valid_currency_code(currency) and counted_in and currency != counted_in:
+    if currency and counted_in and currency != counted_in:
         warnings.append(
             f"The invoice is in {currency} and this page counts in {counted_in}: its amounts "
             "were filled in as printed, not converted."
@@ -781,9 +845,8 @@ def build_draft(
     printed_odometer = _text(raw.get("odometer"))
     printed_unit = _text(raw.get("odometer_unit"))
     unit = _odometer_unit(printed_unit)
-    reading = _number(raw.get("odometer"), whole=unit in ("km", "mi"))
-    # "KM-112625": a dash after the label, not a minus.
-    reading = None if reading is None else abs(reading)
+    parsed = _parse(raw.get("odometer"), whole=unit in ("km", "mi"), signed=False)
+    reading, ambiguous = (parsed.number, parsed.ambiguous) if parsed else (None, False)
     odometer: Decimal | None = None
     engine_hours: Decimal | None = None
     if reading is None:
@@ -799,6 +862,10 @@ def build_draft(
         odometer = reading.quantize(Decimal(1), rounding=ROUND_HALF_UP)
     elif unit == "h":
         engine_hours = reading.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        if ambiguous:  # a thousand hours and more, or a fraction? Both are printed.
+            warnings.append(
+                f"Check the hour meter: {printed_odometer!r} was read as {engine_hours} hours."
+            )
     else:
         warnings.append(
             f"Could not tell the odometer's unit ({printed_unit!r}), so it was left out."
@@ -922,13 +989,24 @@ async def _ocr(
     return "\n\n".join(p.strip() for p in pages if p and p.strip())
 
 
+class _OfflineText(NamedTuple):
+    """What was read without a model: the text, where it came from, what the
+    person should know about it, and whether a scan was OCR'd for it."""
+
+    text: str
+    source: str
+    warnings: list[str]
+    scanned: bool
+
+
 async def _searchable_pdf_text(
     file_bytes: bytes, filename: str | None, content_type: str | None
-) -> tuple[str, str] | None:
-    """A PDF's text page by page: (text, source), or None for a scan (too
-    little text in the pages read, or none readable). A page with next to no
-    text of its own is a scan behind a searchable one (a typed cover, the
-    charges scanned): it's OCR'd, and the source is then "ocr"."""
+) -> _OfflineText | None:
+    """A PDF's text page by page, or None for a scan (too little text in the
+    pages read, or none readable). A page with an image and next to no text
+    is a scan behind a searchable one (a typed cover, the charges scanned):
+    it's OCR'd, and its OCR used when that reads more. A page that stays
+    next to empty is named in a warning; a short page of text is just short."""
     try:
         pages = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
     except PdfBusyError, ReadTimedOutError:
@@ -937,14 +1015,26 @@ async def _searchable_pdf_text(
         logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
         return None
     # Less than the other readers' text-layer floor in all: a scan, OCR'd whole.
-    if sum(len(page) for page in pages) < MIN_TEXT_CHARS:
+    if sum(len(page.text) for page in pages) < MIN_TEXT_CHARS:
         return None
+    texts: list[str] = []
     source = "text"
+    warnings: list[str] = []
+    scanned = False
     for index, page in enumerate(pages):
-        if len(page) < MIN_PAGE_CHARS:
-            pages[index] = await _ocr(file_bytes, filename, content_type, page=index)
-            source = "ocr"
-    return "\n\n".join(page for page in pages if page), source
+        text = page.text
+        if len(text) < MIN_PAGE_CHARS and page.has_images:
+            scanned = True
+            ocr = await _ocr(file_bytes, filename, content_type, page=index)
+            if len(ocr) > len(text):
+                text, source = ocr, "ocr"
+            if len(text) < MIN_PAGE_CHARS:
+                warnings.append(
+                    f"Next to no text could be read from page {index + 1}, a scan: if it "
+                    "has charges, add them before saving."
+                )
+        texts.append(text)
+    return _OfflineText("\n\n".join(t for t in texts if t), source, warnings, scanned)
 
 
 async def _vendors(db: AsyncSession) -> list[tuple[int, str]]:
@@ -977,15 +1067,16 @@ async def read_service_invoice(
     # the setting again would let a change in between send it somewhere unchecked.
     base_url = await llm_client.require_vision_consent(db, approved_endpoint=approved_endpoint)
     prompt = prompt_for(KIND)
-    pdf_text = (
+    offline = (
         await _searchable_pdf_text(file_bytes, filename, content_type)
         if is_pdf(filename, content_type)
         else None
-    )
-    text, source = pdf_text or (await _ocr(file_bytes, filename, content_type), "ocr")
-    # What OCR couldn't read (a whole scan, or a scanned page behind a cover)
-    # the vision model may: it gets the pages instead of the scraps.
-    if source == "ocr" and len(text) < MIN_OCR_CHARS:
+    ) or _OfflineText(await _ocr(file_bytes, filename, content_type), "ocr", [], scanned=True)
+    text, source = offline.text, offline.source
+    # Next to nothing from OCR in all (a whole scan, or a scan behind a short
+    # cover): the vision model gets the pages instead of the scraps. With more
+    # than that, a scanned page OCR couldn't read is named in a warning.
+    if offline.scanned and len(text) < MIN_OCR_CHARS:
         text = ""
 
     if text:
@@ -1001,6 +1092,7 @@ async def read_service_invoice(
         )
         raw = llm_client.extract_json_object(str(content))
         fields, warnings = document_reader_service.coerce_fields(raw, prompt.keys)
+        warnings.extend(offline.warnings)
         model = await llm_client.setting(db, llm_client.LLM_MODEL_SETTING, llm_client.DEFAULT_MODEL)
     else:
         read = await document_reader_service.read_document(

@@ -21,7 +21,7 @@ import math
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from PIL import Image, ImageOps
 
@@ -249,18 +249,28 @@ async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
     return await _on_pymupdf_thread(wait, _pdf_text, pdf_bytes)
 
 
-def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[str]:
+class LayoutPage(NamedTuple):
+    """One page's words as laid out, and whether it holds an image: a page
+    with an image and next to no text may be a scan; a blank one isn't."""
+
+    text: str
+    has_images: bool
+
+
+def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[LayoutPage]:
     import pymupdf
 
-    pages: list[str] = []
+    pages: list[LayoutPage] = []
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
+            # Displayed, inline ones too; not just referenced (a shared resource list).
+            has_images = bool(page.get_image_info())
             found = page.get_text("words")
             # "words" is a list of (x0, y0, x1, y1, text, ...); the stub says str | list | dict.
             if not isinstance(found, list):
-                pages.append("")
+                pages.append(LayoutPage("", has_images))
                 continue
             entries = cast(list[tuple[Any, ...]], found)
             words = sorted(entries, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
@@ -284,16 +294,16 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[str]:
                     line += word[4]
                     previous = word
                 out.append(line)
-            pages.append("\n".join(out))
+            pages.append(LayoutPage("\n".join(out), has_images))
     return pages
 
 
 async def pdf_layout_pages(
     pdf_bytes: bytes, *, max_pages: int, wait: float | None = None
-) -> list[str]:
+) -> list[LayoutPage]:
     """The first ``max_pages`` pages' words, a page each ("" for a page with
-    no text layer, a scan), one printed row per line, columns separated by
-    `` | ``. ``wait`` caps the wait for the reader.
+    no text layer), one printed row per line, columns separated by `` | ``.
+    ``wait`` caps the wait for the reader.
 
     Plain text puts every table cell on its own line, column by column, which
     leaves a model to guess which price belongs to which part. Grouping words

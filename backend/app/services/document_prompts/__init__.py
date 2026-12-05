@@ -25,6 +25,8 @@ class DocumentPrompt:
     keys: tuple[str, ...]
     #: Bounds the answer; a kind with a long list (invoice lines) needs more.
     max_tokens: int = 2000
+    #: The pages of a PDF the model sees; a long invoice runs to more.
+    max_pages: int = 2
 
 
 def _load() -> dict[str, DocumentPrompt]:

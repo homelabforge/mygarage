@@ -7,11 +7,12 @@ The strategy, in order:
    network): the result carries ``raw_text`` and the kind's own regex parser
    does the rest. ``source`` is ``"text"``.
 2. Otherwise, when ``llm_document_reading_enabled`` is on, the document is
-   turned into at most two JPEG images (`document_images`) and sent to the
-   configured vision model with the kind's prompt (`document_prompts`). The
-   JSON answer is reduced to the prompt's keys and scalar values; every
-   value is still for the kind's parser to validate before it is applied,
-   because a model guesses. ``source`` is ``"llm"``.
+   turned into JPEG images, a page each up to the prompt's ``max_pages``
+   (`document_images`), and sent to the configured vision model with the
+   kind's prompt (`document_prompts`). The JSON answer is reduced to the
+   prompt's keys and scalar values; every value is still for the kind's
+   parser to validate before it is applied, because a model guesses.
+   ``source`` is ``"llm"``.
 3. Otherwise the request fails with 409 and the code
    ``ai_reading_not_configured``, which the UI turns into "configure AI
    document reading in Settings, or type the values by hand".
@@ -49,6 +50,9 @@ logger = logging.getLogger(__name__)
 DOCUMENT_READING_SETTING = "llm_document_reading_enabled"
 #: The 409 detail the frontend matches on.
 AI_READING_NOT_CONFIGURED = "ai_reading_not_configured"
+#: What a page's JPEG may take of the request: two pages fill the 2 MB every
+#: read has always sent.
+PAGE_BYTES = 1_000_000
 
 Source = Literal["text", "llm"]
 
@@ -138,7 +142,13 @@ async def read_document(
     )
 
     try:
-        images = await to_images(file_bytes, filename, content_type)
+        images = await to_images(
+            file_bytes,
+            filename,
+            content_type,
+            max_pages=prompt.max_pages,
+            max_total_bytes=PAGE_BYTES * prompt.max_pages,
+        )
     except PhotoTooLargeError:
         # Its own 422, so the page can say what's wrong instead of "unreadable".
         raise

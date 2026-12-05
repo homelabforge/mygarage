@@ -8,6 +8,7 @@ unit price taken from the line below it.
 
 from __future__ import annotations
 
+import io
 import threading
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,7 @@ from unittest.mock import patch
 
 import pymupdf
 import pytest
+from PIL import Image
 
 from app.models.user import User
 from app.services import document_images
@@ -98,6 +100,7 @@ class TestNumbersAndDates:
     def test_an_odometer_groups_a_lone_dot_before_three_digits(self):
         assert svc._number("112.625", whole=True) == dec("112625")
         assert svc._number(112.625, whole=True) == dec("112625")
+        assert svc._number(1234.567, whole=True) == dec("1234.567")  # no thousands group
         assert svc._number("0.625", whole=True) == dec("0.625")
         assert svc._number("112.6", whole=True) == dec("112.6")
         draft, _ = svc.build_draft(
@@ -110,9 +113,37 @@ class TestNumbersAndDates:
         assert svc._number("1 913,00,") == dec("1913.00")
         assert svc._number("112.625.", whole=True) == dec("112625")
 
-    @pytest.mark.parametrize("misread", ["1e5", "1/2", "12a34"])
-    def test_letters_between_digits_are_a_misread(self, misread: str):
+    @pytest.mark.parametrize(
+        "misread",
+        # Not 245.00, 15, 1234.00 or 45.002: two numbers, or a percentage, aren't one.
+        ["1e5", "1/2", "12a34", "2 x 45.00", "15%", "12 34.00", "440-00", "45.00 ea x2"],
+    )
+    def test_numbers_run_together_are_a_misread(self, misread: str):
         assert svc._number(misread) is None
+
+    @pytest.mark.parametrize(
+        ("printed", "expected"),
+        [
+            ("1234,567", "1234.567"),  # four digits before it: no thousands group
+            ("1 112,625", "1112.625"),  # a space grouped the thousands: the comma is the point
+            ("1 913,00", "1913.00"),
+        ],
+    )
+    def test_a_separator_that_cant_group_thousands_is_the_point(self, printed: str, expected: str):
+        assert svc._number(printed) == dec(expected)
+
+    @pytest.mark.parametrize(
+        ("printed", "expected"),
+        [
+            ("(50.00)", "-50.00"),  # an accountant's minus
+            ("(R 50.00)", "-50.00"),
+            ("50.00-", "-50.00"),
+            ("85,-", "85"),  # whole units, as German prices print them
+            ("85.-", "85"),
+        ],
+    )
+    def test_a_minus_and_whole_units_as_invoices_print_them(self, printed: str, expected: str):
+        assert svc._number(printed) == dec(expected)
 
     @pytest.mark.parametrize(
         "misread", [float("nan"), float("inf"), float("-inf"), 10**30, 1e300, "1" + "0" * 12]
@@ -190,6 +221,13 @@ class TestNumbersAndDates:
             ("10.30 19.11.2025", date(2025, 11, 19)),
             ("10:30 19.11.2025", date(2025, 11, 19)),
             ("10.30 2025.11.19", date(2025, 11, 19)),
+            ("10:30 Nov 19, 2025", date(2025, 11, 19)),
+            ("1.30 pm Nov 19, 2025", date(2025, 11, 19)),
+            ("21.41 Jul 9, 2025", date(2025, 7, 9)),
+            # A number after the year doesn't hide the day before the month.
+            ("3 Nov 2025 1430", date(2025, 11, 3)),
+            ("2025 Nov 19", date(2025, 11, 19)),
+            ("Date: 3 Nov 2025 Job 1234", date(2025, 11, 3)),
             # OCR that lost the dots: the time's digits still don't take the day.
             ("10 30 19 11 2025", date(2025, 11, 19)),
             ("Invoice 3. 19.11.2025", date(2025, 11, 19)),
@@ -323,13 +361,36 @@ class TestReconcile:
         assert costs[2] == dec("3380.39")
 
     def test_the_rounding_goes_to_a_line_its_own_figures_dont_pin(self):
-        # A's quantity × price is exact; the cent scaling leaves goes to B, not A.
+        # A's quantity × price is exact; the cent scaling leaves goes to B or C, not A.
         lines = svc._lines(
             [_line("A", 1, 100, 115), _line("B", None, None, 10.01), _line("C", None, None, 10.01)]
         )
         rec = svc.reconcile(lines, subtotal=None, tax=dec("17.61"), total=dec("135.02"))
-        assert rec.costs == [dec("100.00"), dec("8.71"), dec("8.70")]
+        assert rec.costs[0] == dec("100.00")
+        assert sorted(c for c in rec.costs[1:] if c is not None) == [dec("8.70"), dec("8.71")]
         assert rec.warnings == []
+
+    def test_a_unit_price_a_little_off_doesnt_take_its_line_s_place(self):
+        # B's 50.25 is half a percent off its amount less tax: a misread price,
+        # not per-line rounding, so B keeps its share and A its exact figure.
+        lines = svc._lines([_line("A", 1, 100, 115), _line("B", 1, 50.25, 57.5)])
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("22.5"), total=dec("172.5"))
+        assert rec.costs == [dec("100.00"), dec("50.00")]
+
+    def test_the_lines_that_dont_show_their_tax_share_what_is_left(self):
+        # The service line's figures pin it; the other two share the rest in
+        # proportion (115 : 50), not one of them taking all the difference.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 10000, 11500),
+                _line("B", None, None, 115),
+                _line("C", None, None, 50),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("1515"), total=dec("11665"))
+        assert rec.costs == [dec("10000.00"), dec("104.55"), dec("45.45")]
+        assert len(rec.warnings) == 1
+        assert "in proportion" in rec.warnings[0]
 
     def test_a_misread_line_is_a_warning_with_the_difference(self):
         lines = svc._lines([_line("A", 1, 100, 100), _line("B", None, None, 72.5)])  # B is 100
@@ -404,6 +465,83 @@ class TestReconcileTax:
         rec = svc.reconcile(lines, subtotal=None, tax=dec("30"), total=dec("263.33"))
         assert rec.costs == [dec("99.99"), dec("133.34")]
         assert rec.warnings == []
+
+    def test_rounding_no_line_can_take_is_a_warning(self):
+        # R1-H3: 0.03 can't come to 0.01 without a line going below zero.
+        lines = svc._lines([_line(f"x{i}", None, None, 0.01) for i in range(3)])
+        rec = svc.reconcile(lines, subtotal=None, tax=None, total=dec("0.01"))
+        assert rec.costs == [dec("0.01")] * 3
+        assert len(rec.warnings) == 1
+        assert "(+0.02)" in rec.warnings[0]
+
+    def test_the_rounding_can_land_on_a_discount(self):
+        # F-1: the service line's own figures pin it, so the discount takes the cent.
+        lines = svc._lines(
+            [_line("Service", 1, 41.8, 50.16), _line("Discount", None, None, -46.37)]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("0.63"), total=dec("3.79"))
+        assert rec.costs == [dec("41.80"), dec("-38.64")]
+
+    def test_rounding_no_scaled_line_can_take_goes_to_another(self):
+        # The two scaled lines are a cent each; the 0.03 the per-line tax
+        # rounding left goes to the line its own figures pinned instead.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 100, 115),
+                _line("A", None, None, 0.01),
+                _line("B", None, None, 0.01),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("15.03"), total=dec("115.02"))
+        assert rec.costs == [dec("99.97"), dec("0.01"), dec("0.01")]
+        assert rec.warnings == []
+
+    def test_rows_scaled_beside_rows_that_show_their_tax_still_warn(self):
+        # R1-M5: two rows show 15 % on top; three don't say, and two of those
+        # are exempt. Taking the tax off those three in proportion is a guess.
+        lines = svc._lines(
+            [
+                _line("A", 1, 100, 115),
+                _line("B", 1, 100, 115),
+                _line("Taxed", None, None, 11.5),
+                _line("Exempt", None, None, 2),
+                _line("Exempt", None, None, 2),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("31.5"), total=dec("245.5"))
+        assert sum(c for c in rec.costs if c is not None) + dec("31.5") == dec("245.5")
+        assert len(rec.warnings) == 1
+        assert "in proportion" in rec.warnings[0]
+
+    def test_pinned_lines_that_cancel_out_set_no_rate(self):
+        # A charge and its goodwill reversal: their tax sums to nothing, so
+        # they say nothing about the rate of the lines scaled beside them.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 100, 115),
+                _line("Goodwill", 1, -100, -115),
+                _line("X", None, None, 11.5),
+                _line("Y", None, None, 2),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("1.76"), total=dec("13.5"))
+        assert sum(c for c in rec.costs if c is not None) + dec("1.76") == dec("13.5")
+        assert any("in proportion" in w for w in rec.warnings)
+
+    def test_an_exempt_line_beside_lines_that_show_their_tax_is_warned_of(self):
+        # The first line shows 15 % on top and takes its exact figure; the two
+        # that don't say come to less than 15 % between them (one is exempt).
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("Exempt", None, None, 1),
+                _line("Taxed", None, None, 11.5),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("151.5"), total=dec("1162.5"))
+        assert rec.costs[0] == dec("1000.00")
+        assert len(rec.warnings) == 1
+        assert "in proportion" in rec.warnings[0]
 
     def test_rounding_never_takes_a_line_below_zero(self):
         lines = svc._lines([_line("A", None, None, 0.01), _line("B", None, None, 0.01)])
@@ -559,6 +697,35 @@ class TestDraft:
         )
         assert draft["engine_hours"] == dec("1250.0")
 
+    @pytest.mark.parametrize("printed", ["112,625", "112.625", "1,234"])
+    def test_an_hour_meter_either_reading_could_fit_says_so(self, printed: str):
+        # R1-H6: one separator before three digits is a thousand or a fraction.
+        _, warnings = svc.build_draft(
+            {"odometer": printed, "odometer_unit": "h"}, vendors=[], today=TODAY
+        )
+        assert any("hour meter" in w and repr(printed) in w for w in warnings)
+
+    @pytest.mark.parametrize(
+        ("printed", "hours"),
+        [("1,234.5", "1234.5"), ("1234,567", "1234.6"), ("1 112,625", "1112.6")],
+    )
+    def test_an_hour_meter_only_one_reading_fits_says_nothing(self, printed: str, hours: str):
+        draft, warnings = svc.build_draft(
+            {"odometer": printed, "odometer_unit": "h"}, vendors=[], today=TODAY
+        )
+        assert draft["engine_hours"] == dec(hours)
+        assert warnings == ["No lines were read from the invoice."]
+
+    @pytest.mark.parametrize("unit", ["h", "km"])
+    @pytest.mark.parametrize("printed", ["-1200", -1200, "(1200)", "Odo: -1200", "1200-"])
+    def test_a_signed_reading_is_a_misread(self, printed: Any, unit: str):
+        # R2-M1: a reading has no sign; only a label's dash ("KM-112625") is allowed.
+        draft, warnings = svc.build_draft(
+            {"odometer": printed, "odometer_unit": unit}, vendors=[], today=TODAY
+        )
+        assert (draft["odometer_km"], draft["engine_hours"]) == (None, None)
+        assert f"Could not read the odometer {str(printed)!r}." in warnings
+
     @pytest.mark.parametrize("unit", ["min", "mm", "kg", "hl"])
     def test_a_unit_that_only_starts_like_one_is_not_one(self, unit: str):
         draft, warnings = svc.build_draft(
@@ -617,6 +784,15 @@ class TestDraft:
         )
         assert warnings == []
 
+    @pytest.mark.parametrize("word", ["Rand", "Dollars", "South African Rand"])
+    def test_a_currency_word_is_not_a_code(self, word: str):
+        # F-5: not "RAN", "DOL" or "SOU".
+        draft, warnings = svc.build_draft(
+            dict(TAX_INCLUSIVE, currency=word), vendors=VENDORS, today=TODAY, currency_code="ZAR"
+        )
+        assert draft["currency"] is None
+        assert not any("not converted" in w for w in warnings)
+
     def test_an_odometer_in_a_unit_it_cannot_tell_is_left_out(self):
         draft, warnings = svc.build_draft(
             {"odometer": "1250", "odometer_unit": "Std"}, vendors=[], today=TODAY
@@ -655,30 +831,45 @@ class TestLayoutText:
         page.insert_text((40, 120), "6", fontsize=10)
         page.insert_text((80, 120), "Spark plug", fontsize=10)
         page.insert_text((300, 120), "R273.70", fontsize=10)
-        doc.new_page()  # a scan: no text layer
+        doc.new_page()  # a blank page: no text, no image
         doc.new_page().insert_text((40, 100), "Thank you", fontsize=10)
+        scan = doc.new_page()  # a scan: an image, no text layer
+        buffer = io.BytesIO()
+        Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
+        scan.insert_image(scan.rect, stream=buffer.getvalue())
         data = doc.tobytes()
         doc.close()
         return data
 
     async def test_a_table_row_stays_on_one_line(self):
         pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert pages[0].splitlines() == [
+        assert pages[0].text.splitlines() == [
             "1  |  Water Pump  |  R2 795.50  |  R3 214.82",
             "6  |  Spark plug  |  R273.70",
         ]
 
     async def test_a_page_each_and_none_past_the_limit(self):
         pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert pages[1:] == ["", "Thank you"]
+        assert [p.text for p in pages[1:]] == ["", "Thank you", ""]
         assert len(await document_images.pdf_layout_pages(self._table_pdf(), max_pages=2)) == 2
+
+    async def test_a_page_says_whether_it_holds_an_image(self):
+        # A blank page isn't a scan; an image with no text on it may be.
+        pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
+        assert [p.has_images for p in pages] == [False, False, False, True]
+
+    async def test_one_page_renders_as_it_does_among_the_rest(self):
+        pdf = self._table_pdf()
+        every = await document_images.render_pdf_pages(pdf, max_pages=4)
+        assert await document_images.render_pdf_pages(pdf, max_pages=4, only_page=2) == [every[2]]
+        assert every[2] not in (every[0], every[1])
 
     async def test_it_runs_on_the_pymupdf_thread(self):
         # PyMuPDF isn't thread-safe: every call of it shares the one thread.
         threads: list[str] = []
         layout = document_images._pdf_layout_pages
 
-        def _spy(*args: Any) -> list[str]:
+        def _spy(*args: Any) -> list[document_images.LayoutPage]:
             threads.append(threading.current_thread().name)
             return layout(*args)
 

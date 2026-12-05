@@ -61,4 +61,6 @@ PROMPT = DocumentPrompt(
     # longer ones off mid-list. The time is the read's 90 s budget, as for
     # every document read.
     max_tokens=6000,
+    # Enough for a three-page invoice; the rest is terms and banking details.
+    max_pages=4,
 )
