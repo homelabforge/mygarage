@@ -77,6 +77,57 @@ class TestNumbersAndDates:
         assert svc._number(True) is None
         assert svc._number("n/a") is None
 
+    @pytest.mark.parametrize(
+        ("printed", "expected"),
+        [
+            ("1,5", "1.5"),  # one and a half hours, not 15
+            ("181,5", "181.5"),
+            ("1.234.567", "1234567"),
+            ("1,234,567", "1234567"),
+            ("1,234", "1234"),
+            ("0,125", "0.125"),
+            ("1.234,5", "1234.5"),
+            ("1,234.56", "1234.56"),
+            ("-120,00", "-120.00"),
+            ("112.625", "112.625"),  # an amount: three decimals stay decimals
+        ],
+    )
+    def test_separators_either_way(self, printed: str, expected: str):
+        assert svc._number(printed) == dec(expected)
+
+    def test_an_odometer_groups_a_lone_dot_before_three_digits(self):
+        assert svc._number("112.625", whole=True) == dec("112625")
+        assert svc._number(112.625, whole=True) == dec("112625")
+        assert svc._number("0.625", whole=True) == dec("0.625")
+        assert svc._number("112.6", whole=True) == dec("112.6")
+        draft, _ = svc.build_draft(
+            {"odometer": "112.625 km", "odometer_unit": "km"}, vendors=[], today=TODAY
+        )
+        assert draft["odometer_km"] == dec("112625")
+
+    @pytest.mark.parametrize(
+        "misread", [float("nan"), float("inf"), float("-inf"), 10**30, 1e300, "1" + "0" * 12]
+    )
+    def test_misreads_are_not_numbers(self, misread: Any):
+        assert svc._number(misread) is None
+
+    def test_the_bound_is_what_a_money_column_holds(self):
+        assert svc._number("9999999999.99") == dec("9999999999.99")
+        assert svc._number("9999999999.995") is None  # would round past the column
+
+    def test_a_misread_number_is_no_server_error(self):
+        raw = {
+            "total": float("nan"),
+            "tax_amount": float("inf"),
+            "subtotal": 10**30,
+            "odometer": float("nan"),
+            "line_items": [_line("A", 10**30, float("inf"), float("nan")), _line("B", 1, 5, 5)],
+        }
+        draft, _ = svc.build_draft(raw, vendors=[], today=TODAY)
+        assert draft["total"] is None
+        assert draft["odometer_km"] is None
+        assert [line["description"] for line in draft["line_items"]] == ["B"]
+
     def test_iso_and_month_names(self):
         assert svc.parse_date("2025-11-19", today=TODAY) == date(2025, 11, 19)
         assert svc.parse_date("Oct 13, 2025", today=TODAY) == date(2025, 10, 13)
@@ -94,6 +145,63 @@ class TestNumbersAndDates:
         assert svc.parse_date("05-12-2026", today=TODAY) is None
         assert svc.parse_date("rubbish", today=TODAY) is None
 
+    def test_a_two_digit_year_the_same_as_the_day(self):
+        assert svc.parse_date("26 Oct 26", today=TODAY) == date(2026, 10, 26)
+        assert svc.parse_date("Oct 26, 26", today=TODAY) == date(2026, 10, 26)
+        assert svc.parse_date("Oct 5, 26", today=TODAY) == date(2026, 10, 5)
+
+    def test_a_two_digit_year_ahead_of_next_year_is_last_century(self):
+        assert svc.parse_date("05/10/98", today=TODAY) == date(1998, 10, 5)
+        assert svc.parse_date("05/10/25", today=TODAY) == date(2025, 10, 5)
+
+    def test_a_three_digit_year_is_a_misread(self):
+        assert svc.parse_date("19/11/202", today=TODAY) is None
+        assert svc.parse_date("19 Nov 202", today=TODAY) is None
+        assert svc.parse_date("19/11/1025", today=TODAY) is None
+
+    def test_a_month_word_with_no_day_and_year_beside_it_is_passed_over(self):
+        # "out" is October in Portuguese.
+        assert svc.parse_date("Date out: 3 Nov 2025", today=TODAY) == date(2025, 11, 3)
+
+    def test_a_label_in_front(self):
+        assert svc.parse_date("Date: 19/11/2025", today=TODAY) == date(2025, 11, 19)
+        assert svc.parse_date("Invoice date 2025-11-19", today=TODAY) == date(2025, 11, 19)
+        # A number shaped like a date but not one doesn't hide the real one.
+        assert svc.parse_date("Job 12-34-56, 19 November 2025", today=TODAY) == date(2025, 11, 19)
+
+    @pytest.mark.parametrize(
+        ("printed", "expected"),
+        [
+            ("3 März 2026", date(2026, 3, 3)),
+            ("3. Mrz. 2026", date(2026, 3, 3)),
+            ("1er août 2026", date(2026, 8, 1)),
+            ("15 Maj 2026", date(2026, 5, 15)),
+            ("5 października 2026", date(2026, 10, 5)),
+            ("7 de mayo de 2026", date(2026, 5, 7)),
+            ("7 de maio de 2026", date(2026, 5, 7)),
+            ("12 ottobre 2026", date(2026, 10, 12)),
+            ("12 Ogos 2026", date(2026, 8, 12)),
+            ("3 марта 2026 г.", date(2026, 3, 3)),
+            ("12 жовтня 2026", date(2026, 10, 12)),
+            ("2 травня 2026", date(2026, 5, 2)),
+            ("2 мая 2026", date(2026, 5, 2)),
+            # Typed without the accents, or in capitals.
+            ("1er aout 2026", date(2026, 8, 1)),
+            ("15 fevrier 2026", date(2026, 2, 15)),
+            ("5 pazdziernika 2026", date(2026, 10, 5)),
+            ("12 DÉC. 2025", date(2025, 12, 12)),
+        ],
+    )
+    def test_month_names_in_the_app_languages(self, printed: str, expected: date):
+        assert svc.parse_date(printed, today=TODAY) == expected
+
+    def test_no_month_name_means_two_months(self):
+        seen: dict[str, int] = {}
+        for month, names in enumerate(svc._MONTH_NAMES, 1):
+            for name in names:
+                key = svc._fold(name)
+                assert seen.setdefault(key, month) == month, (name, seen[key], month)
+
 
 class TestVendor:
     def test_company_suffixes_and_brackets_do_not_matter(self):
@@ -104,6 +212,14 @@ class TestVendor:
         assert svc.match_vendor("Midas Tokai", VENDORS) is None
         assert svc.match_vendor(None, VENDORS) is None
         assert svc.match_vendor("Auto", [(1, "Auto One"), (2, "Auto Two")]) is None
+
+    def test_the_address_book_name_inside_a_longer_printed_one(self):
+        assert svc.match_vendor("Foximoto Cape Town", VENDORS) == 4
+
+    def test_a_shorter_printed_name_or_a_shared_start_is_no_match(self):
+        assert svc.match_vendor("The Garage Co", [(1, "The Garage Door Company")]) is None
+        assert svc.match_vendor("Auto Service", [(1, "Joe's Auto Service Center")]) is None
+        assert svc.match_vendor("Shell Garage", VENDORS) is None
 
 
 class TestLines:
@@ -175,6 +291,105 @@ class TestReconcile:
         assert rec.tax_amount == dec("30.00")
 
 
+class TestReconcileTax:
+    """Which reading wins, and when the tax the model gave (or didn't) is trusted."""
+
+    def test_a_wrong_subtotal_does_not_invent_a_tax(self):
+        # R1-1: a no-tax invoice whose subtotal the model misread as the first line.
+        lines = svc._lines(
+            [_line("air filter incl. oil", 1, 440, 440), _line("brake fluid", 0.33, 550, 181.5)]
+        )
+        rec = svc.reconcile(lines, subtotal=dec("440"), tax=None, total=dec("621.5"))
+        assert rec.costs == [dec("440.00"), dec("181.50")]
+        assert rec.tax_amount is None
+        assert len(rec.warnings) == 1
+        assert "No tax was read" in rec.warnings[0]
+
+    def test_lines_that_add_up_to_the_subtotal_take_the_difference_as_tax(self):
+        lines = svc._lines([_line("A", 1, 100, 100), _line("B", 2, 50, 100)])
+        rec = svc.reconcile(lines, subtotal=dec("200"), tax=None, total=dec("230"))
+        assert rec.costs == [dec("100.00"), dec("100.00")]
+        assert rec.tax_amount == dec("30.00")
+        assert rec.warnings == []
+
+    def test_lines_that_show_the_tax_on_top_take_it_out(self):
+        # The SA invoice with the VAT figure not read: subtotal and total say what it is.
+        raw = dict(TAX_INCLUSIVE, tax_amount=None, subtotal=15400.84)
+        draft, warnings = svc.build_draft(raw, vendors=VENDORS, today=TODAY)
+        assert warnings == []
+        assert draft["tax_amount"] == dec("2310.13")
+        assert draft["line_items"][0]["cost"] == dec("10000.00")
+
+    def test_no_total_is_the_subtotal_plus_the_tax(self):
+        lines = svc._lines([_line("A", 1, 100, 115), _line("B", 1, 100, 115)])
+        rec = svc.reconcile(lines, subtotal=dec("200"), tax=dec("30"), total=None)
+        assert rec.costs == [dec("100.00"), dec("100.00")]
+        assert rec.tax_amount == dec("30.00")
+
+    def test_the_nearer_reading_wins(self):
+        # R1-2: one tax-inclusive line of 8.64 is within a unit of "before tax" too.
+        lines = svc._lines([_line("Wash", None, None, 8.64)])
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("0.64"), total=dec("8.64"))
+        assert rec.costs == [dec("8.00")]
+        assert rec.warnings == []
+
+    def test_a_small_tax_with_a_subtotal_that_adds_up_is_no_warning(self):
+        lines = svc._lines([_line("Wash", None, None, 8.64)])
+        rec = svc.reconcile(lines, subtotal=dec("8.00"), tax=dec("0.64"), total=dec("8.64"))
+        assert rec.costs == [dec("8.00")]
+        assert rec.warnings == []
+
+    def test_a_reading_off_by_less_than_a_unit_still_warns(self):
+        lines = svc._lines([_line("A", 1, 100, 100), _line("B", None, None, 99.10)])
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("30"), total=dec("230"))
+        assert rec.costs == [dec("100.00"), dec("99.10")]
+        assert len(rec.warnings) == 1
+        assert "(-0.90)" in rec.warnings[0]
+
+    def test_a_cent_a_line_of_rounding_is_not_a_warning(self):
+        lines = svc._lines([_line("A", 3, 33.33, 999), _line("B", 3, 33.33, 999)])
+        rec = svc.reconcile(lines, subtotal=None, tax=None, total=dec("200"))
+        assert rec.costs == [dec("99.99"), dec("99.99")]
+        assert rec.warnings == []
+
+    def test_net_lines_on_a_total_copied_from_the_subtotal_warn(self):
+        # R1-3: the lines' own figures say they're before tax; the total was misread.
+        lines = svc._lines([_line("A", 1, 100, 100), _line("B", 2, 50, 100)])
+        rec = svc.reconcile(lines, subtotal=dec("200"), tax=dec("30"), total=dec("200"))
+        assert sum(c for c in rec.costs if c is not None) + dec("30") == dec("200")
+        assert len(rec.warnings) == 1
+        assert "its total was misread" in rec.warnings[0]
+
+    @pytest.mark.parametrize(
+        ("subtotal", "warns"),
+        [(None, False), ("200", False), ("230", True)],
+    )
+    def test_without_quantities_the_subtotal_decides_whether_to_warn(
+        self, subtotal: str | None, warns: bool
+    ):
+        lines = svc._lines([_line("A", None, None, 115), _line("B", None, None, 115)])
+        rec = svc.reconcile(
+            lines,
+            subtotal=dec(subtotal) if subtotal else None,
+            tax=dec("30"),
+            total=dec("230"),
+        )
+        assert rec.costs == [dec("100.00"), dec("100.00")]
+        assert bool(rec.warnings) is warns
+
+    def test_a_tax_not_less_than_the_total_is_a_misread(self):
+        # R1-15: the lines stay as read; nothing is turned into a discount.
+        raw = {
+            "tax_amount": 300,
+            "total": 230,
+            "line_items": [_line("A", 1, 100, 100), _line("B", 1, 100, 100)],
+        }
+        draft, warnings = svc.build_draft(raw, vendors=[], today=TODAY)
+        assert [line["cost"] for line in draft["line_items"]] == [dec("100.00"), dec("100.00")]
+        assert any("not less than the total" in w for w in warnings)
+        assert not any("discount" in w for w in warnings)
+
+
 class TestReconcileFallback:
     def test_a_missed_line_on_a_tax_inclusive_invoice_moves_no_money(self):
         # 3 × 100 before 15 % VAT; the model copied the Total column and missed C.
@@ -191,6 +406,16 @@ class TestReconcileFallback:
         rec = svc.reconcile(lines, subtotal=None, tax=dec("75"), total=dec("575"))
         assert rec.costs == [dec("100.00"), dec("100.00"), dec("200.00")]
         assert "(-100.00)" in rec.warnings[0]
+
+    def test_with_no_line_to_tell_the_sum_says_whether_the_amounts_carry_tax(self):
+        # 3 × 100 before 15 % VAT; C misread (100 for 115), no quantities printed.
+        # 330 is nearer 345 than 330 + 45 is, so the amounts carry the tax.
+        lines = svc._lines(
+            [_line("A", None, None, 115), _line("B", None, None, 115), _line("C", None, None, 100)]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("45"), total=dec("345"))
+        assert rec.costs == [dec("100.00"), dec("100.00"), dec("86.96")]
+        assert len(rec.warnings) == 1
 
 
 class TestDraft:
@@ -209,6 +434,30 @@ class TestDraft:
         notes = [line["notes"] for line in draft["line_items"]]
         assert notes[0] == "Labour"
         assert notes[1] == "Part, 6 × 160.00"
+
+    @pytest.mark.parametrize("unit", ["km", "KM", "kilometres", "км", None])
+    def test_a_distance_odometer(self, unit: str | None):
+        draft, warnings = svc.build_draft(
+            {"odometer": "112 625", "odometer_unit": unit}, vendors=[], today=TODAY
+        )
+        assert draft["odometer_km"] == dec("112625")
+        assert draft["engine_hours"] is None
+
+    @pytest.mark.parametrize("unit", ["h", "hours", "Hrs", "ч"])
+    def test_an_hour_meter_is_engine_hours_not_km(self, unit: str):
+        draft, _ = svc.build_draft(
+            {"odometer": "1250.5", "odometer_unit": unit}, vendors=[], today=TODAY
+        )
+        assert draft["odometer_km"] is None
+        assert draft["engine_hours"] == dec("1250.5")
+
+    def test_an_odometer_in_a_unit_it_cannot_tell_is_left_out(self):
+        draft, warnings = svc.build_draft(
+            {"odometer": "1250", "odometer_unit": "Std"}, vendors=[], today=TODAY
+        )
+        assert draft["odometer_km"] is None
+        assert draft["engine_hours"] is None
+        assert any("unit" in w for w in warnings)
 
     def test_miles_are_converted(self):
         draft, _ = svc.build_draft(

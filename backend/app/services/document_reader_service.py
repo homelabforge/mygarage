@@ -108,11 +108,14 @@ async def read_document(
     content_type: str | None,
     allow_external_vision: bool = False,
     offline_read_done: bool = False,
+    approved_base_url: str | None = None,
 ) -> DocumentReadResult:
     """See the module docstring. Raises 409 when neither path can read the
     file, or when the vision model is outside the network and
     ``allow_external_vision`` is not set. ``offline_read_done`` says the caller
-    already read the text layer and OCR'd the scan, so it isn't asked again."""
+    already read the text layer and OCR'd the scan, so it isn't asked again.
+    ``approved_base_url`` is the URL the caller's own ``require_vision_consent``
+    returned: the images go there and consent isn't asked again."""
     prompt = prompt_for(kind)
 
     if (
@@ -128,7 +131,9 @@ async def read_document(
     if not await reading_enabled(db):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AI_READING_NOT_CONFIGURED)
 
-    base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
+    base_url = approved_base_url or await llm_client.require_vision_consent(
+        db, allow_external=allow_external_vision
+    )
 
     try:
         images = await to_images(file_bytes, filename, content_type)

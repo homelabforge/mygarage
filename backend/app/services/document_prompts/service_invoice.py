@@ -34,8 +34,9 @@ SYSTEM = (
     "date = the document date exactly as printed (do not reformat it); "
     "vendor_name = the workshop or company that issued the document (the 'From' side, "
     "never the customer); "
-    "odometer = the vehicle's mileage or odometer reading as a number, odometer_unit = km "
-    "or mi; currency = the ISO 4217 code of the amounts; "
+    "odometer = the vehicle's odometer, mileage or hour-meter reading exactly as printed, "
+    "digits and separators kept (text, like the date); odometer_unit = km, mi, or h when "
+    "the reading is engine hours; currency = the ISO 4217 code of the amounts; "
     "subtotal = the total before tax; tax_amount = the tax or VAT total; total = the final "
     "amount including tax; "
     "line_items = a list with one object per printed line, in order, each "
@@ -44,8 +45,8 @@ SYSTEM = (
     "amount = the line's amount BEFORE tax: when a line shows Sub Total, VAT and Total "
     "columns, amount is the Sub Total, never the Total; "
     "kind = labour, part, fee or other.\n"
-    "Every number without currency symbols, units or thousands separators (R1 913.00 is "
-    "1913.00). Leave out lines whose quantity and amount are both 0. Use null for a value "
+    "Every amount, quantity and price as a number without currency symbols, units or "
+    "thousands separators (R1 913.00 is 1913.00). Leave out lines whose quantity and amount are both 0. Use null for a value "
     "that is not printed. Never guess, never invent a line; copy what is printed."
 )
 

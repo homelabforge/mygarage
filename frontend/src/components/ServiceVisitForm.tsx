@@ -167,6 +167,8 @@ function ServiceVisitForm({
     usage_unit: vehicleUsageUnit,
     secondary_usage_enabled: vehicleSecondaryUsageEnabled,
   })
+  const showsOdometer = isMotorized && tracksDistance
+  const showsHours = isMotorized && tracksHours
   // UNFILTERED (include archived, NO vin scope): this lookup backs cost-breakdown,
   // edit-hydration and the submit map, all of which must resolve EVERY consumed
   // supply, including one later archived OR repinned to a different vehicle. A
@@ -206,6 +208,8 @@ function ServiceVisitForm({
   const { enabled: aiReadingEnabled } = useAiDocumentReading()
   // The invoice the form was last filled from, attached to the visit on save.
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
+  // Whether the visit's attachments take that file (the server checks it on the read).
+  const [invoiceAttachable, setInvoiceAttachable] = useState(false)
   const [attachInvoice, setAttachInvoice] = useState(true)
   const [invoiceSummary, setInvoiceSummary] = useState<
     {
@@ -218,6 +222,13 @@ function ServiceVisitForm({
       warnings: string[]
     } | null
   >(null)
+  // What the last read changed, so the next one can replace it rather than
+  // double the visit: the line items it added, and the tax and fees before it.
+  const lastReadRef = useRef<{ tempIds: Set<number | undefined>; taxBefore?: number; feesBefore?: number } | null>(
+    null
+  )
+  // A read after an earlier one waits for "replace" or "add".
+  const [pendingRead, setPendingRead] = useState<{ result: ServiceInvoiceReadResponse; file: File } | null>(null)
   // A new visit's first item takes -1 in the initializer below, so the counter
   // starts past it. The initializer can't call assignTempId: that's a ref write in render.
   const nextTempIdRef = useRef(visit ? -1 : -2)
@@ -583,11 +594,33 @@ function ServiceVisitForm({
   }
 
   /**
+   * A read invoice arrived. After an earlier read, the person says whether
+   * this one replaces it (a better read of the same invoice) or adds to it
+   * (the next page); the first read just fills the form.
+   */
+  const handleInvoiceRead = (result: ServiceInvoiceReadResponse, file: File): void => {
+    if (lastReadRef.current) {
+      setPendingRead({ result, file })
+    } else {
+      applyInvoice(result, file, false)
+    }
+  }
+
+  const answerPendingRead = (replace: boolean): void => {
+    if (pendingRead) applyInvoice(pendingRead.result, pendingRead.file, replace)
+    setPendingRead(null)
+  }
+
+  /**
    * Fill the form from a read invoice. Lines nobody has typed into are
    * replaced; lines that hold something are kept and the invoice's follow.
+   * The invoice's tax and fees are added to what the form has, so a visit
+   * that already holds lines keeps their tax. ``replace`` first undoes the
+   * last read: its lines go, and the tax and fees are back to what they were
+   * before it, whatever was typed over them since.
    * Visit fields are filled where the invoice has a value; notes append.
    */
-  const applyInvoice = (result: ServiceInvoiceReadResponse, file: File): void => {
+  const applyInvoice = (result: ServiceInvoiceReadResponse, file: File, replace: boolean): void => {
     const { draft } = result
     const num = (v: unknown): number | undefined => {
       const n = readNumber(v as string | number | null | undefined)
@@ -599,12 +632,25 @@ function ServiceVisitForm({
       cost: num(line.cost),
       notes: line.notes ?? '',
     }))
-    const tax = num(draft.tax_amount)
+    const last = replace ? lastReadRef.current : null
+    const taxBefore = last ? last.taxBefore : formData.tax_amount
+    const feesBefore = last ? last.feesBefore : formData.misc_fees
+    // What was there plus this read's, to the cent; untouched when it has none.
+    const plus = (before: number | undefined, added: number | undefined): number | undefined =>
+      added === undefined
+        ? before
+        : Math.round(((before === undefined || Number.isNaN(before) ? 0 : before) + added) * 100) / 100
+    const taxAmount = plus(taxBefore, num(draft.tax_amount))
     const fees = num(draft.misc_fees)
-    const odometerKm = num(draft.odometer_km)
+    const miscFees = plus(feesBefore, fees)
+    // Only a form that shows the odometer or the hour meter takes the reading.
+    const odometerKm = showsOdometer ? num(draft.odometer_km) : undefined
+    const hours = showsHours ? num(draft.engine_hours) : undefined
     setFormData((prev) => {
       const kept = prev.line_items.filter(
-        (item) => item.id !== undefined || item.description.trim() !== '' || item.cost != null
+        (item) =>
+          !last?.tempIds.has(item.tempId) &&
+          (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
       )
       const notes = draft.notes
         ? prev.notes.includes(draft.notes)
@@ -616,8 +662,9 @@ function ServiceVisitForm({
         date: draft.date ?? prev.date,
         vendor_id: draft.vendor_id ?? prev.vendor_id,
         odometer_km: odometerKm !== undefined ? readTypedNumber(u.distance.toInputValue(odometerKm)) : prev.odometer_km,
-        tax_amount: tax ?? prev.tax_amount,
-        misc_fees: fees ?? prev.misc_fees,
+        engine_hours: hours ?? prev.engine_hours,
+        tax_amount: taxAmount,
+        misc_fees: miscFees,
         invoice_number: prev.invoice_number || draft.invoice_number?.slice(0, 50) || '',
         notes,
         line_items: kept.length + read.length > 0 ? [...kept, ...read] : prev.line_items,
@@ -626,9 +673,11 @@ function ServiceVisitForm({
     setNumberText((prev) => ({
       ...prev,
       ...(odometerKm !== undefined ? { odometer_km: u.distance.toInputValue(odometerKm) } : {}),
-      ...(tax !== undefined ? { tax_amount: String(tax) } : {}),
-      ...(fees !== undefined ? { misc_fees: String(fees) } : {}),
+      ...(hours !== undefined ? { engine_hours: textOf(hours) } : {}),
+      ...(!Object.is(taxAmount, formData.tax_amount) ? { tax_amount: textOf(taxAmount) } : {}),
+      ...(!Object.is(miscFees, formData.misc_fees) ? { misc_fees: textOf(miscFees) } : {}),
     }))
+    lastReadRef.current = { tempIds: new Set(read.map((item) => item.tempId)), taxBefore, feesBefore }
     if (draft.invoice_number) {
       setRefsOn((prev) => ({ ...prev, invoice_number: true }))
       setRefsTouched((prev) => ({ ...prev, invoice_number: true }))
@@ -636,6 +685,7 @@ function ServiceVisitForm({
     setFieldErrors({})
     setError(null)
     setInvoiceFile(file)
+    setInvoiceAttachable(result.attachable ?? false)
     setAttachInvoice(true)
     setInvoiceSummary({
       lines: read.length,
@@ -820,7 +870,7 @@ function ServiceVisitForm({
 
   // The visit is saved by now: a failed upload is a warning, never a lost visit.
   const attachInvoiceTo = async (visitId: number): Promise<void> => {
-    if (!invoiceFile || !attachInvoice) return
+    if (!invoiceFile || !attachInvoice || !invoiceAttachable) return
     const form = new FormData()
     form.append('file', invoiceFile)
     try {
@@ -1073,7 +1123,28 @@ function ServiceVisitForm({
             <h3 className="text-sm font-semibold text-text-mute uppercase tracking-wide">{t('service.visitDetails')}</h3>
 
             {aiReadingEnabled && (
-              <ServiceInvoiceReader vin={vin} disabled={submitting} onRead={applyInvoice} />
+              <ServiceInvoiceReader vin={vin} disabled={submitting || pendingRead !== null} onRead={handleInvoiceRead} />
+            )}
+            {pendingRead && (
+              <div
+                role="group"
+                aria-label={t('service.readInvoice')}
+                className="space-y-2 rounded-panel border border-warning/40 bg-warning/5 p-3 text-sm text-text"
+                data-testid="invoice-read-again"
+              >
+                <p>{t('service.invoiceReadAgain')}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => answerPendingRead(true)}>
+                    {t('service.invoiceReplace')}
+                  </Button>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => answerPendingRead(false)}>
+                    {t('service.invoiceAdd')}
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setPendingRead(null)}>
+                    {t('common:cancel')}
+                  </Button>
+                </div>
+              </div>
             )}
             {invoiceSummary && (
               <div className="space-y-1 rounded-panel border border-primary/30 bg-primary/5 p-3 text-sm text-text" data-testid="invoice-summary">
@@ -1102,15 +1173,20 @@ function ServiceVisitForm({
                 {invoiceSummary.warnings.map((w) => (
                   <p key={w} className="text-warning">{w}</p>
                 ))}
-                {invoiceFile && (
-                  <Checkbox
-                    id="attach-invoice"
-                    label={t('service.attachInvoice', { name: invoiceFile.name })}
-                    checked={attachInvoice}
-                    onChange={(e) => setAttachInvoice(e.target.checked)}
-                    disabled={submitting}
-                  />
-                )}
+                {invoiceFile &&
+                  (invoiceAttachable ? (
+                    <Checkbox
+                      id="attach-invoice"
+                      label={t('service.attachInvoice', { name: invoiceFile.name })}
+                      checked={attachInvoice}
+                      onChange={(e) => setAttachInvoice(e.target.checked)}
+                      disabled={submitting}
+                    />
+                  ) : (
+                    <p className="text-text-mute" data-testid="invoice-not-attachable">
+                      {t('service.invoiceNotAttachable', { name: invoiceFile.name })}
+                    </p>
+                  ))}
               </div>
             )}
 
@@ -1125,7 +1201,7 @@ function ServiceVisitForm({
                 />
               </Field>
 
-              {isMotorized && tracksDistance && (
+              {showsOdometer && (
                 <Field id="service-odometer" label={t('common:mileage')} unit={u.distance.label} error={fieldErrors.odometer_km}>
                   {/* No parsedOnChange: the save reads this text again, in the language of the save. */}
                   <NumberInput
@@ -1146,7 +1222,7 @@ function ServiceVisitForm({
 
             {/* Engine-hours reading (hour-metered vehicles). Dimensionless:
                 NO unit conversion regardless of system, unlike odometer_km above. */}
-            {isMotorized && tracksHours && (
+            {showsHours && (
               <Field id="service-engine-hours" label={t('common:engineHours')} unit="hr" error={fieldErrors.engine_hours}>
                 <NumberInput
                   id="service-engine-hours"

@@ -665,6 +665,9 @@ class ServiceInvoiceDraft(BaseModel):
 
     date: date_type | None = None
     odometer_km: Decimal | None = None
+    engine_hours: Decimal | None = Field(
+        default=None, description="The hour meter, when the invoice prints hours, not distance"
+    )
     vendor_name: str | None = Field(default=None, description="The workshop as printed")
     vendor_id: int | None = Field(
         default=None, description="The address-book vendor it matched, if one did"
@@ -696,3 +699,10 @@ class ServiceInvoiceReadResponse(BaseModel):
     )
     model: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    attachable: bool = Field(
+        default=False,
+        description=(
+            "Whether the visit's attachments would take this file (a HEIC or WebP photo "
+            "can be read but not attached)"
+        ),
+    )

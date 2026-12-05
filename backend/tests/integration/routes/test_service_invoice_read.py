@@ -26,7 +26,7 @@ from app.models.settings import Setting
 from app.models.vendor import Vendor
 from app.services import llm_client
 from app.services import service_invoice_service as svc
-from app.services.document_images import PdfBusyError, PhotoTooLargeError
+from app.services.document_images import PdfBusyError, PdfOutOfTimeError, PhotoTooLargeError
 from app.services.document_ocr import DocumentOCRService
 from app.services.read_budget import remaining
 
@@ -162,6 +162,33 @@ class TestReadInvoice:
         assert response.json()["detail"] == "ai_reading_not_configured"
         assert chat == []
 
+    async def test_whether_the_file_could_be_attached(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # The attachment upload's own checks: a HEIC photo reads but can't attach.
+        await _reading_on(db_session)
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return "FOXIMOTO (PTY) LTD Invoice 1597\n" + "1 air filter incl. oil R440.00\n" * 10
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        pdf = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        heic = await _post(
+            client, auth_headers, test_vehicle["vin"], "IMG_0412.HEIC", _jpeg(), "image/heic"
+        )
+        assert pdf.status_code == 200, pdf.text
+        assert heic.status_code == 200, heic.text
+        assert pdf.json()["attachable"] is True
+        assert heic.json()["attachable"] is False
+
     async def test_text_pdf_goes_to_the_text_model_and_writes_nothing(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
     ):
@@ -260,6 +287,42 @@ class TestReadInvoice:
         assert seen["images"] == 1
         assert seen["max_tokens"] == 6000
 
+    async def test_the_images_go_where_consent_approved_and_it_asks_once(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+        asked: list[bool] = []
+
+        async def _approved(_db: Any, *, allow_external: bool) -> str:
+            asked.append(allow_external)
+            return "http://approved.invalid/v1"
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return ""
+
+        seen: dict[str, Any] = {}
+
+        async def _vision(_db: Any, **kw: Any) -> str:
+            seen.update(kw)
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(llm_client, "require_vision_consent", _approved)
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        assert seen["base_url"] == "http://approved.invalid/v1"
+        assert asked == [False]
+
     async def test_an_external_endpoint_asks_first(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
     ):
@@ -276,6 +339,102 @@ class TestReadInvoice:
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "vision_consent_required"
         assert chat == []
+
+    async def test_an_external_endpoint_asks_before_any_ocr(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # A photo's OCR text carries the customer's name too, and asking only
+        # after a minute of OCR would cost it again once the person says yes.
+        await _settings(
+            db_session,
+            {
+                "llm_document_reading_enabled": "true",
+                "llm_base_url": "https://openrouter.ai/api/v1",
+            },
+        )
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*a: Any, **_k: Any) -> str:
+            ocr_calls.append(a)
+            return "FOXIMOTO (PTY) LTD Invoice 1597\n" + "1 air filter incl. oil R440.00\n" * 10
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "vision_consent_required"
+        assert ocr_calls == []
+        assert chat == []
+
+    async def test_the_text_model_gets_the_prompts_answer_limit(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat
+    ):
+        await _reading_on(db_session)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert chat[0]["max_tokens"] == 6000
+
+    async def test_too_little_ocr_text_goes_to_the_vision_model(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # A few words OCR caught off a dark photo are not the invoice.
+        await _reading_on(db_session)
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return "TAX INVOICE  Page 1 of 1  " + "x" * 120  # 146 characters
+
+        seen: list[int] = []
+
+        async def _vision(_db: Any, *, images: list, **_kw: Any) -> str:
+            seen.append(len(images))
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "llm"
+        assert chat == []
+        assert seen == [1]
+
+    async def test_a_long_text_is_cut_to_what_the_model_reads(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return "a" * svc.MAX_TEXT_CHARS + "b" * 500
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.jpg", _jpeg(), "image/jpeg"
+        )
+        assert response.status_code == 200, response.text
+        assert "a" * svc.MAX_TEXT_CHARS in chat[0]["user"]
+        assert "b" not in chat[0]["user"].split("Document text:\n", 1)[1]
 
     async def test_the_text_goes_where_consent_approved(
         self,
@@ -407,6 +566,32 @@ class TestReadInvoice:
         )
         assert response.status_code == 422
         assert response.json()["detail"] == "photo_too_large"
+        assert chat == []
+
+    async def test_a_layout_past_the_deadline_is_read_timed_out_not_ocr(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        await _reading_on(db_session)
+
+        async def _late(*_a: Any, **_k: Any) -> str:
+            raise PdfOutOfTimeError("The read's budget ran out waiting for the PDF reader")
+
+        async def _no_ocr(*_a: Any, **_k: Any) -> str:
+            raise AssertionError("a read out of time is not a scan")
+
+        monkeypatch.setattr(svc, "pdf_layout_text", _late)
+        monkeypatch.setattr(svc, "_ocr", _no_ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
+        )
+        assert response.status_code == 422
+        assert response.json() == {"detail": "read_timed_out"}
         assert chat == []
 
     async def test_a_busy_pdf_reader_is_a_503_not_ocr(

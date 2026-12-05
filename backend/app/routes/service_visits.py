@@ -20,6 +20,7 @@ from app.schemas.service_visit import (
     ServiceVisitUpdate,
 )
 from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
 from app.services.read_budget import read_budget
 from app.services.service_invoice_service import read_service_invoice
 from app.services.service_visit_service import ServiceVisitService
@@ -295,4 +296,11 @@ async def read_invoice(
             date_format=date_format,
             currency_code=currency_code,
         )
-    return ServiceInvoiceReadResponse.model_validate(result)
+    # The attachment upload's own checks, so the form only offers what it takes.
+    await file.seek(0)
+    try:
+        await FileUploadService.validate_upload(file, ATTACHMENT_UPLOAD_CONFIG)
+        attachable = True
+    except HTTPException:
+        attachable = False
+    return ServiceInvoiceReadResponse.model_validate({**result, "attachable": attachable})

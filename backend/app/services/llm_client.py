@@ -320,12 +320,14 @@ async def chat_completion(
     user: str,
     temperature: float = 0,
     timeout: float = 60.0,
+    max_tokens: int | None = None,
     base_url: str | None = None,
 ) -> str:
     """A text-only completion with ``llm_model``. A document's text passes the
-    ``base_url`` that ``require_vision_consent`` approved, as for a vision call."""
+    ``base_url`` that ``require_vision_consent`` approved, as for a vision call,
+    and its prompt's ``max_tokens``; without one the endpoint's default holds."""
     model = await setting(db, LLM_MODEL_SETTING, DEFAULT_MODEL)
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
@@ -333,6 +335,8 @@ async def chat_completion(
         ],
         "temperature": temperature,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
     return await _post_chat(db, payload, timeout=timeout, base_url=base_url)
 
 

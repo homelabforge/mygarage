@@ -4,7 +4,7 @@
  * form fills from. Nothing is saved here; the person checks and saves.
  */
 
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileText, AlertTriangle } from 'lucide-react'
 import { Button } from './ui'
@@ -33,6 +33,13 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
   const { currencyCode } = useCurrencyPreference()
+  // A read takes up to a minute and a half: the form may have changed while
+  // it ran, so it's handed to the form's latest onRead, not the one the read
+  // started under. Synced in a layout effect so render never touches it.
+  const onReadRef = useRef(onRead)
+  useLayoutEffect(() => {
+    onReadRef.current = onRead
+  })
 
   const read = async (file: File, allowExternal = false): Promise<void> => {
     setError(null)
@@ -45,7 +52,7 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
         dateFormat: getActiveDateOrder(),
         currencyCode,
       })
-      onRead(result, file)
+      onReadRef.current(result, file)
     } catch (err) {
       const host = visionConsentHost(err)
       if (host !== null) {

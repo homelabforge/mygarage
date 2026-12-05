@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -44,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.schemas._money import MONEY_MAX
 from app.services import document_reader_service, llm_client
 from app.services.document_images import (
     PdfBusyError,
@@ -84,32 +86,52 @@ _KIND_ALIASES = {
 # --- Values ------------------------------------------------------------------
 
 
-def _number(value: Any) -> Decimal | None:
-    """A number the model gave, as a Decimal; "R1 913,00"-style strings too."""
+def _number(value: Any, *, whole: bool = False) -> Decimal | None:
+    """A number the model gave, as a Decimal; "R1 913,00"-style strings too.
+
+    With both separators the last one is the decimal point ("1.234,56",
+    "1,234.56"). One used more than once groups thousands ("1.234.567"). One
+    used once is the decimal point ("1,5", "181,5"), unless three digits
+    follow it: "1,234" is a thousand. ``whole`` is for a reading with no
+    fraction (an odometer), where a lone "." before three digits groups them
+    too: "112.625" km. NaN, an infinity and anything past what a money
+    column holds (``MONEY_MAX``) are misreads, not numbers.
+    """
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, int | float):
-        try:
-            return Decimal(str(value))
-        except InvalidOperation:
+    if isinstance(value, int):
+        number = Decimal(value)
+    elif isinstance(value, float):
+        number = Decimal(repr(value))  # "nan" and "inf" too: not finite, below
+        if whole and number.as_tuple().exponent == -3 and abs(number) >= 1:
+            number = number.scaleb(3)
+    elif isinstance(value, str):
+        parsed = _parse_number_text(value, whole=whole)
+        if parsed is None:
             return None
-    if not isinstance(value, str):
-        return None
-    text = re.sub(r"[^\d,.\-]", "", value)
-    if not text:
-        return None
-    # "1.234,56" / "1 234,56": the last separator is the decimal one when it
-    # is followed by exactly two digits.
-    if "," in text and (text.rfind(",") > text.rfind(".")):
-        head, _, tail = text.rpartition(",")
-        text = head.replace(".", "").replace(",", "") + ("." + tail if len(tail) == 2 else tail)
+        number = parsed
     else:
-        text = text.replace(",", "")
+        return None
+    return number if number.is_finite() and abs(number) <= MONEY_MAX else None
+
+
+def _parse_number_text(value: str, *, whole: bool) -> Decimal | None:
+    # Anything Decimal can't read (no digits, "1.2.3,4") is None below.
+    text = re.sub(r"[^\d,.\-]", "", value)
+    if "," in text and "." in text:
+        point = "," if text.rfind(",") > text.rfind(".") else "."
+        text = text.replace("." if point == "," else ",", "").replace(point, ".")
+    elif "," in text or "." in text:
+        sep = "," if "," in text else "."
+        head, _, tail = text.rpartition(sep)
+        groups = text.count(sep) > 1 or (
+            len(tail) == 3 and (sep == "," or whole) and head.lstrip("-") not in ("", "0")
+        )
+        text = text.replace(sep, "") if groups else text.replace(sep, ".")
     try:
-        number = Decimal(text)
+        return Decimal(text)
     except InvalidOperation:
         return None
-    return number if number.is_finite() else None
 
 
 def _money(value: Decimal | None) -> Decimal | None:
@@ -124,78 +146,117 @@ def _text(value: Any) -> str | None:
     return None
 
 
-_MONTHS = {
-    m: i + 1
-    for i, names in enumerate(
-        [
-            ("jan", "january", "janv", "januar"),
-            ("feb", "february", "fev", "fevr", "februar"),
-            ("mar", "march", "mars", "marz"),
-            ("apr", "april", "avr", "avril"),
-            ("may", "mai"),
-            ("jun", "june", "juin", "juni"),
-            ("jul", "july", "juil", "juillet", "juli"),
-            ("aug", "august", "aout"),
-            ("sep", "sept", "september", "septembre"),
-            ("oct", "october", "octobre", "okt", "oktober"),
-            ("nov", "november", "novembre"),
-            ("dec", "december", "decembre", "dez", "dezember"),
-        ]
-    )
-    for m in names
-}
+def _fold(text: str) -> str:
+    """Casefolded with the accents off: "Décembre", "decembre" and "DÉC." meet."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
-def _year(value: int) -> int:
-    return value + 2000 if value < 100 else value
+#: The months as invoices print them in the app's languages (and Spanish),
+#: full, genitive ("3 marca", "3 марта") and abbreviated.
+# fmt: off
+_MONTH_NAMES: tuple[tuple[str, ...], ...] = (
+    ("january", "jan", "janvier", "janv", "januar", "jänner", "gennaio", "gen", "janeiro",
+     "enero", "ene", "styczeń", "stycznia", "sty", "januari",
+     "январь", "января", "янв", "січень", "січня", "січ"),
+    ("february", "feb", "février", "févr", "fév", "februar", "febbraio", "fevereiro",
+     "febrero", "luty", "lutego", "lut", "februari",
+     "февраль", "февраля", "фев", "лютий", "лютого", "лют"),
+    ("march", "mar", "mars", "märz", "mrz", "marzo", "março", "marzec", "marca", "mac",
+     "март", "марта", "мар", "березень", "березня", "бер"),
+    ("april", "apr", "avril", "avr", "aprile", "abril", "abr", "kwiecień", "kwietnia", "kwi",
+     "апрель", "апреля", "апр", "квітень", "квітня", "квіт", "кві"),
+    ("may", "mai", "maggio", "mag", "maio", "mayo", "maj", "maja", "mei",
+     "май", "мая", "травень", "травня", "трав", "тра"),
+    ("june", "jun", "juin", "juni", "giugno", "giu", "junho", "junio", "czerwiec", "czerwca",
+     "cze", "июнь", "июня", "июн", "червень", "червня", "черв", "чер"),
+    ("july", "jul", "juillet", "juil", "juli", "luglio", "lug", "julho", "julio", "lipiec",
+     "lipca", "lip", "julai", "июль", "июля", "июл", "липень", "липня", "лип"),
+    ("august", "aug", "août", "agosto", "ago", "sierpień", "sierpnia", "sie", "ogos", "ogo",
+     "август", "августа", "авг", "серпень", "серпня", "серп", "сер"),
+    ("september", "sep", "sept", "septembre", "settembre", "set", "setembro", "septiembre",
+     "wrzesień", "września", "wrz", "сентябрь", "сентября", "сен", "сент",
+     "вересень", "вересня", "вер"),
+    ("october", "oct", "octobre", "oktober", "okt", "ottobre", "ott", "outubro", "out",
+     "octubre", "październik", "października", "paź",
+     "октябрь", "октября", "окт", "жовтень", "жовтня", "жовт", "жов"),
+    ("november", "nov", "novembre", "novembro", "noviembre", "listopad", "listopada", "lis",
+     "ноябрь", "ноября", "ноя", "листопад", "листопада", "лист"),
+    ("december", "dec", "décembre", "déc", "dezember", "dez", "dicembre", "dic", "dezembro",
+     "diciembre", "grudzień", "grudnia", "gru", "disember", "dis",
+     "декабрь", "декабря", "дек", "грудень", "грудня", "груд"),
+)
+# fmt: on
+_MONTHS = {_fold(name): month for month, names in enumerate(_MONTH_NAMES, 1) for name in names}
+
+
+def _year(value: int, today: date) -> int | None:
+    """A printed year: four digits from 1900, or two (this century unless
+    that's ahead of next year)."""
+    if value >= 1900:
+        return value
+    if value < 100:
+        return 2000 + value if 2000 + value <= today.year + 1 else 1900 + value
+    return None
+
+
+def _date(year: int, month: int, day: int, today: date) -> date | None:
+    full = _year(year, today)
+    if full is None:
+        return None
+    try:
+        return date(full, month, day)
+    except ValueError:
+        return None
+
+
+def _month_name_date(words: list[str], today: date) -> date | None:
+    """The day and year next to a month name: "19 Nov 2025", "Nov 19, 2025",
+    "2025 Nov 19", "7 de mayo de 2026", "1er août 2026". With a day and year
+    both of two digits the day comes first: "26 Nov 26". A word that's a month
+    in one language and a plain word in another ("out", "set") is passed over
+    when no day and year sit next to it: "Date out: 3 Nov 2025"."""
+    at_months = [i for i, w in enumerate(words) if w in _MONTHS]
+    for n, at in enumerate(at_months):
+        # Numbers next to this month name, not past the one before or after it.
+        start = at_months[n - 1] + 1 if n else 0
+        end = at_months[n + 1] if n + 1 < len(at_months) else len(words)
+        before = [int(w) for w in words[max(start, at - 2) : at] if w.isdigit()][-1:]
+        after = [int(w) for w in words[at + 1 : min(end, at + 4)] if w.isdigit()]
+        if before and after:
+            year, day = (before[0], after[0]) if before[0] > 31 else (after[0], before[0])
+        elif len(after) >= 2:
+            day, year = after[0], after[1]
+        else:
+            continue
+        if found := _date(year, _MONTHS[words[at]], day, today):
+            return found
+    return None
 
 
 def parse_date(value: Any, *, month_first: bool = False, today: date | None = None) -> date | None:
-    """A printed date. Numeric dates whose order the digits don't settle are
-    read day first, or month first when ``month_first``; a date more than a
-    week ahead of ``today`` is a misread, not a service."""
+    """A printed date, also behind a label ("Date: 19/11/2025"). Numeric dates
+    whose order the digits don't settle are read day first, or month first
+    when ``month_first``; a date more than a week ahead of ``today`` is a
+    misread, not a service."""
     text = _text(value)
     if not text:
         return None
     today = today or household_today()
-    text = text.lower().replace(",", " ").replace(".", " ").strip()
-    candidates: list[date] = []
-
-    def add(year: int, month: int, day: int) -> None:
-        try:
-            candidates.append(date(_year(year), month, day))
-        except ValueError:
-            pass
-
-    if m := re.fullmatch(r"(\d{4})[-/ ](\d{1,2})[-/ ](\d{1,2})(?:[ t].*)?", text):
-        add(int(m[1]), int(m[2]), int(m[3]))
-    elif m := re.fullmatch(r"(\d{1,2})[-/ ](\d{1,2})[-/ ](\d{2,4})(?: .*)?", text):
-        a, b, y = int(m[1]), int(m[2]), int(m[3])
-        if a > 12:
-            add(y, b, a)
-        elif b > 12:
-            add(y, a, b)
-        elif month_first:
-            add(y, a, b)
+    text = re.sub(r"\s+", " ", re.sub(r"[.,]", " ", _fold(text))).strip()
+    found: date | None = None
+    if m := re.search(r"(?<!\d)(\d{4})([-/ ])(\d{1,2})\2(\d{1,2})(?!\d)", text):
+        found = _date(int(m[1]), int(m[3]), int(m[4]), today)
+    if not found and (
+        m := re.search(r"(?<!\d)(\d{1,2})([-/ ])(\d{1,2})\2(\d{4}|\d{2})(?!\d)", text)
+    ):
+        a, b, y = int(m[1]), int(m[3]), int(m[4])
+        if a > 12 or (b <= 12 and not month_first):
+            found = _date(y, b, a, today)
         else:
-            add(y, b, a)
-    else:
-        words = re.findall(r"[a-zéû]+|\d+", text)
-        month = next(
-            (
-                _MONTHS[w.replace("é", "e").replace("û", "u")]
-                for w in words
-                if w.replace("é", "e").replace("û", "u") in _MONTHS
-            ),
-            None,
-        )
-        numbers = [int(w) for w in words if w.isdigit()]
-        if month and len(numbers) >= 2:
-            year = next((n for n in numbers if n > 31), numbers[-1])
-            day = next((n for n in numbers if n != year and 1 <= n <= 31), None)
-            if day:
-                add(year, month, day)
-    found = candidates[0] if candidates else None
+            found = _date(y, a, b, today)
+    if not found:
+        found = _month_name_date(re.findall(r"[^\W\d_]+|\d+", text), today)
     if found and (found - today).days > 7:
         return None
     return found
@@ -210,7 +271,10 @@ def _normalise_vendor(name: str) -> str:
 
 
 def match_vendor(name: str | None, vendors: list[tuple[int, str]]) -> int | None:
-    """The address-book vendor this name is, when exactly one fits."""
+    """The address-book vendor this name is, when exactly one fits: the same
+    name, or the address book's whole name inside a longer printed one
+    ("Foximoto" in "Foximoto Cape Town"). Never the other way round: "Auto
+    Service" printed is not "Joe's Auto Service Center"."""
     if not name:
         return None
     wanted = _normalise_vendor(name)
@@ -219,12 +283,11 @@ def match_vendor(name: str | None, vendors: list[tuple[int, str]]) -> int | None
     exact = [vid for vid, vname in vendors if _normalise_vendor(vname) == wanted]
     if len(exact) == 1:
         return exact[0]
+    padded = f" {wanted} "
     partial = [
         vid
         for vid, vname in vendors
-        if (n := _normalise_vendor(vname))
-        and len(n) >= 4
-        and (n in wanted or wanted in n or n.split()[:2] == wanted.split()[:2])
+        if (n := _normalise_vendor(vname)) and len(n) >= 4 and f" {n} " in padded
     ]
     return partial[0] if len(partial) == 1 else None
 
@@ -241,6 +304,13 @@ class DraftLine:
     kind: str | None
     cost: Decimal | None = None
     notes: str | None = None
+
+    @property
+    def product(self) -> Decimal | None:
+        """Quantity × unit price, when both are printed."""
+        if self.quantity is None or self.unit_price is None:
+            return None
+        return self.quantity * self.unit_price
 
 
 def _kind(value: Any) -> str | None:
@@ -276,9 +346,14 @@ def _lines(raw: Any) -> list[DraftLine]:
 
 
 def _close(a: Decimal, b: Decimal, lines: int) -> bool:
-    """Equal within the rounding a printed table carries: a cent a line, at
-    least a rand/dollar."""
+    """Equal within what a printed invoice can round away: a cent a line, at
+    least a rand/dollar (a total rounded to the whole unit)."""
     return abs(a - b) <= max(Decimal(1), CENT * lines)
+
+
+def _exact(a: Decimal, b: Decimal, lines: int) -> bool:
+    """Equal but for a cent a line of rounding."""
+    return abs(a - b) <= CENT * lines
 
 
 @dataclass
@@ -286,6 +361,27 @@ class Reconciled:
     costs: list[Decimal | None]
     tax_amount: Decimal | None
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _Reading:
+    values: list[Decimal | None]
+    tax: Decimal | None
+    #: The values carry the tax (their sum is the total) rather than being before it.
+    gross: bool
+    #: How far the reading is from the invoice's total: values (+ tax) - total.
+    off: Decimal
+
+
+def _sum(values: list[Decimal | None]) -> Decimal:
+    return sum((v for v in values if v is not None), Decimal(0))
+
+
+def _mismatch(total: Decimal, off: Decimal) -> str:
+    return (
+        f"The lines add up to {total + off:.2f} with tax, the invoice says {total:.2f} "
+        f"({off:+.2f}). A line was probably misread or missed: check them before saving."
+    )
 
 
 def reconcile(
@@ -298,95 +394,132 @@ def reconcile(
     """Each line's cost before tax, and the tax, such that they add up to the
     invoice's total.
 
-    Two readings are tried for the lines: the ``amount`` column as given, and
-    quantity × unit price. A reading whose sum plus the tax is the total is
-    before tax, as asked. A reading whose sum IS the total carries the tax,
-    and each line is scaled back by the tax's share (the last line takes
-    the rounding), so the visit's total stays the invoice's to the cent.
+    Two readings of the lines: the ``amount`` column as given, and quantity ×
+    unit price. Each is before tax (its sum plus the tax is the total) or
+    carries the tax (its sum IS the total: each line is scaled back by the
+    tax's share, the last line taking the rounding, so the visit's total
+    stays the invoice's to the cent). The reading nearest the total wins; one
+    off by more than a cent a line still comes back, with a warning.
+
+    A tax the model didn't give, where the subtotal is less than the total,
+    is trusted only on the lines' word: they add up to the subtotal, or their
+    own quantity × unit price shows the tax on top. Lines that add up to the
+    total otherwise have no tax, and the warning says to check.
     """
     n = max(len(lines), 1)
     tax = tax if tax and tax > 0 else None
     if total is None and subtotal is not None:
         total = subtotal + (tax or 0)
-    if tax is None and total is not None and subtotal is not None and subtotal < total:
-        tax = total - subtotal
-
     amounts = [line.amount for line in lines]
-    products = [
-        (line.quantity * line.unit_price)
-        if line.quantity is not None and line.unit_price is not None
-        else line.amount
-        for line in lines
-    ]
-    readings = [amounts, products] if products != amounts else [amounts]
-
-    def total_of(reading: list[Decimal | None]) -> Decimal:
-        return sum((v for v in reading if v is not None), Decimal(0))
-
-    if total is not None:
-        for reading in readings:
-            if _close(total_of(reading) + (tax or 0), total, n):
-                return Reconciled([_money(v) for v in reading], _money(tax))
-        if tax:
-            for reading in readings:
-                if _close(total_of(reading), total, n):
-                    return Reconciled(_without_tax(reading, lines, total, tax), _money(tax))
-
-    # Nothing adds up: a line was misread or dropped. Each line on its own
-    # then: before tax (taken out at the invoice's rate when the amounts
-    # carry it), or quantity × unit price where that agrees. No line absorbs
-    # another's difference; the warning says how far off the total is.
     if total is None:
         return Reconciled([_money(v) for v in amounts], _money(tax))
-    rate = tax / (total - tax) if tax and total > tax else Decimal(0)
-    gross = bool(rate) and _amounts_carry_tax(lines, rate, total_of(amounts), total, tax)
-    if not gross:
-        rate = Decimal(0)
+    if tax is not None and tax >= total:
+        return Reconciled(
+            _each_line(lines, Decimal(0)),
+            _money(tax),
+            [
+                f"The tax ({tax:.2f}) is not less than the total ({total:.2f}), so one of "
+                "them was misread: check them before saving."
+            ],
+        )
+
+    products = [p if (p := line.product) is not None else line.amount for line in lines]
+    readings = [amounts, products] if products != amounts else [amounts]
+    inferred: Decimal | None = None
+    if tax is None and subtotal is not None and 0 < subtotal < total:
+        inferred = total - subtotal
+        if _tax_vote(lines, inferred / subtotal) is True:
+            tax, inferred = inferred, None
+
+    # (tax, carried by the lines), in the order a tie goes.
+    options: list[tuple[Decimal | None, bool]] = [(tax, False)]
+    if inferred is not None:
+        options.append((inferred, False))  # lines that add up to the subtotal
+    if tax is not None:
+        options.append((tax, True))
+    candidates = [
+        _Reading(r, t, gross, _sum(r) + (0 if gross else t or 0) - total)
+        for t, gross in options
+        for r in readings
+    ]
+    near = [c for c in candidates if _close(c.off, Decimal(0), n)]
+    if not near:
+        return _line_by_line(lines, total=total, tax=tax)
+
+    best = min(near, key=lambda c: abs(c.off))  # the first of a tie: as given, before tax
+    warnings: list[str] = []
+    if not _exact(best.off, Decimal(0), n):
+        warnings.append(_mismatch(total, best.off))
+    if best.gross and best.tax is not None:  # a gross reading always has a tax: typing only
+        costs = _without_tax(best.values, lines, total, best.tax)
+        consistent = subtotal is not None and _exact(subtotal + best.tax, total, n)
+        vote = _tax_vote(lines, best.tax / (total - best.tax))
+        if vote is not True and not consistent and (vote is False or subtotal is not None):
+            warnings.append(
+                f"The lines add up to the total, so the tax ({best.tax:.2f}) was taken out of "
+                "each. If the invoice prints them before tax, its total was misread: check "
+                "the lines before saving."
+            )
+    else:
+        costs = [_money(v) for v in best.values]
+    if inferred is not None and best.tax is None:
+        warnings.append(
+            f"No tax was read, but the subtotal ({subtotal:.2f}) is less than the total "
+            f"({total:.2f}): if the invoice has tax, add it before saving."
+        )
+    return Reconciled(costs, _money(best.tax), warnings)
+
+
+def _line_by_line(lines: list[DraftLine], *, total: Decimal, tax: Decimal | None) -> Reconciled:
+    """Nothing adds up: a line was misread or dropped. Each line on its own
+    then: before tax (taken out at the invoice's rate when the amounts carry
+    it), or quantity × unit price where that agrees. No line absorbs
+    another's difference; the warning says how far off the total is."""
+    rate = Decimal(0)
+    if tax:
+        rate = tax / (total - tax)
+        carries = _tax_vote(lines, rate)
+        if carries is None:
+            # No line tells: whichever reading of the sum is nearer the total.
+            amounts = _sum([line.amount for line in lines])
+            carries = abs(amounts - total) < abs(amounts + tax - total)
+        if not carries:
+            rate = Decimal(0)
+    costs = _each_line(lines, rate)
+    off = _sum(costs) + (tax or 0) - total
+    return Reconciled(costs, _money(tax), [_mismatch(total, off)])
+
+
+def _each_line(lines: list[DraftLine], rate: Decimal) -> list[Decimal | None]:
     costs: list[Decimal | None] = []
     for line in lines:
         base = line.amount / (1 + rate) if line.amount is not None else None
-        product = (
-            line.quantity * line.unit_price
-            if line.quantity is not None and line.unit_price is not None
-            else None
-        )
+        product = line.product
         if base is None:
             costs.append(_money(product))
         elif product is not None and abs(product - base) <= abs(base) * Decimal("0.01") + CENT:
             costs.append(_money(product))
         else:
             costs.append(_money(base))
-    off = total_of(costs) + (tax or 0) - total
-    return Reconciled(
-        costs,
-        _money(tax),
-        [
-            f"The lines add up to {total + off:.2f} with tax, the invoice says {total:.2f} "
-            f"({off:+.2f}). A line was probably misread or missed: check them before saving."
-        ],
-    )
+    return costs
 
 
-def _amounts_carry_tax(
-    lines: list[DraftLine], rate: Decimal, amounts_sum: Decimal, total: Decimal, tax: Decimal | None
-) -> bool:
-    """Whether the ``amount`` column carries tax: a vote of the lines whose
-    quantity × unit price is printed (amount ≈ product, or ≈ product with
-    tax); without any, whichever reading of the sum is nearer the total."""
+def _tax_vote(lines: list[DraftLine], rate: Decimal) -> bool | None:
+    """What the lines whose quantity × unit price is printed say about the
+    ``amount`` column: True when most carry the tax (amount ≈ product with
+    tax), False when most don't (amount ≈ product), None when none tell."""
     net = gross = 0
     for line in lines:
-        if line.amount is None or line.quantity is None or line.unit_price is None:
-            continue
-        product = line.quantity * line.unit_price
-        if not product:
+        product = line.product
+        if line.amount is None or not product:
             continue
         if abs(line.amount - product) <= abs(product) * Decimal("0.01") + CENT:
             net += 1
         elif abs(line.amount - product * (1 + rate)) <= abs(product) * Decimal("0.01") + CENT:
             gross += 1
-    if net or gross:
-        return gross > net
-    return abs(amounts_sum - total) < abs(amounts_sum + (tax or 0) - total)
+    if net == gross:
+        return None
+    return gross > net
 
 
 def _without_tax(
@@ -399,7 +532,7 @@ def _without_tax(
     that exact figure; the rounding left over goes to the largest line that
     didn't agree (or the largest line)."""
     net = (total - tax).quantize(CENT, rounding=ROUND_HALF_UP)
-    gross = sum((v for v in reading if v is not None), Decimal(0))
+    gross = _sum(reading)
     factor = net / gross if gross else Decimal(1)
     costs: list[Decimal | None] = []
     exact: list[bool] = []
@@ -409,17 +542,13 @@ def _without_tax(
             exact.append(False)
             continue
         scaled = value * factor
-        product = (
-            line.quantity * line.unit_price
-            if line.quantity is not None and line.unit_price is not None
-            else None
-        )
+        product = line.product
         snapped = (
             product is not None and abs(product - scaled) <= abs(scaled) * Decimal("0.001") + CENT
         )
         costs.append(_money(product if snapped else scaled))
         exact.append(snapped)
-    rest = net - sum((c for c in costs if c is not None), Decimal(0))
+    rest = net - _sum(costs)
     if rest:
         pool = [i for i, c in enumerate(costs) if c is not None and not exact[i]] or [
             i for i, c in enumerate(costs) if c is not None
@@ -530,14 +659,20 @@ def build_draft(
     rec = reconcile(lines, subtotal=subtotal, tax=tax, total=total)
     warnings.extend(rec.warnings)
 
-    odometer = _number(raw.get("odometer"))
-    unit = (_text(raw.get("odometer_unit")) or "km").casefold()
-    if odometer is not None and odometer > 0:
+    # A km or mile odometer, or the hour meter of a vehicle that counts hours.
+    reading = _number(raw.get("odometer"), whole=True)
+    unit = _fold(_text(raw.get("odometer_unit")) or "km")
+    odometer: Decimal | None = None
+    engine_hours: Decimal | None = None
+    if reading is not None and reading > 0:
         if unit.startswith("mi"):
-            odometer = odometer * Decimal("1.609344")
-        odometer = odometer.quantize(Decimal(1), rounding=ROUND_HALF_UP)
-    else:
-        odometer = None
+            odometer = (reading * Decimal("1.609344")).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        elif unit.startswith(("k", "к")):
+            odometer = reading.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        elif unit.startswith(("h", "ч")):
+            engine_hours = reading.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        else:
+            warnings.append(f"Could not tell the odometer's unit ({unit!r}), so it was left out.")
 
     printed_date = _text(raw.get("date"))
     visit_date = parse_date(printed_date, month_first=month_first, today=today)
@@ -581,6 +716,7 @@ def build_draft(
     draft = {
         "date": visit_date,
         "odometer_km": odometer,
+        "engine_hours": engine_hours,
         "vendor_name": vendor_name,
         "vendor_id": match_vendor(vendor_name, vendors),
         # The visit's own invoice number field (max 50 chars), not the notes.
@@ -619,8 +755,8 @@ async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None
     The pages go through `document_images` first, the same as for the vision
     model: a phone photo is turned upright (EXIF), a HEIC opened, a scanned
     PDF rasterised. The size is kept higher than for a model, for the print.
-    A busy PDF reader, a photo over the pixel budget and the read's own
-    deadline are not "no text": they go up to their own answers.
+    A photo over the pixel budget is not "no text": it goes up to its own
+    answer (a busy PDF reader and the read's deadline aren't ValueErrors).
     """
     from app.services.document_ocr import DocumentOCRService
 
@@ -634,7 +770,7 @@ async def _ocr(file_bytes: bytes, filename: str | None, content_type: str | None
             quality=92,
             max_total_bytes=20_000_000,
         )
-    except PdfBusyError, PhotoTooLargeError, ReadTimedOutError:
+    except PhotoTooLargeError:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -667,6 +803,11 @@ async def read_service_invoice(
             detail=document_reader_service.AI_READING_NOT_CONFIGURED,
         )
 
+    # Before any work on the file: an endpoint outside the network that the
+    # person hasn't said yes to is a 409 now, not after a minute of OCR. The
+    # URL consent approved is the one the text or the images go to; reading
+    # the setting again would let a change in between send it somewhere unchecked.
+    base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
     prompt = prompt_for(KIND)
     text = ""
     source = "text"
@@ -686,9 +827,6 @@ async def read_service_invoice(
             text = ""
 
     if text:
-        # The URL consent approved is the one the text goes to; reading the
-        # setting again would let a change in between send it somewhere unchecked.
-        base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
         content = await llm_client.chat_completion(
             db,
             system=prompt.system,
@@ -696,6 +834,7 @@ async def read_service_invoice(
             temperature=0,
             # A long invoice needs more than the default 60 s; the budget still caps it.
             timeout=READ_BUDGET_SECONDS,
+            max_tokens=prompt.max_tokens,
             base_url=base_url,
         )
         raw = llm_client.extract_json_object(str(content))
@@ -711,6 +850,7 @@ async def read_service_invoice(
             allow_external_vision=allow_external_vision,
             # The text layer and OCR were tried above and found nothing.
             offline_read_done=True,
+            approved_base_url=base_url,
         )
         fields, warnings, source, model = dict(read.fields), list(read.warnings), "llm", read.model
 

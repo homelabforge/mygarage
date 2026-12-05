@@ -162,6 +162,23 @@ class TestVisionCompletion:
         assert post.call_args.args[0] == "http://127.0.0.1:11434/v1/chat/completions"
         assert "HTTP-Referer" not in post.call_args.kwargs["headers"]
 
+    async def test_a_text_completion_goes_to_the_approved_base_url(self, llm_settings):
+        """A document's text, like its images: the URL consent approved, with
+        the prompt's answer limit."""
+        await _set(llm_settings, {"llm_base_url": "https://openrouter.ai/api/v1"})
+        patcher, post = _mock_client()
+        with patcher:
+            await llm_client.chat_completion(
+                llm_settings,
+                system="s",
+                user="u",
+                max_tokens=6000,
+                base_url="http://127.0.0.1:11434/v1/",
+            )
+        assert post.call_args.args[0] == "http://127.0.0.1:11434/v1/chat/completions"
+        assert "HTTP-Referer" not in post.call_args.kwargs["headers"]
+        assert post.call_args.kwargs["json"]["max_tokens"] == 6000
+
     async def test_other_endpoints_get_no_openrouter_headers(self, llm_settings):
         await _set(llm_settings, {"llm_base_url": "http://127.0.0.1:11434/v1", "llm_api_key": ""})
         patcher, post = _mock_client()

@@ -16509,6 +16509,11 @@ export interface components {
             /** Date */
             date?: string | null;
             /**
+             * Engine Hours
+             * @description The hour meter, when the invoice prints hours, not distance
+             */
+            engine_hours?: string | null;
+            /**
              * Fee Lines
              * @description The lines that went to misc_fees, for the summary
              */
@@ -16566,6 +16571,12 @@ export interface components {
          * @description Response of POST /service-visits/read-invoice.
          */
         ServiceInvoiceReadResponse: {
+            /**
+             * Attachable
+             * @description Whether the visit's attachments would take this file (a HEIC or WebP photo can be read but not attached)
+             * @default false
+             */
+            attachable: boolean;
             draft: components["schemas"]["ServiceInvoiceDraft"];
             /** Model */
             model?: string | null;
