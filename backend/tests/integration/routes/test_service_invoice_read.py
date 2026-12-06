@@ -11,7 +11,7 @@ import io
 import json
 from collections.abc import AsyncIterator
 from datetime import date
-from typing import Any
+from typing import Any, NoReturn
 
 import pymupdf
 import pytest
@@ -690,7 +690,7 @@ class TestReadInvoice:
         await _reading_on(db_session)
         ocr_calls: list[Any] = []
 
-        async def _broken(*_a: Any, **_k: Any) -> list[str]:
+        async def _broken(*_a: Any, **_k: Any) -> NoReturn:
             raise RuntimeError("cannot open broken document")
 
         async def _ocr(*_a: Any, **k: Any) -> str:
@@ -706,6 +706,41 @@ class TestReadInvoice:
         assert response.json()["source"] == "ocr"
         assert ocr_calls == [None]
         assert "air filter" in chat[0]["user"]
+        assert not any("pages were read" in w for w in response.json()["warnings"])
+
+    async def test_a_text_layer_that_wont_read_still_names_the_pages_past_the_read(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Fable W5 F-4: OCR'd whole, and pages 5 and 6 still unread.
+        await _reading_on(db_session)
+        doc = pymupdf.open()
+        for _ in range(svc.MAX_PAGES + 2):
+            doc.new_page()
+        pdf = doc.tobytes()
+        doc.close()
+
+        async def _broken(*_a: Any, **_k: Any) -> NoReturn:
+            raise RuntimeError("cannot open broken document")
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return "1 air filter incl. oil R440.00\n" * 6
+
+        monkeypatch.setattr(svc, "pdf_layout_pages", _broken)
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert any(
+            f"first {svc.MAX_PAGES} of its {svc.MAX_PAGES + 2} pages" in w
+            for w in response.json()["warnings"]
+        )
 
     async def test_a_short_page_of_text_is_read_as_text(
         self,
@@ -785,8 +820,8 @@ class TestReadInvoice:
         letterhead: bool,
     ):
         # Wave 5 F-5: a letterhead across the top of a short page doesn't make
-        # it a scan, so a short invoice stays on its text, not sent to the
-        # vision model.
+        # it a scan: OCR'd for what it may hold, but a short invoice stays on
+        # its text, not sent to the vision model, and nothing is warned of.
         await _reading_on(db_session)
         doc = pymupdf.open()
         doc.new_page().insert_text(
@@ -817,7 +852,7 @@ class TestReadInvoice:
         )
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "text"
-        assert ocr_calls == []
+        assert ocr_calls == ([1] if letterhead else [])
         assert "TOTAL DUE R 100,00" in chat[0]["user"]
         assert not any("page 2" in w for w in response.json()["warnings"])
 
@@ -860,6 +895,16 @@ class TestReadInvoice:
             for w in response.json()["warnings"]
         )
 
+    @pytest.mark.parametrize(
+        ("width", "height", "readable", "stamp"),
+        [
+            (0.3, 0.9, True, None),
+            (0.16, 0.7, True, None),
+            (0.16, 0.7, False, None),
+            # A page number on it doesn't make a quarter-page scan a logo.
+            (0.3, 0.9, False, "Page 2 of 2"),
+        ],
+    )
     async def test_a_receipt_scanned_onto_a_page_is_ocrd(
         self,
         client: AsyncClient,
@@ -868,28 +913,33 @@ class TestReadInvoice:
         db_session: AsyncSession,
         chat,
         monkeypatch: pytest.MonkeyPatch,
+        width: float,
+        height: float,
+        readable: bool,
+        stamp: str | None,
     ):
-        # A narrow till slip on an A4 page with margins round it: a third of
-        # the page, no text layer. It's a scan, not a logo.
+        # A till slip on an A4 page with margins round it and no text layer, a
+        # quarter of the page or a tenth (58 x 205 mm): a scan, not a logo. One
+        # OCR can't read is named.
         await _reading_on(db_session)
         doc = pymupdf.open(stream=_mixed_pdf(), filetype="pdf")
         doc.delete_page(1)
         slip = doc.new_page()
-        width, height = slip.rect.width, slip.rect.height
-        slip.insert_image(
-            pymupdf.Rect(width * 0.35, height * 0.05, width * 0.65, height * 0.95),
-            stream=_png(),
-            keep_proportion=False,
-        )
+        page_w, page_h = slip.rect.width, slip.rect.height
+        left, top = page_w * (1 - width) / 2, page_h * (1 - height) / 2
+        where = pymupdf.Rect(left, top, left + page_w * width, top + page_h * height)
+        slip.insert_image(where, stream=_png(), keep_proportion=False)
+        if stamp:
+            slip.insert_text((60, 800), stamp, fontsize=8)
         pdf = doc.tobytes()
         doc.close()
         layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
-        assert layout.pages[1].image_cover < 0.3
+        assert layout.pages[1].image_cover == pytest.approx(width * height)
         ocr_calls: list[Any] = []
 
         async def _ocr(*_a: Any, **k: Any) -> str:
             ocr_calls.append(k.get("page"))
-            return "1 air filter incl. oil R440.00\n" * 6
+            return "1 air filter incl. oil R440.00\n" * 6 if readable else ""
 
         monkeypatch.setattr(svc, "_ocr", _ocr)
         response = await _post(
@@ -897,6 +947,8 @@ class TestReadInvoice:
         )
         assert response.status_code == 200, response.text
         assert ocr_calls == [1]
+        assert ("air filter incl. oil" in chat[0]["user"]) is readable
+        assert any("page 2" in w for w in response.json()["warnings"]) is not readable
 
     async def test_a_scan_with_a_page_number_stamped_on_it_is_ocrd(
         self,
@@ -1131,7 +1183,7 @@ class TestReadInvoice:
     ):
         await _reading_on(db_session)
 
-        async def _late(*_a: Any, **_k: Any) -> str:
+        async def _late(*_a: Any, **_k: Any) -> NoReturn:
             raise PdfOutOfTimeError("The read's budget ran out waiting for the PDF reader")
 
         async def _no_ocr(*_a: Any, **_k: Any) -> str:
@@ -1157,7 +1209,7 @@ class TestReadInvoice:
     ):
         await _reading_on(db_session)
 
-        async def _busy(*_a: Any, **_k: Any) -> str:
+        async def _busy(*_a: Any, **_k: Any) -> NoReturn:
             raise PdfBusyError("Another document is still being read. Try again in a moment.")
 
         async def _no_ocr(*_a: Any, **_k: Any) -> str:

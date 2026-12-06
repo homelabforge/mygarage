@@ -160,6 +160,13 @@ class TestNumbersAndDates:
             ("$.99", "0.99"),
             ("-.50", "-0.50"),
             ("(.50)", "-0.50"),
+            # Wave 6: a dot leader's last dot isn't a point.
+            ("....50.00", "50.00"),
+            ("Total......50.00", "50.00"),
+            ("R ..50.00", "50.00"),
+            ("..440", "440"),
+            ("...1,234.56", "1234.56"),
+            ("R .5.00", None),  # a lone point and a number after it: two numbers
             (",50", "0.50"),
             ("Rs.500", "500"),  # an abbreviation's dot, not the point
             # F-2: a typeset minus, an en dash, a non-breaking hyphen.
@@ -176,6 +183,10 @@ class TestNumbersAndDates:
             ("50.00 (non-VAT)", "50.00"),
             ("50.00 -VAT", "50.00"),
             ("50.00 - incl. VAT", "50.00"),
+            ("50.00- USD", "-50.00"),
+            ("10,00- EUR", "-10.00"),
+            ("50.00-EUR", "-50.00"),
+            ("50,00-kr", "-50.00"),
             ("(incl. VAT 50.00)", "50.00"),
             ("Total (incl. VAT) 50.00 (ZAR)", "50.00"),
             ("(incl) 50.00", "50.00"),
@@ -191,8 +202,8 @@ class TestNumbersAndDates:
             ("50.00 -", "-50.00"),
         ],
     )
-    def test_the_sign_and_the_point_as_printed(self, printed: str, expected: str):
-        assert svc._number(printed) == dec(expected)
+    def test_the_sign_and_the_point_as_printed(self, printed: str, expected: str | None):
+        assert svc._number(printed) == (None if expected is None else dec(expected))
 
     def test_a_tax_with_no_zero_before_the_point_adds_up(self):
         # F-1: ".50" was 50, and then nothing added up.
@@ -255,7 +266,7 @@ class TestNumbersAndDates:
         assert svc.parse_date("05/10/98", today=TODAY) == date(1998, 10, 5)
         assert svc.parse_date("05/10/25", today=TODAY) == date(2025, 10, 5)
 
-    @pytest.mark.parametrize("printed", ["26 Nov 7:46", "Nov 26 07:46", "Thu 26 Nov 07.46"])
+    @pytest.mark.parametrize("printed", ["26 Nov 7:46", "Nov 26 07:46", "26 Nov 07:46:21"])
     def test_a_time_is_not_a_year(self, printed: str):
         # A day and a month with a time beside them: no year was printed.
         assert svc.parse_date(printed, today=TODAY) is None
@@ -310,7 +321,15 @@ class TestNumbersAndDates:
             ("19 November 2025, paid 20/11/2025", date(2025, 11, 19)),
             # F-8: a time's minutes aren't a year before the month name.
             ("7:46 Dec 12, 22", date(2022, 12, 12)),
-            ("7.46 Dec 12, 22", date(2022, 12, 12)),
+            ("26 Nov 25. 07:46", date(2025, 11, 26)),
+            ("7:46:12 Dec 12, 22", date(2022, 12, 12)),
+            ("Sat Nov 1 14:02:11 2026", date(2026, 11, 1)),
+            ("Wed 12 Dec 22:15:01 2025", date(2025, 12, 12)),
+            # A dot between the day and a two-digit year: no time without am/pm.
+            ("Nov 19.25", date(2025, 11, 19)),
+            ("Nov.19.25", date(2025, 11, 19)),
+            ("11.30 am Nov 5, 26", date(2026, 11, 5)),
+            ("11.30 a.m. Nov 5, 26", date(2026, 11, 5)),
             ("Do. 3 März 2026", date(2026, 3, 3)),  # a weekday's dot isn't a time's
             # A number before the month that isn't its day loses to the full date after it.
             ("Job 12 Nov 19, 2025", date(2025, 11, 19)),
@@ -630,6 +649,31 @@ class TestReconcileTax:
         rec = svc.reconcile(lines, subtotal=None, tax=dec("149.99"), total=dec("1150.01"))
         assert rec.costs == [dec("1000.01"), dec("43.48"), dec("-43.47")]
 
+    def test_exempt_lines_a_cent_over_after_rounding_are_kept(self):
+        # Codex W5-H3: 1.0133 and 0.5067 round to 1.01 and 0.51, a cent each.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("Exempt", None, None, 1),
+                _line("Exempt", None, None, 0.5),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("149.98"), total=dec("1151.50"))
+        assert rec.costs == [dec("1000.00"), dec("1.01"), dec("0.51")]
+
+    def test_lines_that_cancel_out_exactly_take_none_of_the_rounding(self):
+        # Fable W5 F-7: nothing to share among them, so the exact line's
+        # rounding goes to the largest line, not to one of the two.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 999.5, 1150),
+                _line("Sundries", None, None, 2),
+                _line("Reversal", None, None, -2),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("150"), total=dec("1150"))
+        assert rec.costs == [dec("1000.00"), dec("1.74"), dec("-1.74")]
+
     def test_an_exempt_line_left_its_own_size_to_the_cent(self):
         # The exact line's tax rounded a cent the other way: the exempt line
         # keeps its 1.00 and takes the cent, it isn't scaled with the rest.
@@ -848,7 +892,20 @@ class TestDraft:
     @pytest.mark.parametrize("unit", ["h", "km"])
     @pytest.mark.parametrize(
         "printed",
-        ["-1200", -1200, "(1200)", "Odo: -1200", "1200-", "KM-1200-", "\u22121200", "\u20131200"],
+        [
+            "-1200",
+            -1200,
+            "(1200)",
+            "Odo: -1200",
+            "1200-",
+            "KM-1200-",
+            "KM -1200",
+            "Odometer -1200 km",
+            "\u22121200",
+            "\u20131200",
+            ".1200",
+            "Odo .1200",
+        ],
     )
     def test_a_signed_reading_is_a_misread(self, printed: Any, unit: str):
         # R2-M1: a reading has no sign; only a label's dash ("KM-112625") is allowed.
@@ -875,10 +932,19 @@ class TestDraft:
         assert draft["odometer_km"] == dec("16093")
 
     @pytest.mark.parametrize(
-        "printed", ["KM-112625", "KM -112625", "KM - 112625", "km\u2013112625"]
+        "printed",
+        [
+            "KM-112625",
+            "KM- 112625",
+            "KM - 112625",
+            "km\u2013112625",
+            "Kms: \u2013 112625",
+            "ODO....112625",
+        ],
     )
     def test_a_label_stuck_to_the_reading_is_no_minus_sign(self, printed: str):
-        # F-4: the label's dash with a space either side of it too.
+        # F-4: the label's dash, glued to the label or standing on its own; one
+        # glued to the number is a minus (above).
         draft, warnings = svc.build_draft(
             {"odometer": printed, "odometer_unit": "km"}, vendors=[], today=TODAY
         )
@@ -1000,16 +1066,27 @@ class TestLayoutText:
         half.insert_image(
             pymupdf.Rect(width / 2, 0, width * 1.5, height), stream=png, keep_proportion=False
         )
-        # Two images over each other cover the page once.
+        # Two images over each other cover the page once; one wholly below
+        # the page, none of it.
         twice = pdf.new_page()
+        width, height = twice.rect.width, twice.rect.height
         for _ in range(2):
-            twice.insert_image(twice.rect, stream=png, keep_proportion=False)
-        layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=6)
+            banner = pymupdf.Rect(0, 0, width, height * 0.12)
+            twice.insert_image(banner, stream=png, keep_proportion=False)
+        below = pymupdf.Rect(0, height + 50, width, height + 150)
+        twice.insert_image(below, stream=png, keep_proportion=False)
+        # A page turned on its side: the image is where it's shown.
+        turned = pdf.new_page()
+        width, height = turned.rect.width, turned.rect.height
+        bottom = pymupdf.Rect(0, height * 0.72, width, height)
+        turned.insert_image(bottom, stream=png, keep_proportion=False)
+        turned.set_rotation(90)
+        layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=7)
         pdf.close()
         covers = [p.image_cover for p in layout.pages]
         assert covers[:2] == [0, 0]
         assert 0 < covers[2] < 0.01
-        assert covers[3:] == [1, pytest.approx(0.5), 1]
+        assert covers[3:] == [1, pytest.approx(0.5), pytest.approx(0.12), pytest.approx(0.28)]
 
     async def test_one_page_renders_as_it_does_among_the_rest(self):
         pdf = self._table_pdf()

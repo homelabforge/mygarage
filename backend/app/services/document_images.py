@@ -265,14 +265,39 @@ class PdfLayout(NamedTuple):
     page_count: int
 
 
+def _union_area(boxes: list[tuple[float, float, float, float]]) -> float:
+    """The area under (x0, y0, x1, y1) boxes, an overlap counted once: in each
+    slab between two box edges, the boxes across it merge into runs."""
+    edges = sorted({x for box in boxes for x in (box[0], box[2])})
+    area = 0.0
+    for left, right in zip(edges, edges[1:], strict=False):
+        runs = sorted((y0, y1) for x0, y0, x1, y1 in boxes if x0 <= left and x1 >= right)
+        top = bottom = None
+        for y0, y1 in runs:
+            if bottom is None or y0 > bottom:
+                if top is not None and bottom is not None:
+                    area += (bottom - top) * (right - left)
+                top, bottom = y0, y1
+            else:
+                bottom = max(bottom, y1)
+        if top is not None and bottom is not None:
+            area += (bottom - top) * (right - left)
+    return area
+
+
 def _image_cover(page: Any) -> float:
     import pymupdf
 
     # Displayed, inline ones too; not just referenced (a shared resource list).
-    # Only the part on the page counts; overlapping images can't pass 1.
+    # Their boxes are on the page as stored: turned the way it's shown, and
+    # only the part on it counts.
     rect = page.rect
-    shown = sum((pymupdf.Rect(info["bbox"]) & rect).get_area() for info in page.get_image_info())
-    return min(shown / rect.get_area(), 1.0)
+    boxes = [
+        (pymupdf.Rect(info["bbox"]) * page.rotation_matrix) & rect for info in page.get_image_info()
+    ]
+    # A box off the page comes back inside out, and would take area away.
+    shown = _union_area([(b.x0, b.y0, b.x1, b.y1) for b in boxes if not b.is_empty])
+    return shown / rect.get_area()
 
 
 def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
@@ -313,6 +338,18 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
                 out.append(line)
             pages.append(LayoutPage("\n".join(out), cover))
         return PdfLayout(pages, doc.page_count)
+
+
+def _pdf_page_count(pdf_bytes: bytes) -> int:
+    import pymupdf
+
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        return doc.page_count
+
+
+async def pdf_page_count(pdf_bytes: bytes, *, wait: float | None = None) -> int:
+    """How many pages the PDF has. ``wait`` caps the wait for the reader."""
+    return await _on_pymupdf_thread(wait, _pdf_page_count, pdf_bytes)
 
 
 async def pdf_layout_pages(
