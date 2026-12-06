@@ -834,7 +834,7 @@
     "invoiceVendorUnknown": "Workshop on the invoice: {{name}}. It isn't in your address book; pick or add it below.",
     "invoiceNoLines": "No lines could be read from this file.",
     "invoiceAiOff": "Reading invoices needs “Read uploaded documents with a vision model” on: Settings → Integrations.",
-    "invoiceReadFailed": "Could not read the invoice",
+    "readInvoiceAction": "read the invoice",
     "attachInvoice": "Attach {{name}} to this visit when saving",
     "invoiceAttachFailed": "The visit was saved, but attaching the invoice failed: {{message}}",
     "invoiceSourceOcr": "the scanned text",

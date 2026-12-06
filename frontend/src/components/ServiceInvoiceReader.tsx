@@ -64,7 +64,7 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
       } else if (isReadTimedOut(err)) {
         setError(t('common:errors.readTimedOut'))
       } else {
-        setError(getActionErrorMessage(err, t('service.invoiceReadFailed').toLowerCase()))
+        setError(getActionErrorMessage(err, t('service.readInvoiceAction')))
       }
     } finally {
       setReading(false)

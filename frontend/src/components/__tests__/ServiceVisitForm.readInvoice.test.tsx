@@ -615,4 +615,19 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryByTestId('invoice-summary')).not.toBeInTheDocument()
   })
+
+  it('a failed read says "Failed to" with the action, not a lowercased sentence', async () => {
+    mockedApiPost.mockImplementation((url: string) =>
+      url.endsWith('/read-invoice')
+        ? Promise.reject({
+            isAxiosError: true,
+            response: { status: 502, data: { detail: 'LLM response did not contain a JSON object' } },
+          })
+        : Promise.resolve({ data: {} })
+    )
+    await readWith()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('service.readInvoiceAction')
+    expect(alert.textContent).toContain('LLM response did not contain a JSON object')
+  })
 })
