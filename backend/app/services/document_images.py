@@ -19,7 +19,7 @@ import io
 import logging
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple, cast
 
@@ -249,13 +249,26 @@ async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
     return await _on_pymupdf_thread(wait, _pdf_text, pdf_bytes)
 
 
+#: Past this many images on a page their areas are summed, capped at the
+#: page, rather than merged: the exact union is quadratic in them, and the
+#: PDF reader is one thread.
+MAX_UNION_BOXES = 100
+
+
+class PageImage(NamedTuple):
+    """An image shown on a page: its picture's digest (the same picture on two
+    pages has the same one) and its box as the page is shown, clipped to it."""
+
+    digest: bytes
+    box: tuple[float, float, float, float]
+
+
 class LayoutPage(NamedTuple):
-    """One page's words as laid out, and how much of the page its images
-    cover (0 to 1): a page under an image and next to no text may be a scan;
-    a blank one, or one with a logo, isn't."""
+    """One page's words as laid out, the images shown on it, and its area."""
 
     text: str
-    image_cover: float
+    images: tuple[PageImage, ...]
+    area: float
 
 
 class PdfLayout(NamedTuple):
@@ -285,19 +298,29 @@ def _union_area(boxes: list[tuple[float, float, float, float]]) -> float:
     return area
 
 
-def _image_cover(page: Any) -> float:
+def image_cover(images: Iterable[PageImage], area: float) -> float:
+    """How much of a page of ``area`` the ``images`` cover, 0 to 1, an overlap
+    counted once (up to ``MAX_UNION_BOXES`` of them)."""
+    boxes = [image.box for image in images]
+    if len(boxes) > MAX_UNION_BOXES:
+        return min(sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in boxes) / area, 1.0)
+    return _union_area(boxes) / area
+
+
+def _page_images(page: Any) -> tuple[PageImage, ...]:
     import pymupdf
 
     # Displayed, inline ones too; not just referenced (a shared resource list).
     # Their boxes are on the page as stored: turned the way it's shown, and
     # only the part on it counts.
     rect = page.rect
-    boxes = [
-        (pymupdf.Rect(info["bbox"]) * page.rotation_matrix) & rect for info in page.get_image_info()
-    ]
-    # A box off the page comes back inside out, and would take area away.
-    shown = _union_area([(b.x0, b.y0, b.x1, b.y1) for b in boxes if not b.is_empty])
-    return shown / rect.get_area()
+    images: list[PageImage] = []
+    for info in page.get_image_info(hashes=True):
+        box = (pymupdf.Rect(info["bbox"]) * page.rotation_matrix) & rect
+        # A box off the page comes back inside out, and would take area away.
+        if not box.is_empty:
+            images.append(PageImage(info["digest"], (box.x0, box.y0, box.x1, box.y1)))
+    return tuple(images)
 
 
 def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
@@ -308,11 +331,12 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
-            cover = _image_cover(page)
+            images = _page_images(page)
+            area = page.rect.get_area()
             found = page.get_text("words")
             # "words" is a list of (x0, y0, x1, y1, text, ...); the stub says str | list | dict.
             if not isinstance(found, list):
-                pages.append(LayoutPage("", cover))
+                pages.append(LayoutPage("", images, area))
                 continue
             entries = cast(list[tuple[Any, ...]], found)
             words = sorted(entries, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
@@ -336,7 +360,7 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
                     line += word[4]
                     previous = word
                 out.append(line)
-            pages.append(LayoutPage("\n".join(out), cover))
+            pages.append(LayoutPage("\n".join(out), images, area))
         return PdfLayout(pages, doc.page_count)
 
 

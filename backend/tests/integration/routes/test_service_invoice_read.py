@@ -108,10 +108,11 @@ def _jpeg() -> bytes:
     return buffer.getvalue()
 
 
-def _png() -> bytes:
-    """A small image to put on a page: OCR is faked, so what it shows doesn't matter."""
+def _png(color: tuple[int, int, int] = (200, 200, 200)) -> bytes:
+    """A small image to put on a page: OCR is faked, so what it shows doesn't
+    matter; a ``color`` of its own makes it another picture."""
     buffer = io.BytesIO()
-    Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
+    Image.new("RGB", (40, 30), color).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -808,7 +809,7 @@ class TestReadInvoice:
         assert ocr_calls == []
         assert "air filter incl. oil" in chat[0]["user"]
 
-    @pytest.mark.parametrize("letterhead", [False, True])
+    @pytest.mark.parametrize("page_two", ["plain", "letterhead", "own logo"])
     async def test_a_short_text_pdf_is_read_as_text(
         self,
         client: AsyncClient,
@@ -817,25 +818,32 @@ class TestReadInvoice:
         db_session: AsyncSession,
         chat,
         monkeypatch: pytest.MonkeyPatch,
-        letterhead: bool,
+        page_two: str,
     ):
-        # Wave 5 F-5: a letterhead across the top of a short page doesn't make
-        # it a scan: OCR'd for what it may hold, but a short invoice stays on
-        # its text, not sent to the vision model, and nothing is warned of.
+        # Wave 5 F-5 / wave 7: a short invoice stays on its text, not sent to
+        # the vision model. The letterhead on every page is no scan: not OCR'd,
+        # not warned of. A logo of page 2's own is OCR'd for what it may say,
+        # but a picture that size is no slip to warn of, nor a reason for vision.
         await _reading_on(db_session)
         doc = pymupdf.open()
-        doc.new_page().insert_text(
+        first = doc.new_page()
+        width, height = first.rect.width, first.rect.height
+        banner = pymupdf.Rect(0, height * 0.85, width, height)
+        first.insert_text(
             (60, 72),
             "FOXIMOTO (PTY) LTD  Tax invoice 1597  19/11/2025\n"
             "1  Oil filter  R100.00  R100.00\nVAT incl. R13.04",
             fontsize=10,
         )
+        if page_two == "letterhead":
+            first.insert_image(banner, stream=_png(), keep_proportion=False)
         last = doc.new_page()
         last.insert_text((60, 72), "TOTAL DUE R 100,00", fontsize=10)
-        if letterhead:
-            width, height = last.rect.width, last.rect.height
-            banner = pymupdf.Rect(0, 0, width, height * 0.15)
+        if page_two == "letterhead":
             last.insert_image(banner, stream=_png(), keep_proportion=False)
+        elif page_two == "own logo":
+            logo = pymupdf.Rect(400, 20, 480, 80)
+            last.insert_image(logo, stream=_png((200, 0, 0)), keep_proportion=False)
         pdf = doc.tobytes()
         doc.close()
         layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
@@ -852,9 +860,101 @@ class TestReadInvoice:
         )
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "text"
-        assert ocr_calls == ([1] if letterhead else [])
+        assert ocr_calls == ([1] if page_two == "own logo" else [])
         assert "TOTAL DUE R 100,00" in chat[0]["user"]
         assert not any("page 2" in w for w in response.json()["warnings"])
+
+    @pytest.mark.parametrize(
+        ("pages", "to_vision"),
+        [
+            # A picture of the charges an eighth of the page: OCR's no worse.
+            ([0.12], False),
+            # A scan over a quarter of it, or a whole one: the vision model.
+            ([0.27], True),
+            ([1.0, 0.01], True),  # and a logo after it doesn't undo that
+        ],
+    )
+    async def test_a_short_read_goes_to_vision_only_behind_a_scan(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+        pages: list[float],
+        to_vision: bool,
+    ):
+        # A short typed cover and pages OCR reads nothing off.
+        await _reading_on(db_session)
+        doc = pymupdf.open()
+        doc.new_page().insert_text(
+            (60, 72),
+            "FOXIMOTO (PTY) LTD  Tax invoice 1597  19/11/2025\n"
+            "Payment is due on collection, thank you.\nVAT no. 4010101010",
+            fontsize=10,
+        )
+        for n, cover in enumerate(pages):
+            page = doc.new_page()
+            side = cover**0.5
+            width, height = page.rect.width * side, page.rect.height * side
+            picture = _png((n * 40, 0, 200))
+            page.insert_image(
+                pymupdf.Rect(0, 0, width, height), stream=picture, keep_proportion=False
+            )
+        pdf = doc.tobytes()
+        doc.close()
+        layout = await document_images.pdf_layout_pages(pdf, max_pages=4)
+        assert svc.MIN_TEXT_CHARS <= len(layout.pages[0].text) < svc.MIN_OCR_CHARS
+        seen: list[Any] = []
+
+        async def _nothing(*_a: Any, **_k: Any) -> str:
+            return ""
+
+        async def _vision(_db: Any, **kw: Any) -> str:
+            seen.append(kw)
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(svc, "_ocr", _nothing)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == ("llm" if to_vision else "text")
+        assert bool(seen) is to_vision
+
+    async def test_a_pages_own_text_stays_beside_its_ocr(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Fable W6 F-1: OCR that reads more than the text layer (a logo's
+        # words) is added to it; the printed total is never dropped for it.
+        await _reading_on(db_session)
+        doc = pymupdf.open(stream=_mixed_pdf(), filetype="pdf")
+        doc.delete_page(1)
+        last = doc.new_page()
+        last.insert_text((60, 72), "Total due  R 18 913,60", fontsize=10)
+        last.insert_image(pymupdf.Rect(60, 20, 300, 60), stream=_png((200, 0, 0)))
+        pdf = doc.tobytes()
+        doc.close()
+
+        async def _ocr(*_a: Any, **_k: Any) -> str:
+            return "ACME MOTORS (PTY) LTD  Reg 2001/123456/07  VAT 4123456789"
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        sent = chat[0]["user"].split("Document text:\n", 1)[1]
+        assert "R 18 913,60" in sent
+        assert "ACME MOTORS" in sent
 
     @pytest.mark.parametrize("scanned", [False, True])
     async def test_pages_past_the_ones_read_are_named(
@@ -901,8 +1001,11 @@ class TestReadInvoice:
             (0.3, 0.9, True, None),
             (0.16, 0.7, True, None),
             (0.16, 0.7, False, None),
-            # A page number on it doesn't make a quarter-page scan a logo.
+            # A page number on it doesn't hide a scan OCR can't read.
             (0.3, 0.9, False, "Page 2 of 2"),
+            (0.16, 0.7, False, "Page 2 of 2"),
+            # A card slip a fifth of the page across and down: 4 %.
+            (0.2, 0.2, False, None),
         ],
     )
     async def test_a_receipt_scanned_onto_a_page_is_ocrd(
@@ -934,7 +1037,8 @@ class TestReadInvoice:
         pdf = doc.tobytes()
         doc.close()
         layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
-        assert layout.pages[1].image_cover == pytest.approx(width * height)
+        cover = document_images.image_cover(layout.pages[1].images, layout.pages[1].area)
+        assert cover == pytest.approx(width * height)
         ocr_calls: list[Any] = []
 
         async def _ocr(*_a: Any, **k: Any) -> str:

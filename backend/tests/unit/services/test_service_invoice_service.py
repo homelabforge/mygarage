@@ -31,9 +31,9 @@ def dec(value: str) -> Decimal:
     return Decimal(value)
 
 
-def _png() -> bytes:
+def _png(color: tuple[int, int, int] = (200, 200, 200)) -> bytes:
     buffer = io.BytesIO()
-    Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
+    Image.new("RGB", (40, 30), color).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -183,6 +183,13 @@ class TestNumbersAndDates:
             ("50.00 (non-VAT)", "50.00"),
             ("50.00 -VAT", "50.00"),
             ("50.00 - incl. VAT", "50.00"),
+            # Wave 7: a minus after the number, then at most its currency.
+            ("50.00 - USD", "-50.00"),
+            ("50.00- €", "-50.00"),
+            ("100.00-VAT", "100.00"),
+            ("45.00-hr", "45.00"),
+            ("30-day", "30"),
+            ("5-L", "5"),
             ("50.00- USD", "-50.00"),
             ("10,00- EUR", "-10.00"),
             ("50.00-EUR", "-50.00"),
@@ -266,7 +273,16 @@ class TestNumbersAndDates:
         assert svc.parse_date("05/10/98", today=TODAY) == date(1998, 10, 5)
         assert svc.parse_date("05/10/25", today=TODAY) == date(2025, 10, 5)
 
-    @pytest.mark.parametrize("printed", ["26 Nov 7:46", "Nov 26 07:46", "26 Nov 07:46:21"])
+    @pytest.mark.parametrize(
+        "printed",
+        [
+            "26 Nov 7:46",
+            "Nov 26 07:46",
+            "26 Nov 07:46:21",
+            "5 Dec 14:02:11.25",  # fractional seconds aren't a year
+            "19. Nov 13.30 Uhr",
+        ],
+    )
     def test_a_time_is_not_a_year(self, printed: str):
         # A day and a month with a time beside them: no year was printed.
         assert svc.parse_date(printed, today=TODAY) is None
@@ -328,6 +344,11 @@ class TestNumbersAndDates:
             # A dot between the day and a two-digit year: no time without am/pm.
             ("Nov 19.25", date(2025, 11, 19)),
             ("Nov.19.25", date(2025, 11, 19)),
+            # A dotted 24-hour time before the month name is a time.
+            ("7.46 Dec 12, 22", date(2022, 12, 12)),
+            ("14.30 Dec 3, 25", date(2025, 12, 3)),
+            # 25 isn't an hour: a year with a time after it.
+            ("19/Nov/25:07:46:21", date(2025, 11, 19)),
             ("11.30 am Nov 5, 26", date(2026, 11, 5)),
             ("11.30 a.m. Nov 5, 26", date(2026, 11, 5)),
             ("Do. 3 März 2026", date(2026, 3, 3)),  # a weekday's dot isn't a time's
@@ -649,6 +670,33 @@ class TestReconcileTax:
         rec = svc.reconcile(lines, subtotal=None, tax=dec("149.99"), total=dec("1150.01"))
         assert rec.costs == [dec("1000.01"), dec("43.48"), dec("-43.47")]
 
+    def test_the_rest_doesnt_take_a_line_past_its_size(self):
+        # Codex W6 R2-M1: the cent left after three 1.01s goes to the largest
+        # line, not onto one of them as 1.02.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("A", None, None, 1),
+                _line("B", None, None, 1),
+                _line("C", None, None, 1),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("149.96"), total=dec("1153.00"))
+        assert rec.costs == [dec("1000.01"), dec("1.01"), dec("1.01"), dec("1.01")]
+
+    def test_the_rest_lands_on_a_line_a_cent_within_its_size(self):
+        # Three exempt 1.00s share 3.01: the cent stays with them, as 1.01.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("A", None, None, 1),
+                _line("B", None, None, 1),
+                _line("C", None, None, 1),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("149.99"), total=dec("1153.00"))
+        assert rec.costs == [dec("1000.00"), dec("1.01"), dec("1.00"), dec("1.00")]
+
     def test_exempt_lines_a_cent_over_after_rounding_are_kept(self):
         # Codex W5-H3: 1.0133 and 0.5067 round to 1.01 and 0.51, a cent each.
         lines = svc._lines(
@@ -905,6 +953,8 @@ class TestDraft:
             "\u20131200",
             ".1200",
             "Odo .1200",
+            "Odometer \u2212 1200 km",
+            " - 1200",
         ],
     )
     def test_a_signed_reading_is_a_misread(self, printed: Any, unit: str):
@@ -913,7 +963,7 @@ class TestDraft:
             {"odometer": printed, "odometer_unit": unit}, vendors=[], today=TODAY
         )
         assert (draft["odometer_km"], draft["engine_hours"]) == (None, None)
-        assert f"Could not read the odometer {str(printed)!r}." in warnings
+        assert f"Could not read the odometer {str(printed).strip()!r}." in warnings
 
     @pytest.mark.parametrize("unit", ["min", "mm", "kg", "hl"])
     def test_a_unit_that_only_starts_like_one_is_not_one(self, unit: str):
@@ -1059,7 +1109,7 @@ class TestLayoutText:
         # A blank page isn't a scan, nor is a logo; a page-sized image may be.
         pdf = pymupdf.open(stream=self._table_pdf(), filetype="pdf")
         png = _png()
-        pdf[2].insert_image(pymupdf.Rect(400, 20, 440, 50), stream=png)
+        pdf[2].insert_image(pymupdf.Rect(400, 20, 440, 50), stream=_png((200, 0, 0)))
         # Half off the page: only what's on it counts.
         half = pdf.new_page()
         width, height = half.rect.width, half.rect.height
@@ -1083,10 +1133,32 @@ class TestLayoutText:
         turned.set_rotation(90)
         layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=7)
         pdf.close()
-        covers = [p.image_cover for p in layout.pages]
+        covers = [document_images.image_cover(p.images, p.area) for p in layout.pages]
         assert covers[:2] == [0, 0]
         assert 0 < covers[2] < 0.01
         assert covers[3:] == [1, pytest.approx(0.5), pytest.approx(0.12), pytest.approx(0.28)]
+        # The one picture wherever it's shown has the one digest; the
+        # picture off the page isn't shown at all.
+        assert len({image.digest for p in layout.pages[2:] for image in p.images}) == 2
+        assert len(layout.pages[5].images) == 2
+
+    async def test_many_images_are_summed_not_merged(self):
+        # Past the cap the exact union isn't worked out: it's quadratic in the
+        # images, and the PDF reader is one thread.
+        pdf = pymupdf.open()
+        page = pdf.new_page()
+        png = _png()
+        tiles = document_images.MAX_UNION_BOXES + 1
+        for n in range(tiles):
+            page.insert_image(
+                pymupdf.Rect(n * 5, 0, n * 5 + 5, 10), stream=png, keep_proportion=False
+            )
+        layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=1)
+        pdf.close()
+        only = layout.pages[0]
+        with patch.object(document_images, "_union_area", side_effect=AssertionError):
+            cover = document_images.image_cover(only.images, only.area)
+        assert cover == pytest.approx(tiles * 50 / only.area)
 
     async def test_one_page_renders_as_it_does_among_the_rest(self):
         pdf = self._table_pdf()

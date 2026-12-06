@@ -46,6 +46,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.i18n import SUPPORTED_CURRENCIES
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas._money import MONEY_MAX
@@ -54,6 +55,7 @@ from app.services.document_images import (
     MIN_TEXT_CHARS,
     PdfBusyError,
     PhotoTooLargeError,
+    image_cover,
     is_pdf,
     pdf_layout_pages,
     pdf_page_count,
@@ -61,7 +63,7 @@ from app.services.document_images import (
 )
 from app.services.document_prompts import prompt_for
 from app.services.read_budget import READ_BUDGET_SECONDS, ReadTimedOutError
-from app.utils.currency import is_valid_currency_code
+from app.utils.currency import get_currency_symbol, is_valid_currency_code
 from app.utils.date_order import resolve_date_order
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
@@ -74,13 +76,16 @@ KIND = "service_invoice"
 MAX_TEXT_CHARS = 14_000
 #: Less OCR text than this is a photo OCR could not read: try the vision model.
 MIN_OCR_CHARS = 150
-#: Less text than this on a page of a searchable PDF with an image on it: the
-#: page is OCR'd (a scan, a till slip, or a logo).
+#: Less text than this on a page of a searchable PDF with an image of its
+#: own (not the letterhead every page shows): the page is OCR'd (a scan, a
+#: till slip, a photo).
 MIN_PAGE_CHARS = 40
-#: Such a page is a scan when its images cover this much of it, or it has no
-#: text of its own: one OCR can't read is named in a warning, and a read that
-#: is next to nothing but such scans goes to the vision model. A logo or a
-#: letterhead on a page with a line of text isn't.
+#: Such a page that OCR reads no more off is named in a warning when its own
+#: images cover this much of it: a till slip does (58 x 80 mm is 7 % of A4),
+#: a logo, a signature or a tracking pixel doesn't.
+SLIP_COVER = 0.03
+#: Under images that cover this much of it, it's a scan: a read that comes to
+#: next to nothing but its OCR goes to the vision model.
 SCAN_COVER = 0.2
 #: The pages read, by text, OCR or the vision model alike.
 MAX_PAGES = prompt_for(KIND).max_pages
@@ -113,14 +118,19 @@ _DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2212\ufe63\uff0
 _CURRENCY = r"[^\W\d_]{0,3}[^\w\s]?"
 #: A minus is the number's own: right before it or its currency ("-50",
 #: "R -50", "-R 50"), never a hyphen between two letters ("Non-VAT 50");
-#: or right after it: glued to it ("50.00-", "10,00- EUR"), or after a space
-#: but not before a word ("50.00 -", not "50.00 -VAT"); or brackets round it
-#: and its currency alone.
+#: or right after it, with at most its currency after that ("50.00-",
+#: "50.00 - USD", "10,00- EUR"; not "100.00-VAT" or "30-day"); or brackets
+#: round it and its currency alone.
 _MINUS_BEFORE = re.compile(rf"(?:(?<![^\W\d_])-|-(?![^\W\d_]))\s*{_CURRENCY}\s*$")
-_MINUS_AFTER = re.compile(r"-|\s+-(?!\s*[^\W\d_])")
+_MINUS_AFTER = re.compile(r"\s*-\s*(\S*)\s*")
+#: The currencies an invoice prints after a minus: the app's, code or symbol.
+_CURRENCY_WORDS = frozenset(
+    word.casefold() for code in SUPPORTED_CURRENCIES for word in (code, get_currency_symbol(code))
+)
 #: A label's dash before a reading: glued to the label ("KM-112625") or on
-#: its own ("Kms: - 112625"). One glued to the number ("KM -1200") is a minus.
-_LABEL_DASH = re.compile(r"(?:(?<=[^\W\d_])-\s*|\s-\s+)$")
+#: its own after one ("Kms: - 112625"). One glued to the number ("KM -1200"),
+#: or with no label before it (" - 1200"), is a minus.
+_LABEL_DASH = re.compile(r"(?:(?<=[^\W\d_])-\s*|(?:(?<=[^\W\d_])|(?<=:))\s+-\s+)$")
 _BRACKET_BEFORE = re.compile(rf"\(\s*{_CURRENCY}\s*$")
 _BRACKET_AFTER = re.compile(rf"\s*{_CURRENCY}\s*\)")
 
@@ -170,7 +180,16 @@ def _number(value: Any, *, whole: bool = False) -> Decimal | None:
     return parsed.number if (parsed := _parse(value, whole=whole)) else None
 
 
+def _minus_after(tail: str) -> bool:
+    found = _MINUS_AFTER.fullmatch(tail)
+    return found is not None and (
+        not found[1] or found[1].rstrip(".").casefold() in _CURRENCY_WORDS
+    )
+
+
 def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | None:
+    if not signed and "\u2212" in value:
+        return None  # a typeset minus is never a reading's label dash
     value = value.translate(_DASHES)
     tokens = list(_NUMBER_TOKEN.finditer(value))
     if len(tokens) != 1:
@@ -184,7 +203,7 @@ def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | No
     # "85,-" is whole units, not a minus: its tail starts at the comma.
     negative = bool(
         _MINUS_BEFORE.search(head)
-        or _MINUS_AFTER.match(tail)
+        or _minus_after(tail)
         or (_BRACKET_BEFORE.search(head) and _BRACKET_AFTER.match(tail))
     )
     # A space or an apostrophe only ever joins a group of three: it's gone, and
@@ -314,9 +333,15 @@ def _numeric_dates(text: str, month_first: bool, today: date) -> Iterator[_Found
 
 
 #: Words and numbers; a clock time is one token, no number: "7:46",
-#: "14:02:11", and a dotted one only before am/pm ("1.30 pm"; "Nov 19.25" is
-#: a day and a year).
-_DATE_WORDS = re.compile(r"[^\W\d_]+|\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}\.\d{2}(?=\s?[ap]m\b)|\d+")
+#: "14:02:11.25" (not "25:07": 25 is no hour), and a dotted one before am/pm
+#: or Uhr ("1.30 pm", "13.30 Uhr"). Without one, "Nov 19.25" is a day and a
+#: year; ``_month_name_dates`` reads "7.46 Dec 12, 22" as a time.
+_DATE_WORDS = re.compile(
+    r"[^\W\d_]+"
+    r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?!\d)"
+    r"|\d{1,2}\.\d{2}(?=\s?(?:[ap]m|uhr)\b)"
+    r"|\d+"
+)
 
 
 def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
@@ -334,6 +359,8 @@ def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
         start = at_months[n - 1] + 1 if n else 0
         end = at_months[n + 1] if n + 1 < len(at_months) else len(words)
         before = [i for i in range(max(start, at - 2), at) if words[i].isdigit()][-1:]
+        if before and re.search(r"\d\.$", text[: tokens[before[0]][1]]):
+            before = []  # a dotted time's minutes ("7.46 Dec 12, 22"), no day or year
         after = [i for i in range(at + 1, min(end, at + 4)) if words[i].isdigit()]
         # (where it starts, the day, the year): before and after the month name
         # both, when both fit; ``parse_date`` ranks them.
@@ -718,7 +745,7 @@ def _without_tax(
     others = {i: v for i, v in enumerate(reading) if v is not None and costs[i] is None}
     others_gross = sum(others.values(), Decimal(0))
     left = net - _sum(costs)
-    share = left / others_gross if others_gross else Decimal(0)
+    share = left / others_gross if others_gross else factor
     among = list(others)
     # Taking tax off leaves a line its size or less, to the cent. Past that,
     # or nothing left, the rest is the exact lines' own rounding on lines
@@ -731,7 +758,13 @@ def _without_tax(
         share, among = factor, []
     for i, value in others.items():
         costs[i] = _money(value * share)
-    _settle(costs, net, among=among)
+    settled = list(costs)
+    _settle(settled, net, among=among)
+    if any(abs(settled[i] or 0) > abs(v) + CENT for i, v in others.items()):
+        # The rest would take one of them past its size: the largest of all.
+        settled = list(costs)
+        _settle(settled, net)
+    costs = settled
     priced = [i for i in others if costs[i]]
     if len(priced) < 2:
         return costs, False  # one line takes what's left: no split to guess
@@ -1058,11 +1091,13 @@ async def _pdf_text(
     file_bytes: bytes, filename: str | None, content_type: str | None
 ) -> _OfflineText:
     """A PDF's text page by page, or its OCR whole for a scan (too little
-    text in the pages read, or none readable). A page with an image and next
-    to no text may hold a scan behind a searchable one (a typed cover, the
-    charges scanned, a till slip): it's OCR'd, and its OCR used when that
-    reads more. A scan that stays next to empty is named in a warning; a
-    short page of text is just short."""
+    text in the pages read, or none readable). A page with next to no text
+    and an image of its own may hold a scan behind a searchable one (a typed
+    cover, the charges scanned, a till slip): it's OCR'd, and the OCR added
+    to its text when that reads more; the text layer is never dropped. One
+    that stays next to empty is named in a warning. An image also shown on a
+    page of text is the letterhead (a logo, a banner, a background); a short
+    page of text is just short."""
     try:
         layout = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
     except PdfBusyError, ReadTimedOutError:
@@ -1079,22 +1114,31 @@ async def _pdf_text(
     source = "text"
     warnings: list[str] = []
     scanned = False
+    letterhead = {
+        image.digest
+        for page in layout.pages
+        if len(page.text) >= MIN_PAGE_CHARS
+        for image in page.images
+    }
     for index, page in enumerate(layout.pages):
-        text = page.text
-        if len(text) >= MIN_PAGE_CHARS or not page.image_cover:
-            texts.append(text)
+        # A page of text shows only letterhead, by the set's making.
+        own = [image for image in page.images if image.digest not in letterhead]
+        if not own:
+            texts.append(page.text)
             continue
         ocr = await _ocr(file_bytes, filename, content_type, page=index)
-        if len(ocr) > len(text):
-            text, source = ocr, "ocr"
-        if page.image_cover >= SCAN_COVER or not page.text:
-            scanned = True
-            if len(text) < MIN_PAGE_CHARS:
-                warnings.append(
-                    f"Next to no text could be read from page {index + 1}, a scan: if it "
-                    "has charges, add them before saving."
-                )
-        texts.append(text)
+        if len(ocr) > len(page.text):
+            texts.append("\n".join(filter(None, [page.text, ocr])))
+            source = "ocr"
+        else:
+            texts.append(page.text)
+        cover = image_cover(own, page.area)
+        if len(ocr) < MIN_PAGE_CHARS and cover >= SLIP_COVER:
+            warnings.append(
+                f"Next to no text could be read from page {index + 1}, which holds an image: "
+                "if it has charges, add them before saving."
+            )
+        scanned = scanned or cover >= SCAN_COVER
     joined = "\n\n".join(t for t in texts if t)
     return _OfflineText(joined, source, warnings, scanned, layout.page_count)
 
