@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -647,3 +647,62 @@ class ServiceVisitListResponse(BaseModel):
             ]
         }
     }
+
+
+class ServiceInvoiceDraftLine(BaseModel):
+    """One line read off a workshop invoice: its cost is before tax."""
+
+    description: str
+    cost: Decimal | None = None
+    kind: str | None = Field(
+        default=None, description="labour, part, fee or other, as the model read it"
+    )
+    notes: str | None = None
+
+
+class ServiceInvoiceDraft(BaseModel):
+    """What a workshop invoice would fill in a service visit. Nothing is saved."""
+
+    date: date_type | None = None
+    odometer_km: Decimal | None = None
+    engine_hours: Decimal | None = Field(
+        default=None, description="The hour meter, when the invoice prints hours, not distance"
+    )
+    vendor_name: str | None = Field(default=None, description="The workshop as printed")
+    vendor_id: int | None = Field(
+        default=None, description="The address-book vendor it matched, if one did"
+    )
+    invoice_number: str | None = None
+    currency: str | None = None
+    tax_amount: Decimal | None = None
+    misc_fees: Decimal | None = Field(
+        default=None, description="The fee lines (levies, disposal, call-out) summed, before tax"
+    )
+    total: Decimal | None = Field(default=None, description="The invoice's own total, with tax")
+    notes: str | None = None
+    line_items: list[ServiceInvoiceDraftLine] = Field(default_factory=list)
+    fee_lines: list[ServiceInvoiceDraftLine] = Field(
+        default_factory=list, description="The lines that went to misc_fees, for the summary"
+    )
+
+
+class ServiceInvoiceReadResponse(BaseModel):
+    """Response of POST /service-visits/read-invoice."""
+
+    draft: ServiceInvoiceDraft
+    source: Literal["text", "ocr", "llm"] = Field(
+        ...,
+        description=(
+            "text: the PDF's own text, read by the text model; ocr: the photo or scan's "
+            "OCR text, read by the text model; llm: the images, read by the vision model"
+        ),
+    )
+    model: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    attachable: bool = Field(
+        default=False,
+        description=(
+            "Whether the visit's attachments would take this file (a HEIC or WebP photo "
+            "can be read but not attached)"
+        ),
+    )

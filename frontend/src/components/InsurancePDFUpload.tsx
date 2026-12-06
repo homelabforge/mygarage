@@ -2,7 +2,12 @@ import { useState, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../services/api'
 import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut, statusDetail } from '../utils/httpErrorHandler'
-import { isAiNotConfigured, visionConsentHost } from '../services/registrationCertificateService'
+import {
+  consentParams,
+  isAiNotConfigured,
+  visionConsentAsk,
+  type FileConsentAsk,
+} from '../services/registrationCertificateService'
 import type { InsurancePDFParseResponse } from '../types/insurance'
 import { CloudUpload, AlertTriangle, CheckCircle } from 'lucide-react'
 import { Button, Card, Chip, Dialog } from './ui'
@@ -85,7 +90,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
   const [dragActive, setDragActive] = useState(false)
   // Set while the server waits for a yes before sending a scan to this host,
   // with the file it asked about: a yes only ever sends that one.
-  const [consent, setConsent] = useState<{ host: string; file: File } | null>(null)
+  const [consent, setConsent] = useState<FileConsentAsk | null>(null)
   // The file picked right now, for a request that answers after the pick changed.
   const selectedRef = useRef<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -135,11 +140,10 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     setConsent(null)
   }
 
-  const handleUpload = async (consented: File | null = null) => {
+  const handleUpload = async (consented: { file: File; endpoint: string } | null = null) => {
     // With consent, only the file it was asked for, and only while it's still the pick.
-    const submitted = consented ?? file
-    if (!submitted || (consented !== null && consented !== selectedRef.current)) return
-    const allowExternalVision = consented !== null
+    const submitted = consented?.file ?? file
+    if (!submitted || (consented !== null && consented.file !== selectedRef.current)) return
 
     setUploading(true)
     setError(null)
@@ -154,8 +158,8 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
         headers: {
           'Content-Type': 'multipart/form-data',
         },
-        // Only after the person said yes to the host the server named.
-        ...(allowExternalVision ? { params: { allow_external_vision: true } } : {}),
+        // Only after the person said yes to the endpoint the server named.
+        ...(consented ? { params: consentParams(consented.endpoint) } : {}),
       })
 
       // An answer about a file that's no longer picked never fills the form.
@@ -164,9 +168,9 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
     } catch (err) {
       // Same for a failure, consent included: the new pick parses on its own.
       if (submitted !== selectedRef.current) return
-      const host = visionConsentHost(err)
-      if (host !== null) {
-        setConsent({ host, file: submitted })
+      const asked = visionConsentAsk(err)
+      if (asked !== null) {
+        setConsent({ ...asked, file: submitted })
       } else if (isPhotoUnreadable(err)) {
         setError(t('insurancePdfUpload.photoUnreadable'))
       } else if (isPhotoTooLarge(err)) {
@@ -278,7 +282,7 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
             <div className="mt-4">
               <VisionConsentPrompt
                 host={consent.host}
-                onConfirm={() => void handleUpload(consent.file)}
+                onConfirm={() => void handleUpload(consent)}
                 onCancel={() => setConsent(null)}
               />
             </div>

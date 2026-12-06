@@ -19,8 +19,9 @@ import io
 import logging
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, NamedTuple, cast
 
 from PIL import Image, ImageOps
 
@@ -248,6 +249,153 @@ async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
     return await _on_pymupdf_thread(wait, _pdf_text, pdf_bytes)
 
 
+#: Past this many images on a page their areas are summed, capped at the box
+#: round them all, rather than merged: the exact union is quadratic in them,
+#: and the PDF reader is one thread.
+MAX_UNION_BOXES = 100
+
+
+class PageImage(NamedTuple):
+    """An image shown on a page: its picture, as the PDF describes it without
+    decoding it (width, height, stored size: the same picture on two pages
+    is the same), and its box as the page is shown, clipped to it."""
+
+    picture: tuple[int, int, int]
+    box: tuple[float, float, float, float]
+
+
+class LayoutPage(NamedTuple):
+    """One page's words as laid out, the images shown on it, and its area."""
+
+    text: str
+    images: tuple[PageImage, ...]
+    area: float
+
+
+class PdfLayout(NamedTuple):
+    """The pages read, and how many the PDF has."""
+
+    pages: list[LayoutPage]
+    page_count: int
+
+
+def _union_area(boxes: list[tuple[float, float, float, float]]) -> float:
+    """The area under (x0, y0, x1, y1) boxes, an overlap counted once: in each
+    slab between two box edges, the boxes across it merge into runs."""
+    edges = sorted({x for box in boxes for x in (box[0], box[2])})
+    area = 0.0
+    for left, right in zip(edges, edges[1:], strict=False):
+        runs = sorted((y0, y1) for x0, y0, x1, y1 in boxes if x0 <= left and x1 >= right)
+        top = bottom = None
+        for y0, y1 in runs:
+            if bottom is None or y0 > bottom:
+                if top is not None and bottom is not None:
+                    area += (bottom - top) * (right - left)
+                top, bottom = y0, y1
+            else:
+                bottom = max(bottom, y1)
+        if top is not None and bottom is not None:
+            area += (bottom - top) * (right - left)
+    return area
+
+
+def image_cover(images: Iterable[PageImage], area: float) -> float:
+    """How much of a page of ``area`` the ``images`` cover, 0 to 1, an overlap
+    counted once; past ``MAX_UNION_BOXES`` of them, their areas summed, but
+    no more than the box round them all."""
+    boxes = [image.box for image in images]
+    if len(boxes) > MAX_UNION_BOXES:
+        x0s, y0s, x1s, y1s = zip(*boxes, strict=True)
+        round_them = (max(x1s) - min(x0s)) * (max(y1s) - min(y0s))
+        return min(sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in boxes), round_them) / area
+    return _union_area(boxes) / area
+
+
+def _page_images(page: Any) -> tuple[PageImage, ...]:
+    import pymupdf
+
+    # Displayed, inline ones too; not just referenced (a shared resource list).
+    # Their boxes are on the page as stored: turned the way it's shown, and
+    # only the part on it counts. Never hashes=True: that decodes each image
+    # every time it's drawn.
+    rect, turn = page.rect, page.rotation_matrix
+    images: list[PageImage] = []
+    for info in page.get_image_info():
+        box = (pymupdf.Rect(info["bbox"]) * turn) & rect
+        # A box off the page comes back inside out, and would take area away.
+        if not box.is_empty:
+            picture = (info["width"], info["height"], info["size"])
+            images.append(PageImage(picture, (box.x0, box.y0, box.x1, box.y1)))
+    return tuple(images)
+
+
+def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
+    import pymupdf
+
+    pages: list[LayoutPage] = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for index, page in enumerate(doc.pages()):
+            if index >= max_pages:
+                break
+            images = _page_images(page)
+            area = page.rect.get_area()
+            found = page.get_text("words")
+            # "words" is a list of (x0, y0, x1, y1, text, ...); the stub says str | list | dict.
+            if not isinstance(found, list):
+                pages.append(LayoutPage("", images, area))
+                continue
+            entries = cast(list[tuple[Any, ...]], found)
+            words = sorted(entries, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
+            rows: list[tuple[float, list[tuple[Any, ...]]]] = []
+            for word in words:
+                middle = (word[1] + word[3]) / 2
+                height = word[3] - word[1]
+                if rows and abs(rows[-1][0] - middle) <= height * 0.45:
+                    rows[-1][1].append(word)
+                else:
+                    rows.append((middle, [word]))
+            out: list[str] = []
+            for _, row in rows:
+                row.sort(key=lambda w: w[0])
+                line = ""
+                previous = None
+                for word in row:
+                    if previous is not None:
+                        gap = word[0] - previous[2]
+                        line += "  |  " if gap > (previous[3] - previous[1]) * 1.2 else " "
+                    line += word[4]
+                    previous = word
+                out.append(line)
+            pages.append(LayoutPage("\n".join(out), images, area))
+        return PdfLayout(pages, doc.page_count)
+
+
+def _pdf_page_count(pdf_bytes: bytes) -> int:
+    import pymupdf
+
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        return doc.page_count
+
+
+async def pdf_page_count(pdf_bytes: bytes, *, wait: float | None = None) -> int:
+    """How many pages the PDF has. ``wait`` caps the wait for the reader."""
+    return await _on_pymupdf_thread(wait, _pdf_page_count, pdf_bytes)
+
+
+async def pdf_layout_pages(
+    pdf_bytes: bytes, *, max_pages: int, wait: float | None = None
+) -> PdfLayout:
+    """The first ``max_pages`` pages' words, a page each ("" for a page with
+    no text layer), one printed row per line, columns separated by `` | ``;
+    and the PDF's page count. ``wait`` caps the wait for the reader.
+
+    Plain text puts every table cell on its own line, column by column, which
+    leaves a model to guess which price belongs to which part. Grouping words
+    by their vertical centre keeps a row together.
+    """
+    return await _on_pymupdf_thread(wait, _pdf_layout_pages, pdf_bytes, max_pages)
+
+
 def _render_pixels(width: float, height: float, zoom: float) -> int:
     """The most pixels a page renders to at ``zoom``: MuPDF rounds each side out."""
     return (math.floor(width * zoom) + 1) * (math.floor(height * zoom) + 1)
@@ -267,7 +415,11 @@ def _fitted_zoom(width: float, height: float, zoom: float) -> float | None:
 
 
 def _render_pdf_pages(
-    pdf_bytes: bytes, max_pages: int, zoom: float, stop: threading.Event | None = None
+    pdf_bytes: bytes,
+    max_pages: int,
+    zoom: float,
+    stop: threading.Event | None = None,
+    only_page: int | None = None,
 ) -> list[bytes]:
     import pymupdf
 
@@ -277,6 +429,8 @@ def _render_pdf_pages(
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
+            if only_page is not None and index != only_page:
+                continue
             if stop is not None and stop.is_set():
                 logger.info("Stopped rendering a PDF after %d pages: nobody waits for it", index)
                 return pages
@@ -303,16 +457,30 @@ def _render_pdf_pages(
 
 
 async def render_pdf_pages(
-    pdf_bytes: bytes, *, max_pages: int, zoom: float = _PDF_ZOOM, wait: float | None = None
+    pdf_bytes: bytes,
+    *,
+    max_pages: int,
+    zoom: float = _PDF_ZOOM,
+    wait: float | None = None,
+    only_page: int | None = None,
 ) -> list[bytes]:
-    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``.
-    ``wait`` caps the wait for the reader."""
+    """The first ``max_pages`` pages as PNGs, each within ``MAX_OCR_PIXELS``;
+    of those, just ``only_page`` (0-based) when given. ``wait`` caps the wait
+    for the reader."""
     # A render whose wait ended stops after the page it's on, so the next job on
     # the reader (this request's vision render, say) doesn't wait out the rest.
     # PyMuPDF can't be stopped mid-page; the read's own budget bounds that one.
     stop = threading.Event()
     try:
-        return await _on_pymupdf_thread(wait, _render_pdf_pages, pdf_bytes, max_pages, zoom, stop)
+        return await _on_pymupdf_thread(
+            wait,
+            _render_pdf_pages,
+            pdf_bytes,
+            max_pages,
+            zoom,
+            stop,
+            only_page,
+        )
     finally:
         stop.set()
 
@@ -351,8 +519,10 @@ async def to_images(
     max_side: int = 1600,
     quality: int = 85,
     max_total_bytes: int = 2_000_000,
+    only_page: int | None = None,
 ) -> list[tuple[bytes, str]]:
     """The document as JPEG ``(bytes, mime)`` pairs, bounded as described above.
+    ``only_page`` (0-based) picks one page of a PDF out of the first ``max_pages``.
 
     Raises ValueError for a file neither PyMuPDF nor Pillow can open, and its
     PhotoTooLargeError subclass for a photo over the pixel budget. A render
@@ -360,7 +530,11 @@ async def to_images(
     """
     photo = not is_pdf(filename, content_type)
     try:
-        pages = [file_bytes] if photo else await render_pdf_pages(file_bytes, max_pages=max_pages)
+        pages = (
+            [file_bytes]
+            if photo
+            else await render_pdf_pages(file_bytes, max_pages=max_pages, only_page=only_page)
+        )
         sources = await asyncio.to_thread(_open_sources, pages, photo=photo) if pages else []
     except PdfBusyError, PdfOutOfTimeError, PhotoTooLargeError:
         raise

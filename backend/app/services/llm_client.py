@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import ipaddress
 import json
@@ -19,11 +20,11 @@ import logging
 import re
 import socket
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import read_budget
@@ -61,6 +62,20 @@ OPENROUTER_HEADERS = {
 #: outside the household's network and the request carries no consent.
 VISION_CONSENT_REQUIRED = "vision_consent_required"
 
+#: The person's yes, as the request carries it back: the ``endpoint`` of the
+#: 409 they answered. A yes to one endpoint is no yes to another, so a change
+#: of ``llm_base_url`` between the question and the answer asks again.
+ApprovedEndpoint = Annotated[
+    str | None,
+    Query(
+        max_length=64,
+        description=(
+            "The `endpoint` of the 409 `vision_consent_required` the person said yes to: "
+            "consent to send the document to that model outside the network"
+        ),
+    ),
+]
+
 #: Carrier-grade NAT space: Tailscale hands out addresses from it, and
 #: ``ipaddress`` does not count it as private.
 _SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
@@ -71,6 +86,12 @@ _locality_cache: TTLCache[str, bool] = TTLCache(ttl_seconds=300.0, max_size=32)
 def clear_locality_cache() -> None:
     """Forget every cached locality answer (tests, and a settings change)."""
     _locality_cache.clear()
+
+
+def endpoint_id(base_url: str) -> str:
+    """What a 409 names an endpoint by and its answer carries back: a digest
+    of the base URL, so a credential in the URL isn't handed to the page."""
+    return hashlib.sha256(base_url.encode()).hexdigest()[:32]
 
 
 def endpoint_host(base_url: str) -> str | None:
@@ -140,17 +161,28 @@ async def is_local_endpoint(base_url: str) -> bool:
     return local
 
 
-async def require_vision_consent(db: AsyncSession, *, allow_external: bool) -> str:
+async def require_vision_consent(db: AsyncSession, *, approved_endpoint: str | None) -> str:
     """The base URL a document may go to, or 409 ``vision_consent_required``
-    when it is outside the network and the person has not said yes; nothing
-    is sent before it. Pass the URL back to ``vision_completion``: re-reading
-    the setting would let a change in between send it somewhere unchecked."""
+    when it is outside the network and the person has not said yes to this
+    endpoint; nothing is sent before it. The 409 names the ``host`` for the
+    question and the ``endpoint`` the answer carries back (``approved_endpoint``);
+    a yes to the URL before a settings change is no yes to the one after it.
+    Pass the URL back to ``vision_completion``: re-reading the setting would
+    let a change in between send it somewhere unchecked."""
     base_url = await _base_url(db)
-    if allow_external or await is_local_endpoint(base_url):
+    endpoint = endpoint_id(base_url)
+    # Not a secret: every 409 hands it out, so a plain compare.
+    if approved_endpoint == endpoint:
+        return base_url
+    if await is_local_endpoint(base_url):
         return base_url
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
-        detail={"code": VISION_CONSENT_REQUIRED, "host": endpoint_host(base_url) or ""},
+        detail={
+            "code": VISION_CONSENT_REQUIRED,
+            "host": endpoint_host(base_url) or "",
+            "endpoint": endpoint,
+        },
     )
 
 
@@ -320,10 +352,14 @@ async def chat_completion(
     user: str,
     temperature: float = 0,
     timeout: float = 60.0,
+    max_tokens: int | None = None,
+    base_url: str | None = None,
 ) -> str:
-    """A text-only completion with ``llm_model``."""
+    """A text-only completion with ``llm_model``. A document's text passes the
+    ``base_url`` that ``require_vision_consent`` approved, as for a vision call,
+    and its prompt's ``max_tokens``; without one the endpoint's default holds."""
     model = await setting(db, LLM_MODEL_SETTING, DEFAULT_MODEL)
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
@@ -331,7 +367,9 @@ async def chat_completion(
         ],
         "temperature": temperature,
     }
-    return await _post_chat(db, payload, timeout=timeout)
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    return await _post_chat(db, payload, timeout=timeout, base_url=base_url)
 
 
 async def vision_model(db: AsyncSession) -> str:

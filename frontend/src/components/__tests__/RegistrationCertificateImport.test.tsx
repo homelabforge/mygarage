@@ -97,7 +97,7 @@ describe('RegistrationCertificateImport', () => {
     expect(read).not.toBeDisabled()
     fireEvent.click(read)
 
-    await waitFor(() => expect(onParsed).toHaveBeenCalledWith(PARSE, file, false))
+    await waitFor(() => expect(onParsed).toHaveBeenCalledWith(PARSE, file, null))
     const [url, body, config] = mockedApi.post.mock.calls[0] as [string, FormData, { params?: unknown }]
     expect(url).toBe('/registration-certificate/parse')
     expect(body.get('file')).toBe(file)
@@ -198,7 +198,7 @@ describe('RegistrationCertificateImport', () => {
     mockedApi.post
       .mockRejectedValueOnce({
         message: 'Request failed with status code 409',
-        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
       })
       .mockResolvedValueOnce({ data: { ...PARSE, source: 'llm', model: 'llava', pages: 1 } })
     const onParsed = vi.fn()
@@ -216,16 +216,16 @@ describe('RegistrationCertificateImport', () => {
     fireEvent.click(screen.getByRole('button', { name: 'visionConsent.send' }))
     await waitFor(() => expect(onParsed).toHaveBeenCalled())
     expect(onParsed.mock.calls[0][1]).toBe(file)
-    expect(onParsed.mock.calls[0][2]).toBe(true)
+    expect(onParsed.mock.calls[0][2]).toBe('ep-openrouter')
     const [, , config] = mockedApi.post.mock.calls[1] as [string, FormData, { params?: unknown }]
-    expect(config.params).toEqual({ country: 'FR', allow_external_vision: true })
+    expect(config.params).toEqual({ country: 'FR', approved_endpoint: 'ep-openrouter' })
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('cancelling the consent question sends nothing more', async () => {
     mockedApi.get.mockResolvedValue(publicSettings(true))
     mockedApi.post.mockRejectedValueOnce({
-      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'api.openai.com' } } },
+      response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'api.openai.com', endpoint: 'ep-openai' } } },
     })
     const onParsed = vi.fn()
     renderImport({ onParsed })
@@ -245,7 +245,7 @@ describe('RegistrationCertificateImport', () => {
     mockedApi.get.mockResolvedValue(publicSettings(true))
     mockedApi.post
       .mockRejectedValueOnce({
-        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai' } } },
+        response: { status: 409, data: { detail: { code: 'vision_consent_required', host: 'openrouter.ai', endpoint: 'ep-openrouter' } } },
       })
       .mockResolvedValueOnce({
         data: { document: { id: 1 }, applied: [], skipped: [], inspection_due_recorded: false, parse: PARSE },
@@ -261,7 +261,7 @@ describe('RegistrationCertificateImport', () => {
 
     await waitFor(() => expect(onImported).toHaveBeenCalled())
     const [, , config] = mockedApi.post.mock.calls[1] as [string, FormData, { params?: unknown }]
-    expect(config.params).toEqual({ allow_external_vision: true })
+    expect(config.params).toEqual({ approved_endpoint: 'ep-openrouter' })
   })
 
   it('imports onto a vehicle, with the overwrite switch, and reports what was applied', async () => {

@@ -29,12 +29,31 @@ export function isAiNotConfigured(error: unknown): boolean {
   return conflictDetail(error) === AI_READING_NOT_CONFIGURED
 }
 
-/** The host the document would go to, when the server asked for consent; else null. */
-export function visionConsentHost(error: unknown): string | null {
+/** What the server asked consent for: the host to show the person, and the
+ *  endpoint a yes carries back. A yes names that endpoint, so a settings
+ *  change between the question and the answer asks again. */
+export interface VisionConsentAsk {
+  host: string
+  endpoint: string
+}
+
+/** The question about one file, which a yes sends again. */
+export interface FileConsentAsk extends VisionConsentAsk {
+  file: File
+}
+
+/** The consent the server asked for; else null. */
+export function visionConsentAsk(error: unknown): VisionConsentAsk | null {
   const detail = conflictDetail(error)
   if (!detail || typeof detail !== 'object') return null
-  const { code, host } = detail as { code?: unknown; host?: unknown }
-  return code === VISION_CONSENT_REQUIRED ? (typeof host === 'string' ? host : '') : null
+  const { code, host, endpoint } = detail as { code?: unknown; host?: unknown; endpoint?: unknown }
+  if (code !== VISION_CONSENT_REQUIRED) return null
+  return { host: typeof host === 'string' ? host : '', endpoint: typeof endpoint === 'string' ? endpoint : '' }
+}
+
+/** The query a read carries once the person said yes to `endpoint`. */
+export function consentParams(endpoint: string | null | undefined): { approved_endpoint?: string } {
+  return endpoint ? { approved_endpoint: endpoint } : {}
 }
 
 /** A PDF is read from its own text when it has one; a photo needs the vision model. */
@@ -45,8 +64,8 @@ export function isPdf(file: File): boolean {
 export interface ImportOptions {
   /** Replace values already set on the vehicle (never the VIN). */
   overwrite?: boolean
-  /** The person's yes to a vision model outside the network. */
-  allowExternalVision?: boolean
+  /** The endpoint the person said yes to sending the file to (outside the network). */
+  approvedEndpoint?: string | null
   /** The parse route's token for this same file. */
   parseToken?: string | null
   /** The suggested tax records to create, by certificate code. */
@@ -58,13 +77,13 @@ export const registrationCertificateService = {
   async parse(
     file: File,
     country?: string | null,
-    allowExternalVision = false,
+    approvedEndpoint: string | null = null,
   ): Promise<RegistrationParseResponse> {
     const form = new FormData()
     form.append('file', file)
     const params = {
       ...(country ? { country } : {}),
-      ...(allowExternalVision ? { allow_external_vision: true } : {}),
+      ...consentParams(approvedEndpoint),
     }
     const response = await api.post<RegistrationParseResponse>('/registration-certificate/parse', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -90,7 +109,7 @@ export const registrationCertificateService = {
     for (const code of options.taxCodes ?? []) form.append('tax_codes', code)
     const params = {
       ...(options.overwrite ? { overwrite: true } : {}),
-      ...(options.allowExternalVision ? { allow_external_vision: true } : {}),
+      ...consentParams(options.approvedEndpoint),
     }
     const response = await api.post<RegistrationImportResponse>(
       `/vehicles/${vin}/registration-certificate`,

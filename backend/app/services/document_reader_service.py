@@ -7,19 +7,21 @@ The strategy, in order:
    network): the result carries ``raw_text`` and the kind's own regex parser
    does the rest. ``source`` is ``"text"``.
 2. Otherwise, when ``llm_document_reading_enabled`` is on, the document is
-   turned into at most two JPEG images (`document_images`) and sent to the
-   configured vision model with the kind's prompt (`document_prompts`). The
-   JSON answer is reduced to the prompt's keys and scalar values; every
-   value is still for the kind's parser to validate before it is applied,
-   because a model guesses. ``source`` is ``"llm"``.
+   turned into JPEG images, a page each up to the prompt's ``max_pages``
+   (`document_images`), and sent to the configured vision model with the
+   kind's prompt (`document_prompts`). The JSON answer is reduced to the
+   prompt's keys and scalar values; every value is still for the kind's
+   parser to validate before it is applied, because a model guesses.
+   ``source`` is ``"llm"``.
 3. Otherwise the request fails with 409 and the code
    ``ai_reading_not_configured``, which the UI turns into "configure AI
    document reading in Settings, or type the values by hand".
 
 Before step 2 sends anything, an endpoint outside the household's network
-(``llm_client.is_local_endpoint``) needs the person's consent: without
-``allow_external_vision`` the read stops with 409
-``{"code": "vision_consent_required", "host": ...}`` and no model is called.
+(``llm_client.is_local_endpoint``) needs the person's consent: until the
+request carries the ``endpoint`` they said yes to (``approved_endpoint``),
+the read stops with 409 ``{"code": "vision_consent_required", "host": ...,
+"endpoint": ...}`` and no model is called.
 Only the server can say whether a PDF has a text layer, so the question is
 asked here and not guessed by the browser.
 
@@ -48,6 +50,9 @@ logger = logging.getLogger(__name__)
 DOCUMENT_READING_SETTING = "llm_document_reading_enabled"
 #: The 409 detail the frontend matches on.
 AI_READING_NOT_CONFIGURED = "ai_reading_not_configured"
+#: What a page's JPEG may take of the request: two pages fill the 2 MB every
+#: read has always sent.
+PAGE_BYTES = 1_000_000
 
 Source = Literal["text", "llm"]
 
@@ -106,13 +111,17 @@ async def read_document(
     file_bytes: bytes,
     filename: str | None,
     content_type: str | None,
-    allow_external_vision: bool = False,
+    approved_endpoint: str | None = None,
     offline_read_done: bool = False,
+    checked_base_url: str | None = None,
 ) -> DocumentReadResult:
     """See the module docstring. Raises 409 when neither path can read the
     file, or when the vision model is outside the network and
-    ``allow_external_vision`` is not set. ``offline_read_done`` says the caller
-    already read the text layer and OCR'd the scan, so it isn't asked again."""
+    ``approved_endpoint`` is not the one it's at. ``offline_read_done`` says the
+    caller already read the text layer and OCR'd the scan, so it isn't asked
+    again. ``checked_base_url`` is the URL the caller's own
+    ``require_vision_consent`` returned: the images go there and consent isn't
+    asked again."""
     prompt = prompt_for(kind)
 
     if (
@@ -128,10 +137,18 @@ async def read_document(
     if not await reading_enabled(db):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AI_READING_NOT_CONFIGURED)
 
-    base_url = await llm_client.require_vision_consent(db, allow_external=allow_external_vision)
+    base_url = checked_base_url or await llm_client.require_vision_consent(
+        db, approved_endpoint=approved_endpoint
+    )
 
     try:
-        images = await to_images(file_bytes, filename, content_type)
+        images = await to_images(
+            file_bytes,
+            filename,
+            content_type,
+            max_pages=prompt.max_pages,
+            max_total_bytes=PAGE_BYTES * prompt.max_pages,
+        )
     except PhotoTooLargeError:
         # Its own 422, so the page can say what's wrong instead of "unreadable".
         raise
@@ -144,6 +161,7 @@ async def read_document(
         user_text=prompt.user_text,
         images=images,
         base_url=base_url,
+        max_tokens=prompt.max_tokens,
     )
     raw = llm_client.extract_json_object(str(content))
     fields, warnings = coerce_fields(raw, prompt.keys)

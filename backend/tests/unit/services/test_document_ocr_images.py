@@ -1071,7 +1071,9 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
         time.sleep(1)
         return ""
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
+    def _slow_render(
+        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
+    ) -> list[bytes]:
         time.sleep(1)
         return [_png_page()] * max_pages
 
@@ -1108,8 +1110,12 @@ async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
     held the reader, so that's this scan's time running out, not a busy reader:
     it reads as nothing instead of a 503."""
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.0)
+    ran: list[bool] = []
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
+    def _slow_render(
+        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
+    ) -> list[bytes]:
+        ran.append(True)
         time.sleep(4)
         return []
 
@@ -1120,6 +1126,8 @@ async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
         assert time.monotonic() - began < 2.6
     finally:
         drain_pymupdf_thread()
+    # A fake the render can't call fails at once, and "" in time proves nothing.
+    assert ran == [True]
 
 
 async def test_a_job_the_reader_never_got_to_is_busy(monkeypatch: pytest.MonkeyPatch):
@@ -1151,7 +1159,9 @@ async def test_the_vision_render_running_out_of_time_is_read_timed_out(
     """Not "not a readable PDF": the route's own 422 read_timed_out says what happened."""
     monkeypatch.setattr(document_images, "PDF_WAIT_SECONDS", 0.2)
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
+    def _slow_render(
+        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
+    ) -> list[bytes]:
         time.sleep(1)
         return []
 
@@ -1245,7 +1255,9 @@ async def test_a_last_page_cut_by_the_clock_still_counts_as_cut_short(
 async def test_a_render_that_ran_out_of_time_is_cut_short(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
 
-    def _slow_render(_pdf: bytes, max_pages: int, _zoom: float, _stop: Any) -> list[bytes]:
+    def _slow_render(
+        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
+    ) -> list[bytes]:
         time.sleep(3)
         return []
 

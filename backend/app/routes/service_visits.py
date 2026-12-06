@@ -2,12 +2,16 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.models.user import User
 from app.schemas.service_visit import (
+    ServiceInvoiceReadResponse,
     ServiceLineItemCreate,
     ServiceLineItemResponse,
     ServiceVisitCreate,
@@ -15,12 +19,20 @@ from app.schemas.service_visit import (
     ServiceVisitResponse,
     ServiceVisitUpdate,
 )
-from app.services.auth import require_auth
+from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
+from app.services.llm_client import ApprovedEndpoint
+from app.services.read_budget import read_budget
+from app.services.service_invoice_service import read_service_invoice
 from app.services.service_visit_service import ServiceVisitService
+from app.utils.date_order import DATE_ORDER_PATTERN
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/vehicles/{vin}/service-visits", tags=["Service Visits"])
+limiter = Limiter(key_func=get_remote_address)
+
+MAX_INVOICE_UPLOAD_BYTES = settings.max_upload_size_bytes
 
 
 @router.get("", response_model=ServiceVisitListResponse)
@@ -214,3 +226,79 @@ async def delete_line_item(
     service = ServiceVisitService(db)
     await service.delete_line_item(vin, visit_id, line_item_id, current_user)
     return None
+
+
+@router.post("/read-invoice", response_model=ServiceInvoiceReadResponse)
+@limiter.limit(settings.rate_limit_uploads)
+async def read_invoice(
+    request: Request,
+    vin: str,
+    file: UploadFile = File(...),
+    approved_endpoint: ApprovedEndpoint = None,
+    date_format: str | None = Query(
+        None,
+        pattern=DATE_ORDER_PATTERN,
+        description="The order the page shows dates in ('mdy' or 'dmy'); defaults to the account's.",
+    ),
+    currency_code: str | None = Query(
+        None,
+        pattern="^[A-Za-z]{3}$",
+        description="The currency the page uses (ISO 4217); defaults to the account's.",
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+):
+    """Read a workshop invoice, job card or quote (PDF or photo) into a draft
+    service visit. Writes nothing: the form fills from the draft and the
+    person saves.
+
+    An ambiguous numeric date (05/10/2026) is read month first only when
+    ``date_format`` is ``mdy`` and ``currency_code`` is USD.
+
+    **Raises:**
+    - **400**: the file is empty, or not a readable PDF or image
+    - **409** ``ai_reading_not_configured``: AI document reading is off
+    - **409** ``{"code": "vision_consent_required", "host", "endpoint"}``: the
+      model is outside the network and ``approved_endpoint`` is not its ``endpoint``
+    - **413**: the file is too large
+    - **422** ``photo_too_large``: a photo over the pixel budget
+    - **422** ``read_timed_out``: the read ran out of its 90 s budget
+    - **502**: the AI endpoint failed
+    - **503** ``pdf_busy``: the PDF reader is busy with other uploads (Retry-After)
+    """
+    vin = vin.upper().strip()
+    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+
+    # Size from the spooled file before reading it into memory (see fuel.py).
+    file.file.seek(0, 2)
+    file_size = file.file.tell()
+    file.file.seek(0)
+    if file_size > MAX_INVOICE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Invoice file exceeds maximum of {MAX_INVOICE_UPLOAD_BYTES // (1024 * 1024)}MB",
+        )
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The file is empty")
+
+    # One 90 s deadline for the text layer, OCR and the model, so a slow read
+    # answers our own 422 before Cloudflare's default 100 s proxy timeout.
+    async with read_budget():
+        result = await read_service_invoice(
+            db,
+            file_bytes=file_bytes,
+            filename=file.filename,
+            content_type=file.content_type,
+            user=current_user,
+            approved_endpoint=approved_endpoint,
+            date_format=date_format,
+            currency_code=currency_code,
+        )
+    # The attachment upload's own checks, so the form only offers what it takes.
+    try:
+        await FileUploadService.validate_upload(file, ATTACHMENT_UPLOAD_CONFIG)
+        attachable = True
+    except HTTPException:
+        attachable = False
+    return ServiceInvoiceReadResponse.model_validate({**result, "attachable": attachable})

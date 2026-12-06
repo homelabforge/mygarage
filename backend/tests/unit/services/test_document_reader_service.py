@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.settings import Setting
 from app.services import document_reader_service as reader
 from app.services import llm_client
-from app.services.document_prompts import PROMPTS, prompt_for
+from app.services.document_prompts import PROMPTS, DocumentKind, prompt_for
 from app.services.document_prompts.registration_certificate import KEYS as REGISTRATION_KEYS
 
 
@@ -226,6 +226,34 @@ class TestReadDocument:
         assert result.fields["coverages"] is None
         assert len(calls[0]["images"]) == 1
 
+    @pytest.mark.parametrize(("kind", "pages"), [("insurance_policy", 2), ("service_invoice", 4)])
+    async def test_the_model_sees_the_pages_its_kind_reads(
+        self,
+        reading_flag,
+        vision_answer,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: DocumentKind,
+        pages: int,
+    ):
+        # A long invoice runs to more pages; each page keeps its share of the bytes.
+        await _set_flag(reading_flag, "true")
+        vision_answer("{}")
+        seen: list[dict[str, Any]] = []
+
+        async def _images(*_a: Any, **kw: Any) -> list[tuple[bytes, str]]:
+            seen.append(kw)
+            return [(b"jpeg", "image/jpeg")]
+
+        monkeypatch.setattr(reader, "to_images", _images)
+        await reader.read_document(
+            reading_flag,
+            kind=kind,
+            file_bytes=_pdf(None),
+            filename="scan.pdf",
+            content_type="application/pdf",
+        )
+        assert (seen[0]["max_pages"], seen[0]["max_total_bytes"]) == (pages, pages * 1_000_000)
+
     async def test_unreadable_upload_is_400(self, reading_flag, no_vision):
         await _set_flag(reading_flag, "true")
         with pytest.raises(HTTPException) as exc:
@@ -271,7 +299,11 @@ class TestExternalVisionConsent:
                 content_type="image/jpeg",
             )
         assert exc.value.status_code == 409
-        assert exc.value.detail == {"code": "vision_consent_required", "host": "openrouter.ai"}
+        assert exc.value.detail == {
+            "code": "vision_consent_required",
+            "host": "openrouter.ai",
+            "endpoint": llm_client.endpoint_id("https://openrouter.ai/api/v1"),
+        }
         assert calls == []
 
     async def test_scanned_pdf_to_an_external_endpoint_needs_consent(
@@ -301,10 +333,34 @@ class TestExternalVisionConsent:
             file_bytes=_jpeg(),
             filename="cg.jpg",
             content_type="image/jpeg",
-            allow_external_vision=True,
+            approved_endpoint=llm_client.endpoint_id("https://openrouter.ai/api/v1"),
         )
         assert result.source == "llm"
         assert len(calls) == 1
+
+    async def test_a_yes_to_another_endpoint_asks_again(self, external_endpoint, vision_answer):
+        # C-H1: the person said yes to one endpoint; the setting changed before
+        # the answer came back, so the document doesn't go to the new one.
+        await _set_flag(external_endpoint, "true")
+        calls = vision_answer('{"A": "AB-123-CD"}')
+        with pytest.raises(HTTPException) as exc:
+            await reader.read_document(
+                external_endpoint,
+                kind="registration_certificate",
+                file_bytes=_jpeg(),
+                filename="cg.jpg",
+                content_type="image/jpeg",
+                approved_endpoint=llm_client.endpoint_id("https://api.openai.com/v1"),
+            )
+        assert exc.value.status_code == 409
+        assert calls == []
+
+    async def test_an_endpoint_is_named_without_its_url(self):
+        url = "https://user:secret@llm.example.com/v1"
+        endpoint = llm_client.endpoint_id(url)
+        assert "secret" not in endpoint and "example" not in endpoint
+        assert endpoint == llm_client.endpoint_id(url)
+        assert endpoint != llm_client.endpoint_id("https://user:secret@llm.example.com/v2")
 
     async def test_a_text_pdf_never_asks(self, external_endpoint, no_vision):
         await _set_flag(external_endpoint, "true")
@@ -417,8 +473,8 @@ class TestCoerceFields:
 
 
 class TestPrompts:
-    def test_registry_names_both_kinds(self):
-        assert set(PROMPTS) == {"registration_certificate", "insurance_policy"}
+    def test_registry_names_every_kind(self):
+        assert set(PROMPTS) == {"registration_certificate", "insurance_policy", "service_invoice"}
         for prompt in PROMPTS.values():
             assert prompt.keys
             assert "JSON" in prompt.system

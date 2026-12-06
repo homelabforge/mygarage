@@ -39,6 +39,7 @@ from app.services.document_images import is_pdf
 from app.services.document_ocr import document_ocr_service
 from app.services.document_parsers.insurance import InsuranceDocumentParser, from_llm_fields
 from app.services.insurance_service import InsuranceService, plate_key
+from app.services.llm_client import ApprovedEndpoint
 from app.services.read_budget import read_budget
 from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.logging_utils import sanitize_for_log
@@ -251,10 +252,7 @@ async def parse_insurance_pdf(
     provider: str | None = Query(
         None, description="Optional provider hint (progressive, statefarm, geico, allstate)"
     ),
-    allow_external_vision: bool = Query(
-        False,
-        description="Consent to send the document to a vision model outside the network",
-    ),
+    approved_endpoint: ApprovedEndpoint = None,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> dict[str, Any]:
@@ -274,8 +272,8 @@ async def parse_insurance_pdf(
     busy goes to the model, which waits its own turn. A read that runs out of its
     90 s budget is 422 `read_timed_out`. `source` says which path read it.
     A vision model outside the household's network answers 409
-    `vision_consent_required` first, until the request carries
-    `allow_external_vision=true`.
+    `vision_consent_required` first, until the request carries the 409's
+    `endpoint` as `approved_endpoint`.
 
     `vehicles` lists every VIN on the document with its own premium and
     deductible where the parser finds a per-vehicle section, and every
@@ -328,7 +326,7 @@ async def parse_insurance_pdf(
                 file_bytes=contents,
                 filename=file.filename,
                 content_type=file.content_type,
-                allow_external_vision=allow_external_vision,
+                approved_endpoint=approved_endpoint,
                 # The text layer and the scan were just read, inside their own clock.
                 offline_read_done=offline_pdf,
             )

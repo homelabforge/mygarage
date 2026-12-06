@@ -16,6 +16,9 @@ import VendorSearch from './VendorSearch'
 import LineItemEditor from './LineItemEditor'
 import ServiceVisitAttachmentUpload from './ServiceVisitAttachmentUpload'
 import ServiceVisitAttachmentList from './ServiceVisitAttachmentList'
+import ServiceInvoiceReader from './ServiceInvoiceReader'
+import type { ServiceInvoiceReadResponse } from '../services/serviceInvoiceService'
+import { useAiDocumentReading } from '../hooks/queries/useAiDocumentReading'
 import { useCreateServiceVisit, useUpdateServiceVisit } from '../hooks/queries/useServiceVisits'
 import { useSupplies } from '../hooks/queries/useSupplies'
 import { useRecallRecords } from '../hooks/queries/useRecallRecords'
@@ -30,9 +33,9 @@ import { supplyDisplayUnit, toCanonical, toDisplay, type SupplyUnit } from '../u
 import { estimateUsageCost } from '../utils/supplyUsageCost'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
-import { actionErrorMessage } from '../utils/httpErrorHandler'
+import { actionErrorMessage, getActionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors, withoutFieldError } from '../utils/apiFormErrors'
-import { Badge, Button, Chip, Field, Input, NumberInput, Textarea, Mono, type SelectOption } from './ui'
+import { Badge, Button, Checkbox, Chip, Field, Input, NumberInput, Textarea, Mono, type SelectOption } from './ui'
 import CurrencyInput from './common/CurrencyInput'
 import { formatCurrency, formatCurrencyZero } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -93,6 +96,33 @@ type NumericVisitField = 'odometer_km' | 'engine_hours' | 'tax_amount' | 'shop_s
 
 /** The visit's paperwork refs. Each one sits behind a chip, off until it has a value. */
 type RefField = 'insurance_claim_number' | 'invoice_number' | 'po_number' | 'work_order_number'
+
+/** The visit fields a read invoice can fill. */
+type ReadField = 'date' | 'vendor_id' | 'odometer_km' | 'engine_hours' | 'tax_amount' | 'misc_fees' | 'invoice_number' | 'notes'
+
+/**
+ * What one read invoice changed, so the next read can replace it: the line
+ * items it added, and each field it set with what that field held before.
+ */
+interface InvoiceRead {
+  tempIds: Set<number | undefined>
+  before: Partial<Pick<ServiceVisitFormData, ReadField>>
+  /** The number boxes' text before it, for the boxes it set. */
+  text: Partial<Record<NumericVisitField, string>>
+  /** The odometer's origin before it, when it set the odometer. */
+  origin?: UnitFieldOrigin
+  /** Whether the invoice number's chip was on before it, when it filled the number. */
+  invoiceRefOn?: boolean
+  file: File
+}
+
+/** A file an invoice was read from, attached to the visit on save when ticked. */
+interface InvoiceFile {
+  file: File
+  /** The server checked it the way the visit's attachments would. */
+  attachable: boolean
+  attach: boolean
+}
 
 /** Chip order, and the id each ref's input keeps for tests and labels. */
 const REF_FIELDS: readonly { field: RefField; id: string }[] = [
@@ -164,6 +194,8 @@ function ServiceVisitForm({
     usage_unit: vehicleUsageUnit,
     secondary_usage_enabled: vehicleSecondaryUsageEnabled,
   })
+  const showsOdometer = isMotorized && tracksDistance
+  const showsHours = isMotorized && tracksHours
   // UNFILTERED (include archived, NO vin scope): this lookup backs cost-breakdown,
   // edit-hydration and the submit map, all of which must resolve EVERY consumed
   // supply, including one later archived OR repinned to a different vehicle. A
@@ -200,6 +232,24 @@ function ServiceVisitForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const [attachmentRefreshKey, setAttachmentRefreshKey] = useState(0)
+  const { enabled: aiReadingEnabled } = useAiDocumentReading()
+  // The invoices the form was filled from, in the order read.
+  const [invoiceFiles, setInvoiceFiles] = useState<InvoiceFile[]>([])
+  const [invoiceSummary, setInvoiceSummary] = useState<
+    {
+      lines: number
+      source: string
+      total: number | null
+      vendorUnknown: string | null
+      feeLines: string[]
+      fees: number | null
+      warnings: string[]
+    } | null
+  >(null)
+  // What the last read changed, so the next one can replace it rather than double the visit.
+  const lastReadRef = useRef<InvoiceRead | null>(null)
+  // A read after an earlier one waits for "replace" or "add".
+  const [pendingRead, setPendingRead] = useState<{ result: ServiceInvoiceReadResponse; file: File } | null>(null)
   // A new visit's first item takes -1 in the initializer below, so the counter
   // starts past it. The initializer can't call assignTempId: that's a ref write in render.
   const nextTempIdRef = useRef(visit ? -1 : -2)
@@ -222,7 +272,7 @@ function ServiceVisitForm({
    * through a lazy `useState` for the same reason `formData` is, and before it,
    * because the form's initial odometer is read out of this origin's display.
    */
-  const [odometerOrigin] = useState<UnitFieldOrigin>(() =>
+  const [odometerOrigin, setOdometerOrigin] = useState<UnitFieldOrigin>(() =>
     seedUnitField(readNumber(visit?.odometer_km), u.distance)
   )
 
@@ -564,6 +614,140 @@ function ServiceVisitForm({
     }))
   }
 
+  /**
+   * A read invoice arrived. After an earlier read, the person says whether
+   * this one replaces it (a better read of the same invoice) or adds to it
+   * (the next page); the first read just fills the form.
+   */
+  const handleInvoiceRead = (result: ServiceInvoiceReadResponse, file: File): void => {
+    if (lastReadRef.current) {
+      setPendingRead({ result, file })
+    } else {
+      applyInvoice(result, file, false)
+    }
+  }
+
+  const answerPendingRead = (replace: boolean): void => {
+    if (pendingRead) applyInvoice(pendingRead.result, pendingRead.file, replace)
+    setPendingRead(null)
+  }
+
+  /**
+   * Fill the form from a read invoice. Lines nobody has typed into are
+   * replaced; lines that hold something are kept and the invoice's follow.
+   * Onto lines already there (an earlier page, a saved visit), the invoice's
+   * tax and fees add to the form's; onto none, they take the form's place.
+   * Visit fields are filled where the invoice has a value; notes append; the
+   * invoice number only fills an empty box. ``replace`` first undoes the last
+   * read: its lines go, every field it set is back to what it held before it
+   * (whatever was typed over it since), and its file is no longer attached.
+   */
+  const applyInvoice = (result: ServiceInvoiceReadResponse, file: File, replace: boolean): void => {
+    const { draft } = result
+    const num = (v: unknown): number | undefined => {
+      const n = readNumber(v as string | number | null | undefined)
+      return n == null || Number.isNaN(n) ? undefined : n
+    }
+    const last = replace ? lastReadRef.current : null
+    // The form as it was before the read this one replaces.
+    const base: ServiceVisitFormData = { ...formData, ...last?.before }
+    const baseText = { ...numberText, ...last?.text }
+    const baseOrigin = last?.origin ?? odometerOrigin
+    const baseRefOn = last?.invoiceRefOn ?? refsOn.invoice_number
+    const read = (draft.line_items ?? []).map((line) => ({
+      ...createEmptyLineItem(assignTempId()),
+      description: line.description,
+      cost: num(line.cost),
+      notes: line.notes ?? '',
+    }))
+    const kept = formData.line_items.filter(
+      (item) =>
+        !last?.tempIds.has(item.tempId) &&
+        (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
+    )
+    // A visit keeps one line item: a blank one when nothing is left.
+    const lineItems = kept.length + read.length > 0 ? [...kept, ...read] : [createEmptyLineItem(assignTempId())]
+    // Added to what the form has when it has lines, to the cent; else the invoice's own.
+    const combine = (before: number | undefined, added: number): number =>
+      kept.length > 0 ? Math.round(((num(before) ?? 0) + added) * 100) / 100 : added
+
+    // Only a form that shows the odometer or the hour meter takes the reading.
+    const odometerKm = showsOdometer ? num(draft.odometer_km) : undefined
+    const hours = showsHours ? num(draft.engine_hours) : undefined
+    const tax = num(draft.tax_amount)
+    const fees = num(draft.misc_fees)
+    // Seeded from the canonical km, so an untouched save stores it exactly.
+    const origin = odometerKm !== undefined ? seedUnitField(odometerKm, u.distance) : undefined
+    const invoiceNumber = draft.invoice_number?.slice(0, 50)
+    // What this read sets, and what each field (and number box) held before it.
+    const set: InvoiceRead['before'] = {}
+    const before: InvoiceRead['before'] = {}
+    const text: InvoiceRead['text'] = {}
+    const textBefore: InvoiceRead['text'] = {}
+    const put = <K extends ReadField>(key: K, value: ServiceVisitFormData[K]): void => {
+      set[key] = value
+      before[key] = base[key]
+    }
+    const putNumber = (key: ReadField & NumericVisitField, value: number | undefined, shown = textOf(value)): void => {
+      put(key, value)
+      text[key] = shown
+      textBefore[key] = baseText[key]
+    }
+    if (draft.date) put('date', draft.date)
+    if (draft.vendor_id != null) put('vendor_id', draft.vendor_id)
+    if (origin) putNumber('odometer_km', readTypedNumber(origin.display), origin.display)
+    if (hours !== undefined) putNumber('engine_hours', hours)
+    if (tax !== undefined) putNumber('tax_amount', combine(base.tax_amount, tax))
+    if (fees !== undefined) putNumber('misc_fees', combine(base.misc_fees, fees))
+    if (invoiceNumber && !base.invoice_number) put('invoice_number', invoiceNumber)
+    if (draft.notes && !base.notes.includes(draft.notes)) {
+      put('notes', [base.notes.trim(), draft.notes].filter(Boolean).join('\n'))
+    }
+
+    setFormData((prev) => ({ ...prev, ...last?.before, ...set, line_items: lineItems }))
+    setNumberText((prev) => ({ ...prev, ...last?.text, ...text }))
+    const nextOrigin = origin ?? last?.origin
+    if (nextOrigin) setOdometerOrigin(nextOrigin)
+    const restoreRefOn = last?.invoiceRefOn
+    if (set.invoice_number) {
+      setRefsOn((prev) => ({ ...prev, invoice_number: true }))
+      setRefsTouched((prev) => ({ ...prev, invoice_number: true }))
+    } else if (restoreRefOn !== undefined) {
+      setRefsOn((prev) => ({ ...prev, invoice_number: restoreRefOn }))
+    }
+    setInvoiceFiles((prev) => [
+      ...prev.filter((entry) => entry.file !== last?.file),
+      { file, attachable: result.attachable ?? false, attach: true },
+    ])
+
+    lastReadRef.current = {
+      tempIds: new Set(read.map((item) => item.tempId)),
+      before,
+      text: textBefore,
+      origin: origin ? baseOrigin : undefined,
+      invoiceRefOn: set.invoice_number ? baseRefOn : undefined,
+      file,
+    }
+
+    setFieldErrors({})
+    setError(null)
+    setInvoiceSummary({
+      lines: read.length,
+      source: t(
+        result.source === 'text'
+          ? 'service.invoiceSourceText'
+          : result.source === 'ocr'
+            ? 'service.invoiceSourceOcr'
+            : 'service.invoiceSourceVision'
+      ),
+      total: num(draft.total) ?? null,
+      vendorUnknown: draft.vendor_id == null && draft.vendor_name ? draft.vendor_name : null,
+      feeLines: (draft.fee_lines ?? []).map((line) => line.description),
+      fees: fees ?? null,
+      warnings: result.warnings ?? [],
+    })
+  }
+
   // What this same line item has saved for this supply, if it's been saved.
   const savedUsage = (item: ServiceVisitFormLineItem, supplyId: number) =>
     item.id == null
@@ -728,6 +912,22 @@ function ServiceVisitForm({
     return null
   }
 
+  // The visit is saved by now: a failed upload is a warning, never a lost visit.
+  const attachInvoicesTo = async (visitId: number): Promise<void> => {
+    for (const { file, attachable, attach } of invoiceFiles) {
+      if (!attachable || !attach) continue
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        await api.post(`/service-visits/${visitId}/attachments`, form, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      } catch (err) {
+        toast.error(t('service.invoiceAttachFailed', { message: getActionErrorMessage(err, t('service.attachments').toLowerCase()) }))
+      }
+    }
+  }
+
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault()
     setError(null)
@@ -840,6 +1040,7 @@ function ServiceVisitForm({
           misc_fees: formData.misc_fees ?? null,
           line_items: updateLineItems,
         })
+        await attachInvoicesTo(visit.id)
         toast.success(t('service.visitUpdated'))
       } else {
         // Create: map to ServiceLineItemCreate with temp_id + reminder
@@ -881,7 +1082,8 @@ function ServiceVisitForm({
           line_items: createLineItems,
         }
 
-        await createMutation.mutateAsync(payload)
+        const created: { id?: number } = await createMutation.mutateAsync(payload)
+        if (created?.id != null) await attachInvoicesTo(created.id)
         toast.success(t('service.visitCreated'))
       }
 
@@ -965,6 +1167,79 @@ function ServiceVisitForm({
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-text-mute uppercase tracking-wide">{t('service.visitDetails')}</h3>
 
+            {aiReadingEnabled && (
+              <ServiceInvoiceReader vin={vin} disabled={submitting || pendingRead !== null} onRead={handleInvoiceRead} />
+            )}
+            {pendingRead && (
+              <div
+                role="group"
+                aria-label={t('service.readInvoice')}
+                className="space-y-2 rounded-panel border border-warning/40 bg-warning/5 p-3 text-sm text-text"
+                data-testid="invoice-read-again"
+              >
+                <p>{t('service.invoiceReadAgain')}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => answerPendingRead(true)}>
+                    {t('service.invoiceReplace')}
+                  </Button>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => answerPendingRead(false)}>
+                    {t('service.invoiceAdd')}
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setPendingRead(null)}>
+                    {t('common:cancel')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {invoiceSummary && (
+              <div className="space-y-1 rounded-panel border border-primary/30 bg-primary/5 p-3 text-sm text-text" data-testid="invoice-summary">
+                <p>{t('service.invoiceRead', { count: invoiceSummary.lines, source: invoiceSummary.source })}</p>
+                {invoiceSummary.lines === 0 && <p className="text-warning">{t('service.invoiceNoLines')}</p>}
+                {invoiceSummary.total != null && (
+                  <p className={Math.abs(invoiceSummary.total - totalCost) > 0.005 ? 'text-warning' : 'text-text-mute'}>
+                    {t('service.invoiceTotals', {
+                      invoice: formatCurrency(invoiceSummary.total, { currencyCode, locale }),
+                      visit: formatCurrencyZero(totalCost, { currencyCode, locale }),
+                    })}
+                  </p>
+                )}
+                {invoiceSummary.vendorUnknown && (
+                  <p className="text-text-mute">{t('service.invoiceVendorUnknown', { name: invoiceSummary.vendorUnknown })}</p>
+                )}
+                {invoiceSummary.fees != null && invoiceSummary.feeLines.length > 0 && (
+                  <p className="text-text-mute" data-testid="invoice-fees">
+                    {t('service.invoiceFees', {
+                      count: invoiceSummary.feeLines.length,
+                      amount: formatCurrency(invoiceSummary.fees, { currencyCode, locale }),
+                      lines: invoiceSummary.feeLines.join(', '),
+                    })}
+                  </p>
+                )}
+                {invoiceSummary.warnings.map((w) => (
+                  <p key={w} className="text-warning">{w}</p>
+                ))}
+                {invoiceFiles.map((entry, index) =>
+                  entry.attachable ? (
+                    <Checkbox
+                      key={index}
+                      id={`attach-invoice-${index}`}
+                      label={t('service.attachInvoice', { name: entry.file.name })}
+                      checked={entry.attach}
+                      onChange={(e) => {
+                        const attach = e.target.checked
+                        setInvoiceFiles((prev) => prev.map((f, i) => (i === index ? { ...f, attach } : f)))
+                      }}
+                      disabled={submitting}
+                    />
+                  ) : (
+                    <p key={index} className="text-text-mute" data-testid="invoice-not-attachable">
+                      {t('service.invoiceNotAttachable', { name: entry.file.name })}
+                    </p>
+                  )
+                )}
+              </div>
+            )}
+
             <div className={`grid grid-cols-1 ${isMotorized ? 'md:grid-cols-2' : ''} gap-4`}>
               <Field id="service-date" label={t('common:date')} required error={fieldErrors.date}>
                 <Input
@@ -976,7 +1251,7 @@ function ServiceVisitForm({
                 />
               </Field>
 
-              {isMotorized && tracksDistance && (
+              {showsOdometer && (
                 <Field id="service-odometer" label={t('common:mileage')} unit={u.distance.label} error={fieldErrors.odometer_km}>
                   {/* No parsedOnChange: the save reads this text again, in the language of the save. */}
                   <NumberInput
@@ -997,7 +1272,7 @@ function ServiceVisitForm({
 
             {/* Engine-hours reading (hour-metered vehicles). Dimensionless:
                 NO unit conversion regardless of system, unlike odometer_km above. */}
-            {isMotorized && tracksHours && (
+            {showsHours && (
               <Field id="service-engine-hours" label={t('common:engineHours')} unit="hr" error={fieldErrors.engine_hours}>
                 <NumberInput
                   id="service-engine-hours"

@@ -2272,8 +2272,8 @@ export interface paths {
          *     busy goes to the model, which waits its own turn. A read that runs out of its
          *     90 s budget is 422 `read_timed_out`. `source` says which path read it.
          *     A vision model outside the household's network answers 409
-         *     `vision_consent_required` first, until the request carries
-         *     `allow_external_vision=true`.
+         *     `vision_consent_required` first, until the request carries the 409's
+         *     `endpoint` as `approved_endpoint`.
          *
          *     `vehicles` lists every VIN on the document with its own premium and
          *     deductible where the parser finds a per-vehicle section, and every
@@ -6911,6 +6911,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/service-visits/read-invoice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Invoice
+         * @description Read a workshop invoice, job card or quote (PDF or photo) into a draft
+         *     service visit. Writes nothing: the form fills from the draft and the
+         *     person saves.
+         *
+         *     An ambiguous numeric date (05/10/2026) is read month first only when
+         *     ``date_format`` is ``mdy`` and ``currency_code`` is USD.
+         *
+         *     **Raises:**
+         *     - **400**: the file is empty, or not a readable PDF or image
+         *     - **409** ``ai_reading_not_configured``: AI document reading is off
+         *     - **409** ``{"code": "vision_consent_required", "host", "endpoint"}``: the
+         *       model is outside the network and ``approved_endpoint`` is not its ``endpoint``
+         *     - **413**: the file is too large
+         *     - **422** ``photo_too_large``: a photo over the pixel budget
+         *     - **422** ``read_timed_out``: the read ran out of its 90 s budget
+         *     - **502**: the AI endpoint failed
+         *     - **503** ``pdf_busy``: the PDF reader is busy with other uploads (Retry-After)
+         */
+        post: operations["read_invoice_api_vehicles__vin__service_visits_read_invoice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/service-visits/{visit_id}": {
         parameters: {
             query?: never;
@@ -9179,6 +9215,11 @@ export interface components {
         };
         /** Body_parse_registration_certificate_api_registration_certificate_parse_post */
         Body_parse_registration_certificate_api_registration_certificate_parse_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_read_invoice_api_vehicles__vin__service_visits_read_invoice_post */
+        Body_read_invoice_api_vehicles__vin__service_visits_read_invoice_post: {
             /** File */
             file: string;
         };
@@ -16457,6 +16498,96 @@ export interface components {
             service_type: string;
             /** Vendor Name */
             vendor_name?: string | null;
+        };
+        /**
+         * ServiceInvoiceDraft
+         * @description What a workshop invoice would fill in a service visit. Nothing is saved.
+         */
+        ServiceInvoiceDraft: {
+            /** Currency */
+            currency?: string | null;
+            /** Date */
+            date?: string | null;
+            /**
+             * Engine Hours
+             * @description The hour meter, when the invoice prints hours, not distance
+             */
+            engine_hours?: string | null;
+            /**
+             * Fee Lines
+             * @description The lines that went to misc_fees, for the summary
+             */
+            fee_lines?: components["schemas"]["ServiceInvoiceDraftLine"][];
+            /** Invoice Number */
+            invoice_number?: string | null;
+            /** Line Items */
+            line_items?: components["schemas"]["ServiceInvoiceDraftLine"][];
+            /**
+             * Misc Fees
+             * @description The fee lines (levies, disposal, call-out) summed, before tax
+             */
+            misc_fees?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Odometer Km */
+            odometer_km?: string | null;
+            /** Tax Amount */
+            tax_amount?: string | null;
+            /**
+             * Total
+             * @description The invoice's own total, with tax
+             */
+            total?: string | null;
+            /**
+             * Vendor Id
+             * @description The address-book vendor it matched, if one did
+             */
+            vendor_id?: number | null;
+            /**
+             * Vendor Name
+             * @description The workshop as printed
+             */
+            vendor_name?: string | null;
+        };
+        /**
+         * ServiceInvoiceDraftLine
+         * @description One line read off a workshop invoice: its cost is before tax.
+         */
+        ServiceInvoiceDraftLine: {
+            /** Cost */
+            cost?: string | null;
+            /** Description */
+            description: string;
+            /**
+             * Kind
+             * @description labour, part, fee or other, as the model read it
+             */
+            kind?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /**
+         * ServiceInvoiceReadResponse
+         * @description Response of POST /service-visits/read-invoice.
+         */
+        ServiceInvoiceReadResponse: {
+            /**
+             * Attachable
+             * @description Whether the visit's attachments would take this file (a HEIC or WebP photo can be read but not attached)
+             * @default false
+             */
+            attachable: boolean;
+            draft: components["schemas"]["ServiceInvoiceDraft"];
+            /** Model */
+            model?: string | null;
+            /**
+             * Source
+             * @description text: the PDF's own text, read by the text model; ocr: the photo or scan's OCR text, read by the text model; llm: the images, read by the vision model
+             * @enum {string}
+             */
+            source: "text" | "ocr" | "llm";
+            /** Warnings */
+            warnings?: string[];
         };
         /**
          * ServiceLineItemCreate
@@ -25989,8 +26120,8 @@ export interface operations {
             query?: {
                 /** @description Optional provider hint (progressive, statefarm, geico, allstate) */
                 provider?: string | null;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path?: never;
@@ -28021,8 +28152,8 @@ export interface operations {
             query?: {
                 /** @description A hint for the plate format and the energy codes; the document wins */
                 country?: string | null;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path?: never;
@@ -32748,8 +32879,8 @@ export interface operations {
             query?: {
                 /** @description Replace values already set on the vehicle (never the VIN) */
                 overwrite?: boolean;
-                /** @description Consent to send the document to a vision model outside the network */
-                allow_external_vision?: boolean;
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
             };
             header?: never;
             path: {
@@ -33540,6 +33671,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceVisitResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    read_invoice_api_vehicles__vin__service_visits_read_invoice_post: {
+        parameters: {
+            query?: {
+                /** @description The `endpoint` of the 409 `vision_consent_required` the person said yes to: consent to send the document to that model outside the network */
+                approved_endpoint?: string | null;
+                /** @description The order the page shows dates in ('mdy' or 'dmy'); defaults to the account's. */
+                date_format?: string | null;
+                /** @description The currency the page uses (ISO 4217); defaults to the account's. */
+                currency_code?: string | null;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_read_invoice_api_vehicles__vin__service_visits_read_invoice_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceInvoiceReadResponse"];
                 };
             };
             /** @description Validation error, or a request the server refused */
