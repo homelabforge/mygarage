@@ -108,6 +108,13 @@ def _jpeg() -> bytes:
     return buffer.getvalue()
 
 
+def _png() -> bytes:
+    """A small image to put on a page: OCR is faked, so what it shows doesn't matter."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _mixed_pdf(lines: list[str] | None = None, *, stamp: str | None = None) -> bytes:
     """A searchable cover page and a scanned page (an image; no text layer,
     or just the ``stamp`` a PDF tool put on it, a page number say)."""
@@ -118,9 +125,7 @@ def _mixed_pdf(lines: list[str] | None = None, *, stamp: str | None = None) -> b
     ]
     cover.insert_text((60, 72), "\n".join(lines), fontsize=10)
     scan = doc.new_page()
-    buffer = io.BytesIO()
-    Image.new("RGB", (400, 300), (250, 250, 250)).save(buffer, format="PNG")
-    scan.insert_image(scan.rect, stream=buffer.getvalue())
+    scan.insert_image(scan.rect, stream=_png(), keep_proportion=False)
     if stamp:
         scan.insert_text((60, 800), stamp, fontsize=8)
     data = doc.tobytes()
@@ -493,6 +498,7 @@ class TestReadInvoice:
         assert response.status_code == 200, response.text
         assert "a" * svc.MAX_TEXT_CHARS in chat[0]["user"]
         assert "b" not in chat[0]["user"].split("Document text:\n", 1)[1]
+        assert any("too long to read in full" in w for w in response.json()["warnings"])
 
     async def test_the_text_goes_where_consent_approved(
         self,
@@ -651,7 +657,7 @@ class TestReadInvoice:
                 "Payment is due on collection, thank you.",
             ]
         )
-        cover = (await document_images.pdf_layout_pages(pdf, max_pages=1))[0].text
+        cover = (await document_images.pdf_layout_pages(pdf, max_pages=1)).pages[0].text
         assert svc.MIN_TEXT_CHARS <= len(cover) < svc.MIN_OCR_CHARS
         images: list[Any] = []
 
@@ -732,7 +738,8 @@ class TestReadInvoice:
         assert ocr_calls == []
         assert "TOTAL DUE R 1 913,00" in chat[0]["user"]
 
-    async def test_a_page_of_text_with_a_logo_is_not_ocrd(
+    @pytest.mark.parametrize("whole_page", [False, True])
+    async def test_a_page_of_text_under_an_image_is_not_ocrd(
         self,
         client: AsyncClient,
         auth_headers,
@@ -740,8 +747,11 @@ class TestReadInvoice:
         db_session: AsyncSession,
         chat,
         monkeypatch: pytest.MonkeyPatch,
+        whole_page: bool,
     ):
-        # An image on a page with its text: the text layer is the page.
+        # A logo on a page of text, or a scan a scanner OCR'd itself (an image
+        # over the whole page, its text layer the invoice): the text layer is
+        # the page, nothing to OCR again.
         await _reading_on(db_session)
         ocr_calls: list[Any] = []
 
@@ -750,18 +760,143 @@ class TestReadInvoice:
             return "OCR " * 100
 
         doc = pymupdf.open(stream=_text_pdf(), filetype="pdf")
-        buffer = io.BytesIO()
-        Image.new("RGB", (40, 30), (200, 0, 0)).save(buffer, format="PNG")
-        doc[0].insert_image(pymupdf.Rect(400, 20, 440, 50), stream=buffer.getvalue())
-        with_logo = doc.tobytes()
+        where = doc[0].rect if whole_page else pymupdf.Rect(400, 20, 440, 50)
+        doc[0].insert_image(where, stream=_png(), keep_proportion=False)
+        pdf = doc.tobytes()
         doc.close()
         monkeypatch.setattr(svc, "_ocr", _ocr)
         response = await _post(
-            client, auth_headers, test_vehicle["vin"], "i.pdf", with_logo, "application/pdf"
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
         )
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "text"
         assert ocr_calls == []
+        assert "air filter incl. oil" in chat[0]["user"]
+
+    @pytest.mark.parametrize("letterhead", [False, True])
+    async def test_a_short_text_pdf_is_read_as_text(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+        letterhead: bool,
+    ):
+        # Wave 5 F-5: a letterhead across the top of a short page doesn't make
+        # it a scan, so a short invoice stays on its text, not sent to the
+        # vision model.
+        await _reading_on(db_session)
+        doc = pymupdf.open()
+        doc.new_page().insert_text(
+            (60, 72),
+            "FOXIMOTO (PTY) LTD  Tax invoice 1597  19/11/2025\n"
+            "1  Oil filter  R100.00  R100.00\nVAT incl. R13.04",
+            fontsize=10,
+        )
+        last = doc.new_page()
+        last.insert_text((60, 72), "TOTAL DUE R 100,00", fontsize=10)
+        if letterhead:
+            width, height = last.rect.width, last.rect.height
+            banner = pymupdf.Rect(0, 0, width, height * 0.15)
+            last.insert_image(banner, stream=_png(), keep_proportion=False)
+        pdf = doc.tobytes()
+        doc.close()
+        layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
+        assert svc.MIN_TEXT_CHARS <= sum(len(p.text) for p in layout.pages) < svc.MIN_OCR_CHARS
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*_a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return ""
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "text"
+        assert ocr_calls == []
+        assert "TOTAL DUE R 100,00" in chat[0]["user"]
+        assert not any("page 2" in w for w in response.json()["warnings"])
+
+    @pytest.mark.parametrize("scanned", [False, True])
+    async def test_pages_past_the_ones_read_are_named(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+        scanned: bool,
+    ):
+        # Pages past the ones read were dropped without a word.
+        await _reading_on(db_session)
+        doc = pymupdf.open()
+        for n in range(svc.MAX_PAGES + 2):
+            page = doc.new_page()
+            if not scanned:
+                page.insert_text((60, 72), f"{n}  air filter incl. oil  R440.00\n" * 3)
+        pdf = doc.tobytes()
+        doc.close()
+
+        async def _nothing(*_a: Any, **_k: Any) -> str:
+            return ""
+
+        async def _vision(_db: Any, **_kw: Any) -> str:
+            return json.dumps(REPLY)
+
+        monkeypatch.setattr(svc, "_ocr", _nothing)
+        monkeypatch.setattr(llm_client, "vision_completion", _vision)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == ("llm" if scanned else "text")
+        assert any(
+            f"first {svc.MAX_PAGES} of its {svc.MAX_PAGES + 2} pages" in w
+            for w in response.json()["warnings"]
+        )
+
+    async def test_a_receipt_scanned_onto_a_page_is_ocrd(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # A narrow till slip on an A4 page with margins round it: a third of
+        # the page, no text layer. It's a scan, not a logo.
+        await _reading_on(db_session)
+        doc = pymupdf.open(stream=_mixed_pdf(), filetype="pdf")
+        doc.delete_page(1)
+        slip = doc.new_page()
+        width, height = slip.rect.width, slip.rect.height
+        slip.insert_image(
+            pymupdf.Rect(width * 0.35, height * 0.05, width * 0.65, height * 0.95),
+            stream=_png(),
+            keep_proportion=False,
+        )
+        pdf = doc.tobytes()
+        doc.close()
+        layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
+        assert layout.pages[1].image_cover < 0.3
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*_a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return "1 air filter incl. oil R440.00\n" * 6
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert ocr_calls == [1]
 
     async def test_a_scan_with_a_page_number_stamped_on_it_is_ocrd(
         self,
@@ -772,8 +907,13 @@ class TestReadInvoice:
         chat,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        # F-3: a few characters of text layer don't make a scan a text page.
+        # F-3: a few characters of text layer don't make a scan a text page,
+        # up to one short of a page's worth.
         await _reading_on(db_session)
+        stamp = "Scanned by the front desk: page 2 of 2."
+        pdf = _mixed_pdf(stamp=stamp)
+        layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
+        assert len(layout.pages[1].text) == svc.MIN_PAGE_CHARS - 1
         ocr_calls: list[Any] = []
 
         async def _ocr(*_a: Any, **k: Any) -> str:
@@ -786,7 +926,7 @@ class TestReadInvoice:
             auth_headers,
             test_vehicle["vin"],
             "i.pdf",
-            _mixed_pdf(stamp="Page 2 of 2"),
+            pdf,
             "application/pdf",
         )
         assert response.status_code == 200, response.text
@@ -857,6 +997,7 @@ class TestReadInvoice:
         )
         assert response.status_code == 200, response.text
         assert seen == [svc.MAX_PAGES]
+        assert not any("pages were read" in w for w in response.json()["warnings"])
 
     async def test_an_invoice_in_another_currency_says_so(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat

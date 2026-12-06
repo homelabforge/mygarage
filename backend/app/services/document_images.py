@@ -250,14 +250,32 @@ async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
 
 
 class LayoutPage(NamedTuple):
-    """One page's words as laid out, and whether it holds an image: a page
-    with an image and next to no text may be a scan; a blank one isn't."""
+    """One page's words as laid out, and how much of the page its images
+    cover (0 to 1): a page under an image and next to no text may be a scan;
+    a blank one, or one with a logo, isn't."""
 
     text: str
-    has_images: bool
+    image_cover: float
 
 
-def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[LayoutPage]:
+class PdfLayout(NamedTuple):
+    """The pages read, and how many the PDF has."""
+
+    pages: list[LayoutPage]
+    page_count: int
+
+
+def _image_cover(page: Any) -> float:
+    import pymupdf
+
+    # Displayed, inline ones too; not just referenced (a shared resource list).
+    # Only the part on the page counts; overlapping images can't pass 1.
+    rect = page.rect
+    shown = sum((pymupdf.Rect(info["bbox"]) & rect).get_area() for info in page.get_image_info())
+    return min(shown / rect.get_area(), 1.0)
+
+
+def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> PdfLayout:
     import pymupdf
 
     pages: list[LayoutPage] = []
@@ -265,12 +283,11 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[LayoutPage]:
         for index, page in enumerate(doc.pages()):
             if index >= max_pages:
                 break
-            # Displayed, inline ones too; not just referenced (a shared resource list).
-            has_images = bool(page.get_image_info())
+            cover = _image_cover(page)
             found = page.get_text("words")
             # "words" is a list of (x0, y0, x1, y1, text, ...); the stub says str | list | dict.
             if not isinstance(found, list):
-                pages.append(LayoutPage("", has_images))
+                pages.append(LayoutPage("", cover))
                 continue
             entries = cast(list[tuple[Any, ...]], found)
             words = sorted(entries, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
@@ -294,16 +311,16 @@ def _pdf_layout_pages(pdf_bytes: bytes, max_pages: int) -> list[LayoutPage]:
                     line += word[4]
                     previous = word
                 out.append(line)
-            pages.append(LayoutPage("\n".join(out), has_images))
-    return pages
+            pages.append(LayoutPage("\n".join(out), cover))
+        return PdfLayout(pages, doc.page_count)
 
 
 async def pdf_layout_pages(
     pdf_bytes: bytes, *, max_pages: int, wait: float | None = None
-) -> list[LayoutPage]:
+) -> PdfLayout:
     """The first ``max_pages`` pages' words, a page each ("" for a page with
-    no text layer), one printed row per line, columns separated by `` | ``.
-    ``wait`` caps the wait for the reader.
+    no text layer), one printed row per line, columns separated by `` | ``;
+    and the PDF's page count. ``wait`` caps the wait for the reader.
 
     Plain text puts every table cell on its own line, column by column, which
     leaves a model to guess which price belongs to which part. Grouping words

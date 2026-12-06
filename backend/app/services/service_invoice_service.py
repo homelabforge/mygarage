@@ -7,7 +7,8 @@ reader it builds on:
 * A PDF with a text layer has its text laid out row by row
   (``document_images.pdf_layout_pages``: PyMuPDF words grouped by line, so a
   table row stays one line with its columns in order) and sent to the text
-  model (``llm_model``). A page of it with next to no text is a scan: OCR'd.
+  model (``llm_model``). A page of it under an image, with next to no text,
+  is a scan: OCR'd.
 * A photo or scanned PDF is OCR'd (Tesseract keeps a table row on one line)
   and the text goes to the same text model. Measured on a 23-line tax
   invoice: OCR + qwen2.5:7b had the workshop, date, odometer, tax and total
@@ -72,8 +73,11 @@ KIND = "service_invoice"
 MAX_TEXT_CHARS = 14_000
 #: Less OCR text than this is a photo OCR could not read: try the vision model.
 MIN_OCR_CHARS = 150
-#: Less text than this on a page of a searchable PDF: a scanned page, OCR'd.
+#: Less text than this on a page of a searchable PDF, under images that
+#: cover at least ``SCAN_COVER`` of it: a scanned page, OCR'd. A logo or a
+#: letterhead isn't; a till slip scanned onto an A4 page is.
 MIN_PAGE_CHARS = 40
+SCAN_COVER = 0.2
 #: The pages read, by text, OCR or the vision model alike.
 MAX_PAGES = prompt_for(KIND).max_pages
 MAX_LINES = 80
@@ -94,9 +98,24 @@ _KIND_ALIASES = {
 
 
 #: One printed number: digit groups joined by "," or ".", or by a space or an
-#: apostrophe before exactly three digits (thousands). A string holding two
+#: apostrophe before exactly three digits (thousands), and a point with no
+#: zero before it (".50"; not the dot of "Rs.500"). A string holding two
 #: ("2 x 45.00", "12 34.00", "1e5") is a misread, not one number.
-_NUMBER_TOKEN = re.compile(r"\d+(?:(?:[.,]|[\s'’](?=\d{3}(?!\d)))\d+)*")
+_NUMBER_TOKEN = re.compile(r"(?:(?<!\w)[.,])?\d+(?:(?:[.,]|[\s'’](?=\d{3}(?!\d)))\d+)*")
+#: A typeset minus, an en dash, a hyphen: all a "-" to the parser.
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d", "-"))
+#: A currency as printed beside a number: "R", "Rs.", "USD", "US$", "€" or none.
+_CURRENCY = r"[^\W\d_]{0,3}[^\w\s]?"
+#: A minus is the number's own: right before it or its currency ("-50",
+#: "R -50", "-R 50"), never a hyphen between two letters ("Non-VAT 50");
+#: or right after it, not before a word ("50.00-", not "50.00 -VAT"); or
+#: brackets round it and its currency alone.
+_MINUS_BEFORE = re.compile(rf"(?:(?<![^\W\d_])-|-(?![^\W\d_]))\s*{_CURRENCY}\s*$")
+_MINUS_AFTER = re.compile(r"\s*-(?!\s*[^\W\d_])")
+#: The dash of a label run into a reading: "KM-112625", "KM - 112625".
+_LABEL_DASH = re.compile(r"(?<=[^\W\d_])\s*-\s*$")
+_BRACKET_BEFORE = re.compile(rf"\(\s*{_CURRENCY}\s*$")
+_BRACKET_AFTER = re.compile(rf"\s*{_CURRENCY}\s*\)")
 
 
 class _Parsed(NamedTuple):
@@ -144,6 +163,7 @@ def _number(value: Any, *, whole: bool = False) -> Decimal | None:
 
 
 def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | None:
+    value = value.translate(_DASHES)
     tokens = list(_NUMBER_TOKEN.finditer(value))
     if len(tokens) != 1:
         return None
@@ -151,13 +171,14 @@ def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | No
     head, tail = value[: token.start()], value[token.end() :]
     if re.match(r"\s*%", tail):
         return None
-    # A minus is "-50", "R -50", "(50.00)" or "50.00-"; "85,-" is whole units
-    # (its tail starts at the comma).
-    negative = "-" in head or ("(" in head and ")" in tail) or tail.lstrip().startswith("-")
-    if negative and not signed:
-        if not re.search(r"[^\W\d_]-$", head):
-            return None
-        negative = False
+    if not signed:
+        head = _LABEL_DASH.sub("", head)
+    # "85,-" is whole units, not a minus: its tail starts at the comma.
+    negative = bool(
+        _MINUS_BEFORE.search(head)
+        or _MINUS_AFTER.match(tail)
+        or (_BRACKET_BEFORE.search(head) and _BRACKET_AFTER.match(tail))
+    )
     # A space or an apostrophe only ever joins a group of three: it's gone, and
     # what's left before a lone separator then has four digits or more.
     digits = re.sub(r"[\s'’]", "", token[0])
@@ -284,13 +305,17 @@ def _numeric_dates(text: str, month_first: bool, today: date) -> Iterator[_Found
             yield _Found(len(m[4]) == 2, m.start(), found)
 
 
+_DATE_WORDS = re.compile(r"[^\W\d_]+|\d{1,2}[:.]\d{2}(?!\d)|\d+")
+
+
 def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
     """The day and year next to a month name: "19 Nov 2025", "Nov 19, 2025",
     "2025 Nov 19", "7 de mayo de 2026", "1er août 2026". With a day and year
     both of two digits the day comes first: "26 Nov 26". A word that's a month
     in one language and a plain word in another ("out", "set") is passed over
     when no day and year sit next to it: "Date out: 3 Nov 2025"."""
-    tokens = [(m[0], m.start()) for m in re.finditer(r"[^\W\d_]+|\d+", text)]
+    # A time is one token and no number: "7:46" is neither a day nor a year.
+    tokens = [(m[0], m.start()) for m in _DATE_WORDS.finditer(text)]
     words = [word for word, _ in tokens]
     at_months = [i for i, w in enumerate(words) if w in _MONTHS]
     for n, at in enumerate(at_months):
@@ -679,18 +704,24 @@ def _without_tax(
             and abs(product - scaled) <= abs(scaled) * Decimal("0.001") + CENT
         )
         costs.append(_money(product) if exact else None)
-    pinned = [i for i, cost in enumerate(costs) if cost is not None and reading[i]]
     others = {i: v for i, v in enumerate(reading) if v is not None and costs[i] is None}
     others_gross = sum(others.values(), Decimal(0))
-    share = (net - _sum(costs)) / others_gross if others_gross else factor
-    if share <= 0:  # the exact lines took more than there is: every line alike
-        share = factor
+    left = net - _sum(costs)
+    share = left / others_gross if others_gross else factor
+    among = list(others)
+    # Taking tax off leaves a line its size or less, to the cent. Past that,
+    # or nothing left, the rest is the exact lines' own rounding on lines
+    # that come to next to nothing (tiny, or nearly cancelling out): they're
+    # scaled like every line, and the rounding goes to the largest of all.
+    if share <= 0 or any(abs(v * share) > abs(v) + CENT for v in others.values()):
+        share, among = factor, []
     for i, value in others.items():
         costs[i] = _money(value * share)
-    _settle(costs, net, among=list(others))
+    _settle(costs, net, among=among)
     priced = [i for i in others if costs[i]]
     if len(priced) < 2:
         return costs, False  # one line takes what's left: no split to guess
+    pinned = [i for i, v in enumerate(reading) if v and i not in others]
     # The exact lines set the rate, unless they cancel out (a charge and its
     # reversal).
     if pinned_gross := _sum([reading[i] for i in pinned]):
@@ -991,39 +1022,50 @@ async def _ocr(
 
 class _OfflineText(NamedTuple):
     """What was read without a model: the text, where it came from, what the
-    person should know about it, and whether a scan was OCR'd for it."""
+    person should know about it, whether a scan was OCR'd for it, and the
+    PDF's page count when it's known."""
 
     text: str
     source: str
     warnings: list[str]
     scanned: bool
+    page_count: int | None
 
 
-async def _searchable_pdf_text(
+async def _scan_text(
+    file_bytes: bytes, filename: str | None, content_type: str | None, page_count: int | None = None
+) -> _OfflineText:
+    """A photo's or a scanned PDF's text, OCR'd whole."""
+    text = await _ocr(file_bytes, filename, content_type)
+    return _OfflineText(text, "ocr", [], scanned=True, page_count=page_count)
+
+
+async def _pdf_text(
     file_bytes: bytes, filename: str | None, content_type: str | None
-) -> _OfflineText | None:
-    """A PDF's text page by page, or None for a scan (too little text in the
-    pages read, or none readable). A page with an image and next to no text
-    is a scan behind a searchable one (a typed cover, the charges scanned):
-    it's OCR'd, and its OCR used when that reads more. A page that stays
-    next to empty is named in a warning; a short page of text is just short."""
+) -> _OfflineText:
+    """A PDF's text page by page, or its OCR whole for a scan (too little
+    text in the pages read, or none readable). A page under an image and with
+    next to no text is a scan behind a searchable one (a typed cover, the
+    charges scanned): it's OCR'd, and its OCR used when that reads more. A
+    page that stays next to empty is named in a warning; a short page of
+    text is just short."""
     try:
-        pages = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
+        layout = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
     except PdfBusyError, ReadTimedOutError:
         raise
     except Exception as exc:  # noqa: BLE001 - a broken PDF falls back to OCR
         logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
-        return None
+        return await _scan_text(file_bytes, filename, content_type)
     # Less than the other readers' text-layer floor in all: a scan, OCR'd whole.
-    if sum(len(page.text) for page in pages) < MIN_TEXT_CHARS:
-        return None
+    if sum(len(page.text) for page in layout.pages) < MIN_TEXT_CHARS:
+        return await _scan_text(file_bytes, filename, content_type, layout.page_count)
     texts: list[str] = []
     source = "text"
     warnings: list[str] = []
     scanned = False
-    for index, page in enumerate(pages):
+    for index, page in enumerate(layout.pages):
         text = page.text
-        if len(text) < MIN_PAGE_CHARS and page.has_images:
+        if len(text) < MIN_PAGE_CHARS and page.image_cover >= SCAN_COVER:
             scanned = True
             ocr = await _ocr(file_bytes, filename, content_type, page=index)
             if len(ocr) > len(text):
@@ -1034,7 +1076,8 @@ async def _searchable_pdf_text(
                     "has charges, add them before saving."
                 )
         texts.append(text)
-    return _OfflineText("\n\n".join(t for t in texts if t), source, warnings, scanned)
+    joined = "\n\n".join(t for t in texts if t)
+    return _OfflineText(joined, source, warnings, scanned, layout.page_count)
 
 
 async def _vendors(db: AsyncSession) -> list[tuple[int, str]]:
@@ -1067,11 +1110,8 @@ async def read_service_invoice(
     # the setting again would let a change in between send it somewhere unchecked.
     base_url = await llm_client.require_vision_consent(db, approved_endpoint=approved_endpoint)
     prompt = prompt_for(KIND)
-    offline = (
-        await _searchable_pdf_text(file_bytes, filename, content_type)
-        if is_pdf(filename, content_type)
-        else None
-    ) or _OfflineText(await _ocr(file_bytes, filename, content_type), "ocr", [], scanned=True)
+    read_offline = _pdf_text if is_pdf(filename, content_type) else _scan_text
+    offline = await read_offline(file_bytes, filename, content_type)
     text, source = offline.text, offline.source
     # Next to nothing from OCR in all (a whole scan, or a scan behind a short
     # cover): the vision model gets the pages instead of the scraps. With more
@@ -1107,6 +1147,17 @@ async def read_service_invoice(
         )
         fields, warnings, source, model = dict(read.fields), list(read.warnings), "llm", read.model
 
+    # The text, OCR and the vision model alike read the first pages only.
+    if (offline.page_count or 0) > MAX_PAGES:
+        warnings.append(
+            f"Only the first {MAX_PAGES} of its {offline.page_count} pages were read: add any "
+            "charges from the rest before saving."
+        )
+    if len(text) > MAX_TEXT_CHARS:
+        warnings.append(
+            "The invoice's text was too long to read in full, so its end was left out: check "
+            "the lines against it before saving."
+        )
     counted_in = page_currency(currency_code, user)
     draft, draft_warnings = build_draft(
         fields,

@@ -31,6 +31,12 @@ def dec(value: str) -> Decimal:
     return Decimal(value)
 
 
+def _png() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _line(desc, qty, price, amount, kind="part"):
     return {
         "description": desc,
@@ -146,6 +152,61 @@ class TestNumbersAndDates:
         assert svc._number(printed) == dec(expected)
 
     @pytest.mark.parametrize(
+        ("printed", "expected"),
+        [
+            # Wave 5 F-1: no zero before the point.
+            (".50", "0.50"),
+            (".5", "0.5"),
+            ("$.99", "0.99"),
+            ("-.50", "-0.50"),
+            ("(.50)", "-0.50"),
+            (",50", "0.50"),
+            ("Rs.500", "500"),  # an abbreviation's dot, not the point
+            # F-2: a typeset minus, an en dash, a non-breaking hyphen.
+            ("\u221210.00", "-10.00"),
+            ("\u201310.00", "-10.00"),
+            ("\u201110.00", "-10.00"),
+            ("R \u221250.00", "-50.00"),
+            ("50.00\u2212", "-50.00"),
+            # F-3: a minus is the number's own, a hyphen or a bracket further off isn't.
+            ("Sub-total 50.00", "50.00"),
+            ("VAT-incl 50.00", "50.00"),
+            ("Non-VAT 50.00", "50.00"),
+            ("Pre-tax 50.00", "50.00"),
+            ("50.00 (non-VAT)", "50.00"),
+            ("50.00 -VAT", "50.00"),
+            ("50.00 - incl. VAT", "50.00"),
+            ("(incl. VAT 50.00)", "50.00"),
+            ("Total (incl. VAT) 50.00 (ZAR)", "50.00"),
+            ("(incl) 50.00", "50.00"),
+            ("50.00 (incl)", "50.00"),
+            ("R -50.00", "-50.00"),
+            ("-R 50.00", "-50.00"),
+            ("R-50.00", "-50.00"),
+            ("US$-50.00", "-50.00"),
+            ("-$50.00", "-50.00"),
+            ("-Rs. 50.00", "-50.00"),
+            ("Discount: -50.00", "-50.00"),
+            ("(50.00 ZAR)", "-50.00"),
+            ("50.00 -", "-50.00"),
+        ],
+    )
+    def test_the_sign_and_the_point_as_printed(self, printed: str, expected: str):
+        assert svc._number(printed) == dec(expected)
+
+    def test_a_tax_with_no_zero_before_the_point_adds_up(self):
+        # F-1: ".50" was 50, and then nothing added up.
+        raw = {
+            "line_items": [_line("Oil", None, None, "40.00")],
+            "total": "40.50",
+            "tax_amount": ".50",
+        }
+        draft, warnings = svc.build_draft(raw, vendors=[], today=TODAY)
+        assert draft["tax_amount"] == dec("0.50")
+        assert [line["cost"] for line in draft["line_items"]] == [dec("40.00")]
+        assert warnings == []
+
+    @pytest.mark.parametrize(
         "misread", [float("nan"), float("inf"), float("-inf"), 10**30, 1e300, "1" + "0" * 12]
     )
     def test_misreads_are_not_numbers(self, misread: Any):
@@ -193,6 +254,11 @@ class TestNumbersAndDates:
     def test_a_two_digit_year_ahead_of_next_year_is_last_century(self):
         assert svc.parse_date("05/10/98", today=TODAY) == date(1998, 10, 5)
         assert svc.parse_date("05/10/25", today=TODAY) == date(2025, 10, 5)
+
+    @pytest.mark.parametrize("printed", ["26 Nov 7:46", "Nov 26 07:46", "Thu 26 Nov 07.46"])
+    def test_a_time_is_not_a_year(self, printed: str):
+        # A day and a month with a time beside them: no year was printed.
+        assert svc.parse_date(printed, today=TODAY) is None
 
     def test_a_three_digit_year_is_a_misread(self):
         assert svc.parse_date("19/11/202", today=TODAY) is None
@@ -242,6 +308,15 @@ class TestNumbersAndDates:
             # Two full dates: the first printed, a month name or not.
             ("Date: 18/11/2025, due 19/11/2025", date(2025, 11, 18)),
             ("19 November 2025, paid 20/11/2025", date(2025, 11, 19)),
+            # F-8: a time's minutes aren't a year before the month name.
+            ("7:46 Dec 12, 22", date(2022, 12, 12)),
+            ("7.46 Dec 12, 22", date(2022, 12, 12)),
+            ("Do. 3 März 2026", date(2026, 3, 3)),  # a weekday's dot isn't a time's
+            # A number before the month that isn't its day loses to the full date after it.
+            ("Job 12 Nov 19, 2025", date(2025, 11, 19)),
+            ("Inv 1597 Nov 19, 2025", date(2025, 11, 19)),
+            ("Thu 26 Nov 2025 07:46", date(2025, 11, 26)),
+            ("Nov. 19. 2025", date(2025, 11, 19)),  # "19.20" there is no time
         ],
     )
     def test_the_date_and_not_a_time_or_a_number_beside_it(self, printed: str, expected: date):
@@ -528,6 +603,60 @@ class TestReconcileTax:
         assert sum(c for c in rec.costs if c is not None) + dec("1.76") == dec("13.5")
         assert any("in proportion" in w for w in rec.warnings)
 
+    def test_lines_that_nearly_cancel_out_are_not_blown_up(self):
+        # F-7: the exact line's rounding left 9.01 for two lines that come to
+        # 0.01 between them: 901 times their size. They're scaled like every
+        # line instead, the rounding on the largest; one rate, nothing guessed.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 9991, 11500),
+                _line("Part", None, None, 50),
+                _line("Discount", None, None, -49.99),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("1500"), total=dec("11500.01"))
+        assert rec.costs == [dec("10000.00"), dec("43.48"), dec("-43.47")]
+        assert rec.warnings == []
+
+    def test_lines_that_nearly_cancel_out_are_not_doubled(self):
+        # Two cents left for lines that come to a cent: each would double.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("Part", None, None, 50),
+                _line("Discount", None, None, -49.99),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("149.99"), total=dec("1150.01"))
+        assert rec.costs == [dec("1000.01"), dec("43.48"), dec("-43.47")]
+
+    def test_an_exempt_line_left_its_own_size_to_the_cent(self):
+        # The exact line's tax rounded a cent the other way: the exempt line
+        # keeps its 1.00 and takes the cent, it isn't scaled with the rest.
+        lines = svc._lines([_line("Service", 1, 1000, 1150), _line("Exempt", None, None, 1)])
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("149.99"), total=dec("1151"))
+        assert rec.costs == [dec("1000.00"), dec("1.01")]
+        assert rec.warnings == []
+
+    @pytest.mark.parametrize(
+        ("net", "among", "settled"),
+        [
+            # F-6: a discount in the pool takes the rest while it stays a discount.
+            ("140.01", [1], ["100", "-9.99", "50", None]),
+            ("139.99", [1], ["100", "-10.01", "50", None]),
+            # It would turn the discount into a charge: the largest line takes it.
+            ("150.50", [1], ["110.50", "-10", "50", None]),
+            # The pool's only line has no cost: the largest of every line.
+            ("140.01", [3], ["100.01", "-10", "50", None]),
+        ],
+    )
+    def test_the_rest_lands_in_the_pool_first_and_keeps_each_sign(
+        self, net: str, among: list[int], settled: list[str | None]
+    ):
+        costs: list[Decimal | None] = [dec("100"), dec("-10"), dec("50"), None]
+        svc._settle(costs, dec(net), among=among)
+        assert costs == [None if c is None else dec(c) for c in settled]
+
     def test_an_exempt_line_beside_lines_that_show_their_tax_is_warned_of(self):
         # The first line shows 15 % on top and takes its exact figure; the two
         # that don't say come to less than 15 % between them (one is exempt).
@@ -717,7 +846,10 @@ class TestDraft:
         assert warnings == ["No lines were read from the invoice."]
 
     @pytest.mark.parametrize("unit", ["h", "km"])
-    @pytest.mark.parametrize("printed", ["-1200", -1200, "(1200)", "Odo: -1200", "1200-"])
+    @pytest.mark.parametrize(
+        "printed",
+        ["-1200", -1200, "(1200)", "Odo: -1200", "1200-", "KM-1200-", "\u22121200", "\u20131200"],
+    )
     def test_a_signed_reading_is_a_misread(self, printed: Any, unit: str):
         # R2-M1: a reading has no sign; only a label's dash ("KM-112625") is allowed.
         draft, warnings = svc.build_draft(
@@ -742,9 +874,13 @@ class TestDraft:
         )
         assert draft["odometer_km"] == dec("16093")
 
-    def test_a_label_stuck_to_the_reading_is_no_minus_sign(self):
+    @pytest.mark.parametrize(
+        "printed", ["KM-112625", "KM -112625", "KM - 112625", "km\u2013112625"]
+    )
+    def test_a_label_stuck_to_the_reading_is_no_minus_sign(self, printed: str):
+        # F-4: the label's dash with a space either side of it too.
         draft, warnings = svc.build_draft(
-            {"odometer": "KM-112625", "odometer_unit": "km"}, vendors=[], today=TODAY
+            {"odometer": printed, "odometer_unit": "km"}, vendors=[], today=TODAY
         )
         assert draft["odometer_km"] == dec("112625")
         assert warnings == ["No lines were read from the invoice."]
@@ -834,29 +970,46 @@ class TestLayoutText:
         doc.new_page()  # a blank page: no text, no image
         doc.new_page().insert_text((40, 100), "Thank you", fontsize=10)
         scan = doc.new_page()  # a scan: an image, no text layer
-        buffer = io.BytesIO()
-        Image.new("RGB", (40, 30), (200, 200, 200)).save(buffer, format="PNG")
-        scan.insert_image(scan.rect, stream=buffer.getvalue())
+        scan.insert_image(scan.rect, stream=_png(), keep_proportion=False)
         data = doc.tobytes()
         doc.close()
         return data
 
     async def test_a_table_row_stays_on_one_line(self):
-        pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert pages[0].text.splitlines() == [
+        layout = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
+        assert layout.pages[0].text.splitlines() == [
             "1  |  Water Pump  |  R2 795.50  |  R3 214.82",
             "6  |  Spark plug  |  R273.70",
         ]
 
     async def test_a_page_each_and_none_past_the_limit(self):
-        pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert [p.text for p in pages[1:]] == ["", "Thank you", ""]
-        assert len(await document_images.pdf_layout_pages(self._table_pdf(), max_pages=2)) == 2
+        layout = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
+        assert [p.text for p in layout.pages[1:]] == ["", "Thank you", ""]
+        # The pages past the limit are counted, not read.
+        layout = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=2)
+        assert (len(layout.pages), layout.page_count) == (2, 4)
 
-    async def test_a_page_says_whether_it_holds_an_image(self):
-        # A blank page isn't a scan; an image with no text on it may be.
-        pages = await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert [p.has_images for p in pages] == [False, False, False, True]
+    async def test_a_page_says_how_much_of_it_images_cover(self):
+        # A blank page isn't a scan, nor is a logo; a page-sized image may be.
+        pdf = pymupdf.open(stream=self._table_pdf(), filetype="pdf")
+        png = _png()
+        pdf[2].insert_image(pymupdf.Rect(400, 20, 440, 50), stream=png)
+        # Half off the page: only what's on it counts.
+        half = pdf.new_page()
+        width, height = half.rect.width, half.rect.height
+        half.insert_image(
+            pymupdf.Rect(width / 2, 0, width * 1.5, height), stream=png, keep_proportion=False
+        )
+        # Two images over each other cover the page once.
+        twice = pdf.new_page()
+        for _ in range(2):
+            twice.insert_image(twice.rect, stream=png, keep_proportion=False)
+        layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=6)
+        pdf.close()
+        covers = [p.image_cover for p in layout.pages]
+        assert covers[:2] == [0, 0]
+        assert 0 < covers[2] < 0.01
+        assert covers[3:] == [1, pytest.approx(0.5), 1]
 
     async def test_one_page_renders_as_it_does_among_the_rest(self):
         pdf = self._table_pdf()
@@ -869,7 +1022,7 @@ class TestLayoutText:
         threads: list[str] = []
         layout = document_images._pdf_layout_pages
 
-        def _spy(*args: Any) -> list[document_images.LayoutPage]:
+        def _spy(*args: Any) -> document_images.PdfLayout:
             threads.append(threading.current_thread().name)
             return layout(*args)
 
