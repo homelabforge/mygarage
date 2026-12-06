@@ -22,6 +22,7 @@ from PIL import Image
 from app.models.user import User
 from app.services import document_images
 from app.services import service_invoice_service as svc
+from app.services.document_prompts import prompt_for
 
 TODAY = date(2026, 11, 4)
 VENDORS = [(1, "Unlimited Auto (ANGRi)"), (4, "Foximoto (Pty) Ltd"), (7, "Shell Ultra City")]
@@ -1290,6 +1291,17 @@ class TestLayoutText:
             await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
         assert len(threads) == 1
         assert threads[0].startswith("pymupdf")
+
+
+class TestPrompt:
+    def test_a_line_s_amount_is_asked_for_as_printed(self):
+        # Wave 8 smoke test: asked for each line "BEFORE tax" on an invoice
+        # whose one amount column carries the VAT, a reasoning model (qwen3)
+        # argued with "copy what is printed" until it ran out of tokens.
+        # ``reconcile`` takes the tax out; the model copies what's printed.
+        system = prompt_for(svc.KIND).system
+        assert "the line's amount as printed" in system
+        assert "BEFORE tax" not in system
 
 
 class TestMonthFirst:

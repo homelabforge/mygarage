@@ -42,7 +42,7 @@ SYSTEM = (
     "line_items = a list with one object per printed line, in order, each "
     "{description, quantity, unit_price, amount, kind}: description = the text as printed; "
     "quantity = the quantity, hours or litres as a number; unit_price = the price per unit; "
-    "amount = the line's amount BEFORE tax: when a line shows Sub Total, VAT and Total "
+    "amount = the line's amount as printed: when a line shows Sub Total, VAT and Total "
     "columns, amount is the Sub Total, never the Total; "
     "kind = labour, part, fee or other.\n"
     "Every amount, quantity and price as a number without currency symbols, units or "
