@@ -31,9 +31,17 @@ def dec(value: str) -> Decimal:
     return Decimal(value)
 
 
-def _png(color: tuple[int, int, int] = (200, 200, 200)) -> bytes:
+def _png(size: tuple[int, int] = (40, 30)) -> bytes:
+    """A grey picture; one of another ``size`` is another picture."""
     buffer = io.BytesIO()
-    Image.new("RGB", (40, 30), color).save(buffer, format="PNG")
+    Image.new("RGB", size, (200, 200, 200)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _noise_jpeg() -> bytes:
+    """A picture the size of ``_png``'s, stored compressed: its stored size differs."""
+    buffer = io.BytesIO()
+    Image.effect_noise((40, 30), 50).convert("RGB").save(buffer, format="JPEG")
     return buffer.getvalue()
 
 
@@ -207,6 +215,21 @@ class TestNumbersAndDates:
             ("Discount: -50.00", "-50.00"),
             ("(50.00 ZAR)", "-50.00"),
             ("50.00 -", "-50.00"),
+            # Wave 8: a currency as invoices write it out, a credit's CR, and
+            # the punctuation after them.
+            ("50.00- Rs", "-50.00"),
+            ("50.00- Fr.", "-50.00"),
+            ("50.00- SFr.", "-50.00"),
+            ("50.00- руб.", "-50.00"),
+            ("50.00 - грн", "-50.00"),
+            ("50.00- US$", "-50.00"),
+            ("50.00- lei", "-50.00"),
+            ("50.00- TL", "-50.00"),
+            ("50.00- NIS", "-50.00"),
+            ("50.00- CR", "-50.00"),
+            ("50.00-*", "-50.00"),
+            ("50.00- EUR,", "-50.00"),
+            ("45.00-hr.", "45.00"),
         ],
     )
     def test_the_sign_and_the_point_as_printed(self, printed: str, expected: str | None):
@@ -281,6 +304,9 @@ class TestNumbersAndDates:
             "26 Nov 07:46:21",
             "5 Dec 14:02:11.25",  # fractional seconds aren't a year
             "19. Nov 13.30 Uhr",
+            "Thu 26 Nov 07.46",  # Codex W7 R3-H2: a dotted time after the day
+            "Nov 19 1.30 pm",  # or after the month's day, before am/pm or Uhr
+            "Nov 19 13.30 Uhr",
         ],
     )
     def test_a_time_is_not_a_year(self, printed: str):
@@ -288,6 +314,7 @@ class TestNumbersAndDates:
         assert svc.parse_date(printed, today=TODAY) is None
 
     def test_a_three_digit_year_is_a_misread(self):
+        assert svc.parse_date("19 Nov 99999999999", today=TODAY) is None  # past any calendar
         assert svc.parse_date("19/11/202", today=TODAY) is None
         assert svc.parse_date("19 Nov 202", today=TODAY) is None
         assert svc.parse_date("19/11/1025", today=TODAY) is None
@@ -332,6 +359,8 @@ class TestNumbersAndDates:
             # A job number shaped like a two-digit-year date loses to a full date.
             ("Job 12-10-56, 19 November 2025", date(2025, 11, 19)),
             ("Job 12-10-56, 19/11/2025", date(2025, 11, 19)),
+            # A slash, then a space: two numbers and a year, no date.
+            ("Job 05/10 2026, 3 Nov 2025", date(2025, 11, 3)),
             # Two full dates: the first printed, a month name or not.
             ("Date: 18/11/2025, due 19/11/2025", date(2025, 11, 18)),
             ("19 November 2025, paid 20/11/2025", date(2025, 11, 19)),
@@ -357,6 +386,24 @@ class TestNumbersAndDates:
             ("Inv 1597 Nov 19, 2025", date(2025, 11, 19)),
             ("Thu 26 Nov 2025 07:46", date(2025, 11, 26)),
             ("Nov. 19. 2025", date(2025, 11, 19)),  # "19.20" there is no time
+            # Wave 8: a dotted time after the day and the month, then the year.
+            ("26 Nov 07.46 2025", date(2025, 11, 26)),
+            ("26 Nov 2025.10.30", date(2025, 11, 26)),  # a year's no hour
+            ("26 Nov 22 Job 12", date(2022, 11, 26)),  # no dot, no time
+            ("2025 Nov 07.46", date(2025, 11, 7)),  # the year before: its day after
+            ("Do.3 März 2026", date(2026, 3, 3)),  # a weekday's dot, the space lost
+            # A time before the month isn't its day, nor a day and year after it a time.
+            ("5h14 Jan 27.03", date(2003, 1, 27)),
+            ("12h03 Jul 6.2011", date(2011, 7, 6)),
+            ("0009 Feb 8.2022", date(2022, 2, 8)),
+            # Fable W7 F-3: a sentence's full stop before the day isn't a time's.
+            ("Invoice no. 4471. 19 Nov 2025", date(2025, 11, 19)),
+            ("Job 4471. 19 November 2025", date(2025, 11, 19)),
+            ("Seite 1. 3. Dezember 2025", date(2025, 12, 3)),
+            ("KW 47. 19. Nov 2025", date(2025, 11, 19)),
+            # The dots closed up for a numeric date don't move one with a month
+            # name after them: the first printed is still the first.
+            ("Ref. A. B. C. D. E. F. G. H. I. J. K. L. 3 Nov 2025 19.11.2025", date(2025, 11, 3)),
         ],
     )
     def test_the_date_and_not_a_time_or_a_number_beside_it(self, printed: str, expected: date):
@@ -709,18 +756,41 @@ class TestReconcileTax:
         rec = svc.reconcile(lines, subtotal=None, tax=dec("149.98"), total=dec("1151.50"))
         assert rec.costs == [dec("1000.00"), dec("1.01"), dec("0.51")]
 
-    def test_lines_that_cancel_out_exactly_take_none_of_the_rounding(self):
-        # Fable W5 F-7: nothing to share among them, so the exact line's
-        # rounding goes to the largest line, not to one of the two.
+    @pytest.mark.parametrize("price", [999.5, 999.99])
+    def test_lines_that_cancel_out_exactly_take_none_of_the_rounding(self, price: float):
+        # Fable W5 F-7, W7 F-2: nothing to share among them, so the exact
+        # line's rounding goes to the largest line, not to one of the two, a
+        # cent of it neither.
         lines = svc._lines(
             [
-                _line("Service", 1, 999.5, 1150),
+                _line("Service", 1, price, 1150),
                 _line("Sundries", None, None, 2),
                 _line("Reversal", None, None, -2),
             ]
         )
         rec = svc.reconcile(lines, subtotal=None, tax=dec("150"), total=dec("1150"))
         assert rec.costs == [dec("1000.00"), dec("1.74"), dec("-1.74")]
+
+    def test_a_discount_among_the_lines_shares_the_rounding(self):
+        # Rounded down, a discount's share is a cent more off: 43.475 and
+        # -8.695 come to 43.47 and -8.70, and the cent left goes to the part.
+        lines = svc._lines(
+            [
+                _line("Service", 1, 1000, 1150),
+                _line("Part", None, None, 50),
+                _line("Discount", None, None, -10),
+            ]
+        )
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("155.22"), total=dec("1190"))
+        assert rec.costs == [dec("1000.00"), dec("43.48"), dec("-8.70")]
+
+    def test_the_rounding_goes_a_cent_a_line(self):
+        # Codex W7 R3-M1: thirty 1.00s share 28.34. The 14 cents their
+        # rounding leaves go a cent each to the lines rounded down the most,
+        # not all onto one of them as 1.08.
+        lines = svc._lines([_line(f"Part {n}", None, None, 1) for n in range(30)])
+        rec = svc.reconcile(lines, subtotal=None, tax=dec("1.66"), total=dec("30.00"))
+        assert rec.costs == [dec("0.95")] * 14 + [dec("0.94")] * 16
 
     def test_an_exempt_line_left_its_own_size_to_the_cent(self):
         # The exact line's tax rounded a cent the other way: the exempt line
@@ -731,22 +801,18 @@ class TestReconcileTax:
         assert rec.warnings == []
 
     @pytest.mark.parametrize(
-        ("net", "among", "settled"),
+        ("net", "settled"),
         [
-            # F-6: a discount in the pool takes the rest while it stays a discount.
-            ("140.01", [1], ["100", "-9.99", "50", None]),
-            ("139.99", [1], ["100", "-10.01", "50", None]),
-            # It would turn the discount into a charge: the largest line takes it.
-            ("150.50", [1], ["110.50", "-10", "50", None]),
-            # The pool's only line has no cost: the largest of every line.
-            ("140.01", [3], ["100.01", "-10", "50", None]),
+            ("140.01", ["100.01", "-10", "50", None]),
+            # It would take each charge below zero: the discount takes it.
+            ("-10.50", ["100", "-160.50", "50", None]),
         ],
     )
-    def test_the_rest_lands_in_the_pool_first_and_keeps_each_sign(
-        self, net: str, among: list[int], settled: list[str | None]
+    def test_the_rest_lands_on_the_largest_line_that_keeps_its_sign(
+        self, net: str, settled: list[str | None]
     ):
         costs: list[Decimal | None] = [dec("100"), dec("-10"), dec("50"), None]
-        svc._settle(costs, dec(net), among=among)
+        svc._settle(costs, dec(net))
         assert costs == [None if c is None else dec(c) for c in settled]
 
     def test_an_exempt_line_beside_lines_that_show_their_tax_is_warned_of(self):
@@ -955,6 +1021,8 @@ class TestDraft:
             "Odo .1200",
             "Odometer \u2212 1200 km",
             " - 1200",
+            "1200- km",  # Codex W7 R3-H3: any dash after it
+            "112625-km",
         ],
     )
     def test_a_signed_reading_is_a_misread(self, printed: Any, unit: str):
@@ -990,6 +1058,12 @@ class TestDraft:
             "km\u2013112625",
             "Kms: \u2013 112625",
             "ODO....112625",
+            # Fable W7 F-4: a label ending in a bracket, a full stop or a sign.
+            "Odometer (km) - 112625",
+            "Mileage [km] - 112625",
+            "Odo. - 112625",
+            "ODO # - 112625",
+            "Odometer = - 112625",
         ],
     )
     def test_a_label_stuck_to_the_reading_is_no_minus_sign(self, printed: str):
@@ -1109,7 +1183,7 @@ class TestLayoutText:
         # A blank page isn't a scan, nor is a logo; a page-sized image may be.
         pdf = pymupdf.open(stream=self._table_pdf(), filetype="pdf")
         png = _png()
-        pdf[2].insert_image(pymupdf.Rect(400, 20, 440, 50), stream=_png((200, 0, 0)))
+        pdf[2].insert_image(pymupdf.Rect(400, 20, 460, 60), stream=_png((60, 40)))
         # Half off the page: only what's on it counts.
         half = pdf.new_page()
         width, height = half.rect.width, half.rect.height
@@ -1137,10 +1211,47 @@ class TestLayoutText:
         assert covers[:2] == [0, 0]
         assert 0 < covers[2] < 0.01
         assert covers[3:] == [1, pytest.approx(0.5), pytest.approx(0.12), pytest.approx(0.28)]
-        # The one picture wherever it's shown has the one digest; the
+        # The one picture wherever it's shown is the one picture; the
         # picture off the page isn't shown at all.
-        assert len({image.digest for p in layout.pages[2:] for image in p.images}) == 2
+        assert len({image.picture for p in layout.pages[2:] for image in p.images}) == 2
         assert len(layout.pages[5].images) == 2
+
+    async def test_a_picture_is_told_apart_without_decoding_it(self):
+        # Fable W7 F-1: hashing an image decodes it, every time it's drawn: a
+        # small PDF drawing a huge one over and over held the one PDF reader
+        # for minutes. What a picture is comes from what its stream says.
+        pdf = pymupdf.open()
+        page = pdf.new_page()
+        for where, picture in [
+            ((10, 10, 50, 40), _png()),
+            ((100, 100, 300, 250), _png()),
+            # Stored as big, but turned on its side; and as wide and high, but
+            # stored compressed.
+            ((10, 400, 40, 440), _png((30, 40))),
+            ((100, 400, 140, 430), _noise_jpeg()),
+        ]:
+            page.insert_image(pymupdf.Rect(where), stream=picture)
+        plain = pymupdf.Page.get_image_info
+
+        def _undecoded(page: pymupdf.Page, hashes: bool = False, xrefs: bool = False) -> list:
+            assert not (hashes or xrefs), "that decodes every image drawn"
+            return plain(page)
+
+        with patch.object(pymupdf.Page, "get_image_info", _undecoded):
+            layout = await document_images.pdf_layout_pages(pdf.tobytes(), max_pages=1)
+        pdf.close()
+        pictures = [image.picture for image in layout.pages[0].images]
+        assert pictures[0] == pictures[1]
+        assert len({pictures[0], pictures[2], pictures[3]}) == 3
+
+    def test_many_images_stacked_cover_no_more_than_the_box_round_them(self):
+        # Fable W7 F-10: summed, 101 stacked 70 pt squares came to 98 % of the
+        # page; they cover what the box round them all does, at most.
+        square = document_images.PageImage((40, 30, 3657), (100.0, 100.0, 170.0, 170.0))
+        images = [square] * (document_images.MAX_UNION_BOXES + 1)
+        assert document_images.image_cover(images, 595 * 842) == pytest.approx(
+            70 * 70 / (595 * 842)
+        )
 
     async def test_many_images_are_summed_not_merged(self):
         # Past the cap the exact union isn't worked out: it's quadratic in the

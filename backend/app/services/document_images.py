@@ -249,17 +249,18 @@ async def pdf_text(pdf_bytes: bytes, *, wait: float | None = None) -> str:
     return await _on_pymupdf_thread(wait, _pdf_text, pdf_bytes)
 
 
-#: Past this many images on a page their areas are summed, capped at the
-#: page, rather than merged: the exact union is quadratic in them, and the
-#: PDF reader is one thread.
+#: Past this many images on a page their areas are summed, capped at the box
+#: round them all, rather than merged: the exact union is quadratic in them,
+#: and the PDF reader is one thread.
 MAX_UNION_BOXES = 100
 
 
 class PageImage(NamedTuple):
-    """An image shown on a page: its picture's digest (the same picture on two
-    pages has the same one) and its box as the page is shown, clipped to it."""
+    """An image shown on a page: its picture, as the PDF describes it without
+    decoding it (width, height, stored size: the same picture on two pages
+    is the same), and its box as the page is shown, clipped to it."""
 
-    digest: bytes
+    picture: tuple[int, int, int]
     box: tuple[float, float, float, float]
 
 
@@ -300,10 +301,13 @@ def _union_area(boxes: list[tuple[float, float, float, float]]) -> float:
 
 def image_cover(images: Iterable[PageImage], area: float) -> float:
     """How much of a page of ``area`` the ``images`` cover, 0 to 1, an overlap
-    counted once (up to ``MAX_UNION_BOXES`` of them)."""
+    counted once; past ``MAX_UNION_BOXES`` of them, their areas summed, but
+    no more than the box round them all."""
     boxes = [image.box for image in images]
     if len(boxes) > MAX_UNION_BOXES:
-        return min(sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in boxes) / area, 1.0)
+        x0s, y0s, x1s, y1s = zip(*boxes, strict=True)
+        round_them = (max(x1s) - min(x0s)) * (max(y1s) - min(y0s))
+        return min(sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in boxes), round_them) / area
     return _union_area(boxes) / area
 
 
@@ -312,14 +316,16 @@ def _page_images(page: Any) -> tuple[PageImage, ...]:
 
     # Displayed, inline ones too; not just referenced (a shared resource list).
     # Their boxes are on the page as stored: turned the way it's shown, and
-    # only the part on it counts.
-    rect = page.rect
+    # only the part on it counts. Never hashes=True: that decodes each image
+    # every time it's drawn.
+    rect, turn = page.rect, page.rotation_matrix
     images: list[PageImage] = []
-    for info in page.get_image_info(hashes=True):
-        box = (pymupdf.Rect(info["bbox"]) * page.rotation_matrix) & rect
+    for info in page.get_image_info():
+        box = (pymupdf.Rect(info["bbox"]) * turn) & rect
         # A box off the page comes back inside out, and would take area away.
         if not box.is_empty:
-            images.append(PageImage(info["digest"], (box.x0, box.y0, box.x1, box.y1)))
+            picture = (info["width"], info["height"], info["size"])
+            images.append(PageImage(picture, (box.x0, box.y0, box.x1, box.y1)))
     return tuple(images)
 
 

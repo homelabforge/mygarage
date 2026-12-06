@@ -38,7 +38,7 @@ import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import chain
 from typing import Any, NamedTuple
 
@@ -53,6 +53,7 @@ from app.schemas._money import MONEY_MAX
 from app.services import document_reader_service, llm_client
 from app.services.document_images import (
     MIN_TEXT_CHARS,
+    PageImage,
     PdfBusyError,
     PhotoTooLargeError,
     image_cover,
@@ -123,14 +124,16 @@ _CURRENCY = r"[^\W\d_]{0,3}[^\w\s]?"
 #: round it and its currency alone.
 _MINUS_BEFORE = re.compile(rf"(?:(?<![^\W\d_])-|-(?![^\W\d_]))\s*{_CURRENCY}\s*$")
 _MINUS_AFTER = re.compile(r"\s*-\s*(\S*)\s*")
-#: The currencies an invoice prints after a minus: the app's, code or symbol.
+#: The currencies an invoice prints after a minus: the app's, code or
+#: symbol, and as some write them out ("Rs", "Fr.", "руб."); and a credit's CR.
 _CURRENCY_WORDS = frozenset(
     word.casefold() for code in SUPPORTED_CURRENCIES for word in (code, get_currency_symbol(code))
-)
+) | {"rs", "fr", "sfr", "us$", "руб", "грн", "lei", "tl", "nis", "cr"}
 #: A label's dash before a reading: glued to the label ("KM-112625") or on
-#: its own after one ("Kms: - 112625"). One glued to the number ("KM -1200"),
-#: or with no label before it (" - 1200"), is a minus.
-_LABEL_DASH = re.compile(r"(?:(?<=[^\W\d_])-\s*|(?:(?<=[^\W\d_])|(?<=:))\s+-\s+)$")
+#: its own after one, whatever it ends in ("Kms: - 112625", "Odometer (km) -
+#: 112625", "ODO # - 112625"). One glued to the number ("KM -1200"), or with
+#: no label before it (" - 1200"), is a minus.
+_LABEL_DASH = re.compile(r"(?:(?<=[^\W\d_])-\s*|(?<=\S)\s+-\s+)$")
 _BRACKET_BEFORE = re.compile(rf"\(\s*{_CURRENCY}\s*$")
 _BRACKET_AFTER = re.compile(rf"\s*{_CURRENCY}\s*\)")
 
@@ -181,10 +184,10 @@ def _number(value: Any, *, whole: bool = False) -> Decimal | None:
 
 
 def _minus_after(tail: str) -> bool:
-    found = _MINUS_AFTER.fullmatch(tail)
-    return found is not None and (
-        not found[1] or found[1].rstrip(".").casefold() in _CURRENCY_WORDS
-    )
+    if (found := _MINUS_AFTER.fullmatch(tail)) is None:
+        return False
+    word = found[1].rstrip(".,*").casefold()
+    return not word or word in _CURRENCY_WORDS
 
 
 def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | None:
@@ -196,8 +199,10 @@ def _parse_number_text(value: str, *, whole: bool, signed: bool) -> _Parsed | No
         return None
     token = tokens[0]
     head, tail = value[: token.start()], value[token.end() :]
-    if re.match(r"\s*%", tail) or (not signed and token[0][0] in ".,"):
-        return None  # a percentage; a reading with a point before it ("Odo .1200")
+    if re.match(r"\s*%", tail) or (not signed and (token[0][0] in ".," or "-" in tail)):
+        # A percentage; a reading with a point before it ("Odo .1200") or a
+        # dash after it ("1200-", "1200- km").
+        return None
     if not signed:
         head = _LABEL_DASH.sub("", head)
     # "85,-" is whole units, not a minus: its tail starts at the comma.
@@ -301,7 +306,7 @@ def _date(year: int, month: int, day: int, today: date) -> date | None:
         return None
     try:
         return date(full, month, day)
-    except ValueError:
+    except ValueError, OverflowError:  # no such day; a number past any calendar
         return None
 
 
@@ -314,34 +319,51 @@ class _Found(NamedTuple):
     when: date
 
 
-# One separator throughout: "19.11 2025" isn't a date.
-_YEAR_FIRST = re.compile(r"(?<!\d)(\d{4})([-/. ])(\d{1,2})\2(\d{1,2})(?!\d)")
+# One separator throughout: "19.11 2025" isn't a date. A dot may have a
+# space after it, as German and Hungarian invoices print it: "19. 11. 2025".
+_SEPARATOR = r"(?:(\.) ?|([-/ ]))"
+_SAME_SEPARATOR = r"(?(2)\. ?|\3)"
+_YEAR_FIRST = re.compile(
+    rf"(?<!\d)(\d{{4}}){_SEPARATOR}(\d{{1,2}}){_SAME_SEPARATOR}(\d{{1,2}})(?!\d)"
+)
 # A lookahead, so candidates overlap: in "10 30 19 11 2025" (OCR lost the
 # dots) the time's "30" doesn't eat the date's day.
-_DAY_OR_MONTH_FIRST = re.compile(r"(?<!\d)(?=(\d{1,2})([-/. ])(\d{1,2})\2(\d{4}|\d{2})(?!\d))")
+_DAY_OR_MONTH_FIRST = re.compile(
+    rf"(?<!\d)(?=(\d{{1,2}}){_SEPARATOR}(\d{{1,2}}){_SAME_SEPARATOR}(\d{{4}}|\d{{2}})(?!\d))"
+)
 
 
 def _numeric_dates(text: str, month_first: bool, today: date) -> Iterator[_Found]:
     for m in _YEAR_FIRST.finditer(text):
-        if found := _date(int(m[1]), int(m[3]), int(m[4]), today):
+        if found := _date(int(m[1]), int(m[4]), int(m[5]), today):
             yield _Found(False, m.start(), found)
     for m in _DAY_OR_MONTH_FIRST.finditer(text):
-        a, b, year = int(m[1]), int(m[3]), int(m[4])
+        a, b, year = int(m[1]), int(m[4]), int(m[5])
         month, day = (b, a) if a > 12 or (b <= 12 and not month_first) else (a, b)
         if found := _date(year, month, day, today):
-            yield _Found(len(m[4]) == 2, m.start(), found)
+            yield _Found(len(m[5]) == 2, m.start(), found)
 
 
-#: Words and numbers; a clock time is one token, no number: "7:46",
+#: Words and numbers; a clock time is one token, no number: "7:46", "12h03",
 #: "14:02:11.25" (not "25:07": 25 is no hour), and a dotted one before am/pm
 #: or Uhr ("1.30 pm", "13.30 Uhr"). Without one, "Nov 19.25" is a day and a
 #: year; ``_month_name_dates`` reads "7.46 Dec 12, 22" as a time.
 _DATE_WORDS = re.compile(
     r"[^\W\d_]+"
-    r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?!\d)"
+    r"|(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?!\d)"
     r"|\d{1,2}\.\d{2}(?=\s?(?:[ap]m|uhr)\b)"
     r"|\d+"
 )
+
+
+def _dotted(text: str, tokens: list[tuple[str, int]], pair: list[int]) -> bool:
+    """The two numbers at ``pair`` are printed as one, a dot between them, of
+    one or two digits and then two: a time ("07.46"), not a day and a year
+    ("6.2011")."""
+    if len(pair) < 2:
+        return False
+    (first, at), (second, then) = tokens[pair[0]], tokens[pair[1]]
+    return len(first) <= 2 and len(second) == 2 and text[at + len(first) : then] == "."
 
 
 def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
@@ -362,10 +384,13 @@ def _month_name_dates(text: str, today: date) -> Iterator[_Found]:
         if before and re.search(r"\d\.$", text[: tokens[before[0]][1]]):
             before = []  # a dotted time's minutes ("7.46 Dec 12, 22"), no day or year
         after = [i for i in range(at + 1, min(end, at + 4)) if words[i].isdigit()]
+        year_first = bool(before) and int(words[before[0]]) > 31  # "2025 Nov 19"
+        if before and not year_first and _dotted(text, tokens, after[:2]):
+            after = after[2:]  # after the day, a time: "Thu 26 Nov 07.46"
         # (where it starts, the day, the year): before and after the month name
         # both, when both fit; ``parse_date`` ranks them.
         readings: list[tuple[int, int, int]] = []
-        if before and after and int(words[before[0]]) > 31:  # "2025 Nov 19"
+        if after and year_first:
             readings.append((before[0], after[0], before[0]))
         elif before and after:  # "19 Nov 2025", "26 Nov 26"
             readings.append((before[0], before[0], after[0]))
@@ -386,8 +411,7 @@ def parse_date(value: Any, *, month_first: bool = False, today: date | None = No
     if not text:
         return None
     today = today or household_today()
-    # "19. 11. 2025" is "19.11.2025". The dots stay: "10.30" isn't "10 30".
-    text = re.sub(r"\.\s+", ".", re.sub(r"\s+", " ", _fold(text))).strip()
+    text = re.sub(r"\s+", " ", _fold(text)).strip()
     found = [
         f
         for f in chain(_numeric_dates(text, month_first, today), _month_name_dates(text, today))
@@ -648,21 +672,18 @@ def _misread_total(values: list[Decimal | None], *, tax: Decimal, total: Decimal
     )
 
 
-def _settle(costs: list[Decimal | None], net: Decimal, among: Sequence[int] = ()) -> None:
+def _settle(costs: list[Decimal | None], net: Decimal) -> None:
     """Put what the costs are short of (or over) ``net`` on the largest line
-    of ``among`` that can take it, else of every line, so they add up to it
-    to the cent. A line keeps its sign: a charge never goes below zero, a
-    discount never above. When none can take it, it's left, and ``reconcile``
-    says the lines don't add up."""
+    that can take it, so they add up to it to the cent. A line keeps its
+    sign: a charge never goes below zero, a discount never above. When none
+    can take it, it's left, and ``reconcile`` says the lines don't add up."""
     rest = (net - _sum(costs)).quantize(CENT, rounding=ROUND_HALF_UP)
     if not rest:
         return
-    for pool in (among, range(len(costs))):
-        fits = {i: c for i in pool if (c := costs[i]) is not None and (c + rest < 0) == (c < 0)}
-        if fits:
-            target = max(fits, key=fits.__getitem__)
-            costs[target] = fits[target] + rest
-            return
+    fits = {i: c for i, c in enumerate(costs) if c is not None and (c + rest < 0) == (c < 0)}
+    if fits:
+        target = max(fits, key=fits.__getitem__)
+        costs[target] = fits[target] + rest
 
 
 def _line_by_line(lines: list[DraftLine], *, total: Decimal, tax: Decimal | None) -> Reconciled:
@@ -726,7 +747,7 @@ def _without_tax(
     A line whose quantity × unit price agrees with its amount less the
     invoice's rate takes that exact figure (its own tax was rounded per
     line). The other lines share what's left in proportion to their amounts,
-    the rounding going to the largest. For two or more of them that share is
+    to the cent (`_split`). For two or more of them that share is
     a guess unless it's at the rate the exact lines show: nothing printed
     says which of them is exempt, and an exempt one pulls the rate down."""
     net = (total - tax).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -745,26 +766,27 @@ def _without_tax(
     others = {i: v for i, v in enumerate(reading) if v is not None and costs[i] is None}
     others_gross = sum(others.values(), Decimal(0))
     left = net - _sum(costs)
-    share = left / others_gross if others_gross else factor
-    among = list(others)
+    share = left / others_gross if others_gross else Decimal(0)
+
+    def scaled_by(by: Decimal) -> dict[int, Decimal]:
+        return {i: (v * by).quantize(CENT, rounding=ROUND_HALF_UP) for i, v in others.items()}
+
+    def within(shares: dict[int, Decimal]) -> bool:
+        return all(abs(shares[i]) <= abs(v) + CENT for i, v in others.items())
+
+    shares = scaled_by(share)
     # Taking tax off leaves a line its size or less, to the cent. Past that,
     # or nothing left, the rest is the exact lines' own rounding on lines
     # that come to next to nothing (tiny, or cancelling out): they're scaled
-    # like every line, and the rounding goes to the largest of all.
-    if share <= 0 or any(
-        abs(v * share).quantize(CENT, rounding=ROUND_HALF_UP) > abs(v) + CENT
-        for v in others.values()
-    ):
-        share, among = factor, []
-    for i, value in others.items():
-        costs[i] = _money(value * share)
-    settled = list(costs)
-    _settle(settled, net, among=among)
-    if any(abs(settled[i] or 0) > abs(v) + CENT for i, v in others.items()):
-        # The rest would take one of them past its size: the largest of all.
-        settled = list(costs)
-        _settle(settled, net)
-    costs = settled
+    # like every line, and the rounding goes to the largest of all. So it
+    # does when the cents the split hands out take one past its size.
+    if share <= 0 or not within(shares):
+        shares = scaled_by(factor)
+    elif within(split := _split(left, others)):
+        shares = split
+    for i, cost in shares.items():
+        costs[i] = cost
+    _settle(costs, net)
     priced = [i for i in others if costs[i]]
     if len(priced) < 2:
         return costs, False  # one line takes what's left: no split to guess
@@ -859,14 +881,15 @@ def fold_discounts(lines: list[DraftLine], costs: Sequence[Decimal | None]) -> F
 
 
 def _split(amount: Decimal, weights: dict[int, Decimal]) -> dict[int, Decimal]:
-    """``amount`` shared in proportion to ``weights``, in whole cents that add
-    up to it: each share rounded down, then a cent each to the shares rounded
-    down the most (the larger weight first on a tie). No share is more than
-    its weight while ``amount`` is no more than theirs together, so a
-    discount never takes a line below zero, nor puts one up."""
+    """``amount`` (whole cents) shared in proportion to ``weights``, in whole
+    cents that add up to it: each share rounded down (a negative one away from
+    zero), then a cent each to the shares rounded down the most (the larger
+    weight first on a tie). No share is more than its weight while ``amount``
+    is no more than theirs together, so a discount never takes a line below
+    zero, nor puts one up; none changes sign."""
     base = sum(weights.values(), Decimal(0))
     exact = {j: amount * w / base for j, w in weights.items()}
-    shares = {j: e.quantize(CENT, rounding=ROUND_DOWN) for j, e in exact.items()}
+    shares = {j: e.quantize(CENT, rounding=ROUND_FLOOR) for j, e in exact.items()}
     left = int(((amount - sum(shares.values(), Decimal(0))) / CENT).to_integral_value())
     for j in sorted(exact, key=lambda j: (shares[j] - exact[j], -weights[j], j))[:left]:
         shares[j] += CENT
@@ -1087,6 +1110,12 @@ async def _scan_text(
     return _OfflineText(text, "ocr", [], scanned=True, page_count=page_count)
 
 
+def _placed(image: PageImage) -> tuple[object, ...]:
+    """A picture and where it's shown, to the point: the same picture
+    elsewhere (a receipt's thumbnail on the cover) is another."""
+    return image.picture, tuple(round(edge) for edge in image.box)
+
+
 async def _pdf_text(
     file_bytes: bytes, filename: str | None, content_type: str | None
 ) -> _OfflineText:
@@ -1095,9 +1124,9 @@ async def _pdf_text(
     and an image of its own may hold a scan behind a searchable one (a typed
     cover, the charges scanned, a till slip): it's OCR'd, and the OCR added
     to its text when that reads more; the text layer is never dropped. One
-    that stays next to empty is named in a warning. An image also shown on a
-    page of text is the letterhead (a logo, a banner, a background); a short
-    page of text is just short."""
+    that stays next to empty is named in a warning. A picture also shown in
+    the same place on a page of text is the letterhead (a logo, a banner, a
+    background); a short page of text is just short."""
     try:
         layout = await pdf_layout_pages(file_bytes, max_pages=MAX_PAGES)
     except PdfBusyError, ReadTimedOutError:
@@ -1115,14 +1144,14 @@ async def _pdf_text(
     warnings: list[str] = []
     scanned = False
     letterhead = {
-        image.digest
+        _placed(image)
         for page in layout.pages
         if len(page.text) >= MIN_PAGE_CHARS
         for image in page.images
     }
     for index, page in enumerate(layout.pages):
         # A page of text shows only letterhead, by the set's making.
-        own = [image for image in page.images if image.digest not in letterhead]
+        own = [image for image in page.images if _placed(image) not in letterhead]
         if not own:
             texts.append(page.text)
             continue

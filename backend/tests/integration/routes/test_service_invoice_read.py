@@ -108,11 +108,11 @@ def _jpeg() -> bytes:
     return buffer.getvalue()
 
 
-def _png(color: tuple[int, int, int] = (200, 200, 200)) -> bytes:
+def _png(size: tuple[int, int] = (40, 30)) -> bytes:
     """A small image to put on a page: OCR is faked, so what it shows doesn't
-    matter; a ``color`` of its own makes it another picture."""
+    matter; one of another ``size`` is another picture."""
     buffer = io.BytesIO()
-    Image.new("RGB", (40, 30), color).save(buffer, format="PNG")
+    Image.new("RGB", size, (200, 200, 200)).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -809,7 +809,7 @@ class TestReadInvoice:
         assert ocr_calls == []
         assert "air filter incl. oil" in chat[0]["user"]
 
-    @pytest.mark.parametrize("page_two", ["plain", "letterhead", "own logo"])
+    @pytest.mark.parametrize("page_two", ["plain", "letterhead", "nudged", "own logo"])
     async def test_a_short_text_pdf_is_read_as_text(
         self,
         client: AsyncClient,
@@ -822,8 +822,9 @@ class TestReadInvoice:
     ):
         # Wave 5 F-5 / wave 7: a short invoice stays on its text, not sent to
         # the vision model. The letterhead on every page is no scan: not OCR'd,
-        # not warned of. A logo of page 2's own is OCR'd for what it may say,
-        # but a picture that size is no slip to warn of, nor a reason for vision.
+        # not warned of, in the same place to the point. A logo of page 2's
+        # own is OCR'd for what it may say, but a picture that size is no slip
+        # to warn of, nor a reason for vision.
         await _reading_on(db_session)
         doc = pymupdf.open()
         first = doc.new_page()
@@ -835,15 +836,18 @@ class TestReadInvoice:
             "1  Oil filter  R100.00  R100.00\nVAT incl. R13.04",
             fontsize=10,
         )
-        if page_two == "letterhead":
+        if page_two in ("letterhead", "nudged"):
             first.insert_image(banner, stream=_png(), keep_proportion=False)
         last = doc.new_page()
         last.insert_text((60, 72), "TOTAL DUE R 100,00", fontsize=10)
         if page_two == "letterhead":
             last.insert_image(banner, stream=_png(), keep_proportion=False)
+        elif page_two == "nudged":
+            nudged = banner + (0, 0.3, 0, 0)
+            last.insert_image(nudged, stream=_png(), keep_proportion=False)
         elif page_two == "own logo":
             logo = pymupdf.Rect(400, 20, 480, 80)
-            last.insert_image(logo, stream=_png((200, 0, 0)), keep_proportion=False)
+            last.insert_image(logo, stream=_png(), keep_proportion=False)
         pdf = doc.tobytes()
         doc.close()
         layout = await document_images.pdf_layout_pages(pdf, max_pages=2)
@@ -894,13 +898,12 @@ class TestReadInvoice:
             "Payment is due on collection, thank you.\nVAT no. 4010101010",
             fontsize=10,
         )
-        for n, cover in enumerate(pages):
+        for cover in pages:
             page = doc.new_page()
             side = cover**0.5
             width, height = page.rect.width * side, page.rect.height * side
-            picture = _png((n * 40, 0, 200))
             page.insert_image(
-                pymupdf.Rect(0, 0, width, height), stream=picture, keep_proportion=False
+                pymupdf.Rect(0, 0, width, height), stream=_png(), keep_proportion=False
             )
         pdf = doc.tobytes()
         doc.close()
@@ -940,7 +943,7 @@ class TestReadInvoice:
         doc.delete_page(1)
         last = doc.new_page()
         last.insert_text((60, 72), "Total due  R 18 913,60", fontsize=10)
-        last.insert_image(pymupdf.Rect(60, 20, 300, 60), stream=_png((200, 0, 0)))
+        last.insert_image(pymupdf.Rect(60, 20, 300, 60), stream=_png())
         pdf = doc.tobytes()
         doc.close()
 
@@ -1053,6 +1056,69 @@ class TestReadInvoice:
         assert ocr_calls == [1]
         assert ("air filter incl. oil" in chat[0]["user"]) is readable
         assert any("page 2" in w for w in response.json()["warnings"]) is not readable
+
+    async def test_a_receipt_shown_small_on_the_cover_is_ocrd_on_its_page(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Codex W7 R3-H1: the cover shows the receipt as a thumbnail, page 2
+        # is the receipt. The same picture somewhere else is no letterhead.
+        await _reading_on(db_session)
+        doc = pymupdf.open(stream=_mixed_pdf(), filetype="pdf")
+        thumbnail = pymupdf.Rect(420, 600, 480, 645)
+        doc[0].insert_image(thumbnail, stream=_png(), keep_proportion=False)
+        pdf = doc.tobytes()
+        doc.close()
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*_a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return "1 air filter incl. oil R440.00\n" * 6
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert ocr_calls == [1]
+        assert "air filter incl. oil" in chat[0]["user"]
+
+    async def test_another_scan_in_the_same_place_is_no_letterhead(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session: AsyncSession,
+        chat,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Page 1 a scan a scanner OCR'd, page 2 another scan it read nothing
+        # off: over the same page, but another picture. Page 2 is OCR'd.
+        await _reading_on(db_session)
+        doc = pymupdf.open(stream=_text_pdf(), filetype="pdf")
+        doc[0].insert_image(doc[0].rect, stream=_png(), keep_proportion=False)
+        scan = doc.new_page()
+        scan.insert_image(scan.rect, stream=_png((30, 50)), keep_proportion=False)
+        pdf = doc.tobytes()
+        doc.close()
+        ocr_calls: list[Any] = []
+
+        async def _ocr(*_a: Any, **k: Any) -> str:
+            ocr_calls.append(k.get("page"))
+            return "1 brake pad set R880.00\n" * 6
+
+        monkeypatch.setattr(svc, "_ocr", _ocr)
+        response = await _post(
+            client, auth_headers, test_vehicle["vin"], "i.pdf", pdf, "application/pdf"
+        )
+        assert response.status_code == 200, response.text
+        assert ocr_calls == [1]
+        assert "brake pad set" in chat[0]["user"]
 
     async def test_a_scan_with_a_page_number_stamped_on_it_is_ocrd(
         self,
