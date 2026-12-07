@@ -307,6 +307,33 @@ async def test_batch_rolls_back_after_writing_started(
         ).scalar_one() == 0
 
 
+async def test_batch_writes_nothing_when_its_answer_fails(
+    client: AsyncClient,
+    auth_headers,
+    own_vehicle: Vehicle,
+    test_sessionmaker,
+    monkeypatch,
+):
+    """A failed read of the answer is a failed check, so a retry can't log it twice."""
+    vin = own_vehicle.vin
+    ids = await _mount_four(client, auth_headers, vin)
+
+    async def fails(*_args, **_kwargs):
+        raise OperationalError("SELECT tires", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr(tire_service_module.TireService, "list_tires", fails)
+
+    r = await client.post(_url(vin), headers=auth_headers, json=_check(ids))
+
+    assert r.status_code == 503, r.text
+    async with test_sessionmaker() as fresh:
+        assert (
+            await fresh.execute(
+                select(func.count()).select_from(TireReading).where(TireReading.vin == vin)
+            )
+        ).scalar_one() == 0
+
+
 async def test_batch_takes_the_lock_once_before_reading(
     client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_engine, monkeypatch
 ):

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -197,6 +197,31 @@ async def test_fuel_attachment_db_failure_leaves_no_file(
     made.append(("fuel", record_id))
     before = _stored("fuel", record_id)
     monkeypatch.setattr(db_session, "commit", _failing_commit)
+
+    r = await client.post(_url(vin, record_id), headers=auth_headers, files=_jpeg())
+
+    monkeypatch.undo()
+    assert r.status_code == 503, r.text
+    assert await _rows(db_session, "fuel", record_id) == 0
+    assert _stored("fuel", record_id) == before
+
+
+async def test_fuel_attachment_reread_failure_leaves_no_row_and_no_file(
+    client: AsyncClient, auth_headers, own_vehicle: Vehicle, db_session, made, monkeypatch
+):
+    """The row is read back before its commit, so a failed read takes both away.
+
+    Read back after the commit, a failure left a committed row whose file was gone.
+    """
+    vin = own_vehicle.vin
+    record_id = await _fuel(db_session, vin)
+    made.append(("fuel", record_id))
+    before = _stored("fuel", record_id)
+
+    async def failing_refresh(*_args: Any, **_kwargs: Any) -> None:
+        raise OperationalError("SELECT attachments", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr(db_session, "refresh", failing_refresh)
 
     r = await client.post(_url(vin, record_id), headers=auth_headers, files=_jpeg())
 
@@ -424,6 +449,111 @@ async def test_account_delete_takes_the_lock_before_its_first_write(
     assert r.status_code == 204, r.text
     assert order[0] == f"lock {[vin]}"
     assert "delete" in order[1:]
+
+
+async def test_account_delete_spares_a_vehicle_transferred_before_its_lock(
+    client: AsyncClient,
+    auth_headers,
+    db_session,
+    test_sessionmaker,
+    made,
+    made_users,
+    monkeypatch,
+):
+    """A transfer commits after the delete reads the vehicles, before it locks them.
+
+    The vehicle has a new owner, so it stays, and so do its receipts.
+    """
+    leaver_id, vin = await _leaver(db_session, made_users, with_vehicle=True)
+    keeper_id, _ = await _leaver(db_session, made_users, with_vehicle=False)
+    record_id = await _fuel(db_session, vin)
+    made.append(("fuel", record_id))
+    folder = file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir / "fuel" / str(record_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    receipt = folder / "kept.jpg"
+    receipt.write_bytes(_JPEG)
+    db_session.add(
+        Attachment(
+            record_type="fuel",
+            record_id=record_id,
+            file_path=str(receipt),
+            file_type="image/jpeg",
+            file_size=len(_JPEG),
+        )
+    )
+    await db_session.commit()
+    lock = vehicle_lock_module.lock_vehicles_for_write
+
+    async def transferred_first(db: AsyncSession, vins: Any) -> None:
+        async with test_sessionmaker() as other:
+            await other.execute(update(Vehicle).where(Vehicle.vin == vin).values(user_id=keeper_id))
+            await other.commit()
+        await lock(db, vins)
+
+    monkeypatch.setattr(vehicle_lock_module, "lock_vehicles_for_write", transferred_first)
+
+    r = await client.delete(f"/api/auth/users/{leaver_id}", headers=auth_headers)
+
+    assert r.status_code == 204, r.text
+    await db_session.rollback()
+    kept = await db_session.get(Vehicle, vin)
+    assert kept is not None
+    assert kept.user_id == keeper_id
+    assert await _rows(db_session, "fuel", record_id) == 1
+    assert receipt.exists()
+
+
+async def test_account_delete_takes_a_vehicle_transferred_in_before_its_lock(
+    client: AsyncClient,
+    auth_headers,
+    db_session,
+    test_sessionmaker,
+    made,
+    made_users,
+    monkeypatch,
+):
+    """A vehicle that arrives between the read and the lock goes with the account, receipts too."""
+    leaver_id, _ = await _leaver(db_session, made_users, with_vehicle=True)
+    giver_id, given_vin = await _leaver(db_session, made_users, with_vehicle=True)
+    record_id = await _fuel(db_session, given_vin)
+    made.append(("fuel", record_id))
+    folder = file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir / "fuel" / str(record_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    receipt = folder / "given.jpg"
+    receipt.write_bytes(_JPEG)
+    db_session.add(
+        Attachment(
+            record_type="fuel",
+            record_id=record_id,
+            file_path=str(receipt),
+            file_type="image/jpeg",
+            file_size=len(_JPEG),
+        )
+    )
+    await db_session.commit()
+    lock = vehicle_lock_module.lock_vehicles_for_write
+    calls: list[list[str]] = []
+
+    async def given_first(db: AsyncSession, vins: Any) -> None:
+        calls.append(sorted(vins))
+        if len(calls) == 1:
+            async with test_sessionmaker() as other:
+                await other.execute(
+                    update(Vehicle).where(Vehicle.vin == given_vin).values(user_id=leaver_id)
+                )
+                await other.commit()
+        await lock(db, vins)
+
+    monkeypatch.setattr(vehicle_lock_module, "lock_vehicles_for_write", given_first)
+
+    r = await client.delete(f"/api/auth/users/{leaver_id}", headers=auth_headers)
+
+    assert r.status_code == 204, r.text
+    await db_session.rollback()
+    assert await db_session.get(Vehicle, given_vin) is None
+    assert await _rows(db_session, "fuel", record_id) == 0
+    assert not receipt.exists()
+    assert giver_id is not None
 
 
 async def test_deleting_a_user_with_no_vehicles(

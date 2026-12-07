@@ -1,6 +1,7 @@
 """Unified file upload service for all upload endpoints."""
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from datetime import datetime
@@ -194,9 +195,17 @@ class FileUploadService:
 
     @staticmethod
     def _write_file(path: Path, contents: bytes) -> None:
-        """Write file contents to disk (sync helper for thread pool)."""
-        with open(path, "wb") as f:
-            f.write(contents)
+        """Write file contents to disk (sync helper for thread pool).
+
+        A write that fails partway (a full disk) takes its partial file with it.
+        """
+        try:
+            with open(path, "wb") as f:
+                f.write(contents)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            raise
 
     @staticmethod
     def _verify_image_decodable(contents: bytes) -> None:
@@ -353,15 +362,22 @@ class FileUploadService:
                 thumbnail_filename = f"{Path(filename).stem}_thumb.jpg"
                 thumbnail_path = thumbnail_dir / thumbnail_filename
 
-                await asyncio.to_thread(
-                    FileUploadService.create_thumbnail,
-                    contents,
-                    thumbnail_path,
-                    config.thumbnail_size,
-                )
+                try:
+                    await asyncio.to_thread(
+                        FileUploadService.create_thumbnail,
+                        contents,
+                        thumbnail_path,
+                        config.thumbnail_size,
+                    )
 
-                # Validate thumbnail path
-                validate_path_within_base(thumbnail_path, config.base_dir, raise_error=True)
+                    # Validate thumbnail path
+                    validate_path_within_base(thumbnail_path, config.base_dir, raise_error=True)
+                except BaseException:
+                    # The upload fails, so what it saved goes too.
+                    for written in (validated_path, thumbnail_path):
+                        with contextlib.suppress(OSError):
+                            written.unlink(missing_ok=True)
+                    raise
 
                 logger.info("Created thumbnail: %s", thumbnail_path)
 

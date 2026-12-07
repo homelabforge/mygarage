@@ -2878,6 +2878,9 @@ class TireService:
             }
             for tire_id in tire_ids:
                 await sync_low_tread_reminder(self.db, reloaded[tire_id])
+            # The answer is read before the commit, so a failure reading it
+            # takes the readings back too and a retry can't log them twice.
+            answer = await self.list_tires(vin, current_user)
             await self.db.commit()
         except HTTPException:
             raise
@@ -2889,7 +2892,7 @@ class TireService:
                 sanitize_for_log(e),
             )
             raise HTTPException(status_code=503, detail="Database temporarily unavailable")
-        return await self.list_tires(vin, current_user)
+        return answer
 
     async def delete_reading(
         self, vin: str, tire_id: int, reading_id: int, current_user: User | None

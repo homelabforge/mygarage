@@ -695,15 +695,23 @@ async def delete_user(
     from app.models.vehicle_transfer import VehicleTransfer
     from app.services import vehicle_lock
 
-    owned = (
-        await db.execute(
-            select(Vehicle.vin, Vehicle.window_sticker_file_path).where(Vehicle.user_id == user_id)
-        )
-    ).all()
+    owned_query = select(Vehicle.vin, Vehicle.window_sticker_file_path).where(
+        Vehicle.user_id == user_id
+    )
     # Their vehicles' locks, so an attachment upload can't land between the
     # purge below and the cascade. Right here: any earlier and the last-admin
     # race turns into "database is locked", any later and SQLite refuses it.
-    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned])
+    # Then read again under them: a transfer can commit between the read and
+    # the lock, and a vehicle that moved away keeps its files. A vehicle that
+    # moved in gets locked too (SQLite's one lock already covers it).
+    locked: set[str] = set()
+    while True:
+        owned = (await db.execute(owned_query)).all()
+        fresh = sorted({v.vin for v in owned} - locked)
+        if not fresh or (locked and db.get_bind().dialect.name == "sqlite"):
+            break
+        await vehicle_lock.lock_vehicles_for_write(db, fresh)
+        locked.update(fresh)
 
     await db.execute(delete(VehicleShare).where(VehicleShare.shared_by == user_id))
     await db.execute(

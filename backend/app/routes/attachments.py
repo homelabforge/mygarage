@@ -257,7 +257,8 @@ async def _store_attachment(
     The caller has checked access, taken the vehicle lock and re-read the
     parent under it. If anything after the file write fails, the row rolls
     back and the file comes off the disk again, so no file is left that no
-    row points at.
+    row points at. The row is read back before the commit, so nothing that
+    can fail comes after it: a committed row always keeps its file.
     """
     upload_result = await FileUploadService.upload_file(
         file, ATTACHMENT_UPLOAD_CONFIG, subdirectory=subdirectory
@@ -271,8 +272,11 @@ async def _store_attachment(
             file_size=upload_result.file_size,
         )
         db.add(attachment)
-        await db.commit()
+        await db.flush()
+        # For the id and the server's upload time.
         await db.refresh(attachment)
+        response = _attachment_response(attachment, file.filename or "attachment")
+        await db.commit()
     except IntegrityError, OperationalError, OSError:
         await db.rollback()
         try:
@@ -288,7 +292,7 @@ async def _store_attachment(
         sanitize_for_log(record_type),
         sanitize_for_log(record_id),
     )
-    return _attachment_response(attachment, file.filename or "attachment")
+    return response
 
 
 async def _list_attachments(
