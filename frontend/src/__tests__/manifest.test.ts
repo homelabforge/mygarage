@@ -31,4 +31,10 @@ describe('PWA manifest shortcuts', () => {
   it('offers a tire check shortcut', () => {
     expect(manifest.shortcuts.map(entryOf)).toContain('tires')
   })
+
+  it('lists them most used first, with none for engine hours', () => {
+    // A launcher that shows fewer drops the last. Hours is for hour-meter vehicles
+    // only, which a home-screen list can't tell apart; Quick Entry offers it to them.
+    expect(manifest.shortcuts.map(entryOf)).toEqual(['fuel', 'tires', 'odometer', 'service'])
+  })
 })

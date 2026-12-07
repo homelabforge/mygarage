@@ -26,18 +26,6 @@
   "screenshots": [],
   "shortcuts": [
     {
-      "name": "Add Service Record",
-      "short_name": "Service",
-      "description": "Quickly add a service record",
-      "url": "./quick-entry?action=add-service",
-      "icons": [
-        {
-          "src": "./icon-192.png",
-          "sizes": "192x192"
-        }
-      ]
-    },
-    {
       "name": "Add Fuel Record",
       "short_name": "Fuel",
       "description": "Quickly add a fuel record",
@@ -74,10 +62,10 @@
       ]
     },
     {
-      "name": "Log Engine Hours",
-      "short_name": "Hours",
-      "description": "Quickly log an engine-hours reading",
-      "url": "./quick-entry?action=hours",
+      "name": "Add Service Record",
+      "short_name": "Service",
+      "description": "Quickly add a service record",
+      "url": "./quick-entry?action=add-service",
       "icons": [
         {
           "src": "./icon-192.png",

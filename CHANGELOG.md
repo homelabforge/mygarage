@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A service line's Description list offers what you've typed before in that category, most used first, above the built-in suggestions (#320).
 - Tire check: log the pressure (and, optionally, the tread) of every mounted tire in one save, from the Tires tab or Quick Entry.
 - Fuel records keep attachments, and adding a fill-up or a service visit can attach its receipt or invoice, with AI reading on or off.
-- Quick Entry logs brakes, notes and spot rentals, opens any of its forms from a `?action=` link, has a Tire Check home-screen shortcut and shows when you're offline.
+- Quick Entry logs brakes, notes and spot rentals, opens any of its forms from a `?action=` link and shows when you're offline.
+- The home-screen shortcuts are Fuel, Tire Check, Odometer and Service. Engine Hours left them: Quick Entry offers it to vehicles with an hour meter.
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
