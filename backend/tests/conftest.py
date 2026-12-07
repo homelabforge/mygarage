@@ -334,6 +334,14 @@ def pdf_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(document_images, "_in_thread", True)
 
 
+@pytest_asyncio.fixture
+async def warm_pdf_reader() -> None:
+    """A running PDF reader before the test's clock starts. The test before may
+    have killed it, and starting one takes ~0.5 s here and seconds on a slow
+    runner, more than a scaled-down scan clock can spare."""
+    await document_images._on_pymupdf_thread(30, "ping")
+
+
 @pytest.fixture(autouse=True)
 def _pymupdf_patches_need_the_thread() -> Iterator[None]:
     """A test that patches PyMuPDF, or a job of the reader's, and still sends a

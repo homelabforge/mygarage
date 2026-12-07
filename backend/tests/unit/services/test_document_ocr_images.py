@@ -1001,6 +1001,7 @@ async def _scan_window_sticker(pdf: bytes, tmp: Path) -> str:
         pytest.param(_scan_window_sticker, id="window_sticker"),
     ],
 )
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
     scan: Any,
     tmp_path: Path,
@@ -1032,6 +1033,7 @@ async def test_a_slow_scan_stops_in_time_and_keeps_what_it_read(
     assert any("after 2 of 5 scanned pages" in r.getMessage() for r in caplog.records)
 
 
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_caller_can_give_the_scan_less_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
 ):
@@ -1200,6 +1202,7 @@ def _slow_tesseract(seconds: float, timeouts: list[int]) -> Any:
     return _read
 
 
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_scan_the_clock_cut_short_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
 ):
@@ -1225,6 +1228,7 @@ async def test_a_scan_read_to_the_end_isnt_cut_short(monkeypatch: pytest.MonkeyP
     assert read.cut_short is False
 
 
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_last_page_cut_by_the_clock_still_counts_as_cut_short(
     monkeypatch: pytest.MonkeyPatch, caplog_only: CaplogOnly
 ):
@@ -1264,6 +1268,7 @@ async def test_a_render_that_ran_out_of_time_is_cut_short(
         pytest.param(_scan_window_sticker, "app.services.window_sticker_ocr", id="window_sticker"),
     ],
 )
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_page_the_clock_stopped_isnt_logged_as_an_error(
     scan: Any,
     logger_name: str,
@@ -1318,6 +1323,7 @@ def paddle_on(monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.param(_scan_window_sticker, id="window_sticker"),
     ],
 )
+@pytest.mark.usefixtures("warm_pdf_reader")
 async def test_a_paddle_page_past_the_clock_keeps_what_was_read(
     scan: Any,
     tmp_path: Path,
