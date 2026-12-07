@@ -328,6 +328,29 @@ describe('TireList', () => {
     expect(within(dialog).getByRole('group', { name: 'tireList.positions.FL' })).toBeInTheDocument()
   })
 
+  it('keeps an open tire check when a refresh of the list fails', () => {
+    const { rerender } = render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'tireCheck.open' }))
+
+    // The refetch behind it failed; the list it had is still there.
+    useTiresMock.mockReturnValue({
+      data: { tires: [STORED_FL_TIRE], total: 1, ...FOUR_LAYOUT },
+      isLoading: false,
+      error: new Error('Network Error'),
+    })
+    rerender(<TireList vin="1HGCM82633A004352" />)
+
+    expect(screen.getByRole('dialog', { name: 'tireCheck.title' })).toBeInTheDocument()
+    expect(screen.queryByText(/tireList\.loadAction/)).toBeNull()
+  })
+
+  it('shows the load error when there is no list', () => {
+    useTiresMock.mockReturnValue({ data: undefined, isLoading: false, error: new Error('Network Error') })
+    render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
+
+    expect(screen.getByText(/tireList\.loadAction/)).toBeInTheDocument()
+  })
+
   it('offers the tire check only while a tire is mounted', () => {
     const { rerender } = render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
     expect(screen.getByRole('button', { name: 'tireCheck.open' })).toBeInTheDocument()

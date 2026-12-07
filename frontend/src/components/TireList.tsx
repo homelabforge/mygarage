@@ -1039,7 +1039,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
     )
   }
 
-  if (error) {
+  // A failed refresh keeps the list it had, and an open tire check with it.
+  if (error && !data) {
     return (
       <div className="rounded-panel border border-danger bg-danger/10 p-4 text-danger">
         {getActionErrorMessage(error, t('tireList.loadAction'))}

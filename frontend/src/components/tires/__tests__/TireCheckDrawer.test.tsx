@@ -43,7 +43,7 @@ vi.mock('sonner', () => ({
   },
 }))
 
-import TireCheckDrawer from '../TireCheckDrawer'
+import TireCheckDrawer, { mountedInLayoutOrder } from '../TireCheckDrawer'
 
 const VIN = '1HGCM82633A004352'
 const LIST_KEY = ['tires', VIN, false]
@@ -301,6 +301,77 @@ describe('TireCheckDrawer', () => {
     }
   })
 
+  it('keeps the tires it opened with when the list refreshes behind it', async () => {
+    const { rerender } = renderDrawer(FOUR)
+    type(pressureOf(11), '230')
+    type(pressureOf(14), '200')
+
+    // A background refetch no longer has RR's tire. The check still shows it
+    // and sends what was typed; the server says if it's gone.
+    rerender(list([FL, FR, RL]))
+    expect(fieldsets()).toHaveLength(4)
+    expect(input(pressureOf(14)).value).toBe('200')
+    save()
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(posted().readings).toEqual([
+      { tire_id: 11, position: 'FL', pressure_kpa: 230 },
+      { tire_id: 14, position: 'RR', pressure_kpa: 200 },
+    ])
+  })
+
+  it('keeps a figure on its corner when the refreshed list has the tires rotated', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce(rejection(409, 'FL: tire 11 is no longer at FL'))
+    const { rerender } = renderDrawer(FOUR)
+    type(pressureOf(11), '230')
+    save()
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('tireCheck.staleTires'))
+
+    // FL and RR swapped: tire 14 is on FL now and tire 11 on RR. The 230 was read off FL.
+    rerender(list([tire(11, 'RR'), FR, RL, tire(14, 'FL')]))
+    expect(input(pressureOf(14)).value).toBe('230')
+    expect(input(pressureOf(11)).value).toBe('')
+    save()
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2))
+    expect(posted(1).readings).toEqual([{ tire_id: 14, position: 'FL', pressure_kpa: 230 }])
+  })
+
+  it("names the corner of a refused figure and says the bound in the person's unit", async () => {
+    account.units = IMPERIAL_UNITS
+    vi.mocked(api.post).mockRejectedValue({
+      isAxiosError: true,
+      message: 'Request failed with status code 422',
+      response: {
+        status: 422,
+        data: {
+          error: true,
+          message: 'Validation error',
+          details: [
+            {
+              type: 'less_than_equal',
+              loc: ['body', 'readings', '1', 'pressure_kpa'],
+              msg: 'Input should be less than or equal to 1000',
+              ctx: { le: 1000 },
+            },
+            { type: 'date_from_datetime_parsing', loc: ['body', 'recorded_at'], msg: 'Input should be a valid date' },
+          ],
+        },
+      },
+    })
+    const { onClose } = renderDrawer(FOUR)
+    type(pressureOf(11), '36')
+    // FR and RL are blank, so RR's reading is the second one sent.
+    type(pressureOf(14), '200')
+    save()
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2))
+    expect(toastError).toHaveBeenCalledWith('tireList.positions.RR · tireList.pressureWithUnit: Must be at most 145.0 PSI')
+    // The date problem has no tire to name, so it gets the save action's message.
+    expect(toastError.mock.calls.some(([text]) => String(text).includes('tireCheck.logAction'))).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('reports any other failure with the save action', async () => {
     const failure = rejection(500, 'boom')
     vi.mocked(api.post).mockRejectedValue(failure)
@@ -345,5 +416,13 @@ describe('TireCheckDrawer', () => {
     const closers = within(dialog()).getAllByRole('button', { name: 'common:close' })
     fireEvent.click(closers[closers.length - 1])
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('mountedInLayoutOrder', () => {
+  it('leaves out a retired tire that still names its corner', () => {
+    // An older row kept its corner when it was retired.
+    const kept = tire(16, 'RR', { retired_on: '2026-01-01' })
+    expect(mountedInLayoutOrder([kept, FL], FOUR.positions).map((each) => each.id)).toEqual([11])
   })
 })
