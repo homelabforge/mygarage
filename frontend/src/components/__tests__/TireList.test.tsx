@@ -22,6 +22,7 @@ vi.mock('../../hooks/queries/useTires', () => ({
   useRetireTire: () => useUpsertTireMock(),
   useRotateTires: () => useUpsertTireMock(),
   useAddTireReading: () => useAddTireReadingMock(),
+  useLogTireReadings: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteTire: () => useDeleteTireMock(),
   useDeleteTireReading: () => ({ mutate: vi.fn(), isPending: false }),
   // Sets are not this file's subject; it just has to render past them.
@@ -315,6 +316,32 @@ describe('TireList', () => {
     fireEvent.click(screen.getByText('common:save'))
 
     expect(mutate.mock.calls[0][0]).toMatchObject({ position: 'RR' })
+  })
+
+  it('opens a tire check for the mounted tires', () => {
+    render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'tireCheck.open' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'tireCheck.title' })
+    expect(within(dialog).getByRole('group', { name: 'tireList.positions.FL' })).toBeInTheDocument()
+  })
+
+  it('offers the tire check only while a tire is mounted', () => {
+    const { rerender } = render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
+    expect(screen.getByRole('button', { name: 'tireCheck.open' })).toBeInTheDocument()
+
+    // The same tire, now in storage.
+    useTiresMock.mockReturnValue({
+      data: { tires: [{ ...STORED_FL_TIRE, position: null }], total: 1, ...FOUR_LAYOUT },
+      isLoading: false,
+      error: null,
+    })
+    rerender(<TireList vin="1HGCM82633A004352" />)
+
+    expect(screen.getByText('tireList.add')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'tireCheck.open' })).toBeNull()
   })
   /**
    * L4: tread is an ENTRY and STORAGE boundary, not a display bug.

@@ -57,8 +57,10 @@ import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './tir
 import MountPeriodEditor from './tires/MountPeriodEditor'
 import ReadingEditor from './tires/ReadingEditor'
 import TireCsvButtons from './tires/TireCsvButtons'
+import TireCheckDrawer, { mountedInLayoutOrder } from './tires/TireCheckDrawer'
 import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
+import { useTirePositionLabels } from './tires/useTirePositionLabels'
 import { useWheelLayoutText } from './tires/useWheelLayoutText'
 
 /**
@@ -234,6 +236,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const [brakesPrompt, setBrakesPrompt] = useState(false)
   const { data, isLoading, error } = useTires(vin, showRetired)
   const { layoutLabel } = useWheelLayoutText()
+  const { labelFor } = useTirePositionLabels()
   const createTire = useCreateTire(vin)
   const createAndMount = useCreateAndMountTire(vin)
   const updateTire = useUpdateTire(vin)
@@ -245,6 +248,10 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const [retireTireId, setRetireTireId] = useState<number | null>(null)
   const [rotateOpen, setRotateOpen] = useState(false)
   const [rotatePattern, setRotatePattern] = useState<RotationPatternId>('forwardCross')
+  /* The tire check's key moves on every open, so it starts blank each time. It
+     stays mounted after the first open so its exit transition plays. */
+  const [checkOpen, setCheckOpen] = useState(false)
+  const [checkKey, setCheckKey] = useState(0)
   const sets = useTireSets(vin)
   const createSet = useCreateTireSet(vin)
   const updateSet = useUpdateTireSet(vin)
@@ -380,17 +387,10 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const layoutPositions: MountedPosition[] = data ? data.positions : []
   const rotates = data ? data.rotates : false
   const freePositions = layoutPositions.filter((p) => !takenPositions.has(p))
-  /* Layout order, then anything left on a corner the layout doesn't have, like
-     a car tire still at FL after the vehicle became a motorcycle. */
-  const layoutRank = (position: TirePosition): number => {
-    const index = position == null ? -1 : layoutPositions.indexOf(position)
-    return index === -1 ? layoutPositions.length : index
-  }
   const isOffLayout = (position: TirePosition): boolean =>
     position != null && !layoutPositions.includes(position)
-  const mountedTires = tires
-    .filter((tire: Tire) => tire.position != null && tire.retired_on == null)
-    .sort((a: Tire, b: Tire) => layoutRank(a.position) - layoutRank(b.position))
+  // Layout order, off-layout corners last. The tire check lists them the same way.
+  const mountedTires = mountedInLayoutOrder(tires, layoutPositions)
   const storedTires = tires.filter((tire: Tire) => tire.position == null && tire.retired_on == null)
   const retiredTires = tires.filter((tire: Tire) => tire.retired_on != null)
 
@@ -456,37 +456,6 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       desc: t('tireList.rotatePatterns.frontToBackDesc'),
     },
   }
-
-  /* Spelled out as literal t() calls rather than t(`…positions.${p}`):
-   * validate-i18n-usage scans for string literals, so a computed key is
-   * invisible to it and a typo would ship a raw `tireList.positions.RL` to the
-   * user. The Record type keeps the map exhaustive. The chips use these too
-   * since #272: "RLI" means nothing to anyone, "Rear Left Inner" does. */
-  const positionLabels: Record<MountedPosition, string> = {
-    FL: t('tireList.positions.FL'),
-    FR: t('tireList.positions.FR'),
-    RL: t('tireList.positions.RL'),
-    RR: t('tireList.positions.RR'),
-    F: t('tireList.positions.F'),
-    R: t('tireList.positions.R'),
-    RLO: t('tireList.positions.RLO'),
-    RLI: t('tireList.positions.RLI'),
-    RRI: t('tireList.positions.RRI'),
-    RRO: t('tireList.positions.RRO'),
-    SPARE: t('tireList.positions.SPARE'),
-  }
-
-  /**
-   * A name for a tire's current position, including when it has none.
-   *
-   * `position` is nullable since v3.3.0, and a stored tire still has to be
-   * identifiable in a list, a drawer title and an aria-label. Typed against
-   * `MountedPosition` so `positionLabels[null]` cannot type-check anywhere:
-   * every caller comes through here and gets the storage wording instead of
-   * an `undefined` rendered into the UI.
-   */
-  const labelFor = (position: TirePosition): string =>
-    position ? positionLabels[position] : t('tireList.inStorage')
 
   /**
    * What to show for "distance on this tire", for every status.
@@ -695,6 +664,10 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
     setRetireTireId(tireId)
   }
 
+  const openCheck = (): void => {
+    setCheckKey((k) => k + 1)
+    setCheckOpen(true)
+  }
   const openRotate = (): void => {
     setRotateDate(formatDateForInput())
     setRotateOdometer(EMPTY_ODOMETER)
@@ -1120,6 +1093,11 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
               {t('tireList.rotate')}
             </Button>
           )}
+          {mountedTires.length > 0 && (
+            <Button variant="secondary" size="sm" icon={Gauge} onClick={openCheck}>
+              {t('tireCheck.open')}
+            </Button>
+          )}
           {/* No longer disabled when every corner is taken: that is exactly
               when a second seasonal set gets entered, and Add now offers
               storage as a destination. */}
@@ -1489,7 +1467,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                       selected={mountPosition === position}
                       onClick={() => setMountPosition(position)}
                     >
-                      {positionLabels[position]}
+                      {labelFor(position)}
                     </Chip>
                   ))}
                 </div>
@@ -1708,8 +1686,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   {ROTATION_CORNERS.map((corner) => (
                     <ListRow
                       key={corner}
-                      label={positionLabels[corner]}
-                      value={positionLabels[ROTATION_PATTERNS[rotatePattern][corner]]}
+                      label={labelFor(corner)}
+                      value={labelFor(ROTATION_PATTERNS[rotatePattern][corner])}
                     />
                   ))}
                 </ul>
@@ -1923,7 +1901,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                 ? t('tireList.addTitle')
                 : form.position == null
                   ? t('tireList.editTitleStored')
-                  : t('tireList.editTitleNamed', { position: positionLabels[form.position] })
+                  : t('tireList.editTitleNamed', { position: labelFor(form.position) })
             }
             icon={Gauge}
             width="sm"
@@ -1990,7 +1968,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                         selected={form.position === p}
                         onClick={selectable ? () => setForm({ ...form, position: p }) : undefined}
                       >
-                        {positionLabels[p]}
+                        {labelFor(p)}
                       </Chip>
                     )
                   })}
@@ -1999,7 +1977,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                       selected. */}
                   {editingTireId !== null && form.position != null && isOffLayout(form.position) && (
                     <>
-                      <Chip selected>{positionLabels[form.position]}</Chip>
+                      <Chip selected>{labelFor(form.position)}</Chip>
                       <Chip tone="muted">{t('tireList.offLayout')}</Chip>
                     </>
                   )}
@@ -2157,6 +2135,16 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
           </Drawer>
         )}
       </PinnedUnits>
+
+      {checkKey > 0 && (
+        <TireCheckDrawer
+          key={`check-${checkKey}`}
+          vin={vin}
+          data={data}
+          open={checkOpen}
+          onClose={() => setCheckOpen(false)}
+        />
+      )}
 
       <PinnedUnits open={readingTire !== null}>
         {(pu) => (

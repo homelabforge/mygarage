@@ -1678,6 +1678,16 @@
     "brakesPromptAction": "Log brake measurements",
     "brakesPromptDismiss": "Dismiss"
   },
+  "tireCheck": {
+    "title": "Tire check",
+    "open": "Check tires",
+    "addTread": "Add tread depths",
+    "logged": "Tire check saved",
+    "logAction": "save the tire check",
+    "noTires": "No tires are set up on this vehicle yet. Add them on its Tires tab.",
+    "goToTires": "Open Tires",
+    "staleTires": "Something changed on this vehicle's tires since you opened the check. The list is refreshed: check it and save again."
+  },
   "wheelLayout": {
     "label": "Wheel layout",
     "current": "Wheel layout: {{layout}}. Change it under Vehicle Details.",
