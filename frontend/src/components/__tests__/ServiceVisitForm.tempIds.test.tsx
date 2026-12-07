@@ -64,10 +64,10 @@ vi.mock('../VendorSearch', () => ({
     </div>
   ),
 }))
-vi.mock('../ServiceVisitAttachmentUpload', () => ({
+vi.mock('../RecordAttachmentUpload', () => ({
   default: () => <div data-testid="attachment-upload" />,
 }))
-vi.mock('../ServiceVisitAttachmentList', () => ({
+vi.mock('../RecordAttachmentList', () => ({
   default: () => <div data-testid="attachment-list" />,
 }))
 vi.mock('sonner', () => ({

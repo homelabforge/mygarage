@@ -16,6 +16,7 @@ import {
   type ServiceInvoiceReadResponse,
 } from '../services/serviceInvoiceService'
 import { getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
+import { normalizedAttachment } from '../utils/attachmentFile'
 import { getActiveDateOrder } from '../constants/i18n'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 
@@ -98,7 +99,8 @@ export default function ServiceInvoiceReader({ vin, disabled, onRead }: ServiceI
           data-testid="service-invoice-file"
           onChange={(e) => {
             const file = e.target.files?.[0]
-            if (file) void read(file)
+            // Typed from its name when it has none, so the read can call it attachable.
+            if (file) void read(normalizedAttachment(file))
           }}
         />
       </div>

@@ -65,8 +65,8 @@ vi.mock('../../hooks/useCurrencyPreference', () => ({
 vi.mock('../../hooks/queries/useRecallRecords', () => ({ useRecallRecords: () => ({ data: { recalls: [] } }) }))
 vi.mock('../../hooks/queries/useWarrantyRecords', () => ({ useWarrantyRecords: () => ({ data: [] }) }))
 vi.mock('../VendorSearch', () => ({ default: () => <div data-testid="vendor-search" /> }))
-vi.mock('../ServiceVisitAttachmentUpload', () => ({ default: () => <div /> }))
-vi.mock('../ServiceVisitAttachmentList', () => ({ default: () => <div /> }))
+vi.mock('../RecordAttachmentUpload', () => ({ default: () => <div /> }))
+vi.mock('../RecordAttachmentList', () => ({ default: () => <div /> }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 // ★ LineItemEditor is deliberately NOT mocked here. The other two suites stub

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
 import { installDownloadStubs } from '../../__tests__/downloadStubs'
-import ServiceVisitAttachmentList from '../ServiceVisitAttachmentList'
+import RecordAttachmentList from '../RecordAttachmentList'
 import type { Attachment } from '../../types/attachment'
 
 /**
@@ -47,9 +47,9 @@ beforeEach(() => {
   })
 })
 
-describe('ServiceVisitAttachmentList download (baseURL-relative axios arg)', () => {
+describe('RecordAttachmentList download (baseURL-relative axios arg)', () => {
   it('calls api.get with the /api-stripped path, not the raw download_url', async () => {
-    render(<ServiceVisitAttachmentList visitId={5} />)
+    render(<RecordAttachmentList listUrl="/service-visits/5/attachments" />)
 
     const downloadButton = await screen.findByRole('button', {
       name: /serviceVisitAttachments\.download|download/i,
@@ -67,9 +67,9 @@ describe('ServiceVisitAttachmentList download (baseURL-relative axios arg)', () 
   })
 })
 
-describe('ServiceVisitAttachmentList uploaded timestamp', () => {
+describe('RecordAttachmentList uploaded timestamp', () => {
   it('renders the upload date from the wire-shaped datetime', async () => {
-    render(<ServiceVisitAttachmentList visitId={5} />)
+    render(<RecordAttachmentList listUrl="/service-visits/5/attachments" />)
     expect(await screen.findByText(/Jan 6, 2025/)).toBeInTheDocument()
     expect(screen.queryByText(/Invalid Date/)).toBeNull()
   })

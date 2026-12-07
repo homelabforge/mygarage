@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
-import ServiceVisitAttachmentList from '../ServiceVisitAttachmentList'
+import RecordAttachmentList from '../RecordAttachmentList'
 import type { Attachment } from '../../types/attachment'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
 
@@ -34,16 +34,16 @@ beforeEach(() => {
   apiDelete.mockResolvedValue({ data: {} })
 })
 
-describe('ServiceVisitAttachmentList delete', () => {
+describe('RecordAttachmentList delete', () => {
   it('a confirmed delete deletes that attachment', async () => {
-    render(<ServiceVisitAttachmentList visitId={5} />)
+    render(<RecordAttachmentList listUrl="/service-visits/5/attachments" />)
     fireEvent.click(await screen.findByRole('button', { name: 'common:delete' }))
     await answerConfirm('confirm', 'serviceVisitAttachments.confirmDelete')
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/attachments/1'))
   })
 
   it('a cancelled delete deletes nothing', async () => {
-    render(<ServiceVisitAttachmentList visitId={5} />)
+    render(<RecordAttachmentList listUrl="/service-visits/5/attachments" />)
     fireEvent.click(await screen.findByRole('button', { name: 'common:delete' }))
     await answerConfirm('cancel', 'serviceVisitAttachments.confirmDelete')
     expect(apiDelete).not.toHaveBeenCalled()

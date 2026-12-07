@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import { setActiveDateFormat } from '../../constants/i18n'
@@ -41,8 +42,10 @@ vi.mock('../../hooks/queries/useSupplies', () => ({
   // the create hook's onSuccess calls it (#301); missing, mutateAsync rejects
   invalidateSupplyLedgers: vi.fn(),
 }))
+// On for the reads; the attach-on-create cases turn it off.
+const aiMock = vi.hoisted(() => ({ enabled: true }))
 vi.mock('../../hooks/queries/useAiDocumentReading', () => ({
-  useAiDocumentReading: () => ({ enabled: true, isLoading: false }),
+  useAiDocumentReading: () => ({ enabled: aiMock.enabled, isLoading: false }),
 }))
 vi.mock('../VendorSearch', () => ({
   default: ({ value }: { value?: number }) => <div data-testid="vendor-search" data-value={value ?? ''} />,
@@ -91,6 +94,7 @@ describe('ServiceVisitForm: read invoice', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     unitPrefMock.imperial = false
+    aiMock.enabled = true
     setActiveDateFormat('mdy')
     mockedApiGet.mockResolvedValue({ data: { usage_unit: 'distance', secondary_usage_enabled: false } })
     mockedApiPut.mockResolvedValue({ data: {} })
@@ -139,7 +143,7 @@ describe('ServiceVisitForm: read invoice', () => {
     fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
 
-    fireEvent.click(document.getElementById('attach-invoice-0') as HTMLInputElement)
+    fireEvent.click(document.getElementById('attach-file-0') as HTMLInputElement)
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
 
     await waitFor(() =>
@@ -501,7 +505,7 @@ describe('ServiceVisitForm: read invoice', () => {
     await firstRead()
     await readAgain()
     await answer('service.invoiceAdd')
-    fireEvent.click(document.getElementById('attach-invoice-0') as HTMLInputElement)
+    fireEvent.click(document.getElementById('attach-file-0') as HTMLInputElement)
     await submitted()
     await waitFor(() => expect(attached()).toEqual(['jeep-2.pdf']))
   })
@@ -539,7 +543,7 @@ describe('ServiceVisitForm: read invoice', () => {
     await firstRead()
     await readAgain()
     await answer('service.invoiceAdd')
-    expect(document.getElementById('attach-invoice-1')).not.toBeNull()
+    expect(document.getElementById('attach-file-1')).not.toBeNull()
     await submitted()
     await waitFor(() => expect(attached()).toEqual(['jeep.pdf', 'jeep-2.pdf']))
 
@@ -597,11 +601,24 @@ describe('ServiceVisitForm: read invoice', () => {
     routePosts(() => Promise.resolve({ data: { ...READ, attachable: false } }))
     await readWith(new File(['heic'], 'IMG_0412.HEIC', { type: 'image/heic' }))
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-    expect(screen.getByTestId('invoice-not-attachable')).toBeInTheDocument()
-    expect(document.getElementById('attach-invoice-0')).toBeNull()
+    expect(screen.getByTestId('file-not-attachable')).toBeInTheDocument()
+    expect(document.getElementById('attach-file-0')).toBeNull()
 
     await submitted()
     expect(mockedApiPost.mock.calls.some(([url]) => String(url).includes('/attachments'))).toBe(false)
+  })
+
+  it('reads an untyped photo typed from its name, and attaches it that way', async () => {
+    // FormData sends no type as octet-stream, which the read would call unattachable.
+    await readWith(new File(['jpeg'], 'invoice.jpg', { type: '' }))
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    const read = mockedApiPost.mock.calls.find(([url]) => String(url).endsWith('/read-invoice'))?.[1] as FormData
+    expect((read.get('file') as File).type).toBe('image/jpeg')
+
+    await submitted()
+    await waitFor(() => expect(attached()).toEqual(['invoice.jpg']))
+    const sent = mockedApiPost.mock.calls.find(([url]) => String(url).includes('/attachments'))?.[1] as FormData
+    expect((sent.get('file') as File).type).toBe('image/jpeg')
   })
 
   it.each([
@@ -629,5 +646,58 @@ describe('ServiceVisitForm: read invoice', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('service.readInvoiceAction')
     expect(alert.textContent).toContain('LLM response did not contain a JSON object')
+  })
+})
+
+// A plain picker on both forms, so a file is kept whether or not AI reading is on.
+describe('ServiceVisitForm: attach on create', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    unitPrefMock.imperial = false
+    aiMock.enabled = true
+    mockedApiGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith('/attachments') ? { attachments: [] } : { usage_unit: 'distance', secondary_usage_enabled: false },
+      })
+    )
+    mockedApiPut.mockResolvedValue({ data: {} })
+    routePosts(() => Promise.resolve({ data: READ }))
+  })
+
+  const postedUrls = (): string[] => mockedApiPost.mock.calls.map(([url]) => String(url))
+  const attachedFiles = (): File[] =>
+    mockedApiPost.mock.calls
+      .filter(([url]) => String(url).includes('/attachments'))
+      .map(([, form]) => (form as FormData).get('file') as File)
+
+  it('attaches a picked file on create with AI reading off', async () => {
+    aiMock.enabled = false
+    const onSuccess = vi.fn()
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={onSuccess} />)
+    expect(screen.queryByTestId('service-invoice-file')).toBeNull()
+
+    const pdf = new File(['%PDF-1.4'], 'oil-change.pdf', { type: 'application/pdf' })
+    await userEvent.setup().upload(screen.getByLabelText('pendingAttachments.add'), pdf)
+    expect((document.getElementById('attach-file-0') as HTMLInputElement).checked).toBe(true)
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+      target: { value: 'Oil change' },
+    })
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(postedUrls()).toEqual([`/vehicles/${VIN}/service-visits`, '/service-visits/42/attachments'])
+    expect(attachedFiles()).toEqual([pdf])
+  })
+
+  it('in edit mode shows a read file with its tick and leaves picking to the upload below', async () => {
+    const visit = { id: 4, vin: VIN, date: '2026-02-10T00:00:00', odometer_km: 1000, notes: '', line_items: [] }
+    render(<ServiceVisitForm vin={VIN} visit={visit as never} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+    fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+
+    await waitFor(() => expect(document.getElementById('attach-file-0')).not.toBeNull())
+    expect(screen.queryByLabelText('pendingAttachments.add')).toBeNull()
+    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFile')).toBeInTheDocument()
+    expect(mockedApiGet).toHaveBeenCalledWith('/service-visits/4/attachments')
   })
 })

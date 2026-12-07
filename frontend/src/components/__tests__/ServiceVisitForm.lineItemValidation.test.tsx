@@ -92,10 +92,10 @@ vi.mock('../../hooks/queries/useSupplies', () => ({
 vi.mock('../../hooks/queries/useRecallRecords', () => ({ useRecallRecords: () => ({ data: { recalls: [] } }) }))
 vi.mock('../../hooks/queries/useWarrantyRecords', () => ({ useWarrantyRecords: () => ({ data: [] }) }))
 vi.mock('../VendorSearch', () => ({ default: () => <div data-testid="vendor-search" /> }))
-vi.mock('../ServiceVisitAttachmentUpload', () => ({
+vi.mock('../RecordAttachmentUpload', () => ({
   default: () => <div data-testid="attachment-upload" />,
 }))
-vi.mock('../ServiceVisitAttachmentList', () => ({
+vi.mock('../RecordAttachmentList', () => ({
   default: () => <div data-testid="attachment-list" />,
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))

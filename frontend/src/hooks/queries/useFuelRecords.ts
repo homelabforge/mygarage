@@ -1,7 +1,8 @@
+import { useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { invalidateReadingViews } from '@/hooks/useReminders'
-import type { FuelRecordListResponse, FuelRecordCreate, FuelRecordUpdate } from '@/types/fuel'
+import type { FuelRecord, FuelRecordListResponse, FuelRecordCreate, FuelRecordUpdate } from '@/types/fuel'
 
 export interface UseFuelRecordsOptions {
   /** Records to skip — backend pagination cursor. Default 0. */
@@ -37,6 +38,17 @@ export function useFuelRecords(
   })
 }
 
+/**
+ * Refetches the vehicle's fuel list. The rows carry their attachment counts, so
+ * anything that adds or removes a fill-up's file calls this once it lands.
+ */
+export function useRefreshFuelRecords(vin: string): () => void {
+  const queryClient = useQueryClient()
+  return useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
+  }, [queryClient, vin])
+}
+
 /** A fill-up write can move or drop its DEF record, so the DEF views refresh too. */
 function invalidateFuelWrite(queryClient: QueryClient, vin: string): void {
   queryClient.invalidateQueries({ queryKey: ['fuelRecords', vin] })
@@ -69,7 +81,7 @@ export function useCreateFuelRecord(vin: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (payload: FuelRecordCreate) => {
-      const { data } = await api.post(`/vehicles/${vin}/fuel`, payload)
+      const { data } = await api.post<FuelRecord>(`/vehicles/${vin}/fuel`, payload)
       return data
     },
     onSuccess: () => {
@@ -136,6 +148,8 @@ export interface FuelReceiptDraft {
 export interface FuelReceiptParseResponse {
   draft: FuelReceiptDraft
   source: string
+  /** The file sent would pass the attachment upload's checks. */
+  attachable: boolean
 }
 
 export function useParseFuelReceipt(vin: string) {

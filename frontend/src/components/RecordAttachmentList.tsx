@@ -8,35 +8,41 @@ import api from '../services/api'
 import { downloadExport } from '../utils/downloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { apiRelative } from '../utils/basePath'
-import type { Attachment } from '../types/attachment'
+import { attachmentSize } from '../utils/attachmentFile'
+import type { Attachment, AttachmentListResponse } from '../types/attachment'
 import { Card, IconButton, EmptyState, Mono, useConfirm } from './ui'
 
-interface ServiceVisitAttachmentListProps {
-  visitId: number
+interface RecordAttachmentListProps {
+  /** The record's attachments route, relative to the api base. */
+  listUrl: string
   refreshTrigger?: number
+  /** Called after a delete lands, for anything that counts the record's files. */
+  onChanged?: () => void
 }
 
-export default function ServiceVisitAttachmentList({
-  visitId,
+export default function RecordAttachmentList({
+  listUrl,
   refreshTrigger,
-}: ServiceVisitAttachmentListProps) {
+  onChanged,
+}: RecordAttachmentListProps) {
   const { t } = useTranslation('vehicles')
   const confirm = useConfirm()
   const dateLocale = useDateLocale()
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  // The failure itself, worded at render, so the fetch depends on the URL alone.
+  const [loadFailure, setLoadFailure] = useState<{ err: unknown } | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
 
   const fetchAttachments = useCallback(async () => {
     try {
-      const response = await api.get(`/service-visits/${visitId}/attachments`)
-      setAttachments(response.data.attachments)
-      setError(null)
+      const response = await api.get<AttachmentListResponse>(listUrl)
+      setAttachments(response.data.attachments ?? [])
+      setLoadFailure(null)
     } catch (err) {
-      setError(getActionErrorMessage(err, t('serviceVisitAttachments.loadAction')))
+      setLoadFailure({ err })
     }
-  }, [visitId, t])
+  }, [listUrl])
 
   useEffect(() => {
     setLoading(true)
@@ -51,6 +57,7 @@ export default function ServiceVisitAttachmentList({
     setDeletingId(attachmentId)
     try {
       await api.delete(`/attachments/${attachmentId}`)
+      onChanged?.()
       await fetchAttachments()
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('serviceVisitAttachments.deleteAction')))
@@ -74,22 +81,15 @@ export default function ServiceVisitAttachmentList({
     return <FileText aria-hidden="true" className="w-4 h-4" />
   }
 
-  const formatFileSize = (bytes?: number | null): string => {
-    if (!bytes) return t('serviceVisitAttachments.unknownSize')
-    if (bytes < 1024) return t('serviceVisitAttachments.sizeBytes', { size: bytes })
-    if (bytes < 1024 * 1024) return t('serviceVisitAttachments.sizeKb', { size: (bytes / 1024).toFixed(1) })
-    return t('serviceVisitAttachments.sizeMb', { size: (bytes / 1024 / 1024).toFixed(1) })
-  }
-
   if (loading) {
     return <div className="text-center py-4 text-text-mute text-sm">{t('serviceVisitAttachments.loading')}</div>
   }
 
-  if (error) {
+  if (loadFailure) {
     return (
       <div className="flex items-start gap-2 p-3 bg-danger/10 border border-danger/20 rounded-md">
         <AlertCircle aria-hidden="true" className="w-4 h-4 text-danger flex-shrink-0 mt-0.5" />
-        <p className="text-sm text-danger">{error}</p>
+        <p className="text-sm text-danger">{getActionErrorMessage(loadFailure.err, t('serviceVisitAttachments.loadAction'))}</p>
       </div>
     )
   }
@@ -108,7 +108,7 @@ export default function ServiceVisitAttachmentList({
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-text truncate">{attachment.file_name}</p>
                 <Mono as="p" size="xs" tone="muted">
-                  {formatFileSize(attachment.file_size)} • {formatAPITimestamp(attachment.uploaded_at, (d) => d.toLocaleDateString(dateLocale, { year: 'numeric', month: 'short', day: 'numeric' }))}
+                  {attachmentSize(attachment.file_size, t)} • {formatAPITimestamp(attachment.uploaded_at, (d) => d.toLocaleDateString(dateLocale, { year: 'numeric', month: 'short', day: 'numeric' }))}
                 </Mono>
               </div>
             </div>

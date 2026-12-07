@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Use draft values",
     "receiptDraftDismiss": "Dismiss",
     "receiptDraftEmpty": "Draft returned with no usable fields.",
+    "receiptAttachments": "Receipt",
+    "attachReceipt": "Attach {{name}} to this fill-up when saving",
+    "receiptNotAttachable": "{{name}} can't be attached to the fill-up: attachments take PDF, JPEG, PNG or GIF files.",
+    "receiptAttachFailed": "The fill-up was saved, but attaching {{name}} failed: {{message}}",
     "fuelTypeUsed": "Fuel used (this fill-up)",
     "fuelTypeUsedHint": "Available because this vehicle has a secondary fuel capability.",
     "octane": "Octane",
@@ -161,6 +165,10 @@
     "needsReading": "Enter a reading: the odometer, or engine hours on a vehicle tracked by hours",
     "priceBasisNeedsKwh": "Per kWh needs the kWh charged.",
     "priceBasisNeedsVolume": "Per volume ({{unit}}) needs the amount filled."
+  },
+  "pendingAttachments": {
+    "add": "Add photo or PDF",
+    "remove": "Remove {{name}}"
   },
   "hours": {
     "createTitle": "Add Engine Hours Reading",
