@@ -55,6 +55,7 @@ from app.services.document_images import (
     MIN_TEXT_CHARS,
     PageImage,
     PdfBusyError,
+    PdfUnreadableError,
     PhotoTooLargeError,
     image_cover,
     is_pdf,
@@ -1134,8 +1135,13 @@ async def _pdf_text(
     except Exception as exc:  # noqa: BLE001 - a broken PDF falls back to OCR
         logger.info("Invoice text layer unreadable (%s)", sanitize_for_log(str(exc)))
         scan = await _scan_text(file_bytes, filename, content_type)
-        # It rendered, so it opens: the pages past the ones read are named.
-        return scan._replace(page_count=await pdf_page_count(file_bytes))
+        # It rendered, so it opens, and the pages past the ones read are named;
+        # unless the reader died counting them.
+        try:
+            page_count = await pdf_page_count(file_bytes)
+        except PdfUnreadableError:
+            page_count = None
+        return scan._replace(page_count=page_count)
     # Less than the other readers' text-layer floor in all: a scan, OCR'd whole.
     if sum(len(page.text) for page in layout.pages) < MIN_TEXT_CHARS:
         return await _scan_text(file_bytes, filename, content_type, layout.page_count)

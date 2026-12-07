@@ -208,74 +208,85 @@ async def lifespan(app: FastAPI):
             logger.warning("⚠️  This should NEVER be used in production environments!")
             logger.warning("=" * 80)
 
-    # Start scheduled background tasks (session timeouts, device offline detection, etc.)
-    from app.services.telegram_poller import telegram_poller
-    from app.tasks.livelink_tasks import start_mqtt_subscriber, stop_mqtt_subscriber
-    from app.tasks.scheduled import start_scheduler, stop_scheduler
+    # The PDF reader's process, so the first upload doesn't wait for it to start.
+    from app.services import document_images
 
-    if settings.maintenance_mode:
-        # Migrations have run; stop here. Neither the scheduler nor the MQTT
-        # subscriber may write, because the whole point of the window is that
-        # the repair tools see the data exactly as the migration left it. A
-        # buffered dongle replays its backlog within seconds of the broker
-        # connecting, which is precisely what this prevents.
-        logger.warning("=" * 80)
-        logger.warning("MAINTENANCE MODE: scheduler and MQTT subscriber not started")
-        logger.warning("MAINTENANCE MODE: telemetry ingest will answer 503")
-        logger.warning("MAINTENANCE MODE: unset MYGARAGE_MAINTENANCE_MODE and restart when done")
-        logger.warning("=" * 80)
+    document_images.open_pdf_worker()
+
+    try:
+        # Start scheduled background tasks (session timeouts, device offline detection, etc.)
+        from app.services.telegram_poller import telegram_poller
+        from app.tasks.livelink_tasks import start_mqtt_subscriber, stop_mqtt_subscriber
+        from app.tasks.scheduled import start_scheduler, stop_scheduler
+
+        if settings.maintenance_mode:
+            # Migrations have run; stop here. Neither the scheduler nor the MQTT
+            # subscriber may write, because the whole point of the window is that
+            # the repair tools see the data exactly as the migration left it. A
+            # buffered dongle replays its backlog within seconds of the broker
+            # connecting, which is precisely what this prevents.
+            logger.warning("=" * 80)
+            logger.warning("MAINTENANCE MODE: scheduler and MQTT subscriber not started")
+            logger.warning("MAINTENANCE MODE: telemetry ingest will answer 503")
+            logger.warning(
+                "MAINTENANCE MODE: unset MYGARAGE_MAINTENANCE_MODE and restart when done"
+            )
+            logger.warning("=" * 80)
+            yield
+            logger.info("Shutting down MyGarage application (maintenance mode)...")
+            return
+
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.services import session_repair
+        from app.services.settings_secrets import sweep_secret_settings
+
+        # Encrypts leftover plaintext secrets and re-keys old ones. It logs and
+        # swallows its own failures; this guard only keeps a bug in it from
+        # stopping the start (it is never fatal). Type name and where it was
+        # raised only: an exception's text could carry a setting value.
+        try:
+            async with get_db_context() as db:
+                await sweep_secret_settings(db)
+        except Exception as exc:
+            frames = traceback.extract_tb(exc.__traceback__)
+            where = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else "unknown"
+            logger.error(
+                "The secret settings sweep stopped (%s at %s); the next start tries again",
+                type(exc).__name__,
+                where,
+            )
+
+        # After the maintenance-mode stop, since it writes. A failure keeps the
+        # list, so the next start tries again.
+        try:
+            async with get_db_context() as db:
+                await session_repair.recompute_pending_sessions(db)
+        except SQLAlchemyError:
+            logger.exception("Recomputing older Torque trips failed; the next start tries again")
+
+        start_scheduler()
+
+        await start_mqtt_subscriber()
+
+        # Always started: it watches its own switches (Settings > Notifications > Telegram).
+        await telegram_poller.start()
+
         yield
-        logger.info("Shutting down MyGarage application (maintenance mode)...")
-        return
 
-    from sqlalchemy.exc import SQLAlchemyError
+        await telegram_poller.stop()
+        # Stop MQTT subscriber on shutdown
+        await stop_mqtt_subscriber()
+        stop_scheduler()
+        # After ingest stops, so nothing queues behind it: a notification still
+        # being sent gets a few seconds to finish instead of dying with the loop.
+        from app.services import post_commit
 
-    from app.services import session_repair
-    from app.services.settings_secrets import sweep_secret_settings
-
-    # Encrypts leftover plaintext secrets and re-keys old ones. It logs and
-    # swallows its own failures; this guard only keeps a bug in it from
-    # stopping the start (it is never fatal). Type name and where it was
-    # raised only: an exception's text could carry a setting value.
-    try:
-        async with get_db_context() as db:
-            await sweep_secret_settings(db)
-    except Exception as exc:
-        frames = traceback.extract_tb(exc.__traceback__)
-        where = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else "unknown"
-        logger.error(
-            "The secret settings sweep stopped (%s at %s); the next start tries again",
-            type(exc).__name__,
-            where,
-        )
-
-    # After the maintenance-mode stop, since it writes. A failure keeps the
-    # list, so the next start tries again.
-    try:
-        async with get_db_context() as db:
-            await session_repair.recompute_pending_sessions(db)
-    except SQLAlchemyError:
-        logger.exception("Recomputing older Torque trips failed; the next start tries again")
-
-    start_scheduler()
-
-    await start_mqtt_subscriber()
-
-    # Always started: it watches its own switches (Settings > Notifications > Telegram).
-    await telegram_poller.start()
-
-    yield
-
-    await telegram_poller.stop()
-    # Stop MQTT subscriber on shutdown
-    await stop_mqtt_subscriber()
-    stop_scheduler()
-    # After ingest stops, so nothing queues behind it: a notification still
-    # being sent gets a few seconds to finish instead of dying with the loop.
-    from app.services import post_commit
-
-    await post_commit.shutdown(timeout=POST_COMMIT_SHUTDOWN_SECONDS)
-    logger.info("Shutting down MyGarage application...")
+        await post_commit.shutdown(timeout=POST_COMMIT_SHUTDOWN_SECONDS)
+        logger.info("Shutting down MyGarage application...")
+    finally:
+        # However the start or the stop ends, even raising: the reader goes with the app.
+        await document_images.shutdown_pdf_worker()
 
 
 # Create FastAPI app

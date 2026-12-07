@@ -9,7 +9,6 @@ unit price taken from the line below it.
 from __future__ import annotations
 
 import io
-import threading
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -1217,7 +1216,7 @@ class TestLayoutText:
         assert len({image.picture for p in layout.pages[2:] for image in p.images}) == 2
         assert len(layout.pages[5].images) == 2
 
-    async def test_a_picture_is_told_apart_without_decoding_it(self):
+    async def test_a_picture_is_told_apart_without_decoding_it(self, pdf_jobs_in_thread: None):
         # Fable W7 F-1: hashing an image decodes it, every time it's drawn: a
         # small PDF drawing a huge one over and over held the one PDF reader
         # for minutes. What a picture is comes from what its stream says.
@@ -1278,19 +1277,31 @@ class TestLayoutText:
         assert await document_images.render_pdf_pages(pdf, max_pages=4, only_page=2) == [every[2]]
         assert every[2] not in (every[0], every[1])
 
-    async def test_it_runs_on_the_pymupdf_thread(self):
-        # PyMuPDF isn't thread-safe: every call of it shares the one thread.
-        threads: list[str] = []
-        layout = document_images._pdf_layout_pages
 
-        def _spy(*args: Any) -> document_images.PdfLayout:
-            threads.append(threading.current_thread().name)
-            return layout(*args)
+class TestUnreadablePdf:
+    """The text layer won't read, so the invoice is OCR'd; then the PDF reader
+    dies counting the pages (a crash, its memory cap)."""
 
-        with patch.object(document_images, "_pdf_layout_pages", side_effect=_spy):
-            await document_images.pdf_layout_pages(self._table_pdf(), max_pages=4)
-        assert len(threads) == 1
-        assert threads[0].startswith("pymupdf")
+    async def test_the_ocr_stands_with_the_page_count_unknown(self):
+        unreadable = document_images.PdfUnreadableError("The PDF reader stopped on this file")
+        with (
+            patch.object(svc, "pdf_layout_pages", side_effect=unreadable),
+            patch.object(svc, "_ocr", return_value="Water Pump  795.50"),
+            patch.object(svc, "pdf_page_count", side_effect=unreadable),
+        ):
+            read = await svc._pdf_text(b"%PDF-1.7", "invoice.pdf", "application/pdf")
+        assert (read.text, read.source, read.page_count) == ("Water Pump  795.50", "ocr", None)
+
+    async def test_a_busy_reader_is_still_busy(self):
+        unreadable = document_images.PdfUnreadableError("The PDF reader stopped on this file")
+        busy = document_images.PdfBusyError("Another document is still being read.")
+        with (
+            patch.object(svc, "pdf_layout_pages", side_effect=unreadable),
+            patch.object(svc, "_ocr", return_value="Water Pump  795.50"),
+            patch.object(svc, "pdf_page_count", side_effect=busy),
+            pytest.raises(document_images.PdfBusyError),
+        ):
+            await svc._pdf_text(b"%PDF-1.7", "invoice.pdf", "application/pdf")
 
 
 class TestPrompt:

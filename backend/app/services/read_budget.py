@@ -43,9 +43,10 @@ async def read_budget() -> AsyncGenerator[None]:
     """Run the body under the read's deadline; its expiry is ``ReadTimedOutError``.
 
     Only the budget's own expiry is converted: a ``TimeoutError`` raised inside
-    (the PDF reader's wait, which answers 503) goes up as it was. A budget
-    entered inside another one keeps the outer deadline. Cancelling doesn't kill
-    a running Tesseract thread or PyMuPDF job; those finish under their own clock.
+    goes up as it was. A budget entered inside another one keeps the outer
+    deadline. Cancelling doesn't kill a running Tesseract thread, which finishes
+    under its own clock; a PDF job whose caller is cancelled has its reader
+    killed.
     """
     if _deadline.get() is not None:
         # Already inside a read: the outer deadline stands.

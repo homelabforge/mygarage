@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import pdf_worker
 from app.models.insurance import InsuranceCoverage, InsurancePolicy
 from app.models.reminder import Reminder
 from app.models.user import User
@@ -40,7 +41,7 @@ from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, Docu
 from app.utils.household_time import household_today
 from tests._logged import CaplogOnly
 from tests._policy_scope import PolicyScope
-from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy
+from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy, rendered
 
 SECOND_VIN = "INS2NDVEH00000001"
 FOREIGN_VIN = "INSFOREIGN0000001"
@@ -1591,7 +1592,11 @@ class TestPolicyPhotosWithoutAi:
         assert response.json()["code"] == "pdf_busy"
 
     async def test_a_scan_out_of_ocr_time_on_an_idle_reader_still_reaches_the_model(
-        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+        self,
+        client: AsyncClient,
+        auth_headers,
+        monkeypatch: pytest.MonkeyPatch,
+        pdf_jobs_in_thread: None,
     ):
         """Nobody else held the PDF reader; the scan's own render just ran past
         the OCR's share. That's no 503: the model still has its time. Scaled
@@ -1599,14 +1604,12 @@ class TestPolicyPhotosWithoutAi:
         monkeypatch.setattr("app.routes.insurance.AI_SCAN_OCR_SECONDS", 1.5)
         ran: list[bool] = []
 
-        def _slow_render(
-            _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
-        ) -> list[bytes]:
+        def _slow_render(_pdf: bytes, *_limits: Any) -> Any:
             ran.append(True)
             time.sleep(3)
-            return []
+            return rendered([])
 
-        monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+        monkeypatch.setattr(pdf_worker, "render_pages", _slow_render)
         reader = AsyncMock(return_value=_llm_read({"insurer": "AXA"}))
         try:
             with _reading(True), patch(READ_DOCUMENT, new=reader):
@@ -1626,20 +1629,20 @@ class TestPolicyPhotosWithoutAi:
     ) -> list[int]:
         """Our text read finds no text layer, and another upload's job lands on the
         reader right behind it, so our scan render waits behind that one. Counts
-        every page render that really runs."""
+        every page render that really runs. Needs ``pdf_jobs_in_thread``."""
         renders: list[int] = []
-        real_render = document_images._render_pdf_pages
+        real_render = pdf_worker.render_pages
 
-        def _text_then_someone_else(_pdf: bytes) -> str:
+        def _text_then_someone_else(_pdf: bytes, *_limits: Any) -> pdf_worker.TextRead:
             document_images._PYMUPDF_POOL.submit(time.sleep, hold)
-            return ""
+            return pdf_worker.TextRead(text="", read=1, total=1, stopped_by="", cut=False)
 
-        def _counted_render(*args: Any, **kwargs: Any) -> list[bytes]:
+        def _counted_render(*args: Any) -> Any:
             renders.append(1)
-            return real_render(*args, **kwargs)
+            return real_render(*args)
 
-        monkeypatch.setattr(document_images, "_pdf_text", _text_then_someone_else)
-        monkeypatch.setattr(document_images, "_render_pdf_pages", _counted_render)
+        monkeypatch.setattr(pdf_worker, "pdf_text", _text_then_someone_else)
+        monkeypatch.setattr(pdf_worker, "render_pages", _counted_render)
         return renders
 
     async def test_with_ai_on_a_busy_reader_during_the_short_render_wait_goes_to_the_model(
@@ -1649,6 +1652,7 @@ class TestPolicyPhotosWithoutAi:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
         caplog_only: CaplogOnly,
+        pdf_jobs_in_thread: None,
     ):
         """The scan's render only waits what's left of the OCR's share, but the
         vision read waits its own full turn, so contention there isn't a 503.
@@ -1690,7 +1694,11 @@ class TestPolicyPhotosWithoutAi:
         assert any("the reader was busy" in r.getMessage() for r in caplog.records)
 
     async def test_with_ai_off_a_busy_reader_during_the_render_is_still_a_503(
-        self, client: AsyncClient, auth_headers, monkeypatch: pytest.MonkeyPatch
+        self,
+        client: AsyncClient,
+        auth_headers,
+        monkeypatch: pytest.MonkeyPatch,
+        pdf_jobs_in_thread: None,
     ):
         """Nothing else can read the scan, so a reader held by someone else is
         the 503 that says to try again."""
