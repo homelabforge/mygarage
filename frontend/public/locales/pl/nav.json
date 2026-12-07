@@ -38,6 +38,7 @@
   "searchNoResultsTitle": "Brak wyników",
   "searchNoResultsBody": "Spróbuj innej nazwy pojazdu, VIN, numeru rejestracyjnego lub tytułu przypomnienia.",
   "searchTypeVehicle": "Pojazd",
+  "searchTypePolicy": "Polisa ubezpieczeniowa",
   "searchTypeReminder": "Przypomnienie",
   "notifications": "Powiadomienia",
   "notificationsEmptyTitle": "Brak powiadomień",

@@ -38,6 +38,7 @@
   "searchNoResultsTitle": "Нічого не знайдено",
   "searchNoResultsBody": "Спробуйте інший псевдонім, VIN, номерний знак або назву нагадування.",
   "searchTypeVehicle": "Транспортний засіб",
+  "searchTypePolicy": "Страховий поліс",
   "searchTypeReminder": "Нагадування",
   "notifications": "Сповіщення",
   "notificationsEmptyTitle": "Немає сповіщень",

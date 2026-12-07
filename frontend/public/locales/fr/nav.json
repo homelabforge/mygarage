@@ -38,6 +38,7 @@
   "searchNoResultsTitle": "Aucun résultat",
   "searchNoResultsBody": "Essayez un autre surnom, VIN, plaque ou titre de rappel.",
   "searchTypeVehicle": "Véhicule",
+  "searchTypePolicy": "Police d’assurance",
   "searchTypeReminder": "Rappel",
   "notifications": "Notifications",
   "notificationsEmptyTitle": "Aucune notification",

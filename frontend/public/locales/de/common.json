@@ -101,7 +101,12 @@
     "editContactNamed": "{{name}} bearbeiten",
     "saveChanges": "Änderungen speichern",
     "saveAction": "Kontakt speichern",
-    "deleteAction": "Kontakt löschen"
+    "deleteAction": "Kontakt löschen",
+    "stationSpent": "{{amount}} für {{count}} Betankungen ausgegeben",
+    "stationSpent_one": "{{amount}} für {{count}} Betankung ausgegeben",
+    "stationSpent_other": "{{amount}} für {{count}} Betankungen ausgegeben",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Kraftstoff"
   },
   "supplies": {
     "title": "Vorräte",
@@ -297,7 +302,8 @@
     "forCommunity": "für die Homelab-Community"
   },
   "errors": {
-    "generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut."
+    "generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+    "readTimedOut": "Das Auslesen dieses Dokuments hat zu lange gedauert. Versuche es mit einer kleineren Datei oder weniger Seiten. Wenn das immer wieder passiert, ist das KI-Modell dafür möglicherweise zu langsam."
   },
   "footer": "MyGarage v{{version}} - Selbst gehosteter Tracker für die Fahrzeugwartung",
   "active": "Aktiv",
@@ -660,7 +666,9 @@
       "obcInvalid": "Gib eine gültige Zahl ein",
       "outsideTempTooLow": "Die Außentemperatur muss mindestens {{min}} betragen",
       "outsideTempTooHigh": "Die Außentemperatur darf höchstens {{max}} betragen",
-      "outsideTempInvalid": "Gib eine gültige Zahl ein"
+      "outsideTempInvalid": "Gib eine gültige Zahl ein",
+      "stationNameTooLong": "Tankstellenname zu lang (maximal 150 Zeichen)",
+      "driverNameTooLong": "Fahrername zu lang (maximal 100 Zeichen)"
     },
     "tireSet": {
       "nameRequired": "Name ist erforderlich"
@@ -699,7 +707,13 @@
     "generic": "Ein Fehler ist aufgetreten.",
     "unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
     "actionFailed": "Aktion „{{action}}“ fehlgeschlagen. {{message}}",
-    "actionFailedCheckInput": "Aktion „{{action}}“ fehlgeschlagen. Bitte überprüfe deine Eingabe."
+    "actionFailedCheckInput": "Aktion „{{action}}“ fehlgeschlagen. Bitte überprüfe deine Eingabe.",
+    "bound": {
+      "atMost": "Darf höchstens {{bound}} betragen",
+      "lessThan": "Muss kleiner als {{bound}} sein",
+      "atLeast": "Muss mindestens {{bound}} betragen",
+      "moreThan": "Muss größer als {{bound}} sein"
+    }
   },
   "mustNotBeNegative": "Darf nicht negativ sein",
   "mustBeANumber": "Gib eine Zahl ein",

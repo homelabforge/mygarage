@@ -101,7 +101,13 @@
     "editContactNamed": "Modifica {{name}}",
     "saveChanges": "Salva modifiche",
     "saveAction": "salvare il contatto",
-    "deleteAction": "eliminare il contatto"
+    "deleteAction": "eliminare il contatto",
+    "stationSpent": "{{amount}} spesi in {{count}} rifornimenti",
+    "stationSpent_one": "{{amount}} spesi in {{count}} rifornimento",
+    "stationSpent_many": "{{amount}} spesi in {{count}} rifornimenti",
+    "stationSpent_other": "{{amount}} spesi in {{count}} rifornimenti",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Carburante"
   },
   "supplies": {
     "title": "Scorte",
@@ -297,7 +303,8 @@
     "forCommunity": "per la community homelab"
   },
   "errors": {
-    "generic": "Si è verificato un errore. Riprova."
+    "generic": "Si è verificato un errore. Riprova.",
+    "readTimedOut": "La lettura di questo documento ha richiesto troppo tempo. Prova con un file più piccolo o con meno pagine. Se continua a succedere, il modello di IA potrebbe essere troppo lento."
   },
   "footer": "MyGarage v{{version}} - Tracker di manutenzione veicoli self-hosted",
   "active": "Attivo",
@@ -661,7 +668,9 @@
       "obcInvalid": "Inserisci un numero valido",
       "outsideTempTooLow": "La temperatura esterna deve essere almeno {{min}}",
       "outsideTempTooHigh": "La temperatura esterna deve essere al massimo {{max}}",
-      "outsideTempInvalid": "Inserisci un numero valido"
+      "outsideTempInvalid": "Inserisci un numero valido",
+      "stationNameTooLong": "Nome del distributore troppo lungo (massimo 150 caratteri)",
+      "driverNameTooLong": "Nome del conducente troppo lungo (massimo 100 caratteri)"
     },
     "tireSet": {
       "nameRequired": "Il nome è obbligatorio"
@@ -700,7 +709,13 @@
     "generic": "Si è verificato un errore.",
     "unexpected": "Si è verificato un errore imprevisto.",
     "actionFailed": "Impossibile {{action}}. {{message}}",
-    "actionFailedCheckInput": "Impossibile {{action}}. Controlla i dati inseriti."
+    "actionFailedCheckInput": "Impossibile {{action}}. Controlla i dati inseriti.",
+    "bound": {
+      "atMost": "Deve essere al massimo {{bound}}",
+      "lessThan": "Deve essere inferiore a {{bound}}",
+      "atLeast": "Deve essere almeno {{bound}}",
+      "moreThan": "Deve essere superiore a {{bound}}"
+    }
   },
   "mustNotBeNegative": "Non può essere negativo",
   "mustBeANumber": "Inserisci un numero",

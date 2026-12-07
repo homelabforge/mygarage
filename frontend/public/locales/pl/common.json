@@ -101,7 +101,14 @@
     "editContactNamed": "Edytuj: {{name}}",
     "saveChanges": "Zapisz zmiany",
     "saveAction": "zapisać kontaktu",
-    "deleteAction": "usunąć kontaktu"
+    "deleteAction": "usunąć kontaktu",
+    "stationSpent": "Wydano {{amount}} na {{count}} tankowań",
+    "stationSpent_one": "Wydano {{amount}} na {{count}} tankowanie",
+    "stationSpent_few": "Wydano {{amount}} na {{count}} tankowania",
+    "stationSpent_many": "Wydano {{amount}} na {{count}} tankowań",
+    "stationSpent_other": "Wydano {{amount}} na {{count}} tankowania",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Paliwo"
   },
   "supplies": {
     "title": "Materiały eksploatacyjne",
@@ -297,7 +304,8 @@
     "forCommunity": "dla społeczności homelab"
   },
   "errors": {
-    "generic": "Coś poszło nie tak. Spróbuj ponownie."
+    "generic": "Coś poszło nie tak. Spróbuj ponownie.",
+    "readTimedOut": "Odczytywanie tego dokumentu trwało zbyt długo. Spróbuj z mniejszym plikiem lub mniejszą liczbą stron. Jeśli to się powtarza, model AI może być dla niego zbyt wolny."
   },
   "footer": "MyGarage v{{version}} - Samodzielnie hostowany rejestr serwisowania pojazdów",
   "active": "Aktywny",
@@ -662,7 +670,9 @@
       "obcInvalid": "Wprowadź prawidłową liczbę",
       "outsideTempTooLow": "Temperatura zewnętrzna musi wynosić co najmniej {{min}}",
       "outsideTempTooHigh": "Temperatura zewnętrzna może wynosić maksymalnie {{max}}",
-      "outsideTempInvalid": "Wprowadź prawidłową liczbę"
+      "outsideTempInvalid": "Wprowadź prawidłową liczbę",
+      "stationNameTooLong": "Nazwa stacji jest za długa (maks. 150 znaków)",
+      "driverNameTooLong": "Imię i nazwisko kierowcy jest za długie (maks. 100 znaków)"
     },
     "tireSet": {
       "nameRequired": "Nazwa jest wymagana"
@@ -701,7 +711,13 @@
     "generic": "Wystąpił błąd.",
     "unexpected": "Wystąpił nieoczekiwany błąd.",
     "actionFailed": "Nie udało się {{action}}. {{message}}",
-    "actionFailedCheckInput": "Nie udało się {{action}}. Sprawdź wprowadzone dane."
+    "actionFailedCheckInput": "Nie udało się {{action}}. Sprawdź wprowadzone dane.",
+    "bound": {
+      "atMost": "Wartość nie może przekraczać {{bound}}",
+      "lessThan": "Wartość musi być mniejsza niż {{bound}}",
+      "atLeast": "Wartość musi wynosić co najmniej {{bound}}",
+      "moreThan": "Wartość musi być większa niż {{bound}}"
+    }
   },
   "mustNotBeNegative": "Wartość nie może być ujemna",
   "mustBeANumber": "Wprowadź liczbę",

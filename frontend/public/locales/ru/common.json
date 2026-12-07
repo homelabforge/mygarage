@@ -101,7 +101,14 @@
     "editContactNamed": "Редактировать: {{name}}",
     "saveChanges": "Сохранить изменения",
     "saveAction": "сохранить контакт",
-    "deleteAction": "удалить контакт"
+    "deleteAction": "удалить контакт",
+    "stationSpent": "Потрачено {{amount}}, заправок: {{count}}",
+    "stationSpent_one": "Потрачено {{amount}} за {{count}} заправку",
+    "stationSpent_few": "Потрачено {{amount}} за {{count}} заправки",
+    "stationSpent_many": "Потрачено {{amount}} за {{count}} заправок",
+    "stationSpent_other": "Потрачено {{amount}} за {{count}} заправки",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Топливо"
   },
   "supplies": {
     "title": "Расходные материалы",
@@ -297,7 +304,8 @@
     "forCommunity": "для сообщества homelab"
   },
   "errors": {
-    "generic": "Что-то пошло не так. Пожалуйста, попробуйте еще раз."
+    "generic": "Что-то пошло не так. Пожалуйста, попробуйте еще раз.",
+    "readTimedOut": "Чтение документа заняло слишком много времени. Попробуйте файл поменьше или с меньшим числом страниц. Если это повторяется, возможно, модель ИИ слишком медленная для такого документа."
   },
   "footer": "MyGarage v{{version}} - Локальный трекер технического обслуживания автомобилей",
   "active": "Активный",
@@ -662,7 +670,9 @@
       "obcInvalid": "Введите число",
       "outsideTempTooLow": "Температура снаружи должна быть не ниже {{min}}",
       "outsideTempTooHigh": "Температура снаружи должна быть не выше {{max}}",
-      "outsideTempInvalid": "Введите число"
+      "outsideTempInvalid": "Введите число",
+      "stationNameTooLong": "Слишком длинное название заправки (не более 150 символов)",
+      "driverNameTooLong": "Слишком длинное имя водителя (не более 100 символов)"
     },
     "tireSet": {
       "nameRequired": "Укажите название"
@@ -701,7 +711,13 @@
     "generic": "Произошла ошибка.",
     "unexpected": "Произошла непредвиденная ошибка.",
     "actionFailed": "Ошибка выполнения: {{action}}. {{message}}",
-    "actionFailedCheckInput": "Ошибка выполнения: {{action}}. Проверьте введённые данные."
+    "actionFailedCheckInput": "Ошибка выполнения: {{action}}. Проверьте введённые данные.",
+    "bound": {
+      "atMost": "Значение должно быть не более {{bound}}",
+      "lessThan": "Значение должно быть меньше {{bound}}",
+      "atLeast": "Значение должно быть не менее {{bound}}",
+      "moreThan": "Значение должно быть больше {{bound}}"
+    }
   },
   "mustNotBeNegative": "Значение не может быть отрицательным",
   "mustBeANumber": "Введите число",
