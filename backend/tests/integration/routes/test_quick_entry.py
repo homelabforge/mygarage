@@ -240,17 +240,20 @@ class TestQuickEntryVehicles:
         *,
         archived: bool = False,
         created_at: datetime | None = None,
+        vehicle_type: str = "Car",
+        wheel_layout: str | None = None,
     ) -> None:
         """Add a bare vehicle. `user_id=None` is a vehicle created under auth_mode=none."""
         vehicle = Vehicle(
             vin=vin,
             user_id=user_id,
             nickname=f"QE {vin[-4:]}",
-            vehicle_type="Car",
+            vehicle_type=vehicle_type,
             year=2020,
             make="Test",
             model="Car",
             archived_at=datetime.now(UTC) if archived else None,
+            wheel_layout=wheel_layout,
         )
         # Only when asked: an explicit None would skip the server default.
         if created_at is not None:
@@ -292,6 +295,71 @@ class TestQuickEntryVehicles:
             "Car",
             "diesel",
             None,
+        )
+
+    async def _layouts(
+        self, client: AsyncClient, headers: dict[str, str], vins: list[str]
+    ) -> dict[str, str]:
+        """GET the Quick Entry list and return each asked VIN's effective layout."""
+        response = await client.get("/api/quick-entry/vehicles", headers=headers)
+        assert response.status_code == 200
+        return {
+            v["vin"]: v["effective_wheel_layout"]
+            for v in response.json()["vehicles"]
+            if v["vin"] in vins
+        }
+
+    async def test_lists_effective_wheel_layout_default(
+        self, client: AsyncClient, auth_headers, db_session
+    ):
+        """With nothing stored, the type decides: Quick Entry offers a tire
+        check by the same layout the vehicle page's Tires tab uses."""
+        vins = {
+            "QEWHEELCAR0000001": "Car",
+            "QEWHEELBOAT000001": "Boat",
+            "QEWHEELMOTO000001": "Motorcycle",
+        }
+        for vin, vehicle_type in vins.items():
+            await self._add_vehicle(db_session, vin, None, vehicle_type=vehicle_type)
+        await db_session.commit()
+        try:
+            layouts = await self._layouts(client, auth_headers, list(vins))
+        finally:
+            await self._cleanup(db_session, list(vins))
+
+        assert layouts == {
+            "QEWHEELCAR0000001": "four",
+            "QEWHEELBOAT000001": "none",
+            "QEWHEELMOTO000001": "two",
+        }
+
+    async def test_lists_effective_wheel_layout_override(
+        self, client: AsyncClient, auth_headers, db_session
+    ):
+        """A stored override wins; one this build doesn't know reads as the
+        type's default instead of a 500 (a restore from a newer build)."""
+        vins = ["QEWHEELDUALLY0001", "QEWHEELBOGUS00001"]
+        await self._add_vehicle(
+            db_session, vins[0], None, vehicle_type="Truck", wheel_layout="dually"
+        )
+        await self._add_vehicle(
+            db_session, vins[1], None, vehicle_type="Truck", wheel_layout="bogus"
+        )
+        await db_session.commit()
+        try:
+            response = await client.get("/api/quick-entry/vehicles", headers=auth_headers)
+        finally:
+            await self._cleanup(db_session, vins)
+
+        assert response.status_code == 200
+        rows = {v["vin"]: v for v in response.json()["vehicles"] if v["vin"] in vins}
+        assert (rows[vins[0]]["wheel_layout"], rows[vins[0]]["effective_wheel_layout"]) == (
+            "dually",
+            "dually",
+        )
+        assert (rows[vins[1]]["wheel_layout"], rows[vins[1]]["effective_wheel_layout"]) == (
+            None,
+            "four",
         )
 
     async def test_auth_disabled_returns_all_vehicles(

@@ -17910,6 +17910,20 @@
             ],
             "title": "Distance Unit"
           },
+          "effective_wheel_layout": {
+            "description": "The layout in force: the stored override, else the vehicle type's default (#272).",
+            "enum": [
+              "four",
+              "two",
+              "trike_2f1r",
+              "trike_1f2r",
+              "dually",
+              "none"
+            ],
+            "readOnly": true,
+            "title": "Effective Wheel Layout",
+            "type": "string"
+          },
           "fuel_type": {
             "anyOf": [
               {
@@ -18029,6 +18043,25 @@
             "title": "Vin",
             "type": "string"
           },
+          "wheel_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "four",
+                  "two",
+                  "trike_2f1r",
+                  "trike_1f2r",
+                  "dually",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wheel Layout"
+          },
           "year": {
             "anyOf": [
               {
@@ -18048,7 +18081,8 @@
           "make",
           "model",
           "vehicle_type",
-          "thumbnail_url"
+          "thumbnail_url",
+          "effective_wheel_layout"
         ],
         "title": "QuickEntryVehicle",
         "type": "object"

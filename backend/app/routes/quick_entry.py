@@ -4,14 +4,16 @@ import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants import wheel_layouts
+from app.constants.wheel_layouts import WheelLayoutId
 from app.database import get_db
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.schemas.vehicle import LenientUsageUnit, LenientVehicleType
+from app.schemas.vehicle import LenientUsageUnit, LenientVehicleType, LenientWheelLayout
 from app.services.auth import require_auth, writable_vehicles_filter
 from app.utils.unit_resolution import LenientDistanceUnit
 
@@ -38,8 +40,18 @@ class QuickEntryVehicle(BaseModel):
     # The vehicle's own odometer unit, so a Quick Entry form opens in it (#172).
     distance_unit: LenientDistanceUnit = None
     thumbnail_url: str | None
+    # The tire check and brakes show only where the vehicle page has those tabs.
+    wheel_layout: LenientWheelLayout = Field(default=None)
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field
+    @property
+    def effective_wheel_layout(self) -> WheelLayoutId:
+        """The layout in force: the stored override, else the vehicle type's default (#272)."""
+        return wheel_layouts.resolve_wheel_layout(
+            self.wheel_layout, self.vehicle_type, vin=self.vin
+        ).id
 
 
 class QuickEntryVehicleList(BaseModel):
@@ -92,6 +104,7 @@ async def list_quick_entry_vehicles(
                 secondary_usage_enabled=bool(vehicle.secondary_usage_enabled),
                 distance_unit=vehicle.distance_unit,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
                 thumbnail_url=thumbnail_url,
+                wheel_layout=vehicle.wheel_layout,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
             )
         )
 

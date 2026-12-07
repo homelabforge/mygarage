@@ -15604,6 +15604,12 @@ export interface components {
         QuickEntryVehicle: {
             /** Distance Unit */
             distance_unit?: ("km" | "mi") | null;
+            /**
+             * Effective Wheel Layout
+             * @description The layout in force: the stored override, else the vehicle type's default (#272).
+             * @enum {string}
+             */
+            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
             /** Fuel Type */
             fuel_type?: string | null;
             /** Fuel Type Secondary */
@@ -15630,6 +15636,8 @@ export interface components {
             vehicle_type: ("Car" | "Truck" | "SUV" | "Motorcycle" | "ATV" | "RV" | "Trailer" | "FifthWheel" | "TravelTrailer" | "Electric" | "Hybrid" | "Boat" | "UTV" | "Snowmobile" | "Bicycle" | "EBike" | "Tractor" | "Mower" | "Generator" | "SmallEngine" | "Attachment" | "Equipment") | null;
             /** Vin */
             vin: string;
+            /** Wheel Layout */
+            wheel_layout?: ("four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none") | null;
             /** Year */
             year: number | null;
         };
