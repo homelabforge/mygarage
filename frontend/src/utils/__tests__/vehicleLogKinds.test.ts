@@ -17,6 +17,9 @@ describe('vehicleLogKinds', () => {
       defHistory: false,
       odometer: false,
       hours: false,
+      tires: false,
+      brakes: false,
+      spotRentals: true,
     })
   })
 
@@ -62,6 +65,49 @@ describe('vehicleLogKinds', () => {
     expect([kinds.odometer, kinds.fuel]).toEqual([true, false])
   })
 
+  it('gives a car tires and brakes', () => {
+    const kinds = vehicleLogKinds({ vehicle_type: 'Car', effective_wheel_layout: 'four' })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, true])
+  })
+
+  it('gives a none layout neither', () => {
+    // A boat's default, or a `none` override on anything (#272).
+    const kinds = vehicleLogKinds({ vehicle_type: 'Car', effective_wheel_layout: 'none' })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([false, false])
+  })
+
+  it('gives a trailer neither, whatever its layout', () => {
+    // Today's rule: wheels need a motorized vehicle. Trailer tires are their own plan.
+    const kinds = vehicleLogKinds({ vehicle_type: 'FifthWheel', effective_wheel_layout: 'four' })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([false, false])
+  })
+
+  it('reads a missing layout as wheels', () => {
+    // The vehicle page's old `!== 'none'`: a row without the field keeps its tabs.
+    const kinds = vehicleLogKinds({ vehicle_type: 'Car' })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, true])
+  })
+
+  it.each([
+    ['RV', true],
+    ['FifthWheel', true],
+    ['TravelTrailer', true],
+    ['Car', false],
+    ['Trailer', false],
+  ])('gives spot rentals to the living-quarters types only (%s)', (type, expected) => {
+    expect(vehicleLogKinds({ vehicle_type: type }).spotRentals).toBe(expected)
+  })
+
+  it('offers no tires, brakes or spot rentals before the vehicle is known', () => {
+    const kinds = vehicleLogKinds(null)
+
+    expect([kinds.tires, kinds.brakes, kinds.spotRentals]).toEqual([false, false, false])
+  })
+
   it('offers nothing before the vehicle is known', () => {
     expect(Object.values(vehicleLogKinds(null)).some(Boolean)).toBe(false)
   })
@@ -77,6 +123,9 @@ describe('vehicleLogKinds', () => {
       defHistory: false,
       odometer: true,
       hours: false,
+      tires: true,
+      brakes: true,
+      spotRentals: false,
     })
   })
 

@@ -1,5 +1,7 @@
 /**
- * Which records a vehicle can log, from its type, fuel and usage settings.
+ * Which records a vehicle can log, from its type, fuel, usage settings and
+ * wheel layout: fuel, DEF, propane, odometer, hours, tires, brakes and spot
+ * rentals.
  *
  * ★ ONE RULE, TWO SURFACES. The vehicle page's tabs and Quick Entry's buttons
  * both read this. Quick Entry used to keep its own list, which offered every
@@ -21,6 +23,7 @@ interface VehicleLogSource {
   def_tank_capacity_liters?: number | string | null
   usage_unit?: string | null
   secondary_usage_enabled?: boolean | null
+  effective_wheel_layout?: string | null
 }
 
 export interface VehicleLogKinds {
@@ -36,9 +39,15 @@ export interface VehicleLogKinds {
   defHistory: boolean
   odometer: boolean
   hours: boolean
+  /** Tire tracking: motorized with wheels (a `none` layout has none, #272). */
+  tires: boolean
+  /** Brake measurements: the same wheels rule as tires. */
+  brakes: boolean
+  /** Spot rentals: the living-quarters types, like propane. */
+  spotRentals: boolean
 }
 
-const PROPANE_TYPES: readonly string[] = ['RV', 'FifthWheel', 'TravelTrailer']
+const LIVING_QUARTERS_TYPES: readonly string[] = ['RV', 'FifthWheel', 'TravelTrailer']
 
 export function vehicleLogKinds(vehicle: VehicleLogSource | null | undefined): VehicleLogKinds {
   // No vehicle yet (still loading, or nothing picked in Quick Entry) offers
@@ -53,6 +62,9 @@ export function vehicleLogKinds(vehicle: VehicleLogSource | null | undefined): V
       defHistory: false,
       odometer: false,
       hours: false,
+      tires: false,
+      brakes: false,
+      spotRentals: false,
     }
   }
   // '' matches none of the type lists, so an unknown type lands on motorized.
@@ -60,15 +72,21 @@ export function vehicleLogKinds(vehicle: VehicleLogSource | null | undefined): V
   const motorized = !(NON_MOTORIZED_TYPES as readonly string[]).includes(type)
   const { tracksDistance, tracksHours } = getUsageTracking(vehicle)
   const def = isDieselFuelType(vehicle.fuel_type) || isDieselFuelType(vehicle.fuel_type_secondary)
+  // A row without the layout field reads as having wheels, as the vehicle page always has.
+  const wheels = motorized && vehicle.effective_wheel_layout !== 'none'
+  const livingQuarters = LIVING_QUARTERS_TYPES.includes(type)
   return {
     motorized,
     fuel: motorized && !(NO_FUEL_TYPES as readonly string[]).includes(type),
-    propane: PROPANE_TYPES.includes(type),
+    propane: livingQuarters,
     def,
     // Kept so legacy DEF history stays visible after a fuel-type change.
     defHistory: def || Number(vehicle.def_tank_capacity_liters ?? 0) > 0,
     odometer: motorized && tracksDistance,
     hours: tracksHours,
+    tires: wheels,
+    brakes: wheels,
+    spotRentals: livingQuarters,
   }
 }
 

@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { METRIC_UNITS } from '../../__tests__/factories'
 
 const writer = vi.hoisted(() => ({
-  next: { distance_unit: 'mi' as 'km' | 'mi' | null, nickname: 'Test Car' },
+  next: { distance_unit: 'mi', nickname: 'Test Car' } as Partial<Vehicle>,
 }))
 
 type WriterProps = {
@@ -188,6 +188,8 @@ const qeRow = (vin: string): QuickEntryVehicle => ({
   secondary_usage_enabled: false,
   thumbnail_url: null,
   distance_unit: null,
+  wheel_layout: null,
+  effective_wheel_layout: 'four',
 })
 
 function renderPage(client: QueryClient, path = `/vehicles/${VIN}`) {
@@ -237,6 +239,21 @@ describe('one save handler for every vehicle writer', () => {
       expect(rows.find((r) => r.vin === 'OTHERVIN000000001')?.distance_unit).toBeNull()
     },
   )
+
+  it('a wheel layout change reaches the Quick Entry row before its refetch', async () => {
+    // Quick Entry serves the cached row first, and its tire check and brakes
+    // follow the layout, so a `none` override must not offer them meanwhile.
+    writer.next = { distance_unit: 'mi', wheel_layout: 'none', effective_wheel_layout: 'none' }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [qeRow(VIN)])
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
+    expect([row.wheel_layout, row.effective_wheel_layout]).toEqual(['none', 'none'])
+  })
 
   it('never creates a Quick Entry list that was not cached', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
