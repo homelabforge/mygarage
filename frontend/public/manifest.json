@@ -50,6 +50,18 @@
       ]
     },
     {
+      "name": "Tire Check",
+      "short_name": "Tires",
+      "description": "Quickly log tire pressures",
+      "url": "./quick-entry?action=tires",
+      "icons": [
+        {
+          "src": "./icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Log Odometer",
       "short_name": "Odometer",
       "description": "Quickly log an odometer reading",
