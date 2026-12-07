@@ -7393,6 +7393,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/tires/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tire Readings
+         * @description Record a reading for each listed tire, on one day at one odometer: a tire check. All or nothing.
+         *
+         *     Each entry names the corner the check showed the tire at. A tire that's
+         *     no longer on the vehicle is a 404; one that moved, went to storage or was
+         *     retired since is a 409 starting with that corner. Returns the whole tire list.
+         */
+        post: operations["add_tire_readings_api_vehicles__vin__tires_readings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/tires/rotate": {
         parameters: {
             query?: never;
@@ -18600,6 +18624,45 @@ export interface components {
              * @default 0
              */
             under_minimum: number;
+        };
+        /**
+         * TireReadingBatchCreate
+         * @description A tire check: a reading for each listed tire, on one day at one odometer.
+         *
+         *     Each entry is judged as a single reading (`reading_for`), so the
+         *     measurement rule and the bounds are `TireReadingCreate`'s, not restated.
+         */
+        TireReadingBatchCreate: {
+            /** Engine Hours */
+            engine_hours?: number | string | null;
+            /** Odometer Km */
+            odometer_km?: number | string | null;
+            /** Readings */
+            readings: components["schemas"]["TireReadingBatchEntry"][];
+            /**
+             * Recorded At
+             * Format: date
+             */
+            recorded_at: string;
+        };
+        /**
+         * TireReadingBatchEntry
+         * @description One tire in a tire check: the corner the check showed it at, and what was measured.
+         */
+        TireReadingBatchEntry: {
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Position
+             * @enum {string}
+             */
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            /** Pressure Kpa */
+            pressure_kpa?: number | string | null;
+            /** Tire Id */
+            tire_id: number;
+            /** Tread Depth Mm */
+            tread_depth_mm?: number | string | null;
         };
         /**
          * TireReadingCreate
@@ -34708,6 +34771,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TireResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    add_tire_readings_api_vehicles__vin__tires_readings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TireReadingBatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TireListResponse"];
                 };
             };
             /** @description Validation error, or a request the server refused */

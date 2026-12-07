@@ -25763,6 +25763,135 @@
         "title": "TireReadiness",
         "type": "object"
       },
+      "TireReadingBatchCreate": {
+        "additionalProperties": false,
+        "description": "A tire check: a reading for each listed tire, on one day at one odometer.\n\nEach entry is judged as a single reading (`reading_for`), so the\nmeasurement rule and the bounds are `TireReadingCreate`'s, not restated.",
+        "properties": {
+          "engine_hours": {
+            "anyOf": [
+              {
+                "maximum": 999999999.9,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Hours"
+          },
+          "odometer_km": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odometer Km"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/TireReadingBatchEntry"
+            },
+            "maxItems": 11,
+            "minItems": 1,
+            "title": "Readings",
+            "type": "array"
+          },
+          "recorded_at": {
+            "format": "date",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "readings"
+        ],
+        "title": "TireReadingBatchCreate",
+        "type": "object"
+      },
+      "TireReadingBatchEntry": {
+        "additionalProperties": false,
+        "description": "One tire in a tire check: the corner the check showed it at, and what was measured.",
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "position": {
+            "enum": [
+              "FL",
+              "FR",
+              "RL",
+              "RR",
+              "F",
+              "R",
+              "RLO",
+              "RLI",
+              "RRI",
+              "RRO",
+              "SPARE"
+            ],
+            "title": "Position",
+            "type": "string"
+          },
+          "pressure_kpa": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pressure Kpa"
+          },
+          "tire_id": {
+            "title": "Tire Id",
+            "type": "integer"
+          },
+          "tread_depth_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tread Depth Mm"
+          }
+        },
+        "required": [
+          "tire_id",
+          "position"
+        ],
+        "title": "TireReadingBatchEntry",
+        "type": "object"
+      },
       "TireReadingCreate": {
         "additionalProperties": false,
         "description": "Record a tread/pressure reading (updates the parent tire's latest depth).\n\nTread is OPTIONAL (#152): the reporter tracks a slow pressure leak and owns\nno tread gauge, and a required tread beside an optional odometer meant they\ncould not record a pressure at all. What is required is that a reading carry\nat least one measurement (see ``_at_least_one_measurement``).\n\nForbids extras like every other tire write schema, so a misspelt field is\na 422 and not a silent drop.",
@@ -59251,6 +59380,71 @@
           }
         ],
         "summary": "Create And Mount Tire",
+        "tags": [
+          "tires"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/tires/readings": {
+      "post": {
+        "description": "Record a reading for each listed tire, on one day at one odometer: a tire check. All or nothing.\n\nEach entry names the corner the check showed the tire at. A tire that's\nno longer on the vehicle is a 404; one that moved, went to storage or was\nretired since is a 409 starting with that corner. Returns the whole tire list.",
+        "operationId": "add_tire_readings_api_vehicles__vin__tires_readings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TireReadingBatchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TireListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Tire Readings",
         "tags": [
           "tires"
         ]
