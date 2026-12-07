@@ -701,17 +701,13 @@ async def delete_user(
     # Their vehicles' locks, so an attachment upload can't land between the
     # purge below and the cascade. Right here: any earlier and the last-admin
     # race turns into "database is locked", any later and SQLite refuses it.
-    # Then read again under them: a transfer can commit between the read and
-    # the lock, and a vehicle that moved away keeps its files. A vehicle that
-    # moved in gets locked too (SQLite's one lock already covers it).
-    locked: set[str] = set()
-    while True:
-        owned = (await db.execute(owned_query)).all()
-        fresh = sorted({v.vin for v in owned} - locked)
-        if not fresh or (locked and db.get_bind().dialect.name == "sqlite"):
-            break
-        await vehicle_lock.lock_vehicles_for_write(db, fresh)
-        locked.update(fresh)
+    # Then read again under them: a transfer can commit in between, and one
+    # that moved away keeps its files. One that moved in is covered too:
+    # SQLite's lock is database-wide, and on PostgreSQL the user row lock
+    # above holds the transfer's FK check back.
+    owned = (await db.execute(owned_query)).all()
+    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned])
+    owned = (await db.execute(owned_query)).all()
 
     await db.execute(delete(VehicleShare).where(VehicleShare.shared_by == user_id))
     await db.execute(
