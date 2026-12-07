@@ -39,8 +39,10 @@ _HOURS_MAX = Decimal("999999999.9")
 HoursFigure = Annotated[Decimal, Field(ge=0, le=_HOURS_MAX), AfterValidator(to_stored_tenth)]
 
 #: A reading's measurements, bounded the same in a single reading and a tire check.
-TreadReading = Annotated[Decimal, Field(ge=0, le=30)]
-PressureReading = Annotated[Decimal, Field(ge=0, le=1000)]
+#: The bound sits on the whole `| None`, as in `_money.py`: inside it, the field's
+#: metadata comes back empty and the JSON import's bounds check refuses the schema.
+TreadReading = Annotated[Decimal | None, Field(ge=0, le=30)]
+PressureReading = Annotated[Decimal | None, Field(ge=0, le=1000)]
 
 
 def _measures_something(tread_depth_mm: Decimal | None, pressure_kpa: Decimal | None) -> None:
@@ -230,8 +232,8 @@ class TireReadingCreate(BaseModel):
     recorded_at: date_type
     odometer_km: Decimal | None = Field(default=None, ge=0)
     engine_hours: HoursFigure | None = None
-    tread_depth_mm: TreadReading | None = None
-    pressure_kpa: PressureReading | None = None
+    tread_depth_mm: TreadReading = None
+    pressure_kpa: PressureReading = None
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -263,8 +265,8 @@ class TireReadingBatchEntry(BaseModel):
     # Required: a check is of mounted tires, and a tire that moved since the
     # check opened must refuse rather than log against the wrong corner.
     position: TirePosition
-    tread_depth_mm: TreadReading | None = None
-    pressure_kpa: PressureReading | None = None
+    tread_depth_mm: TreadReading = None
+    pressure_kpa: PressureReading = None
     notes: str | None = None
 
     @model_validator(mode="after")
