@@ -834,6 +834,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setObcSuggestion(null)
   }
 
+  const receiptNotAttachable = (name: string): string => t('fuel.receiptNotAttachable', { name })
+
   const parseReceipt = async (file?: File | null) => {
     setReceiptMessage(null)
     setReceiptDraft(null)
@@ -851,10 +853,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       setReceiptDraft(result.draft)
       // The file read goes on the list to attach, once: reading it again replaces its row.
       if (sent) {
+        const attachable = result.attachable === true
         setReceiptFiles((prev) => [
           ...prev.filter((entry) => entry.file !== sent),
-          { file: sent, attachable: result.attachable === true, attach: true },
+          { file: sent, attachable, attach: true },
         ])
+        // The row says so too, but it can sit out of sight on a phone.
+        if (!attachable) toast.warning(receiptNotAttachable(sent.name))
       }
     } catch (e: unknown) {
       const err = e as { response?: { status?: number; data?: { detail?: string } } }
@@ -1023,7 +1028,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       toast.error(
         t('fuel.receiptAttachFailed', {
           name: file.name,
-          message: getActionErrorMessage(err, t('service.attachments').toLowerCase()),
+          message: getActionErrorMessage(err, t('vehicles:serviceVisitAttachmentUpload.uploadAction')),
         })
       )
     })
@@ -2202,7 +2207,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                 onChange={setReceiptFiles}
                 disabled={isSubmitting}
                 attachLabel={(name) => t('fuel.attachReceipt', { name })}
-                notAttachableLabel={(name) => t('fuel.receiptNotAttachable', { name })}
+                notAttachableLabel={receiptNotAttachable}
               />
             )}
           </div>

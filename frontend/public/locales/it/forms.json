@@ -845,7 +845,7 @@
     "invoiceAiOff": "Per leggere le fatture devi attivare «Leggi i documenti caricati con un modello di visione» in Impostazioni → Integrazioni.",
     "readInvoiceAction": "leggere la fattura",
     "attachInvoice": "Allega {{name}} a questa visita al salvataggio",
-    "invoiceAttachFailed": "La visita è stata salvata, ma non è stato possibile allegare la fattura: {{message}}",
+    "visitAttachFailed": "La visita è stata salvata, ma non è stato possibile allegare {{name}}: {{message}}",
     "invoiceSourceOcr": "dal testo della scansione",
     "invoiceFees": "{{count}} voci di spesa sono state inserite in Spese varie ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} voce di spesa è stata inserita in Spese varie ({{amount}}): {{lines}}",

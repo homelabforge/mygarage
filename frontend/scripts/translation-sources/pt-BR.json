@@ -3512,7 +3512,7 @@
   "forms:service.invoiceAiOff": "4d5ad3e1:6ce8590e:d",
   "forms:service.readInvoiceAction": "9c728462:b9d84658:d",
   "forms:service.attachInvoice": "6548cb98:440d45a8:d",
-  "forms:service.invoiceAttachFailed": "00f1b779:c2ae48a4:d",
+  "forms:service.visitAttachFailed": "a048eb3f:316c14d4:d",
   "forms:service.invoiceSourceOcr": "55e778b3:c520884d:d",
   "forms:service.invoiceFees": "ec43febd:30ac6220:d",
   "forms:service.invoiceFees_one": "74c5ca59:55a7ccff:d",

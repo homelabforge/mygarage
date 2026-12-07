@@ -846,7 +846,7 @@
     "invoiceAiOff": "Odczyt faktur wymaga włączenia opcji „Odczytuj przesłane dokumenty za pomocą modelu wizyjnego”: Ustawienia → Integracje.",
     "readInvoiceAction": "odczytać faktury",
     "attachInvoice": "Załącz {{name}} do tej wizyty przy zapisywaniu",
-    "invoiceAttachFailed": "Wizyta została zapisana, ale nie udało się załączyć faktury: {{message}}",
+    "visitAttachFailed": "Wizyta została zapisana, ale nie udało się załączyć {{name}}: {{message}}",
     "invoiceSourceOcr": "tekstu rozpoznanego ze skanu",
     "invoiceFees": "{{count}} opłat trafiło do pola „Inne opłaty” ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} opłata trafiła do pola „Inne opłaty” ({{amount}}): {{lines}}",

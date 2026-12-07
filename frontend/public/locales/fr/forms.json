@@ -845,7 +845,7 @@
     "invoiceAiOff": "La lecture des factures nécessite d’activer « Lire les documents téléversés avec un modèle vision » dans Réglages → Intégrations.",
     "readInvoiceAction": "de lire la facture",
     "attachInvoice": "Joindre {{name}} à cette visite lors de l’enregistrement",
-    "invoiceAttachFailed": "La visite a été enregistrée, mais la facture n’a pas pu être jointe : {{message}}",
+    "visitAttachFailed": "La visite a été enregistrée, mais l’ajout de {{name}} a échoué : {{message}}",
     "invoiceSourceOcr": "le texte numérisé",
     "invoiceFees": "{{count}} lignes de frais reportées dans « Frais divers » ({{amount}}) : {{lines}}",
     "invoiceFees_one": "{{count}} ligne de frais reportée dans « Frais divers » ({{amount}}) : {{lines}}",

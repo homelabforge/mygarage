@@ -844,7 +844,7 @@
     "invoiceAiOff": "Reading invoices needs “Read uploaded documents with a vision model” on: Settings → Integrations.",
     "readInvoiceAction": "read the invoice",
     "attachInvoice": "Attach {{name}} to this visit when saving",
-    "invoiceAttachFailed": "The visit was saved, but attaching the invoice failed: {{message}}",
+    "visitAttachFailed": "The visit was saved, but attaching {{name}} failed: {{message}}",
     "invoiceSourceOcr": "the scanned text",
     "invoiceFees": "{{count}} fee lines went to Misc fees ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} fee line went to Misc fees ({{amount}}): {{lines}}",

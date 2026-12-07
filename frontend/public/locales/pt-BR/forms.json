@@ -845,7 +845,7 @@
     "invoiceAiOff": "Para ler notas fiscais, ative “Ler documentos enviados com um modelo de visão” em Configurações → Integrações.",
     "readInvoiceAction": "ler a nota fiscal",
     "attachInvoice": "Anexar {{name}} a esta visita ao salvar",
-    "invoiceAttachFailed": "A visita foi salva, mas não foi possível anexar a nota fiscal: {{message}}",
+    "visitAttachFailed": "A visita foi salva, mas não foi possível anexar {{name}}: {{message}}",
     "invoiceSourceOcr": "do texto da digitalização",
     "invoiceFees": "{{count}} itens de taxa foram lançados em Taxas diversas ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} item de taxa foi lançado em Taxas diversas ({{amount}}): {{lines}}",

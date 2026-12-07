@@ -160,6 +160,9 @@ export default function QuickEntry() {
         : logs(entryType, kinds)
           ? entryType
           : null
+  // A link to something the vehicle doesn't log is dropped once the vehicle is
+  // known, so picking another vehicle afterwards doesn't open it out of nowhere.
+  if (selectedVehicle && entryType !== null && openEntry === null) setEntryType(null)
 
   // In the vehicle page's order: fill-ups (fuel, DEF, propane), then service,
   // then usage, then the checks and the rest.

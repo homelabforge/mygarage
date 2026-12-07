@@ -5,7 +5,7 @@
  * not have.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -309,6 +309,30 @@ describe('QuickEntry deep links follow the vehicle', () => {
 
     expect(openForm()).not.toBeInTheDocument()
     expect(offered()).toEqual(FIFTH_WHEEL_OFFERS)
+  })
+
+  it('drops a link the linked vehicle cannot log, so picking another opens nothing', () => {
+    const CAR_VIN = 'VIN00000000000002'
+    h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
+    renderAt(`/quick-entry?action=tires&vin=${VIN}`)
+    expect(openForm()).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })
+
+    expect(openForm()).not.toBeInTheDocument()
+    expect(offered()).toEqual(CAR_OFFERS)
+  })
+
+  it('holds a shortcut with no vehicle until one is picked', () => {
+    // A home-screen shortcut names no vin; with two vehicles the person picks one first.
+    const CAR_VIN = 'VIN00000000000002'
+    h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
+    renderAt('/quick-entry?action=add-fuel')
+    expect(openForm()).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })
+
+    expect(screen.getByText('form:fuel')).toBeInTheDocument()
   })
 
   it('opens nothing for a spot rental on a car', () => {

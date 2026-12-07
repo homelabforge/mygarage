@@ -844,7 +844,7 @@
     "invoiceAiOff": "Zum Auslesen von Rechnungen muss „Hochgeladene Dokumente mit einem Vision-Modell lesen“ aktiviert sein: Einstellungen → Integrationen.",
     "readInvoiceAction": "Rechnung auslesen",
     "attachInvoice": "{{name}} beim Speichern an diesen Besuch anhängen",
-    "invoiceAttachFailed": "Der Besuch wurde gespeichert, aber die Rechnung konnte nicht angehängt werden: {{message}}",
+    "visitAttachFailed": "Der Besuch wurde gespeichert, aber das Anhängen von {{name}} ist fehlgeschlagen: {{message}}",
     "invoiceSourceOcr": "dem gescannten Text",
     "invoiceFees": "{{count}} Gebührenposten wurden „Sonstige Gebühren“ zugeordnet ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} Gebührenposten wurde „Sonstige Gebühren“ zugeordnet ({{amount}}): {{lines}}",

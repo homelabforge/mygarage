@@ -617,6 +617,8 @@ function ServiceVisitForm({
    * this one replaces it (a better read of the same invoice) or adds to it
    * (the next page); the first read just fills the form.
    */
+  const invoiceNotAttachable = (name: string): string => t('service.invoiceNotAttachable', { name })
+
   const handleInvoiceRead = (result: ServiceInvoiceReadResponse, file: File): void => {
     if (lastReadRef.current) {
       setPendingRead({ result, file })
@@ -713,10 +715,13 @@ function ServiceVisitForm({
     } else if (restoreRefOn !== undefined) {
       setRefsOn((prev) => ({ ...prev, invoice_number: restoreRefOn }))
     }
+    const attachable = result.attachable ?? false
     setInvoiceFiles((prev) => [
       ...prev.filter((entry) => entry.file !== last?.file),
-      { file, attachable: result.attachable ?? false, attach: true },
+      { file, attachable, attach: true },
     ])
+    // The row says so too, but it can sit out of sight on a phone.
+    if (!attachable) toast.warning(invoiceNotAttachable(file.name))
 
     lastReadRef.current = {
       tempIds: new Set(read.map((item) => item.tempId)),
@@ -912,8 +917,13 @@ function ServiceVisitForm({
 
   // The visit is saved by now: a failed upload is a warning, never a lost visit.
   const attachInvoicesTo = (visitId: number): Promise<void> =>
-    uploadPendingAttachments(invoiceFiles, `/service-visits/${visitId}/attachments`, (_file, err) => {
-      toast.error(t('service.invoiceAttachFailed', { message: getActionErrorMessage(err, t('service.attachments').toLowerCase()) }))
+    uploadPendingAttachments(invoiceFiles, `/service-visits/${visitId}/attachments`, (file, err) => {
+      toast.error(
+        t('service.visitAttachFailed', {
+          name: file.name,
+          message: getActionErrorMessage(err, t('vehicles:serviceVisitAttachmentUpload.uploadAction')),
+        })
+      )
     })
 
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
@@ -1447,7 +1457,7 @@ function ServiceVisitForm({
               disabled={submitting}
               showPicker={!isEdit}
               attachLabel={(name) => t('service.attachInvoice', { name })}
-              notAttachableLabel={(name) => t('service.invoiceNotAttachable', { name })}
+              notAttachableLabel={invoiceNotAttachable}
             />
             {isEdit && visit && (
               <>

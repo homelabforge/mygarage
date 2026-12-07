@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import { setActiveDateFormat } from '../../constants/i18n'
@@ -53,7 +54,18 @@ vi.mock('../VendorSearch', () => ({
 // The line items' recall and warranty pickers; nothing to offer here.
 vi.mock('../../hooks/queries/useRecallRecords', () => ({ useRecallRecords: () => ({ data: { recalls: [] } }) }))
 vi.mock('../../hooks/queries/useWarrantyRecords', () => ({ useWarrantyRecords: () => ({ data: [] }) }))
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
+// The upload-failure toast spelled out, so a test sees the file and the action it names.
+const i18nMock = vi.hoisted(() => ({
+  t: (key: string, opts?: { name?: string; message?: string }): string =>
+    key === 'service.visitAttachFailed' && opts ? `${key} ${opts.name}: ${opts.message}` : key,
+  i18n: { language: 'en', changeLanguage: () => Promise.resolve() },
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => i18nMock,
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 
 const VIN = 'TEST12345678901234'
 
@@ -107,6 +119,7 @@ describe('ServiceVisitForm: read invoice', () => {
     fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
 
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(toast.warning).not.toHaveBeenCalled()
     expect(input('service-date').value).toBe('2025-11-19')
     expect(input('service-odometer').value).toBe('112625')
     expect(input('tax-amount').value).toBe('15')
@@ -603,6 +616,9 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     expect(screen.getByTestId('file-not-attachable')).toBeInTheDocument()
     expect(document.getElementById('attach-file-0')).toBeNull()
+    // Said out loud too: the row can sit out of sight on a phone.
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning).toHaveBeenCalledWith('service.invoiceNotAttachable')
 
     await submitted()
     expect(mockedApiPost.mock.calls.some(([url]) => String(url).includes('/attachments'))).toBe(false)
@@ -687,6 +703,34 @@ describe('ServiceVisitForm: attach on create', () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalled())
     expect(postedUrls()).toEqual([`/vehicles/${VIN}/service-visits`, '/service-visits/42/attachments'])
     expect(attachedFiles()).toEqual([pdf])
+  })
+
+  it('keeps the visit and names each file whose upload failed', async () => {
+    aiMock.enabled = false
+    mockedApiPost.mockImplementation((url: string, body: unknown) => {
+      if (url === `/vehicles/${VIN}/service-visits`) return Promise.resolve({ data: { id: 42 } })
+      const file = (body as FormData).get('file') as File
+      return file.name === 'invoice.pdf'
+        ? Promise.reject({ isAxiosError: true, message: 'Request failed', response: { status: 503, data: { detail: 'busy' } } })
+        : Promise.resolve({ data: {} })
+    })
+    const onSuccess = vi.fn()
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={onSuccess} />)
+    await userEvent.setup().upload(screen.getByLabelText('pendingAttachments.add'), [
+      new File(['%PDF-1.4'], 'invoice.pdf', { type: 'application/pdf' }),
+      new File(['png'], 'old-part.png', { type: 'image/png' }),
+    ])
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+      target: { value: 'Oil change' },
+    })
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(attachedFiles().map((file) => file.name)).toEqual(['invoice.pdf', 'old-part.png'])
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith(
+      'service.visitAttachFailed invoice.pdf: Failed to vehicles:serviceVisitAttachmentUpload.uploadAction. busy'
+    )
   })
 
   it('in edit mode shows a read file with its tick and leaves picking to the upload below', async () => {

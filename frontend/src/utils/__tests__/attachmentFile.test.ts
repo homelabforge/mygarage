@@ -56,7 +56,7 @@ describe('uploadPendingAttachments', () => {
 
     expect(sentFiles().map((f) => f.name)).toEqual(['first.pdf', 'last.pdf'])
     expect(apiPost.mock.calls.every(([url]) => url === URL_)).toBe(true)
-    expect(apiPost.mock.calls[0][2]).toEqual({ headers: { 'Content-Type': 'multipart/form-data' } })
+    expect(apiPost.mock.calls[0][2]).toMatchObject({ headers: { 'Content-Type': 'multipart/form-data' } })
   })
 
   it('reports a failed file and still sends the rest', async () => {
@@ -81,5 +81,18 @@ describe('uploadPendingAttachments', () => {
   it('sends an untyped file typed from its name', async () => {
     await uploadPendingAttachments([{ file: file('pump.jpg', ''), attachable: true, attach: true }], URL_, vi.fn())
     expect(sentFiles()[0].type).toBe('image/jpeg')
+  })
+
+  it('gives each upload its own deadline, so one that hangs cannot hold the save', async () => {
+    await uploadPendingAttachments(
+      [
+        { file: file('a.pdf'), attachable: true, attach: true },
+        { file: file('b.pdf'), attachable: true, attach: true },
+      ],
+      URL_,
+      vi.fn()
+    )
+    // axios fails a request that runs past its timeout, which goes to onFailure like any other.
+    expect(apiPost.mock.calls.map(([, , config]) => (config as { timeout?: number }).timeout)).toEqual([120_000, 120_000])
   })
 })

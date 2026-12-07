@@ -843,7 +843,7 @@
     "invoiceAiOff": "Untuk membaca invois, aktifkan “Baca dokumen yang dimuat naik dengan model penglihatan” dalam Tetapan → Integrasi.",
     "readInvoiceAction": "membaca invois",
     "attachInvoice": "Lampirkan {{name}} pada lawatan ini semasa menyimpan",
-    "invoiceAttachFailed": "Lawatan telah disimpan, tetapi invois tidak dapat dilampirkan: {{message}}",
+    "visitAttachFailed": "Lawatan telah disimpan, tetapi gagal melampirkan {{name}}: {{message}}",
     "invoiceSourceOcr": "teks imbasan",
     "invoiceFees": "{{count}} item caj dimasukkan ke dalam Caj Lain-lain ({{amount}}): {{lines}}",
     "invoiceFees_other": "{{count}} item caj dimasukkan ke dalam Caj Lain-lain ({{amount}}): {{lines}}",

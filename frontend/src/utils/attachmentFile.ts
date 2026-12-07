@@ -21,6 +21,10 @@ const ALLOWED_TYPES: ReadonlySet<string> = new Set(MIME_BY_EXTENSION.values())
 /** For a file input: the extensions and the types, since some pickers only read one. */
 export const ATTACHMENT_ACCEPT = '.jpg,.jpeg,.png,.gif,.pdf,image/jpeg,image/png,image/gif,application/pdf'
 
+// Each upload's own deadline, as the window sticker's: a phone on a dead
+// connection can't hold the save, and the files after it still go.
+const UPLOAD_TIMEOUT_MS = 120_000
+
 /** A file waiting for its record to exist. */
 export interface PendingFile {
   file: File
@@ -73,7 +77,8 @@ export function normalizedAttachment(file: File): File {
 
 /**
  * Uploads the ticked, attachable files to a saved record, one at a time. A
- * failed one goes to onFailure and the rest still go.
+ * failed one, or one that runs past its deadline, goes to onFailure and the
+ * rest still go.
  */
 export async function uploadPendingAttachments(
   files: PendingFile[],
@@ -85,7 +90,7 @@ export async function uploadPendingAttachments(
     const form = new FormData()
     form.append('file', normalizedAttachment(file))
     try {
-      await api.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      await api.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: UPLOAD_TIMEOUT_MS })
     } catch (err) {
       onFailure(file, err)
     }

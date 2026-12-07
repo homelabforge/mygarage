@@ -34,7 +34,18 @@ vi.mock('../../hooks/useUnitPreference', async () => {
 })
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '24h' }) }))
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
+// The upload-failure toast spelled out, so a test sees the file and the action it names.
+const i18nMock = vi.hoisted(() => ({
+  t: (key: string, opts?: { name?: string; message?: string }): string =>
+    key === 'fuel.receiptAttachFailed' && opts ? `${key} ${opts.name}: ${opts.message}` : key,
+  i18n: { language: 'en', changeLanguage: () => Promise.resolve() },
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => i18nMock,
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 
 import { toast } from 'sonner'
 
@@ -173,7 +184,9 @@ describe('FuelRecordForm: receipts attach once the fill-up is saved', () => {
 
   it('keeps the fuel record and warns when an attachment upload fails', async () => {
     server.upload = (file) =>
-      file.name === 'first.pdf' ? Promise.reject({ response: { status: 503, data: { detail: 'busy' } } }) : Promise.resolve()
+      file.name === 'first.pdf'
+        ? Promise.reject({ isAxiosError: true, message: 'Request failed', response: { status: 503, data: { detail: 'busy' } } })
+        : Promise.resolve()
     const onSuccess = vi.fn()
     const onClose = vi.fn()
     await renderCreate({ onSuccess, onClose })
@@ -189,7 +202,10 @@ describe('FuelRecordForm: receipts attach once the fill-up is saved', () => {
     // The one after the failure still went up.
     expect(uploads().map((file) => file.name)).toEqual(['first.pdf', 'second.png'])
     expect(toast.error).toHaveBeenCalledTimes(1)
-    expect(toast.error).toHaveBeenCalledWith('fuel.receiptAttachFailed')
+    // It names the file and says the upload failed, in the action's own words.
+    expect(toast.error).toHaveBeenCalledWith(
+      'fuel.receiptAttachFailed first.pdf: Failed to vehicles:serviceVisitAttachmentUpload.uploadAction. busy'
+    )
     expect(server.attachments.map((a) => a.file_name)).toEqual(['second.png'])
   })
 
@@ -215,6 +231,7 @@ describe('FuelRecordForm: receipts attach once the fill-up is saved', () => {
 
     await waitFor(() => expect(document.getElementById('attach-file-0')).not.toBeNull())
     expect((document.getElementById('attach-file-0') as HTMLInputElement).checked).toBe(true)
+    expect(toast.warning).not.toHaveBeenCalled()
     fillReadingAndAmount()
     fireEvent.submit(form())
 
@@ -247,11 +264,27 @@ describe('FuelRecordForm: receipts attach once the fill-up is saved', () => {
 
     expect(await screen.findByTestId('file-not-attachable')).toHaveTextContent('fuel.receiptNotAttachable')
     expect(document.getElementById('attach-file-0')).toBeNull()
+    // Said out loud too: the row can sit out of sight on a phone.
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning).toHaveBeenCalledWith('fuel.receiptNotAttachable')
     fillReadingAndAmount()
     fireEvent.submit(form())
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled())
     expect(uploads()).toHaveLength(0)
+  })
+
+  it('says nothing about attaching after a read of typed text', async () => {
+    server.receiptParse = true
+    server.readAttachable = false
+    await renderCreate()
+    fireEvent.change(await screen.findByPlaceholderText('fuel.receiptTextPlaceholder'), {
+      target: { value: 'SHELL 40.00 L 60.00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('fuel.receiptDraftAccept')).toBeInTheDocument()
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('a second read of the same file replaces its row instead of adding one', async () => {
