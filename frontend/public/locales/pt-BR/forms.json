@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Usar valores do rascunho",
     "receiptDraftDismiss": "Descartar",
     "receiptDraftEmpty": "O rascunho não trouxe nenhum campo utilizável.",
+    "receiptAttachments": "Recibo",
+    "attachReceipt": "Anexar {{name}} a este abastecimento ao salvar",
+    "receiptNotAttachable": "Não é possível anexar {{name}} ao abastecimento: os anexos devem ser arquivos PDF, JPEG, PNG ou GIF.",
+    "receiptAttachFailed": "O abastecimento foi salvo, mas não foi possível anexar {{name}}: {{message}}",
     "fuelTypeUsed": "Combustível utilizado (deste abastecimento)",
     "fuelTypeUsedHint": "Disponível porque este veículo possui um combustível secundário.",
     "octane": "Octanagem",
@@ -161,6 +165,10 @@
     "needsReading": "Informe uma leitura: o odômetro ou, se o veículo for acompanhado por horas, as horas do motor",
     "priceBasisNeedsKwh": "Por kWh exige os kWh recarregados.",
     "priceBasisNeedsVolume": "Por volume ({{unit}}) exige a quantidade abastecida."
+  },
+  "pendingAttachments": {
+    "add": "Adicionar foto ou PDF",
+    "remove": "Remover {{name}}"
   },
   "hours": {
     "createTitle": "Adicionar leitura de horas do motor",

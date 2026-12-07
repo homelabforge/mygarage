@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Użyj wartości z wersji roboczej",
     "receiptDraftDismiss": "Odrzuć",
     "receiptDraftEmpty": "Wersja robocza nie zawiera żadnych użytecznych pól.",
+    "receiptAttachments": "Paragon",
+    "attachReceipt": "Dołącz {{name}} do tego tankowania przy zapisie",
+    "receiptNotAttachable": "Nie można dołączyć {{name}} do tankowania: załączniki muszą być plikami PDF, JPEG, PNG lub GIF.",
+    "receiptAttachFailed": "Tankowanie zostało zapisane, ale nie udało się dołączyć {{name}}: {{message}}",
     "fuelTypeUsed": "Użyte paliwo (to tankowanie)",
     "fuelTypeUsedHint": "Dostępne, ponieważ ten pojazd może korzystać z drugiego rodzaju paliwa.",
     "octane": "Liczba oktanowa",
@@ -161,6 +165,10 @@
     "needsReading": "Podaj odczyt: stan licznika albo motogodziny w pojeździe liczonym według motogodzin",
     "priceBasisNeedsKwh": "Podstawa „Za kWh” wymaga podania naładowanych kWh.",
     "priceBasisNeedsVolume": "Podstawa „Za objętość ({{unit}})” wymaga podania zatankowanej ilości."
+  },
+  "pendingAttachments": {
+    "add": "Dodaj zdjęcie lub PDF",
+    "remove": "Usuń {{name}}"
   },
   "hours": {
     "createTitle": "Dodaj odczyt motogodzin",

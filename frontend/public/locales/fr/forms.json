@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Utiliser les valeurs du brouillon",
     "receiptDraftDismiss": "Ignorer",
     "receiptDraftEmpty": "Le brouillon ne contient aucun champ exploitable.",
+    "receiptAttachments": "Reçu",
+    "attachReceipt": "Joindre {{name}} à ce plein lors de l’enregistrement",
+    "receiptNotAttachable": "Impossible de joindre {{name}} au plein : les pièces jointes doivent être des fichiers PDF, JPEG, PNG ou GIF.",
+    "receiptAttachFailed": "Le plein a été enregistré, mais l’ajout de {{name}} a échoué : {{message}}",
     "fuelTypeUsed": "Carburant utilisé (ce plein)",
     "fuelTypeUsedHint": "Disponible car ce véhicule dispose d’une capacité de carburant secondaire.",
     "octane": "Indice d’octane",
@@ -161,6 +165,10 @@
     "needsReading": "Saisissez un relevé : le compteur, ou les heures moteur pour un véhicule suivi en heures",
     "priceBasisNeedsKwh": "Le prix par kWh nécessite les kWh rechargés.",
     "priceBasisNeedsVolume": "Le prix par volume ({{unit}}) nécessite la quantité de carburant."
+  },
+  "pendingAttachments": {
+    "add": "Ajouter une photo ou un PDF",
+    "remove": "Retirer {{name}}"
   },
   "hours": {
     "createTitle": "Ajouter un relevé d’heures moteur",

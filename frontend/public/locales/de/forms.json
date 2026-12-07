@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Entwurfswerte verwenden",
     "receiptDraftDismiss": "Verwerfen",
     "receiptDraftEmpty": "Der Entwurf enthielt keine nutzbaren Felder.",
+    "receiptAttachments": "Beleg",
+    "attachReceipt": "{{name}} beim Speichern an diese Betankung anhängen",
+    "receiptNotAttachable": "{{name}} kann nicht an die Betankung angehängt werden: Anhänge müssen PDF-, JPEG-, PNG- oder GIF-Dateien sein.",
+    "receiptAttachFailed": "Die Betankung wurde gespeichert, aber das Anhängen von {{name}} ist fehlgeschlagen: {{message}}",
     "fuelTypeUsed": "Verwendeter Kraftstoff (diese Betankung)",
     "fuelTypeUsedHint": "Verfügbar, da dieses Fahrzeug über eine sekundäre Kraftstoffoption verfügt.",
     "octane": "Oktanzahl",
@@ -161,6 +165,10 @@
     "needsReading": "Gib einen Zählerstand ein: den Kilometerstand oder bei einem nach Betriebsstunden erfassten Fahrzeug die Motorbetriebsstunden",
     "priceBasisNeedsKwh": "„Pro kWh“ braucht die geladenen kWh.",
     "priceBasisNeedsVolume": "„Pro Volumen ({{unit}})“ braucht die getankte Menge."
+  },
+  "pendingAttachments": {
+    "add": "Foto oder PDF hinzufügen",
+    "remove": "{{name}} entfernen"
   },
   "hours": {
     "createTitle": "Eintrag für Motorbetriebsstunden hinzufügen",
