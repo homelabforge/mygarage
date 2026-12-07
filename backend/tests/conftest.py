@@ -66,11 +66,13 @@ from app.routes.oidc import limiter as oidc_limiter
 from app.routes.registration_certificate import limiter as registration_certificate_limiter
 from app.routes.service_visits import limiter as service_visits_limiter
 from app.routes.webhooks import limiter as webhooks_limiter
+from app.services import document_images
 from app.services.widget_auth import widget_limiter
 from app.utils.pg_session import create_utc_async_engine
 from tests._engines import SyncEngine
 from tests._keep_rows import Keep
 from tests._logged import CaplogOnly
+from tests._pymupdf import pymupdf_patches
 from tests._shard import apply_shard
 from tests._users import TEST_PASSWORD_HASH
 
@@ -321,6 +323,37 @@ def _reset_rate_limits() -> None:
             limiter.reset()
     finally:
         slowapi_log.setLevel(level)
+
+
+@pytest.fixture
+def pdf_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run PDF jobs on the reader's queue thread, in this process, instead of
+    in the reader's own: for a test that fakes a job (``app.pdf_worker``) or
+    patches a PyMuPDF method, which the reader's process would never see. A
+    job then can't be killed at its wait; it finishes on its own."""
+    monkeypatch.setattr(document_images, "_in_thread", True)
+
+
+@pytest.fixture(autouse=True)
+def _pymupdf_patches_need_the_thread() -> Iterator[None]:
+    """A test that patches PyMuPDF, or a job of the reader's, and still sends a
+    job to the reader's process would pass on what the real job did: the patch
+    never gets there. It fails here and wants ``pdf_jobs_in_thread``."""
+    seen: list[str] = []
+    real = document_images._ensure_reader
+
+    def _checked() -> Any:
+        seen.extend(pymupdf_patches())
+        return real()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(document_images, "_ensure_reader", _checked)
+        yield
+    if seen:
+        pytest.fail(
+            f"A PDF job went to the reader's process with {sorted(set(seen))} patched, "
+            "which it never sees: use the pdf_jobs_in_thread fixture"
+        )
 
 
 @pytest_asyncio.fixture

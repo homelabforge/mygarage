@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed
+- A crafted PDF can no longer freeze the whole app while it's read: PDFs are read in a separate process that's stopped when its time runs out.
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
 - The red Admin badge is hidden from 900px up, so English top links fit for admins on a 1280px screen.
 - The empty reminder list reads "No completed reminders" instead of "No done reminders", and translates in every language.

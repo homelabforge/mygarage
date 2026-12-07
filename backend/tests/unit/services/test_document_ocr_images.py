@@ -27,17 +27,14 @@ import pytesseract
 import pytest
 from PIL import Image, ImageFile, UnidentifiedImageError
 
+from app import pdf_worker
 from app.services import document_images, document_ocr, read_budget
 from app.services.document_images import PhotoTooLargeError, open_upright, to_images
 from app.services.document_ocr import DocumentOCRService
 from app.services.window_sticker_ocr import WindowStickerOCRService
 from tests._logged import CaplogOnly, problems
-from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy
-
-
-def _on_pymupdf_thread() -> bool:
-    return threading.current_thread().name.startswith("pymupdf")
-
+from tests._pdf_bombs import nested_forms_pdf
+from tests._pymupdf import drain_pymupdf_thread, pymupdf_busy, rendered
 
 #: Both OCR services read uploaded photos the same way.
 SERVICES = [
@@ -576,22 +573,6 @@ async def test_a_scanned_pdf_is_read_up_to_five_pages():
     assert text == "\n".join(["page"] * 5)
 
 
-async def test_scanned_pages_render_on_the_pymupdf_thread():
-    threads: list[bool] = []
-    render = document_images._render_pdf_pages
-
-    def _spy(*args: Any, **kwargs: Any) -> list[bytes]:
-        threads.append(_on_pymupdf_thread())
-        return render(*args, **kwargs)
-
-    with (
-        patch.object(document_images, "_render_pdf_pages", side_effect=_spy),
-        patch.object(DocumentOCRService, "_ocr_image_bytes", new=AsyncMock(return_value="")),
-    ):
-        await DocumentOCRService().extract_text_from_bytes(_blank_pdf(1), is_pdf=True)
-    assert threads == [True]
-
-
 async def test_a_sideways_window_sticker_file_reaches_tesseract_upright(tmp_path: Path):
     """The window sticker upload is OCR'd from its saved file, not from bytes."""
     photo = tmp_path / "sticker.jpg"
@@ -641,19 +622,19 @@ def _one_page_pdf(side: float) -> bytes:
 
 
 class _PixmapSpy:
-    """Stands in for Page.get_pixmap: records the zoom, the page size and
-    whether it ran on the PyMuPDF thread, then renders a thumbnail so nothing
-    big is ever allocated."""
+    """Stands in for Page.get_pixmap: records the zoom and the page size, then
+    renders a thumbnail so nothing big is ever allocated. Needs
+    ``pdf_jobs_in_thread``, so the render runs where the patch is."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[float, float, float, bool]] = []
+        self.calls: list[tuple[float, float, float]] = []
         self._real = pymupdf.Page.get_pixmap
 
     def method(self) -> Any:
         """A plain function, so it binds to the page like the real method."""
 
         def get_pixmap(page: Any, *args: Any, matrix: Any = None, **kwargs: Any) -> Any:
-            self.calls.append((matrix.a, page.rect.width, page.rect.height, _on_pymupdf_thread()))
+            self.calls.append((matrix.a, page.rect.width, page.rect.height))
             return self._real(page, matrix=pymupdf.Matrix(0.01, 0.01))
 
         return get_pixmap
@@ -683,19 +664,20 @@ RENDERERS = [
 
 
 @pytest.mark.parametrize("render", RENDERERS)
-async def test_a_huge_page_renders_within_the_pixel_budget(render: Any, tmp_path: Path):
-    """A 200-inch page at 2x is 830 MP; it renders smaller, on the PyMuPDF thread."""
+async def test_a_huge_page_renders_within_the_pixel_budget(
+    render: Any, tmp_path: Path, pdf_jobs_in_thread: None
+):
+    """A 200-inch page at 2x is 830 MP; it renders smaller."""
     spy = _PixmapSpy()
     with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
         await render(_one_page_pdf(14400), tmp_path)
-    ((zoom, width, height, on_thread),) = spy.calls
+    ((zoom, width, height),) = spy.calls
     assert zoom < 2
     assert width * zoom * height * zoom <= document_images.MAX_OCR_PIXELS
-    assert on_thread
 
 
 async def test_a_page_too_big_to_render_readably_is_skipped(
-    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly, pdf_jobs_in_thread: None
 ):
     spy = _PixmapSpy()
     with (
@@ -763,26 +745,61 @@ async def _text_layer_check(pdf: bytes, _tmp: Path) -> None:
     await document_images.has_text_layer(pdf)
 
 
+async def _layout(pdf: bytes, _tmp: Path) -> None:
+    await document_images.pdf_layout_pages(pdf, max_pages=4)
+
+
+async def _page_count(pdf: bytes, _tmp: Path) -> None:
+    await document_images.pdf_page_count(pdf)
+
+
 @pytest.mark.parametrize(
     "read",
     [
-        pytest.param(_text_document, id="document"),
-        pytest.param(_text_window_sticker, id="window_sticker"),
+        pytest.param(_text_document, id="document_text"),
+        pytest.param(_text_window_sticker, id="window_sticker_text"),
         pytest.param(_text_layer_check, id="has_text_layer"),
+        *RENDERERS,
+        pytest.param(_layout, id="layout"),
+        pytest.param(_page_count, id="page_count"),
     ],
 )
-async def test_text_layer_reads_run_on_the_pymupdf_thread(read: Any, tmp_path: Path):
-    held: list[bool] = []
-    real = pymupdf.Page.get_text
+async def test_pymupdf_never_runs_in_the_app(
+    read: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """PyMuPDF holds the GIL for a whole call, so a slow page anywhere in the
+    app's own process stops all of it. Every reader hands the file to the PDF
+    reader's process instead: nothing of pymupdf runs here, on any thread."""
+    pdf = _text_pdf()
+    jobs: list[str] = []
+    run_job = document_images._run_job
 
-    def _spy(page: Any, *args: Any, **kwargs: Any) -> Any:
-        held.append(_on_pymupdf_thread())
-        return real(page, *args, **kwargs)
+    def _counted(deadline: float, abandon: threading.Event, name: str, args: Any) -> Any:
+        jobs.append(name)
+        return run_job(deadline, abandon, name, args)
 
-    with patch.object(pymupdf.Page, "get_text", new=_spy):
-        await read(_text_pdf(), tmp_path)
-    assert held
-    assert all(held)
+    monkeypatch.setattr(document_images, "_run_job", _counted)
+    ran_here: list[str] = []
+
+    def _watch(frame: Any, event: str, _arg: Any) -> None:
+        code = frame.f_code
+        # A finalizer of some earlier test's document isn't a read.
+        if (
+            event == "call"
+            and f"{os.sep}pymupdf{os.sep}" in code.co_filename
+            and code.co_name != "__del__"
+        ):
+            ran_here.append(code.co_qualname)
+
+    gc.collect()
+    threading.setprofile_all_threads(_watch)
+    try:
+        with patch.object(DocumentOCRService, "_ocr_image_bytes", new=AsyncMock(return_value="")):
+            await read(pdf, tmp_path)
+    finally:
+        threading.setprofile_all_threads(None)
+    assert jobs, "the read never went to the reader"
+    assert ran_here == []
 
 
 def _numbered_pdf(pages: int) -> bytes:
@@ -806,7 +823,7 @@ def _count_get_text() -> tuple[list[int], Any]:
 
 
 async def test_a_text_read_stops_at_the_page_cap(
-    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly
+    caplog: pytest.LogCaptureFixture, caplog_only: CaplogOnly, pdf_jobs_in_thread: None
 ):
     """Thousands of pages on the one PyMuPDF thread would stall every other upload."""
     calls, spy = _count_get_text()
@@ -851,7 +868,7 @@ async def test_a_read_cut_short_by_characters_says_so(
     assert not any("first 20 of" in m for m in messages), messages
 
 
-async def test_the_text_layer_check_stops_at_the_page_cap():
+async def test_the_text_layer_check_stops_at_the_page_cap(pdf_jobs_in_thread: None):
     calls, spy = _count_get_text()
     with patch.object(pymupdf.Page, "get_text", new=spy):
         assert await document_images.has_text_layer(_blank_pdf(25)) is False
@@ -894,11 +911,13 @@ async def test_a_waiting_read_takes_no_default_executor_thread(monkeypatch: pyte
     assert default_jobs == []
 
 
-async def test_a_read_that_gave_up_never_runs(monkeypatch: pytest.MonkeyPatch):
+async def test_a_read_that_gave_up_never_runs(
+    monkeypatch: pytest.MonkeyPatch, pdf_jobs_in_thread: None
+):
     """The request already got its 503, so its queued job is dropped instead
     of reading a PDF nobody is waiting for."""
     ran: list[bytes] = []
-    monkeypatch.setattr(document_images, "_pdf_text", lambda pdf: ran.append(pdf) or "")
+    monkeypatch.setattr(pdf_worker, "pdf_text", lambda pdf, *_limits: ran.append(pdf))
     with pymupdf_busy(monkeypatch), pytest.raises(document_images.PdfBusyError):
         await document_images.pdf_text(b"queued")
     drain_pymupdf_thread()
@@ -942,14 +961,14 @@ async def test_the_busy_error_gets_past_the_ocr_service(
         await read(_blank_pdf(1), tmp_path)
 
 
-async def test_a_page_just_under_the_budget_still_renders_under_it():
+async def test_a_page_just_under_the_budget_still_renders_under_it(pdf_jobs_in_thread: None):
     """A 3605.55 pt square at 2x is 51,999,963 px on paper, but MuPDF rounds
     each side up to 7212, which is 52,012,944."""
     spy = _PixmapSpy()
     pdf = _one_page_pdf(3605.55)
     with patch.object(pymupdf.Page, "get_pixmap", new=spy.method()):
         await document_images.render_pdf_pages(pdf, max_pages=1)
-    ((zoom, width, height, _),) = spy.calls
+    ((zoom, width, height),) = spy.calls
     rendered = (pymupdf.Rect(0, 0, width, height) * pymupdf.Matrix(zoom, zoom)).irect
     assert rendered.width * rendered.height <= document_images.MAX_OCR_PIXELS
 
@@ -1059,7 +1078,7 @@ def _png_page() -> bytes:
     ],
 )
 async def test_one_clock_covers_the_text_read_render_and_ocr(
-    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_jobs_in_thread: None
 ):
     """The text read and the render come out of the same budget as the OCR, so a
     slow one leaves less for Tesseract instead of adding to the total. Scaled
@@ -1067,15 +1086,13 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 3.5)
     monkeypatch.setattr(document_ocr, "_tesseract_lang", "eng")
 
-    def _slow_text(_pdf: bytes) -> str:
+    def _slow_text(_pdf: bytes, *_limits: Any) -> pdf_worker.TextRead:
         time.sleep(1)
-        return ""
+        return pdf_worker.TextRead(text="", read=1, total=1, stopped_by="", cut=False)
 
-    def _slow_render(
-        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
-    ) -> list[bytes]:
+    def _slow_render(_pdf: bytes, max_pages: int, *_limits: Any) -> Any:
         time.sleep(1)
-        return [_png_page()] * max_pages
+        return rendered([_png_page()] * max_pages)
 
     reads: list[int] = []
 
@@ -1084,8 +1101,8 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
         time.sleep(1)
         return "page"
 
-    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
-    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    monkeypatch.setattr(pdf_worker, "pdf_text", _slow_text)
+    monkeypatch.setattr(pdf_worker, "render_pages", _slow_render)
     began = time.monotonic()
     with patch("pytesseract.image_to_string", side_effect=_slow_ocr):
         text = await scan(_blank_pdf(1), tmp_path)
@@ -1104,7 +1121,7 @@ async def test_one_clock_covers_the_text_read_render_and_ocr(
     ],
 )
 async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
-    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_jobs_in_thread: None
 ):
     """The render's wait is cut to what's left, not a fresh 45 s. Nobody else
     held the reader, so that's this scan's time running out, not a busy reader:
@@ -1112,14 +1129,12 @@ async def test_a_render_that_outlasts_the_budget_gives_up_in_time(
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 2.0)
     ran: list[bool] = []
 
-    def _slow_render(
-        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
-    ) -> list[bytes]:
+    def _slow_render(_pdf: bytes, *_limits: Any) -> Any:
         ran.append(True)
         time.sleep(4)
-        return []
+        return rendered([])
 
-    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    monkeypatch.setattr(pdf_worker, "render_pages", _slow_render)
     began = time.monotonic()
     try:
         assert await scan(_blank_pdf(1), tmp_path) == ""
@@ -1136,41 +1151,21 @@ async def test_a_job_the_reader_never_got_to_is_busy(monkeypatch: pytest.MonkeyP
         await document_images.pdf_text(_blank_pdf(1), wait=0.2)
 
 
-async def test_a_job_that_ran_out_of_its_own_time_is_not_busy(monkeypatch: pytest.MonkeyPatch):
+async def test_a_job_that_ran_out_of_its_own_time_is_not_busy():
     """The reader was free and got to the file; the file just took longer than
     the caller had left. Retrying later wouldn't help, so it's no 503."""
-
-    def _slow_text(_pdf: bytes) -> str:
-        time.sleep(1)
-        return "late"
-
-    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
-    try:
-        with pytest.raises(document_images.PdfOutOfTimeError) as raised:
-            await document_images.pdf_text(_blank_pdf(1), wait=0.2)
-        assert not isinstance(raised.value, document_images.PdfBusyError)
-    finally:
-        drain_pymupdf_thread()
+    with pytest.raises(document_images.PdfOutOfTimeError) as raised:
+        await document_images.pdf_text(nested_forms_pdf(7), wait=1.0)
+    assert not isinstance(raised.value, document_images.PdfBusyError)
 
 
 async def test_the_vision_render_running_out_of_time_is_read_timed_out(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Not "not a readable PDF": the route's own 422 read_timed_out says what happened."""
-    monkeypatch.setattr(document_images, "PDF_WAIT_SECONDS", 0.2)
-
-    def _slow_render(
-        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
-    ) -> list[bytes]:
-        time.sleep(1)
-        return []
-
-    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
-    try:
-        with pytest.raises(read_budget.ReadTimedOutError):
-            await to_images(_blank_pdf(1), "scan.pdf", "application/pdf")
-    finally:
-        drain_pymupdf_thread()
+    monkeypatch.setattr(document_images, "PDF_WAIT_SECONDS", 1.0)
+    with pytest.raises(read_budget.ReadTimedOutError):
+        await to_images(nested_forms_pdf(7), "scan.pdf", "application/pdf")
 
 
 @pytest.mark.parametrize(
@@ -1185,17 +1180,10 @@ async def test_a_text_read_that_runs_out_of_time_reads_as_nothing(
 ):
     """The text layer read is this file's own work too, so running out of the
     scan's time there isn't a busy reader either."""
-    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 0.5)
-
-    def _slow_text(_pdf: bytes) -> str:
-        time.sleep(1.5)
-        return "late"
-
-    monkeypatch.setattr(document_images, "_pdf_text", _slow_text)
-    try:
-        assert await scan(_blank_pdf(1), tmp_path) == ""
-    finally:
-        drain_pymupdf_thread()
+    monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.0)
+    began = time.monotonic()
+    assert await scan(nested_forms_pdf(7), tmp_path) == ""
+    assert time.monotonic() - began < 1.6
 
 
 def _slow_tesseract(seconds: float, timeouts: list[int]) -> Any:
@@ -1252,16 +1240,16 @@ async def test_a_last_page_cut_by_the_clock_still_counts_as_cut_short(
     assert (read.text, read.cut_short) == ("", True)
 
 
-async def test_a_render_that_ran_out_of_time_is_cut_short(monkeypatch: pytest.MonkeyPatch):
+async def test_a_render_that_ran_out_of_time_is_cut_short(
+    monkeypatch: pytest.MonkeyPatch, pdf_jobs_in_thread: None
+):
     monkeypatch.setattr(document_ocr, "SCAN_OCR_SECONDS", 1.5)
 
-    def _slow_render(
-        _pdf: bytes, max_pages: int, _zoom: float, _stop: Any, _only: int | None
-    ) -> list[bytes]:
+    def _slow_render(_pdf: bytes, *_limits: Any) -> Any:
         time.sleep(3)
-        return []
+        return rendered([])
 
-    monkeypatch.setattr(document_images, "_render_pdf_pages", _slow_render)
+    monkeypatch.setattr(pdf_worker, "render_pages", _slow_render)
     try:
         read = await DocumentOCRService().read_pdf(_blank_pdf(1))
     finally:
@@ -1394,34 +1382,6 @@ async def test_a_paddle_read_waiting_its_turn_takes_no_default_executor_thread(
 def _drain_paddle() -> None:
     """Wait for anything still running on the Paddle thread."""
     document_ocr._PADDLE_POOL.submit(lambda: None).result(timeout=10)
-
-
-async def test_a_render_nobody_waits_for_stops_after_the_page_its_on(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """A scan's render that ran past its time keeps the reader, and the vision
-    render queues behind it. It stops at the next page instead of rendering the
-    rest for nobody. PyMuPDF can't stop mid-page, so that one page still runs.
-    Scaled down: half a second a page, five pages, a 0.3 s wait."""
-    real_fit = document_images._fitted_zoom
-    pages_begun: list[int] = []
-
-    def _slow_fit(width: float, height: float, zoom: float) -> float | None:
-        pages_begun.append(1)
-        time.sleep(0.5)
-        return real_fit(width, height, zoom)
-
-    monkeypatch.setattr(document_images, "_fitted_zoom", _slow_fit)
-    try:
-        with pytest.raises(document_images.PdfOutOfTimeError):
-            await document_images.render_pdf_pages(_blank_pdf(5), max_pages=5, wait=0.3)
-        began = time.monotonic()
-        drain_pymupdf_thread()
-        freed_after = time.monotonic() - began
-    finally:
-        drain_pymupdf_thread()
-    assert len(pages_begun) == 1
-    assert freed_after < 0.5, freed_after
 
 
 async def test_with_its_full_wait_used_a_busy_reader_is_still_busy_before_the_model(
