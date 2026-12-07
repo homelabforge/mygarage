@@ -3794,6 +3794,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/service-descriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Service Descriptions
+         * @description Descriptions from every visit the caller can read, archived vehicles too.
+         *
+         *     Global rather than per vehicle: what you typed for one car is offered on
+         *     the next. A line with no usable category of its own takes its visit's.
+         */
+        get: operations["list_service_descriptions_api_service_descriptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/service-visits/{visit_id}/attachments": {
         parameters: {
             query?: never;
@@ -16475,6 +16498,19 @@ export interface components {
             unreadable_keys: string[];
         };
         /**
+         * ServiceDescriptionsResponse
+         * @description Line descriptions typed on past visits, offered again in the form (#320).
+         */
+        ServiceDescriptionsResponse: {
+            /**
+             * By Category
+             * @description Per service category, most used first, then most recent. Only categories with at least one entry are present.
+             */
+            by_category: {
+                [key: string]: string[];
+            };
+        };
+        /**
          * ServiceHistoryItem
          * @description Service history timeline item.
          */
@@ -28381,6 +28417,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    list_service_descriptions_api_service_descriptions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceDescriptionsResponse"];
                 };
             };
         };

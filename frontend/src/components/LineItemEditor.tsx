@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Trash2, ChevronDown, ChevronUp, Clipboard, Wrench, Bell } from 'lucide-react'
+import { Trash2, ChevronDown, ChevronUp, Clipboard, Wrench, Bell, History } from 'lucide-react'
 import type { ServiceVisitFormLineItem } from '../types/serviceVisit'
 import type { RecurrenceDraft, ReminderDraft, ReminderDraftMode } from '../types/reminder'
 import type { Supply } from '../types/supplies'
@@ -24,6 +24,21 @@ const SERVICE_SUGGESTION_KEYS: Record<string, string[]> = {
   Upgrades: ['aftermarketExhaust', 'coldAirIntake', 'performanceTuneEcuFlash', 'suspensionLiftKit', 'loweringKit', 'wheelsAndTires', 'windowTint', 'audioUpgrade', 'remoteStart', 'dashCam', 'runningBoards', 'bedLiner', 'trailerHitch', 'roofRack', 'ledLighting', 'interiorUpholstery'],
   Detailing: ['fullDetail', 'interiorDetail', 'exteriorDetail', 'handWashAndWax', 'paintCorrection', 'ceramicCoating', 'paintProtectionFilmPpf', 'upholsteryCleaning', 'odorElimination', 'engineBayCleaning'],
 }
+
+// One fold for the dedupe and the filter, so the row the dedupe keeps is always one the
+// filter can find. The backend merges with the same one (fold in service_descriptions.py):
+// NFKC so a PDF's "ﬁ" or a decomposed é match what you type, and ß as ss so "stoß" and
+// "STOSS" find the one row.
+const matchKey = (text: string): string =>
+  text.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase().replace(/ß/g, 'ss')
+
+interface DescriptionRow {
+  text: string
+  /** Typed on a past visit, not one of the built-ins. */
+  remembered: boolean
+}
+
+const NO_DESCRIPTIONS: string[] = []
 
 interface LineItemEditorProps {
   item: ServiceVisitFormLineItem
@@ -55,6 +70,8 @@ interface LineItemEditorProps {
   // knows which ones the other lines already hold.
   recallOptions?: SelectOption[]
   warrantyOptions?: SelectOption[]
+  /** What the household typed on past lines in this line's category, most used first (#320). */
+  rememberedDescriptions?: string[]
 }
 
 export default function LineItemEditor({
@@ -74,6 +91,7 @@ export default function LineItemEditor({
   tracksHours = false,
   recallOptions = [],
   warrantyOptions = [],
+  rememberedDescriptions = NO_DESCRIPTIONS,
 }: LineItemEditorProps) {
   const { t } = useTranslation('vehicles')
   const { formatCurrency } = useCurrencyPreference()
@@ -88,28 +106,36 @@ export default function LineItemEditor({
   // typing 500 stores 804.672, not 500). The backend anchors the reminder on
   // THIS visit's date and odometer, so no "current mileage" is added here.
 
-  const suggestions = useMemo(
-    () =>
-      item.category
-        ? (SERVICE_SUGGESTION_KEYS[item.category] ?? []).map((key) =>
-            t(`lineItemEditor.misc.suggestions.${key}`)
-          )
-        : [],
-    [item.category, t]
-  )
-  const filteredSuggestions = suggestions.filter(s =>
-    s.toLowerCase().includes(item.description.toLowerCase())
-  )
-  const visibleSuggestions = filteredSuggestions.slice(0, 8)
+  // What you typed before comes first, then the built-ins you haven't already typed
+  // some way. No row cap: the list scrolls, so every built-in is still down there.
+  const suggestions = useMemo((): DescriptionRow[] => {
+    const builtIns = (SERVICE_SUGGESTION_KEYS[item.category] ?? []).map((key) =>
+      t(`lineItemEditor.misc.suggestions.${key}`)
+    )
+    const seen = new Set<string>()
+    const rows: DescriptionRow[] = []
+    const add = (text: string, remembered: boolean): void => {
+      const key = matchKey(text)
+      if (!key || seen.has(key)) return
+      seen.add(key)
+      rows.push({ text, remembered })
+    }
+    rememberedDescriptions.forEach((text) => add(text, true))
+    builtIns.forEach((text) => add(text, false))
+    return rows
+  }, [item.category, rememberedDescriptions, t])
+  const typed = matchKey(item.description)
+  const visibleSuggestions = suggestions.filter((row) => matchKey(row.text).includes(typed))
   const suggestionsOpen =
     showSuggestions && !!item.category && visibleSuggestions.length > 0 && item.description.length < 50
   const descriptionBox = useCombobox({
     id: `line-item-${index}-description`,
     inputValue: item.description,
+    optionsKey: visibleSuggestions.map((row) => row.text).join('\n'),
     open: suggestionsOpen,
     count: visibleSuggestions.length,
     onSelect: (i) => {
-      onChange(index, 'description', visibleSuggestions[i])
+      onChange(index, 'description', visibleSuggestions[i].text)
       setShowSuggestions(false)
     },
     onClose: () => setShowSuggestions(false),
@@ -251,13 +277,17 @@ export default function LineItemEditor({
                 >
                   {visibleSuggestions.map((suggestion, i) => (
                     <div
-                      key={suggestion}
+                      key={suggestion.text}
                       {...descriptionBox.optionProps(i)}
-                      className={`w-full text-left px-3 py-2 text-sm text-garage-text cursor-pointer hover:bg-primary/10 transition-colors ${
+                      className={`w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-garage-text cursor-pointer hover:bg-primary/10 transition-colors ${
                         i === descriptionBox.activeIndex ? 'bg-primary/10' : ''
                       }`}
                     >
-                      {suggestion}
+                      {/* Says why your own text is in the list. Decorative, the row reads the same. */}
+                      {suggestion.remembered && (
+                        <History className="w-3.5 h-3.5 shrink-0 text-garage-text-muted" aria-hidden="true" />
+                      )}
+                      {suggestion.text}
                     </div>
                   ))}
                 </div>

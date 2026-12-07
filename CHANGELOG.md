@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search finds insurance policies by insurer, policy number or notes, expired ones included and accents matched in any case, and opens the Insurance page on that policy.
 - Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units (a fill with two fuels on one cost counts in spend, not the averages).
 - Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
+- A service line's Description list offers what you've typed before in that category, most used first, above the built-in suggestions (#320).
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.

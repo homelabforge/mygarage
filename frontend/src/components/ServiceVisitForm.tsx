@@ -19,7 +19,7 @@ import ServiceVisitAttachmentList from './ServiceVisitAttachmentList'
 import ServiceInvoiceReader from './ServiceInvoiceReader'
 import type { ServiceInvoiceReadResponse } from '../services/serviceInvoiceService'
 import { useAiDocumentReading } from '../hooks/queries/useAiDocumentReading'
-import { useCreateServiceVisit, useUpdateServiceVisit } from '../hooks/queries/useServiceVisits'
+import { useCreateServiceVisit, useServiceDescriptions, useUpdateServiceVisit } from '../hooks/queries/useServiceVisits'
 import { useSupplies } from '../hooks/queries/useSupplies'
 import { useRecallRecords } from '../hooks/queries/useRecallRecords'
 import { useWarrantyRecords } from '../hooks/queries/useWarrantyRecords'
@@ -165,6 +165,9 @@ function ServiceVisitForm({
   const { currencyCode, locale } = useCurrencyPreference()
   const createMutation = useCreateServiceVisit(vin)
   const updateMutation = useUpdateServiceVisit(vin)
+  // What the household typed before, per category. Until it lands, or if it
+  // fails, each line offers the built-ins only.
+  const { data: rememberedDescriptions } = useServiceDescriptions()
   const isMotorized = !vehicleType || !NON_MOTORIZED.includes(vehicleType)
   const { data: currentMileage } = useLatestMileage(vin)
   // Which usage dimension(s) this vehicle tracks, driving the
@@ -1366,6 +1369,7 @@ function ServiceVisitForm({
                     tracksHours={tracksHours}
                     recallOptions={recallOptionsFor(index)}
                     warrantyOptions={warrantyOptionsFor(index)}
+                    rememberedDescriptions={rememberedDescriptions?.get(item.category)}
                   />
                   {/* Quick action to add repair from failed inspection */}
                   {item.is_inspection &&

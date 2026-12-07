@@ -32,6 +32,7 @@ from app.routes.registration_certificate import router as registration_certifica
 from app.routes.reminders import packs_router as reminder_packs_router
 from app.routes.reminders import router as reminders_router
 from app.routes.reports import router as reports_router
+from app.routes.service_descriptions import router as service_descriptions_router
 from app.routes.service_visits import router as service_visits_router
 from app.routes.settings import router as settings_router
 from app.routes.spot_rental import router as spot_rental_router
@@ -93,6 +94,7 @@ __all__ = [
     "compliance_router",
     "registration_certificate_router",
     "country_profiles_router",
+    "service_descriptions_router",
     "service_visits_router",
     "supplies_router",
     "vehicle_supplies_router",

@@ -68,11 +68,14 @@ describe('sw.js fetch handler', () => {
 // A cached /auth/me is someone's identity, and a network blip used to hand it
 // to whoever signed in next. These answer for real so the cache write can show.
 describe('sw.js API caching', () => {
-  function loadWithNetwork(): { handler: FetchHandler; puts: string[] } {
+  /** `cached` is what's already in the cache, say from an older worker. */
+  function loadWithNetwork(
+    { scope = '/', offline = false, cached = [] }: { scope?: string; offline?: boolean; cached?: string[] } = {}
+  ): { handler: FetchHandler; puts: string[] } {
     const handlers: Record<string, FetchHandler> = {}
     const puts: string[] = []
     const self = {
-      location: { href: `${ORIGIN}/sw.js?v=test`, origin: ORIGIN },
+      location: { href: `${ORIGIN}${scope}sw.js?v=test`, origin: ORIGIN },
       addEventListener: (type: string, fn: FetchHandler): void => {
         handlers[type] = fn
       },
@@ -91,13 +94,18 @@ describe('sw.js API caching', () => {
       Response,
       console,
       setTimeout,
-      fetch: (): Promise<Response> => Promise.resolve(new Response('{}', { status: 200 })),
-      caches: { match: (): Promise<undefined> => Promise.resolve(undefined), open: () => Promise.resolve(cache) },
+      fetch: (): Promise<Response> =>
+        offline ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response('{}', { status: 200 })),
+      caches: {
+        match: (request: { url: string }): Promise<Response | undefined> =>
+          Promise.resolve(cached.includes(request.url) ? new Response('"from the cache"', { status: 200 }) : undefined),
+        open: () => Promise.resolve(cache),
+      },
     })
     return { handler: handlers.fetch, puts }
   }
 
-  async function get(handler: FetchHandler, url: string): Promise<void> {
+  async function get(handler: FetchHandler, url: string): Promise<Response | undefined> {
     let answer: Promise<unknown> = Promise.resolve()
     handler({
       request: { url, method: 'GET', mode: 'cors', destination: '' },
@@ -105,9 +113,10 @@ describe('sw.js API caching', () => {
         answer = p
       },
     })
-    await answer
+    const response = (await answer) as Response | undefined
     // The put hangs off caches.open's then, a couple of ticks behind.
     await new Promise((resolve) => setTimeout(resolve, 0))
+    return response
   }
 
   it('never caches who is signed in', async () => {
@@ -115,6 +124,30 @@ describe('sw.js API caching', () => {
     await get(handler, `${ORIGIN}/api/auth/me`)
     await get(handler, `${ORIGIN}/api/auth/oidc/config`)
     expect(puts).toEqual([])
+  })
+
+  it('never caches the remembered service descriptions', async () => {
+    // A household's typing with no VIN in the URL, so it went to whoever was
+    // signed in next on a network blip, a share taken away included (#320).
+    const { handler, puts } = loadWithNetwork()
+    await get(handler, `${ORIGIN}/api/service-descriptions`)
+    await get(handler, `${ORIGIN}/api/service-descriptions/`)
+    expect(puts).toEqual([])
+  })
+
+  it('leaves them out under a sub-path too', async () => {
+    const { handler, puts } = loadWithNetwork({ scope: '/mygarage/' })
+    await get(handler, `${ORIGIN}/mygarage/api/service-descriptions`)
+    await get(handler, `${ORIGIN}/mygarage/api/vehicles`)
+    expect(puts).toEqual([`${ORIGIN}/mygarage/api/vehicles`])
+  })
+
+  it("offline, never hands out a copy of what it doesn't cache", async () => {
+    // An older worker, from before these were left out, may have put them there.
+    const urls = ['/api/service-descriptions', '/api/auth/me', '/api/vehicles'].map((path) => ORIGIN + path)
+    const { handler } = loadWithNetwork({ offline: true, cached: urls })
+    const answers = await Promise.all(urls.map(async (url) => (await get(handler, url))?.status))
+    expect(answers).toEqual([503, 503, 200])
   })
 
   it('still caches ordinary API answers', async () => {

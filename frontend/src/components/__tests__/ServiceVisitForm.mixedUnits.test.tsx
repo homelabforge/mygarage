@@ -80,6 +80,7 @@ import ServiceVisitForm from '../ServiceVisitForm'
 vi.mock('../../hooks/queries/useServiceVisits', () => ({
   useCreateServiceVisit: vi.fn(),
   useUpdateServiceVisit: vi.fn(),
+  useServiceDescriptions: () => ({ data: undefined }),
 }))
 
 const createMutateAsync = vi.fn().mockResolvedValue({})

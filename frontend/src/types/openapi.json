@@ -20287,6 +20287,27 @@
         "title": "SecretsStatusResponse",
         "type": "object"
       },
+      "ServiceDescriptionsResponse": {
+        "description": "Line descriptions typed on past visits, offered again in the form (#320).",
+        "properties": {
+          "by_category": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Per service category, most used first, then most recent. Only categories with at least one entry are present.",
+            "title": "By Category",
+            "type": "object"
+          }
+        },
+        "required": [
+          "by_category"
+        ],
+        "title": "ServiceDescriptionsResponse",
+        "type": "object"
+      },
       "ServiceHistoryItem": {
         "description": "Service history timeline item.",
         "properties": {
@@ -47002,6 +47023,33 @@
         "summary": "Global Search",
         "tags": [
           "Search"
+        ]
+      }
+    },
+    "/api/service-descriptions": {
+      "get": {
+        "description": "Descriptions from every visit the caller can read, archived vehicles too.\n\nGlobal rather than per vehicle: what you typed for one car is offered on\nthe next. A line with no usable category of its own takes its visit's.",
+        "operationId": "list_service_descriptions_api_service_descriptions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceDescriptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Service Descriptions",
+        "tags": [
+          "Service Visits"
         ]
       }
     },

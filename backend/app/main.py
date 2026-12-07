@@ -454,6 +454,7 @@ from app.routes import (
     reminder_packs_router,
     reminders_router,
     reports_router,
+    service_descriptions_router,
     service_visits_router,
     settings_router,
     spot_rental_billing_router,
@@ -530,6 +531,7 @@ app.include_router(notifications_router)
 app.include_router(poi_router)
 app.include_router(vendors_router)
 app.include_router(service_visits_router)
+app.include_router(service_descriptions_router)
 app.include_router(reminders_router)
 app.include_router(reminder_packs_router)
 app.include_router(country_profiles_router)

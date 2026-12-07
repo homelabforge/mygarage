@@ -13,6 +13,7 @@ export type ServiceVisit = components['schemas']['ServiceVisitResponse']
 export type ServiceVisitCreate = components['schemas']['ServiceVisitCreate']
 export type ServiceVisitUpdate = components['schemas']['ServiceVisitUpdate']
 export type ServiceVisitListResponse = components['schemas']['ServiceVisitListResponse']
+export type ServiceDescriptionsResponse = components['schemas']['ServiceDescriptionsResponse']
 
 // Derive union types from generated schema fields
 export type ServiceCategory = NonNullable<ServiceLineItem['category']>
