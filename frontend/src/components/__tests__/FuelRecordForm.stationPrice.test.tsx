@@ -3,7 +3,7 @@
  * range-extender gets it and a pure EV doesn't, and using a price saves it per volume.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
@@ -116,6 +116,8 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
     expect(price.value).not.toBe('')
     fireEvent.change(document.getElementById('price_basis') as HTMLSelectElement, { target: { value: 'per_kwh' } })
     expect(price.value).toBe('')
+    // Let what the switch set off finish inside act, not after the test.
+    await act(async () => {})
   })
 
   it('a pure EV gets no pump price', async () => {

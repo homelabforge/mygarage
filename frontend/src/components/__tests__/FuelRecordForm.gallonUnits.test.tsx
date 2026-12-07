@@ -767,6 +767,7 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     // Back to per volume, it stays gone.
     pick('per_volume')()
     expect(field('price_per_unit').value).toBe('')
+    await settle()
   })
 
   it('a receipt price retyped before a switch stays', async () => {

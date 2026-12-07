@@ -553,7 +553,8 @@ describe('FuelRecordForm: a receipt draft lands only in the fields the vehicle s
 
   it('a petrol car with no second fuel still hides kWh', async () => {
     await acceptReceipt(mockVehicle({ fuel_type: 'gasoline' }), { liters: 40, kwh: 12, cost: 60 })
-    expect(control('liters')).not.toBeNull()
+    // The receipt waits for the vehicle, so once its litres land the kWh box has had its say.
+    await waitFor(() => expect((control('liters') as HTMLInputElement).value).toBe('40'))
     expect(control('kwh')).toBeNull()
   })
 })

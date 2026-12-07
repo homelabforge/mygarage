@@ -1300,8 +1300,8 @@
     {
       "path": "public/manifest.json",
       "disposition": "no unit behaviour",
-      "digest": "ea9d1d4c3034122911b66a2abd4df47eefdd9a064dd03f1ebbf38162d4090d32",
-      "reason": "the PWA manifest, precached by sw.js. Read in full: name, short_name, description, colours, and four shortcut labels (\"Add Service Record\", \"Add Fuel Record\", \"Log Odometer\", \"Log Engine Hours\"). \"Odometer\" names a quantity but carries no unit and no value. 2026-12-07 (quick entry T7): a fifth shortcut, \"Tire Check\" (short_name \"Tires\", \"Quickly log tire pressures\", ./quick-entry?action=tires), after Fuel. Names a quantity, carries no unit and no value."
+      "digest": "d2d03a97424ff237e2087e8435f02ea81317841358f6ee0aaf6288f04518820b",
+      "reason": "the PWA manifest, precached by sw.js. Read in full: name, short_name, description, colours, and four shortcut labels (\"Add Service Record\", \"Add Fuel Record\", \"Log Odometer\", \"Log Engine Hours\"). \"Odometer\" names a quantity but carries no unit and no value. 2026-12-07 (quick entry T7): a fifth shortcut, \"Tire Check\" (short_name \"Tires\", \"Quickly log tire pressures\", ./quick-entry?action=tires), after Fuel. Names a quantity, carries no unit and no value. 2026-12-07 (quick entry): shortcuts reordered most used first (Fuel, Tire Check, Odometer, Service) and Log Engine Hours removed. Names and links only, no unit."
     },
     {
       "path": "public/offline.html",
