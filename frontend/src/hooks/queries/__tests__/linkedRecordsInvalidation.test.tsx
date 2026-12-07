@@ -41,6 +41,7 @@ const VISITS = ['serviceVisits', VIN] as const
 const VISIT_PAGES = ['serviceVisits', VIN, 'pages'] as const
 const RECALLS = ['recalls', VIN, 'all'] as const
 const WARRANTIES = ['warranties', VIN] as const
+const DESCRIPTIONS = ['serviceDescriptions', 1] as const
 
 function seededClient(): QueryClient {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -50,6 +51,8 @@ function seededClient(): QueryClient {
     qc.setQueryData(['recalls', vin, 'all'], { recalls: [], total: 0, active_count: 0, resolved_count: 0 })
     qc.setQueryData(['warranties', vin], [])
   }
+  // An open form's list, under that open's own key.
+  qc.setQueryData(DESCRIPTIONS, { by_category: {} })
   return qc
 }
 
@@ -94,6 +97,20 @@ describe('a visit write marks the recalls and warranties stale', () => {
     // Scoped to this vehicle.
     expect(stale(qc, ['recalls', OTHER, 'all'])).toBe(false)
     expect(stale(qc, ['warranties', OTHER])).toBe(false)
+  })
+})
+
+describe('a visit write marks the remembered descriptions stale (#320)', () => {
+  const cases: [string, () => { mutateAsync: (vars: never) => Promise<unknown> }, unknown][] = [
+    ['create', () => useCreateServiceVisit(VIN), { date: '2026-11-03', line_items: [] }],
+    ['update', () => useUpdateServiceVisit(VIN), { id: 1, date: '2026-11-03' }],
+    ['delete', () => useDeleteServiceVisit(VIN), 1],
+  ]
+
+  it.each(cases)('%s', async (_name, hook, vars) => {
+    const qc = await run(hook, vars as never)
+
+    expect(stale(qc, DESCRIPTIONS)).toBe(true)
   })
 })
 

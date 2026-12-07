@@ -706,3 +706,15 @@ class ServiceInvoiceReadResponse(BaseModel):
             "can be read but not attached)"
         ),
     )
+
+
+class ServiceDescriptionsResponse(BaseModel):
+    """Line descriptions typed on past visits, offered again in the form (#320)."""
+
+    by_category: dict[str, list[str]] = Field(
+        ...,
+        description=(
+            "Per service category, most used first, then most recent. Only categories "
+            "with at least one entry are present."
+        ),
+    )

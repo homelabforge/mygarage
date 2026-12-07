@@ -5,6 +5,9 @@ interface UseComboboxOptions {
   id?: string
   /** What's in the box. A change drops the highlight, since the rows under it moved. */
   inputValue: string
+  /** Changes whenever the options do, e.g. the visible rows joined. A change drops the
+   *  highlight too: rows that arrive or reorder under an open list move it the same way. */
+  optionsKey?: string
   /** The panel under the box is showing at all: options, a searching row or an empty state.
    *  Escape closes it. */
   open: boolean
@@ -62,6 +65,7 @@ interface Combobox {
 export function useCombobox({
   id,
   inputValue,
+  optionsKey,
   open,
   count,
   onSelect,
@@ -75,12 +79,12 @@ export function useCombobox({
 
   const expanded = open && count > 0
   const [active, setActive] = useState(-1)
-  // A collapse, a reopen or new text starts again from the box. Option ids go by
-  // position, so a highlight kept through typing would sit on whatever row slid under
-  // it, and the screen reader wouldn't hear the swap.
-  const [seen, setSeen] = useState({ expanded, inputValue })
-  if (seen.expanded !== expanded || seen.inputValue !== inputValue) {
-    setSeen({ expanded, inputValue })
+  // A collapse, a reopen, new text or new rows start again from the box. Option ids go
+  // by position, so a highlight kept through typing (or a list that loaded late) would
+  // sit on whatever row slid under it, and the screen reader wouldn't hear the swap.
+  const [seen, setSeen] = useState({ expanded, inputValue, optionsKey })
+  if (seen.expanded !== expanded || seen.inputValue !== inputValue || seen.optionsKey !== optionsKey) {
+    setSeen({ expanded, inputValue, optionsKey })
     setActive(-1)
   }
   const activeIndex = expanded && active < count ? active : -1

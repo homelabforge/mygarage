@@ -1,8 +1,15 @@
+import { useState } from 'react'
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { invalidateMaintenanceQueries } from '@/hooks/useReminders'
 import { invalidateSupplyLedgers } from './useSupplies'
-import type { ServiceVisit, ServiceVisitListResponse, ServiceVisitCreate, ServiceVisitUpdate } from '@/types/serviceVisit'
+import type {
+  ServiceDescriptionsResponse,
+  ServiceVisit,
+  ServiceVisitListResponse,
+  ServiceVisitCreate,
+  ServiceVisitUpdate,
+} from '@/types/serviceVisit'
 
 /**
  * A visit write can link, unlink or drop a recall or warranty, and the Recalls
@@ -15,6 +22,8 @@ function invalidateVisitWrite(queryClient: QueryClient, vin: string): void {
   void queryClient.invalidateQueries({ queryKey: ['recalls', vin] })
   void queryClient.invalidateQueries({ queryKey: ['warranties', vin] })
   invalidateSupplyLedgers(queryClient, vin)
+  // What you typed is offered on the next line you add, any vehicle.
+  void queryClient.invalidateQueries({ queryKey: ['serviceDescriptions'] })
 }
 
 export function useServiceVisits(vin: string) {
@@ -42,6 +51,45 @@ export function useServiceVisit(vin: string, visitId: number | null) {
       return data
     },
     enabled: !!vin && visitId != null,
+  })
+}
+
+/**
+ * The lists out of a GET /service-descriptions answer. Only an array of text
+ * counts; anything else (a proxy's error page, a mock that answers every GET
+ * the same) reads as nothing remembered, so the form keeps its built-ins.
+ */
+function rememberedByCategory(data: unknown): Map<string, string[]> {
+  const lists = new Map<string, string[]>()
+  const byCategory: unknown = (data as { by_category?: unknown } | null | undefined)?.by_category
+  if (byCategory == null || typeof byCategory !== 'object') return lists
+  for (const [category, list] of Object.entries(byCategory)) {
+    if (Array.isArray(list)) lists.set(category, list.filter((text): text is string => typeof text === 'string'))
+  }
+  return lists
+}
+
+let formOpens = 0
+
+/**
+ * What the household typed on past lines, per category, most used first (#320).
+ * Each open of the form asks afresh under its own key, and closing it cancels a
+ * request still out and drops the answer (gcTime 0). So a reopen never shows the
+ * last open's list, or one asked for before a share was taken away; until its
+ * own answer lands, or if that fails, the form offers its built-ins only. Once
+ * per open is enough, so no refetch on focus.
+ */
+export function useServiceDescriptions() {
+  const [open] = useState(() => ++formOpens)
+  return useQuery({
+    queryKey: ['serviceDescriptions', open],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<ServiceDescriptionsResponse>('/service-descriptions', { signal })
+      return data
+    },
+    select: rememberedByCategory,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   })
 }
 

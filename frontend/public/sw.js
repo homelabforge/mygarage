@@ -188,6 +188,11 @@ self.addEventListener('fetch', (event) => {
       // network hiccup, showing "No vehicles" for an account that has them
       // (#114). Always fetch it fresh; the app handles the offline error itself.
       url.pathname.endsWith('/quick-entry/vehicles') ||
+      // What the household typed on service lines (#320). Same story: no VIN in
+      // the URL and scoped to who's signed in, so a cached copy could be handed
+      // to the next person on a network blip, a revoked share included. With a
+      // trailing slash too: the server redirects it to the same answer.
+      url.pathname.replace(/\/$/, '') === SCOPE + 'api/service-descriptions' ||
       // A cached /auth/me is somebody's identity. On a network blip it got
       // handed to whoever signed in next, so auth answers never go in here.
       url.pathname.startsWith(SCOPE + 'api/auth/')
@@ -205,8 +210,10 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => {
-          // Return cached version if offline
-          return caches.match(request).then((cached) => {
+          // Return cached version if offline. Never for a path we don't cache: an
+          // older worker may have put one there before it was left out.
+          const cachedCopy = shouldCache ? caches.match(request) : Promise.resolve(undefined);
+          return cachedCopy.then((cached) => {
             if (cached) {
               return cached;
             }
