@@ -31,9 +31,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -145,4 +146,33 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
         if not is_lock_contention(exc):
             raise
         logger.warning("Vehicle write lock unavailable for %s: %s", sanitize_for_log(vin), exc)
+        raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from exc
+
+
+async def lock_vehicles_for_write(db: AsyncSession, vins: Sequence[str]) -> None:
+    """`lock_vehicle_for_write` for several vehicles at once, in vin order.
+
+    The account delete takes it so an attachment upload on one of the user's
+    vehicles can't land between the purge and the cascade. No vins, no lock.
+    SQLite's `BEGIN IMMEDIATE` is database-wide, so it's taken once.
+    """
+    if not vins:
+        return
+    from app.models.vehicle import Vehicle
+
+    try:
+        if db.get_bind().dialect.name == "sqlite":
+            await sqlite_begin_immediate(db, LOCK_CONTRACT)
+        else:
+            # key_share renders FOR NO KEY UPDATE, the single lock's mode.
+            await db.execute(
+                select(Vehicle.vin)
+                .where(Vehicle.vin.in_(vins))
+                .order_by(Vehicle.vin)
+                .with_for_update(key_share=True)
+            )
+    except DBAPIError as exc:
+        if not is_lock_contention(exc):
+            raise
+        logger.warning("Vehicle write locks unavailable for %d vehicles: %s", len(vins), exc)
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from exc

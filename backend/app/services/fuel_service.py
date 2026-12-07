@@ -26,6 +26,8 @@ from app.schemas.fuel import (
     FuelRecordUpdate,
     check_reading_and_amount,
 )
+from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
+from app.services.attachment_counts import attachment_counts
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
@@ -98,7 +100,8 @@ async def build_fuel_response(
     if record.station_address_book_id:
         entry = await db.get(AddressBookEntry, record.station_address_book_id)
         station_name = (entry.business_name if entry else None) or record.station_name_freetext
-    return _fuel_response(record, l_per_100km, l_per_hr, station_name)
+    counts = await attachment_counts(db, "fuel", [record.id])
+    return _fuel_response(record, l_per_100km, l_per_hr, station_name, counts.get(record.id, 0))
 
 
 def _fuel_response(
@@ -106,12 +109,14 @@ def _fuel_response(
     l_per_100km: Decimal | None,
     l_per_hr: Decimal | None,
     station_name: str | None,
+    attachment_count: int,
 ) -> FuelRecordResponse:
     """Assemble a response from an ORM row plus its derived fields."""
     record_dict = record.__dict__.copy()
     record_dict["l_per_100km"] = l_per_100km
     record_dict["l_per_hr"] = l_per_hr
     record_dict["station_name"] = station_name
+    record_dict["attachment_count"] = attachment_count
     return FuelRecordResponse(**record_dict)
 
 
@@ -776,12 +781,14 @@ class FuelRecordService:
             }
 
             station_names = await resolve_station_names(self.db, list(records))
+            counts = await attachment_counts(self.db, "fuel", [record.id for record in records])
             responses = [
                 _fuel_response(
                     record,
                     economy_by_id.get(record.id),
                     hours_economy_by_id.get(record.id),
                     station_names.get(record.id),
+                    counts.get(record.id, 0),
                 )
                 for record in records
             ]
@@ -1254,10 +1261,14 @@ class FuelRecordService:
             await delete_def_for_fuel_record(self.db, vin, record_id)
             await remove_synced_odometer(self.db, vin, "fuel", record_id)
             await remove_synced_hours(self.db, "fuel", record_id, commit=False)
+            # Attachments have no FK to the fill-up, so nothing cascades to them.
+            attachment_paths = await purge_record_attachments(self.db, "fuel", record_id)
             await self.db.execute(
                 delete(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
             )
             await self.db.commit()
+            # Files only after the commit, so a rollback never strands a live row.
+            remove_attachment_files(attachment_paths)
 
             logger.info(
                 "Deleted fuel record %s for %s", sanitize_for_log(record_id), sanitize_for_log(vin)

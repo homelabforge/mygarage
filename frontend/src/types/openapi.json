@@ -2398,6 +2398,20 @@
         "title": "Body_upload_document_api_vehicles__vin__documents_post",
         "type": "object"
       },
+      "Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post",
+        "type": "object"
+      },
       "Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post": {
         "properties": {
           "file": {
@@ -8655,6 +8669,12 @@
       "FuelReceiptParseResponse": {
         "description": "Response for opt-in LLM receipt parse (a draft only).",
         "properties": {
+          "attachable": {
+            "default": false,
+            "description": "Whether the file sent would pass the attachment upload's checks, so the form only offers what it takes",
+            "title": "Attachable",
+            "type": "boolean"
+          },
           "draft": {
             "$ref": "#/components/schemas/FuelReceiptDraft"
           },
@@ -9333,6 +9353,12 @@
           }
         ],
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "description": "How many receipts or other files are attached to this fill-up",
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "battery_soh_pct": {
             "anyOf": [
               {
@@ -52060,6 +52086,142 @@
         "summary": "Update Fuel Record",
         "tags": [
           "Fuel Records"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/fuel/{record_id}/attachments": {
+      "get": {
+        "description": "A fill-up's attachments, newest first.",
+        "operationId": "list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Fuel Attachments",
+        "tags": [
+          "Attachments"
+        ]
+      },
+      "post": {
+        "description": "Upload a receipt (JPG, PNG, GIF or PDF, up to 10 MB) to a fill-up.\n\nAccess comes first, so a vehicle you can't write answers the same whatever\nthe record id. Then the record, under the vehicle lock the delete takes too.",
+        "operationId": "upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Fuel Attachment",
+        "tags": [
+          "Attachments"
         ]
       }
     },

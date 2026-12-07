@@ -17,6 +17,7 @@ from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleCreate, VehicleUpdate
 from app.services.attachment_cleanup import purge_vehicle_attachments, unlink_contained
 from app.services.hours_service import set_manual_current_hours
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.vehicle_key import generate_vehicle_key, is_synthetic_key
 from app.utils.vin import validate_vin
@@ -382,6 +383,8 @@ class VehicleService:
             # able to delete the vehicle and cascade its records.
             vehicle = await get_vehicle_for_owner_or_403(vin, current_user, self.db)
             sticker_path = vehicle.window_sticker_file_path
+            # Locked so an attachment upload can't land between the purge and the cascade.
+            await lock_vehicle_for_write(self.db, vin)
 
             # Attachments are polymorphic (record_type/record_id, no vehicle
             # FK), so no cascade reaches them. Resolve rows + file paths for

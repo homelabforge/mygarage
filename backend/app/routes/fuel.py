@@ -33,6 +33,7 @@ from app.schemas.fuel import (
     ObcSuggestionResponse,
 )
 from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
 from app.services.fuel_service import FuelRecordService, build_fuel_response
 from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
@@ -154,7 +155,15 @@ async def parse_fuel_receipt(
             text=text,
             file_bytes=file_bytes,
         )
-    return FuelReceiptParseResponse.model_validate(result)
+    # The attachment upload's own checks, so the form only offers what it takes.
+    attachable = False
+    if file_bytes is not None and file is not None:
+        try:
+            await FileUploadService.validate_upload(file, ATTACHMENT_UPLOAD_CONFIG)
+            attachable = True
+        except HTTPException:
+            attachable = False
+    return FuelReceiptParseResponse.model_validate({**result, "attachable": attachable})
 
 
 @router.get("/obc-suggestion", response_model=ObcSuggestionResponse)

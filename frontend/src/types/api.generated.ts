@@ -5351,6 +5351,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/fuel/{record_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fuel Attachments
+         * @description A fill-up's attachments, newest first.
+         */
+        get: operations["list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get"];
+        put?: never;
+        /**
+         * Upload Fuel Attachment
+         * @description Upload a receipt (JPG, PNG, GIF or PDF, up to 10 MB) to a fill-up.
+         *
+         *     Access comes first, so a vehicle you can't write answers the same whatever
+         *     the record id. Then the record, under the vehicle lock the delete takes too.
+         */
+        post: operations["upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/hours": {
         parameters: {
             query?: never;
@@ -9296,6 +9323,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post */
+        Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post */
         Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post: {
             /** File */
@@ -11641,6 +11673,12 @@ export interface components {
          * @description Response for opt-in LLM receipt parse (a draft only).
          */
         FuelReceiptParseResponse: {
+            /**
+             * Attachable
+             * @description Whether the file sent would pass the attachment upload's checks, so the form only offers what it takes
+             * @default false
+             */
+            attachable: boolean;
             draft: components["schemas"]["FuelReceiptDraft"];
             /**
              * Source
@@ -11932,6 +11970,12 @@ export interface components {
          *     }
          */
         FuelRecordResponse: {
+            /**
+             * Attachment Count
+             * @description How many receipts or other files are attached to this fill-up
+             * @default 0
+             */
+            attachment_count: number;
             /**
              * Battery Soh Pct
              * @description Optional battery state-of-health (%)
@@ -31184,6 +31228,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentListResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentResponse"];
+                };
             };
             /** @description Validation error, or a request the server refused */
             422: {
