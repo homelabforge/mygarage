@@ -18673,8 +18673,8 @@ export interface components {
          * TireReadingBatchCreate
          * @description A tire check: a reading for each listed tire, on one day at one odometer.
          *
-         *     Each entry is judged as a single reading (`reading_for`), so the
-         *     measurement rule and the bounds are `TireReadingCreate`'s, not restated.
+         *     Each entry carries a single reading's bounds and rule itself, so
+         *     `reading_for` builds a reading that passes.
          */
         TireReadingBatchCreate: {
             /** Engine Hours */
@@ -18692,6 +18692,9 @@ export interface components {
         /**
          * TireReadingBatchEntry
          * @description One tire in a tire check: the corner the check showed it at, and what was measured.
+         *
+         *     Its measurements take a single reading's bounds and rule, so a refusal
+         *     lands on this entry's own loc and the check can say which corner it is.
          */
         TireReadingBatchEntry: {
             /** Notes */

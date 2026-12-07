@@ -25791,7 +25791,7 @@
       },
       "TireReadingBatchCreate": {
         "additionalProperties": false,
-        "description": "A tire check: a reading for each listed tire, on one day at one odometer.\n\nEach entry is judged as a single reading (`reading_for`), so the\nmeasurement rule and the bounds are `TireReadingCreate`'s, not restated.",
+        "description": "A tire check: a reading for each listed tire, on one day at one odometer.\n\nEach entry carries a single reading's bounds and rule itself, so\n`reading_for` builds a reading that passes.",
         "properties": {
           "engine_hours": {
             "anyOf": [
@@ -25848,7 +25848,7 @@
       },
       "TireReadingBatchEntry": {
         "additionalProperties": false,
-        "description": "One tire in a tire check: the corner the check showed it at, and what was measured.",
+        "description": "One tire in a tire check: the corner the check showed it at, and what was measured.\n\nIts measurements take a single reading's bounds and rule, so a refusal\nlands on this entry's own loc and the check can say which corner it is.",
         "properties": {
           "notes": {
             "anyOf": [
@@ -25881,6 +25881,8 @@
           "pressure_kpa": {
             "anyOf": [
               {
+                "maximum": 1000.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -25899,6 +25901,8 @@
           "tread_depth_mm": {
             "anyOf": [
               {
+                "maximum": 30.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {

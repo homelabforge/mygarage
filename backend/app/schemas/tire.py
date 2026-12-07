@@ -13,7 +13,6 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    ValidationError,
     model_validator,
 )
 
@@ -38,6 +37,19 @@ _HOURS_MAX = Decimal("999999999.9")
 #: An hour meter figure on a tire write. Rounded as it's parsed: unrounded,
 #: 100.15 then 100.10 passed the history check and stored as 100.2 then 100.1.
 HoursFigure = Annotated[Decimal, Field(ge=0, le=_HOURS_MAX), AfterValidator(to_stored_tenth)]
+
+#: A reading's measurements, bounded the same in a single reading and a tire check.
+TreadReading = Annotated[Decimal, Field(ge=0, le=30)]
+PressureReading = Annotated[Decimal, Field(ge=0, le=1000)]
+
+
+def _measures_something(tread_depth_mm: Decimal | None, pressure_kpa: Decimal | None) -> None:
+    """Refuse a reading with neither a tread depth nor a pressure.
+
+    :raises ValueError: when both are absent.
+    """
+    if tread_depth_mm is None and pressure_kpa is None:
+        raise ValueError("A reading needs a tread depth, a pressure, or both")
 
 
 class TireBase(BaseModel):
@@ -218,8 +230,8 @@ class TireReadingCreate(BaseModel):
     recorded_at: date_type
     odometer_km: Decimal | None = Field(default=None, ge=0)
     engine_hours: HoursFigure | None = None
-    tread_depth_mm: Decimal | None = Field(default=None, ge=0, le=30)
-    pressure_kpa: Decimal | None = Field(default=None, ge=0, le=1000)
+    tread_depth_mm: TreadReading | None = None
+    pressure_kpa: PressureReading | None = None
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -234,13 +246,16 @@ class TireReadingCreate(BaseModel):
 
         :raises ValueError: when both tread and pressure are absent.
         """
-        if self.tread_depth_mm is None and self.pressure_kpa is None:
-            raise ValueError("A reading needs a tread depth, a pressure, or both")
+        _measures_something(self.tread_depth_mm, self.pressure_kpa)
         return self
 
 
 class TireReadingBatchEntry(BaseModel):
-    """One tire in a tire check: the corner the check showed it at, and what was measured."""
+    """One tire in a tire check: the corner the check showed it at, and what was measured.
+
+    Its measurements take a single reading's bounds and rule, so a refusal
+    lands on this entry's own loc and the check can say which corner it is.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -248,16 +263,25 @@ class TireReadingBatchEntry(BaseModel):
     # Required: a check is of mounted tires, and a tire that moved since the
     # check opened must refuse rather than log against the wrong corner.
     position: TirePosition
-    tread_depth_mm: Decimal | None = None
-    pressure_kpa: Decimal | None = None
+    tread_depth_mm: TreadReading | None = None
+    pressure_kpa: PressureReading | None = None
     notes: str | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one_measurement(self) -> TireReadingBatchEntry:
+        """Reject an entry that measures nothing, as a single reading would.
+
+        :raises ValueError: when both tread and pressure are absent.
+        """
+        _measures_something(self.tread_depth_mm, self.pressure_kpa)
+        return self
 
 
 class TireReadingBatchCreate(BaseModel):
     """A tire check: a reading for each listed tire, on one day at one odometer.
 
-    Each entry is judged as a single reading (`reading_for`), so the
-    measurement rule and the bounds are `TireReadingCreate`'s, not restated.
+    Each entry carries a single reading's bounds and rule itself, so
+    `reading_for` builds a reading that passes.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -270,10 +294,7 @@ class TireReadingBatchCreate(BaseModel):
     )
 
     def reading_for(self, entry: TireReadingBatchEntry) -> TireReadingCreate:
-        """The single reading this entry stands for.
-
-        :raises ValidationError: when the entry wouldn't pass as one.
-        """
+        """The single reading this entry stands for."""
         return TireReadingCreate(
             recorded_at=self.recorded_at,
             odometer_km=self.odometer_km,
@@ -284,22 +305,14 @@ class TireReadingBatchCreate(BaseModel):
         )
 
     @model_validator(mode="after")
-    def _each_entry_is_a_reading(self) -> TireReadingBatchCreate:
-        """Once per tire, and each entry valid as a single reading, named by its index.
+    def _each_tire_once(self) -> TireReadingBatchCreate:
+        """One entry per tire.
 
-        :raises ValueError: on a repeated tire or an entry that isn't a reading.
+        :raises ValueError: on a repeated tire.
         """
         tire_ids = [entry.tire_id for entry in self.readings]
         if len(set(tire_ids)) != len(tire_ids):
             raise ValueError("Each tire can appear once")
-        for index, entry in enumerate(self.readings):
-            try:
-                self.reading_for(entry)
-            except ValidationError as e:
-                error = e.errors()[0]
-                field = ".".join(str(part) for part in error["loc"])
-                where = f"readings[{index}]" + (f".{field}" if field else "")
-                raise ValueError(f"{where}: {error['msg'].removeprefix('Value error, ')}") from e
         return self
 
 

@@ -9,13 +9,14 @@ corner.
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import event, func, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import OperationalError
 
 import app.services.tire_service as tire_service_module
@@ -215,20 +216,29 @@ async def test_batch_refuses_a_tire_now_in_storage(
 
 
 async def test_batch_refuses_a_tire_of_another_vehicle(
-    client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_vehicle, db_session
+    client: AsyncClient, auth_headers, own_vehicle: Vehicle, db_session
 ):
     vin = own_vehicle.vin
     ids = await _mount_four(client, auth_headers, vin)
-    r = await client.post(
-        f"/api/vehicles/{test_vehicle['vin']}/tires",
-        headers=auth_headers,
-        json={"vin": test_vehicle["vin"], "brand": "Elsewhere"},
+    # A second vehicle of the same owner's, so nothing lands on the shared one.
+    other = Vehicle(
+        vin="OTH" + uuid.uuid4().hex[:14].upper(),
+        user_id=own_vehicle.user_id,
+        nickname="Elsewhere",
+        vehicle_type="Car",
     )
-    assert r.status_code == 201, r.text
-    foreign = r.json()["id"]
+    db_session.add(other)
+    await db_session.commit()
+    other_vin = other.vin
     try:
+        r = await client.post(
+            f"/api/vehicles/{other_vin}/tires",
+            headers=auth_headers,
+            json={"vin": other_vin, "brand": "Elsewhere"},
+        )
+        assert r.status_code == 201, r.text
         body = _check(ids)
-        body["readings"][0]["tire_id"] = foreign
+        body["readings"][0]["tire_id"] = r.json()["id"]
 
         r = await client.post(_url(vin), headers=auth_headers, json=body)
 
@@ -236,9 +246,9 @@ async def test_batch_refuses_a_tire_of_another_vehicle(
         assert r.json()["detail"] == "A tire in this check is no longer on this vehicle"
         assert await _readings(db_session, vin) == 0
     finally:
-        await client.delete(
-            f"/api/vehicles/{test_vehicle['vin']}/tires/{foreign}", headers=auth_headers
-        )
+        await db_session.rollback()
+        await db_session.execute(delete(Vehicle).where(Vehicle.vin == other_vin))
+        await db_session.commit()
 
 
 async def test_batch_rolls_back_after_writing_started(
@@ -372,7 +382,28 @@ async def test_batch_rejects_an_entry_measuring_nothing(
     r = await client.post(_url(vin), headers=auth_headers, json=body)
 
     assert r.status_code == 422, r.text
-    assert "readings[1]" in r.text
+    (problem,) = r.json()["details"]
+    assert problem["loc"] == ["body", "readings", "1"]
+    assert problem["msg"] == "Value error, A reading needs a tread depth, a pressure, or both"
+    assert await _readings(db_session, vin) == 0
+
+
+async def test_batch_names_the_entry_of_an_out_of_range_figure(
+    client: AsyncClient, auth_headers, own_vehicle: Vehicle, db_session
+):
+    """The bound lands on the entry's own field, with its number, so the check can name the corner."""
+    vin = own_vehicle.vin
+    ids = await _mount_four(client, auth_headers, vin)
+    body = _check(ids)
+    body["readings"][2]["pressure_kpa"] = "2482"
+
+    r = await client.post(_url(vin), headers=auth_headers, json=body)
+
+    assert r.status_code == 422, r.text
+    (problem,) = r.json()["details"]
+    assert problem["loc"] == ["body", "readings", "2", "pressure_kpa"]
+    assert problem["type"] == "less_than_equal"
+    assert problem["ctx"] == {"le": 1000}
     assert await _readings(db_session, vin) == 0
 
 
