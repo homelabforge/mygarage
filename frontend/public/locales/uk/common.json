@@ -101,7 +101,14 @@
     "editContactNamed": "Редагувати: {{name}}",
     "saveChanges": "Зберегти зміни",
     "saveAction": "зберегти контакт",
-    "deleteAction": "видалити контакт"
+    "deleteAction": "видалити контакт",
+    "stationSpent": "Витрачено {{amount}} за {{count}} заправок",
+    "stationSpent_one": "Витрачено {{amount}} за {{count}} заправку",
+    "stationSpent_few": "Витрачено {{amount}} за {{count}} заправки",
+    "stationSpent_many": "Витрачено {{amount}} за {{count}} заправок",
+    "stationSpent_other": "Витрачено {{amount}} за {{count}} заправки",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Паливо"
   },
   "supplies": {
     "title": "Витратні матеріали",
@@ -297,7 +304,8 @@
     "forCommunity": "для спільноти homelab"
   },
   "errors": {
-    "generic": "Щось пішло не так. Будь ласка, спробуйте ще раз."
+    "generic": "Щось пішло не так. Будь ласка, спробуйте ще раз.",
+    "readTimedOut": "Читання цього документа тривало надто довго. Спробуйте менший файл або менше сторінок. Якщо це повторюється, можливо, модель ШІ для нього надто повільна."
   },
   "footer": "MyGarage v{{version}} - Локальний трекер технічного обслуговування транспортних засобів",
   "active": "Активний",
@@ -662,7 +670,9 @@
       "obcInvalid": "Введіть правильне число",
       "outsideTempTooLow": "Зовнішня температура має бути не нижче {{min}}",
       "outsideTempTooHigh": "Зовнішня температура має бути не вище {{max}}",
-      "outsideTempInvalid": "Введіть правильне число"
+      "outsideTempInvalid": "Введіть правильне число",
+      "stationNameTooLong": "Назва станції надто довга (макс. 150 символів)",
+      "driverNameTooLong": "Ім'я водія надто довге (макс. 100 символів)"
     },
     "tireSet": {
       "nameRequired": "Потрібно вказати назву"
@@ -701,7 +711,13 @@
     "generic": "Сталася помилка.",
     "unexpected": "Сталася неочікувана помилка.",
     "actionFailed": "Не вдалося {{action}}. {{message}}",
-    "actionFailedCheckInput": "Не вдалося {{action}}. Перевірте введені дані."
+    "actionFailedCheckInput": "Не вдалося {{action}}. Перевірте введені дані.",
+    "bound": {
+      "atMost": "Має бути не більше {{bound}}",
+      "lessThan": "Має бути менше {{bound}}",
+      "atLeast": "Має бути не менше {{bound}}",
+      "moreThan": "Має бути більше {{bound}}"
+    }
   },
   "mustNotBeNegative": "Не може бути від'ємним",
   "mustBeANumber": "Введіть число",

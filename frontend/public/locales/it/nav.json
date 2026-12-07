@@ -38,6 +38,7 @@
   "searchNoResultsTitle": "Nessun risultato",
   "searchNoResultsBody": "Prova con un soprannome, VIN, targa o titolo del promemoria diverso.",
   "searchTypeVehicle": "Veicolo",
+  "searchTypePolicy": "Polizza assicurativa",
   "searchTypeReminder": "Promemoria",
   "notifications": "Notifiche",
   "notificationsEmptyTitle": "Nessuna notifica",

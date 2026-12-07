@@ -101,7 +101,11 @@
     "editContactNamed": "Edit {{name}}",
     "saveChanges": "Simpan Perubahan",
     "saveAction": "menyimpan kenalan",
-    "deleteAction": "memadam kenalan"
+    "deleteAction": "memadam kenalan",
+    "stationSpent": "Dibelanjakan {{amount}} dalam {{count}} pengisian",
+    "stationSpent_other": "Dibelanjakan {{amount}} dalam {{count}} pengisian",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Bahan Api"
   },
   "supplies": {
     "title": "Bekalan",
@@ -297,7 +301,8 @@
     "forCommunity": "untuk komuniti homelab"
   },
   "errors": {
-    "generic": "Sesuatu tidak kena. Sila cuba lagi."
+    "generic": "Sesuatu tidak kena. Sila cuba lagi.",
+    "readTimedOut": "Pembacaan dokumen ini mengambil masa terlalu lama. Cuba fail yang lebih kecil atau kurangkan bilangan halaman. Jika ia terus berlaku, model AI mungkin terlalu perlahan untuk dokumen ini."
   },
   "footer": "MyGarage v{{version}} - Penjejak penyelenggaraan kenderaan hos sendiri",
   "active": "Aktif",
@@ -659,7 +664,9 @@
       "obcInvalid": "Masukkan nombor yang sah",
       "outsideTempTooLow": "Suhu luar mestilah sekurang-kurangnya {{min}}",
       "outsideTempTooHigh": "Suhu luar tidak boleh melebihi {{max}}",
-      "outsideTempInvalid": "Masukkan nombor yang sah"
+      "outsideTempInvalid": "Masukkan nombor yang sah",
+      "stationNameTooLong": "Nama stesen terlalu panjang (maksimum 150 aksara)",
+      "driverNameTooLong": "Nama pemandu terlalu panjang (maksimum 100 aksara)"
     },
     "tireSet": {
       "nameRequired": "Nama diperlukan"
@@ -698,7 +705,13 @@
     "generic": "Ralat berlaku.",
     "unexpected": "Ralat yang tidak dijangka berlaku.",
     "actionFailed": "Gagal untuk {{action}}. {{message}}",
-    "actionFailedCheckInput": "Gagal untuk {{action}}. Sila semak input anda."
+    "actionFailedCheckInput": "Gagal untuk {{action}}. Sila semak input anda.",
+    "bound": {
+      "atMost": "Tidak boleh melebihi {{bound}}",
+      "lessThan": "Mestilah kurang daripada {{bound}}",
+      "atLeast": "Mestilah sekurang-kurangnya {{bound}}",
+      "moreThan": "Mestilah lebih daripada {{bound}}"
+    }
   },
   "mustNotBeNegative": "Tidak boleh bernilai negatif",
   "mustBeANumber": "Masukkan nombor",

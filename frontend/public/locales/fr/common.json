@@ -101,7 +101,13 @@
     "editContactNamed": "Modifier {{name}}",
     "saveChanges": "Enregistrer les modifications",
     "saveAction": "d’enregistrer le contact",
-    "deleteAction": "de supprimer le contact"
+    "deleteAction": "de supprimer le contact",
+    "stationSpent": "Total dépensé : {{amount}} en {{count}} pleins",
+    "stationSpent_one": "Total dépensé : {{amount}} en {{count}} plein",
+    "stationSpent_many": "Total dépensé : {{amount}} en {{count}} pleins",
+    "stationSpent_other": "Total dépensé : {{amount}} en {{count}} pleins",
+    "stationAverage": "{{kind}} : {{price}}/{{unit}}",
+    "fuelKindLiquid": "Carburant"
   },
   "supplies": {
     "title": "Fournitures",
@@ -297,7 +303,8 @@
     "forCommunity": "pour la communauté homelab"
   },
   "errors": {
-    "generic": "Une erreur s’est produite. Veuillez réessayer."
+    "generic": "Une erreur s’est produite. Veuillez réessayer.",
+    "readTimedOut": "La lecture de ce document a pris trop de temps. Essayez un fichier plus petit ou avec moins de pages. Si cela se reproduit, le modèle d’IA est peut-être trop lent pour ce document."
   },
   "footer": "MyGarage v{{version}} - Suivi auto-hébergé de l’entretien des véhicules",
   "active": "Actif",
@@ -661,7 +668,9 @@
       "obcInvalid": "Saisissez un nombre valide",
       "outsideTempTooLow": "La température extérieure doit être d’au moins {{min}}",
       "outsideTempTooHigh": "La température extérieure doit être d’au plus {{max}}",
-      "outsideTempInvalid": "Saisissez un nombre valide"
+      "outsideTempInvalid": "Saisissez un nombre valide",
+      "stationNameTooLong": "Nom de la station trop long (max. 150 caractères)",
+      "driverNameTooLong": "Nom du conducteur trop long (max. 100 caractères)"
     },
     "tireSet": {
       "nameRequired": "Le nom est requis"
@@ -700,7 +709,13 @@
     "generic": "Une erreur s’est produite.",
     "unexpected": "Une erreur inattendue s’est produite.",
     "actionFailed": "Impossible {{action}}. {{message}}",
-    "actionFailedCheckInput": "Impossible {{action}}. Veuillez vérifier votre saisie."
+    "actionFailedCheckInput": "Impossible {{action}}. Veuillez vérifier votre saisie.",
+    "bound": {
+      "atMost": "La valeur doit être inférieure ou égale à {{bound}}",
+      "lessThan": "La valeur doit être inférieure à {{bound}}",
+      "atLeast": "La valeur doit être supérieure ou égale à {{bound}}",
+      "moreThan": "La valeur doit être supérieure à {{bound}}"
+    }
   },
   "mustNotBeNegative": "Ne peut pas être négatif",
   "mustBeANumber": "Saisissez un nombre",

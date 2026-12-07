@@ -38,6 +38,7 @@
   "searchNoResultsTitle": "Keine Treffer",
   "searchNoResultsBody": "Versuche es mit einem anderen Spitznamen, einer anderen VIN, einem anderen Kennzeichen oder einem anderen Erinnerungstitel.",
   "searchTypeVehicle": "Fahrzeug",
+  "searchTypePolicy": "Versicherungspolice",
   "searchTypeReminder": "Erinnerung",
   "notifications": "Benachrichtigungen",
   "notificationsEmptyTitle": "Keine Benachrichtigungen",

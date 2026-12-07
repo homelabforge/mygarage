@@ -101,7 +101,13 @@
     "editContactNamed": "Editar {{name}}",
     "saveChanges": "Salvar alterações",
     "saveAction": "salvar o contato",
-    "deleteAction": "excluir o contato"
+    "deleteAction": "excluir o contato",
+    "stationSpent": "Gasto de {{amount}} em {{count}} abastecimentos",
+    "stationSpent_one": "Gasto de {{amount}} em {{count}} abastecimento",
+    "stationSpent_many": "Gasto de {{amount}} em {{count}} abastecimentos",
+    "stationSpent_other": "Gasto de {{amount}} em {{count}} abastecimentos",
+    "stationAverage": "{{kind}}: {{price}}/{{unit}}",
+    "fuelKindLiquid": "Combustível"
   },
   "supplies": {
     "title": "Suprimentos",
@@ -297,7 +303,8 @@
     "forCommunity": "para a comunidade Homelab"
   },
   "errors": {
-    "generic": "Algo deu errado. Tente novamente."
+    "generic": "Algo deu errado. Tente novamente.",
+    "readTimedOut": "A leitura deste documento demorou demais. Tente um arquivo menor ou com menos páginas. Se continuar acontecendo, o modelo de IA pode ser lento demais para ele."
   },
   "footer": "MyGarage v{{version}} - Gerenciador de manutenção de veículos auto-hospedado",
   "active": "Ativo",
@@ -661,7 +668,9 @@
       "obcInvalid": "Insira um número válido",
       "outsideTempTooLow": "A temperatura externa deve ser pelo menos {{min}}",
       "outsideTempTooHigh": "A temperatura externa deve ser no máximo {{max}}",
-      "outsideTempInvalid": "Insira um número válido"
+      "outsideTempInvalid": "Insira um número válido",
+      "stationNameTooLong": "Nome do posto muito longo (máx. 150 caracteres)",
+      "driverNameTooLong": "Nome do motorista muito longo (máx. 100 caracteres)"
     },
     "tireSet": {
       "nameRequired": "Nome obrigatório"
@@ -700,7 +709,13 @@
     "generic": "Ocorreu um erro.",
     "unexpected": "Ocorreu um erro inesperado.",
     "actionFailed": "Não foi possível {{action}}. {{message}}",
-    "actionFailedCheckInput": "Não foi possível {{action}}. Verifique os dados informados."
+    "actionFailedCheckInput": "Não foi possível {{action}}. Verifique os dados informados.",
+    "bound": {
+      "atMost": "Deve ser no máximo {{bound}}",
+      "lessThan": "Deve ser menor que {{bound}}",
+      "atLeast": "Deve ser pelo menos {{bound}}",
+      "moreThan": "Deve ser maior que {{bound}}"
+    }
   },
   "mustNotBeNegative": "Não pode ser negativo",
   "mustBeANumber": "Insira um número",
