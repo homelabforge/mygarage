@@ -176,12 +176,17 @@ test('a theme switch repaints the mounted calendar both ways and keeps its view 
   await expectPopupThemed(page)
 
   // A week on and back keeps the event in sight; the stop in between proves a
-  // non-default date survives the switch too.
+  // non-default date survives the switch too. The date picker's value tells the
+  // weeks apart: the range heading is just the month, the same for most weeks.
+  const date = page.locator('.sx__date-input')
+  const startDate = await date.inputValue()
   const forward = page.locator('.sx__forward-backward-navigation .sx__chevron-wrapper').last()
   await forward.click()
-  await expect(page.locator('.sx__range-heading')).not.toHaveText(flipped.range)
+  await expect(date).not.toHaveValue(startDate)
+  const awayDate = await date.inputValue()
   const awayRange = ((await page.locator('.sx__range-heading').textContent()) ?? '').trim()
   await flipTheme(page, start)
+  await expect(date).toHaveValue(awayDate)
   await expect(page.locator('.sx__range-heading')).toHaveText(awayRange)
   await expect(page.locator('.sx__view-selection-selected-item')).toHaveText(before.view)
   await page.locator('.sx__forward-backward-navigation .sx__chevron-wrapper').first().click()
