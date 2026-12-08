@@ -61,6 +61,7 @@ const baseVehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
 }
 
 const stats = (usage_unit: VehicleDetailStats['usage_unit']): VehicleDetailStats =>

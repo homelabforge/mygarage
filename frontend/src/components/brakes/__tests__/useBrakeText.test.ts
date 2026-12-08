@@ -46,7 +46,7 @@ function corner(extra: Partial<BrakeCorner>): BrakeCorner {
 }
 
 function overview(axis: BrakeOverview['usage_axis']): BrakeOverview {
-  return { usage_axis: axis, tracks_distance: axis === 'distance', tracks_hours: axis === 'hours', axles: [], corners: [], wheel_layout: 'four' }
+  return { usage_axis: axis, tracks_distance: axis === 'distance', tracks_hours: axis === 'hours', axles: [], corners: [], wheel_layout: 'four', no_brakes_allowed: false }
 }
 
 const summary = (c: BrakeCorner, axis: BrakeOverview['usage_axis'] = 'distance'): string => {
@@ -91,5 +91,32 @@ describe('useBrakeText labelFor', () => {
     const { result } = renderHook(() => useBrakeText())
     expect(result.current.labelFor('F')).toBe('Front')
     expect(result.current.labelFor('R')).toBe('Rear')
+  })
+
+  it('names the trailer corners', () => {
+    const { result } = renderHook(() => useBrakeText())
+    expect(result.current.labelFor('SL')).toBe('Left')
+    expect(result.current.labelFor('SR')).toBe('Right')
+    expect(result.current.labelFor('ML')).toBe('Middle Left')
+    expect(result.current.labelFor('MR')).toBe('Middle Right')
+  })
+})
+
+describe('useBrakeText typeLabel', () => {
+  it('names a trailer axle with no brakes', () => {
+    const { result } = renderHook(() => useBrakeText())
+    expect(result.current.typeLabel('disc')).toBe('Disc')
+    expect(result.current.typeLabel('drum')).toBe('Drum')
+    expect(result.current.typeLabel('none')).toBe('No brakes')
+  })
+})
+
+describe('useBrakeText axleLabel', () => {
+  it('heads every axle, a lone trailer axle just "Axle"', () => {
+    const { result } = renderHook(() => useBrakeText())
+    expect(result.current.axleLabel('front')).toBe('Front axle')
+    expect(result.current.axleLabel('middle')).toBe('Middle axle')
+    expect(result.current.axleLabel('rear')).toBe('Rear axle')
+    expect(result.current.axleLabel('single')).toBe('Axle')
   })
 })

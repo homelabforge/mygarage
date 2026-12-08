@@ -240,6 +240,7 @@ export function brakeOverview(overrides: Partial<BrakeOverview> = {}): BrakeOver
     axles: BRAKE_AXLES,
     corners: (['FL', 'FR', 'RL', 'RR'] as const).map((position) => brakeCorner(position)),
     wheel_layout: 'four',
+    no_brakes_allowed: false,
     ...overrides,
   }
 }

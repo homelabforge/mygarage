@@ -1,12 +1,15 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { Vehicle } from '../../types/vehicle'
+import type { Vehicle, VehicleUpdate } from '../../types/vehicle'
 
-/** One of the wheel layouts the backend knows (#272). */
+/** One of the wheel layouts the backend knows (#272), the trailer ones included. */
 export type WheelLayoutId = NonNullable<Vehicle['effective_wheel_layout']>
 
-/** Every layout, in the order the picker lists them. */
+/** A layout a vehicle can store. The trailer ones come from its axles and are never saved. */
+type StoredWheelLayoutId = NonNullable<VehicleUpdate['wheel_layout']>
+
+/** Every layout the picker can save, in the order it lists them. */
 export const WHEEL_LAYOUT_IDS = [
   'four',
   'two',
@@ -14,7 +17,7 @@ export const WHEEL_LAYOUT_IDS = [
   'trike_1f2r',
   'dually',
   'none',
-] as const satisfies readonly WheelLayoutId[]
+] as const satisfies readonly StoredWheelLayoutId[]
 
 interface WheelLayoutText {
   /** "Four wheels", "Two wheels (front and rear)" and so on. */
@@ -41,6 +44,9 @@ export function useWheelLayoutText(): WheelLayoutText {
       trike_1f2r: t('wheelLayout.trike_1f2r'),
       dually: t('wheelLayout.dually'),
       none: t('wheelLayout.none'),
+      trailer_single: t('wheelLayout.trailer_single'),
+      trailer_tandem: t('wheelLayout.trailer_tandem'),
+      trailer_triple: t('wheelLayout.trailer_triple'),
     }
     return {
       layoutLabel: (id) => layoutLabels[id],

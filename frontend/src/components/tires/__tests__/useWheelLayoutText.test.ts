@@ -20,7 +20,7 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ t, i18n }) }
 })
 
-import { useWheelLayoutText, type WheelLayoutId } from '../useWheelLayoutText'
+import { WHEEL_LAYOUT_IDS, useWheelLayoutText, type WheelLayoutId } from '../useWheelLayoutText'
 
 const EXPECTED: Record<WheelLayoutId, string> = {
   four: 'Four wheels',
@@ -29,6 +29,9 @@ const EXPECTED: Record<WheelLayoutId, string> = {
   trike_1f2r: 'Trike, two rear wheels',
   dually: 'Dual rear wheels (dually)',
   none: 'No wheels',
+  trailer_single: 'Single axle',
+  trailer_tandem: 'Tandem axle',
+  trailer_triple: 'Triple axle',
 }
 
 const ALL = Object.keys(EXPECTED) as WheelLayoutId[]
@@ -45,6 +48,11 @@ describe('useWheelLayoutText', () => {
     const { result } = renderHook(() => useWheelLayoutText())
     expect(result.current.autoLabel('two')).toBe('Automatic: Two wheels (front and rear)')
     expect(result.current.autoLabel('two')).toContain(result.current.layoutLabel('two'))
+    expect(result.current.autoLabel('trailer_tandem')).toBe('Automatic: Tandem axle')
+  })
+
+  it('offers only the layouts a vehicle can store, never a trailer one', () => {
+    expect([...WHEEL_LAYOUT_IDS]).toEqual(['four', 'two', 'trike_2f1r', 'trike_1f2r', 'dually', 'none'])
   })
 
   it('names the new tire positions', () => {

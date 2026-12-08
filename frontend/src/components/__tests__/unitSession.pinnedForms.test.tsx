@@ -99,6 +99,7 @@ const OVERVIEW: BrakeOverview = {
   axles: [],
   corners: [],
   wheel_layout: 'four',
+  no_brakes_allowed: false,
 }
 const JOB = {
   id: 7,

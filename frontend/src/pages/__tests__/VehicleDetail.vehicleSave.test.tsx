@@ -175,6 +175,7 @@ const vehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
 }
 
 const qeRow = (vin: string): QuickEntryVehicle => ({
@@ -190,6 +191,7 @@ const qeRow = (vin: string): QuickEntryVehicle => ({
   distance_unit: null,
   wheel_layout: null,
   effective_wheel_layout: 'four',
+  brakes_tracked: true,
 })
 
 function renderPage(client: QueryClient, path = `/vehicles/${VIN}`) {

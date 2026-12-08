@@ -178,6 +178,7 @@ const mockVehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
 }
 
 // The hero's detail-stats live on the query cache (#192), so every render needs

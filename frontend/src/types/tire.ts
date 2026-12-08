@@ -61,6 +61,7 @@ export type DistanceStatus =
   | 'no_periods'
   | 'spare_only'
   | 'odometer_rollback'
+  | 'usage_not_tracked'
 
 /** Why a wear projection is or is not available. Exhaustive. */
 export type WearStatus =
@@ -72,3 +73,4 @@ export type WearStatus =
   | 'tread_not_decreasing'
   | 'no_distance_on_tire'
   | 'unverified_mount_history'
+  | 'usage_not_tracked'
