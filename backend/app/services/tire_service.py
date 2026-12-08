@@ -60,7 +60,13 @@ from app.services.tire_results import (
     WearResult,
     WearStatus,
 )
-from app.services.usage_axis import DISTANCE, HOURS, UsageAxis, VehicleAxes
+from app.services.usage_axis import (
+    DISTANCE,
+    HOURS,
+    NO_USAGE_ON_TRAILER,
+    UsageAxis,
+    VehicleAxes,
+)
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.services.wheel_layout_service import refuse_off_layout, vehicle_wheel_layout
 from app.utils.datetime_utils import utc_now
@@ -502,9 +508,14 @@ def refuse_untracked(
 
     Runs before anything is written. A null is fine on either axis.
     """
-    if not axes.tracks("distance") and any(v is not None for v in odometers):
+    has_odometer = any(v is not None for v in odometers)
+    has_hours = any(v is not None for v in hours)
+    # A trailer takes neither, so it gets its own message, not "use the other one".
+    if axes.untracked and (has_odometer or has_hours):
+        raise HTTPException(status_code=422, detail=NO_USAGE_ON_TRAILER)
+    if not axes.tracks("distance") and has_odometer:
         raise HTTPException(status_code=422, detail=UNTRACKED_DISTANCE)
-    if not axes.tracks("hours") and any(v is not None for v in hours):
+    if not axes.tracks("hours") and has_hours:
         raise HTTPException(status_code=422, detail=UNTRACKED_HOURS)
 
 

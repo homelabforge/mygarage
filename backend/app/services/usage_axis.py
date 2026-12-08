@@ -120,6 +120,10 @@ class UsageAxis:
 DISTANCE = UsageAxis("distance", format_km)
 HOURS = UsageAxis("hours", format_hours)
 
+#: The 422 for a trailer's tire or brake write carrying either figure. It has
+#: neither meter, so pointing it at the other one would be wrong.
+NO_USAGE_ON_TRAILER = "A trailer has no odometer or hour meter, so leave both blank."
+
 
 @dataclass(frozen=True)
 class VehicleAxes:

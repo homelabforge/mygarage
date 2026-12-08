@@ -23,8 +23,9 @@ from app.models.odometer import OdometerRecord
 from app.models.reminder import Reminder
 from app.models.tire import TireReading
 from app.models.vehicle import Vehicle
-from app.services import brake_service, tire_service
+from app.services import brake_service
 from app.services.brake_service import BrakeService
+from app.services.usage_axis import NO_USAGE_ON_TRAILER
 from app.utils.household_time import household_today
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -68,6 +69,18 @@ async def _count(db: AsyncSession, model: Any, vin: str) -> int:
     ).scalar_one()
 
 
+async def _log_brakes(client: AsyncClient, headers: Headers, vin: str, **figure: str):
+    return await client.post(
+        f"/api/vehicles/{vin}/brakes/measurements",
+        headers=headers,
+        json={
+            "recorded_at": DAY,
+            "corners": [{"position": "FL", "inner_pad_mm": "6"}],
+            **figure,
+        },
+    )
+
+
 async def test_a_trailer_tire_list_tracks_nothing(
     client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
 ) -> None:
@@ -94,7 +107,7 @@ async def test_a_trailer_tire_reading_refuses_an_odometer(
             json={"recorded_at": DAY, "tread_depth_mm": "7.0", "odometer_km": "1200"},
         )
         assert refused.status_code == 422, refused.text
-        assert refused.json()["detail"] == tire_service.UNTRACKED_DISTANCE
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
         assert await _count(db_session, TireReading, vin) == readings
         assert await _count(db_session, OdometerRecord, vin) == 0
     finally:
@@ -115,7 +128,7 @@ async def test_a_trailer_tire_reading_refuses_hours(
             json={"recorded_at": DAY, "tread_depth_mm": "7.0", "engine_hours": "120.0"},
         )
         assert refused.status_code == 422, refused.text
-        assert refused.json()["detail"] == tire_service.UNTRACKED_HOURS
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
         assert await _count(db_session, TireReading, vin) == readings
         assert await _count(db_session, HoursRecord, vin) == 0
     finally:
@@ -128,19 +141,53 @@ async def test_a_trailer_brake_measurement_refuses_an_odometer(
     # A fifth wheel with no trailer details reads as a tandem: front and rear axles.
     vin = await _vehicle(client, auth_headers, "FifthWheel")
     try:
-        refused = await client.post(
-            f"/api/vehicles/{vin}/brakes/measurements",
-            headers=auth_headers,
-            json={
-                "recorded_at": DAY,
-                "odometer_km": "1200",
-                "corners": [{"position": "FL", "inner_pad_mm": "6"}],
-            },
-        )
+        refused = await _log_brakes(client, auth_headers, vin, odometer_km="1200")
         assert refused.status_code == 422, refused.text
-        assert refused.json()["detail"] == brake_service.UNTRACKED_DISTANCE
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
         assert await _count(db_session, BrakeMeasurement, vin) == 0
         assert await _count(db_session, OdometerRecord, vin) == 0
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_trailer_brake_measurement_refuses_hours(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel", secondary_usage_enabled=True)
+    try:
+        refused = await _log_brakes(client, auth_headers, vin, engine_hours="120.0")
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
+        assert await _count(db_session, BrakeMeasurement, vin) == 0
+        assert await _count(db_session, HoursRecord, vin) == 0
+    finally:
+        await _drop(db_session, vin)
+
+
+@pytest.mark.parametrize(
+    ("vehicle_type", "usage_unit", "figure", "detail"),
+    [
+        ("ATV", "hours", {"odometer_km": "1200"}, brake_service.UNTRACKED_DISTANCE),
+        ("Car", "distance", {"engine_hours": "120.0"}, brake_service.UNTRACKED_HOURS),
+    ],
+    ids=["odometer_on_hours", "hours_on_distance"],
+)
+async def test_a_motor_vehicle_keeps_its_brake_messages(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    vehicle_type: str,
+    usage_unit: str,
+    figure: dict[str, str],
+    detail: str,
+) -> None:
+    # Only a trailer gets the "leave both blank" copy. test_tire_hours pins the tire side.
+    vin = await _vehicle(client, auth_headers, vehicle_type, usage_unit=usage_unit)
+    try:
+        refused = await _log_brakes(client, auth_headers, vin, **figure)
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == detail
+        assert await _count(db_session, BrakeMeasurement, vin) == 0
     finally:
         await _drop(db_session, vin)
 

@@ -51,7 +51,7 @@ from app.services.brake_wear import (
 )
 from app.services.reminder_service import start_readings
 from app.services.tire_service import TireService
-from app.services.usage_axis import UsageAxis, VehicleAxes
+from app.services.usage_axis import NO_USAGE_ON_TRAILER, UsageAxis, VehicleAxes
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.services.wheel_layout_service import refuse_off_layout, vehicle_wheel_layout
 from app.utils.household_time import household_today
@@ -131,6 +131,9 @@ def _refuse_untracked(
     axes: VehicleAxes, odometer_km: object | None, engine_hours: object | None
 ) -> None:
     """422 a brake write carrying a figure for an axis the vehicle doesn't track. A null is fine."""
+    # A trailer takes neither, so it gets its own message, not "use the other one".
+    if axes.untracked and (odometer_km is not None or engine_hours is not None):
+        raise HTTPException(status_code=422, detail=NO_USAGE_ON_TRAILER)
     if odometer_km is not None and not axes.tracks("distance"):
         raise HTTPException(status_code=422, detail=UNTRACKED_DISTANCE)
     if engine_hours is not None and not axes.tracks("hours"):

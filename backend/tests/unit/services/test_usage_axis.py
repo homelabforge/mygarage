@@ -135,6 +135,7 @@ def test_a_trailer_tracks_no_hours_either() -> None:
     for unit, secondary in (("hours", False), ("distance", True)):
         axes = VehicleAxes.for_vehicle(unit, secondary, vehicle_type="Trailer")
         assert axes.captured == () and axes.untracked
+        assert axes.primary.kind == "distance"
 
 
 def test_a_motor_vehicle_still_tracks_distance() -> None:
