@@ -3,7 +3,16 @@ import { useTranslation } from 'react-i18next'
 import { Plus, Trash2, Gauge, AlertTriangle, Pencil, RotateCw, Layers, Disc, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDateForDisplay, formatDateForInput } from '../utils/dateUtils'
-import type { MountedPosition, Tire, TireMountPeriod, TirePosition, TireReading, TireSet } from '../types/tire'
+import {
+  distanceStatusOf,
+  wearStatusOf,
+  type MountedPosition,
+  type Tire,
+  type TireMountPeriod,
+  type TirePosition,
+  type TireReading,
+  type TireSet,
+} from '../types/tire'
 import {
   useTires,
   useCreateTire,
@@ -492,7 +501,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
               : '')
         : '—'
 
-    switch (tire.wear_status) {
+    // No default, so a new WearStatus is a tsc error here.
+    switch (wearStatusOf(tire)) {
       case 'projected':
         return projection()
       case 'at_or_below_minimum':
@@ -512,12 +522,14 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
         return tire.usage_axis === 'hours'
           ? t('tireList.wear.needsMountHours')
           : t('tireList.wear.needsMountOdometer')
-      default:
+      case 'usage_not_tracked':
+        return t('tireList.wear.usageNotTracked')
+      case null:
         // No status on the payload at all: a response cached by a client that
-        // predates v3.3.0, or any future member this switch has not learned
-        // yet. Fall back to the number if one is present rather than hiding a
-        // figure the server did send -- an unknown status is a reason to stop
-        // explaining, not a reason to withhold.
+        // predates v3.3.0, or a member from a newer server that this build has
+        // not learned yet. Fall back to the number if one is present rather
+        // than hiding a figure the server did send -- an unknown status is a
+        // reason to stop explaining, not a reason to withhold.
         return projection()
     }
   }
@@ -530,7 +542,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       tire.usage_axis === 'hours'
         ? t('tireList.distance.nothingBoundedHours')
         : t('tireList.distance.nothingBounded')
-    switch (tire.distance_status) {
+    switch (distanceStatusOf(tire)) {
       case 'complete':
         return total != null ? usageText(tire, total) : '—'
       case 'incomplete':
@@ -548,7 +560,9 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
         return t('tireList.distance.spareOnly')
       case 'odometer_rollback':
         return t('tireList.distance.rollback')
-      default:
+      case 'usage_not_tracked':
+        return t('tireList.wear.usageNotTracked')
+      case null:
         return '—'
     }
   }
@@ -571,6 +585,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
     const bound = onHours ? p.mounted_hours : p.mounted_odometer_km
     const odometer = bound != null ? usageText(tire, bound) : null
     if (date && odometer) return t('tireList.mountedLine', { date, odometer })
+    // A trailer has no odometer to be unknown. One saved back when it was a car still shows.
+    if (!tracksDistance && !tracksHours && !odometer) return date ?? t('tireList.dateUnknown')
     if (date) {
       return onHours
         ? t('tireList.mountedDateOnlyHours', { date })

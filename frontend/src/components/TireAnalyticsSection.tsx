@@ -31,7 +31,7 @@ import {
 } from 'recharts'
 
 import api from '@/services/api'
-import type { Tire, TireReading } from '@/types/tire'
+import { distanceStatusOf, wearStatusOf, type Tire, type TireReading } from '@/types/tire'
 import type { components } from '@/types/api.generated'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../utils/dateUtils'
@@ -104,6 +104,11 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
   const onHours = data?.usage_axis === 'hours'
   const usageText = (value: number | string): string =>
     onHours ? formatHours(value) : u.distance.format(num(value))
+  /* The server only says usage_not_tracked on a vehicle with no odometer or hour
+     meter (a trailer), so one tire saying it settles it for the lot. */
+  const untracked = tires.some(
+    (tire) => wearStatusOf(tire) === 'usage_not_tracked' || distanceStatusOf(tire) === 'usage_not_tracked'
+  )
 
   const label = (tire: Tire): string => {
     const where = tire.position ?? t('vehicle.tires.inStorage')
@@ -210,10 +215,10 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
     }
   })()
 
-  /** What to show for a projection, per `WearStatus`. Exhaustive by design. */
+  /** What to show for a projection, per `WearStatus`. Exhaustive by design: no default, so a new one is a tsc error. */
   const projection = (tire: Tire): string => {
     const remaining = tire.projected_usage_remaining ?? tire.projected_km_remaining
-    switch (tire.wear_status) {
+    switch (wearStatusOf(tire)) {
       case 'projected':
         return remaining != null
           ? `~${usageText(remaining)}` +
@@ -239,7 +244,12 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
         return onHours
           ? t('vehicle.tires.actionMountHours', { count: 1 })
           : t('vehicle.tires.actionMountOdometer', { count: 1 })
-      default:
+      // The tire card's line, borrowed so there's one string to translate.
+      case 'usage_not_tracked':
+        return t('vehicles:tireList.wear.usageNotTracked')
+      // No wear measured yet. This always fell to the dash, and still does.
+      case 'tread_not_decreasing':
+      case null:
         return '—'
     }
   }
@@ -252,7 +262,7 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
     const mountPrompt = onHours
       ? t('vehicle.tires.actionMountHours', { count: 1 })
       : t('vehicle.tires.actionMountOdometer', { count: 1 })
-    switch (tire.distance_status) {
+    switch (distanceStatusOf(tire)) {
       case 'complete':
         return total != null ? usageText(total) : '—'
       case 'incomplete':
@@ -260,13 +270,17 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
           ? `${usageText(known)} (${since ? formatDateForDisplay(since) : ''})`
           : mountPrompt
       case 'nothing_bounded':
-      case 'no_periods':
         return mountPrompt
+      case 'no_periods':
+        // A trailer has no mount odometer to record, it just hasn't been mounted. Same words as the card.
+        return untracked ? t('vehicles:tireList.distance.noPeriods') : mountPrompt
       case 'spare_only':
         return t('vehicle.tires.inStorage')
       case 'odometer_rollback':
         return '—'
-      default:
+      case 'usage_not_tracked':
+        return t('vehicles:tireList.wear.usageNotTracked')
+      case null:
         return '—'
     }
   }
@@ -304,8 +318,9 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
           </p>
           {/* Explained once, not per tire: an open period's upper bound is the
               vehicle's latest odometer or hour meter record, so with none there
-              is no figure for any fitted tire however complete its history. */}
-          {(data?.has_usage_record ?? data?.has_odometer_record) === false && (
+              is no figure for any fitted tire however complete its history.
+              A trailer never gets one, so it isn't told to log one. */}
+          {!untracked && (data?.has_usage_record ?? data?.has_odometer_record) === false && (
             <p className="mt-2 flex items-start gap-2 text-sm text-garage-text-muted">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               {onHours ? t('vehicle.tires.noHoursRecord') : t('vehicle.tires.noOdometerRecord')}

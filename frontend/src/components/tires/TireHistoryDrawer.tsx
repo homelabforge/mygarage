@@ -118,19 +118,40 @@ export default function TireHistoryDrawer({
     v != null ? formatHours(v) : t('tireList.hoursUnknown')
   const day = (v: string | null | undefined): string =>
     v ? formatDateForDisplay(v) : t('tireList.dateUnknown')
+  /* A trailer reads neither, so nothing on it is "unknown". Whatever got saved
+     back when it was a car or a tractor is history, so that still shows. */
+  const untracked = !tracksDistance && !tracksHours
+  const figuresAt = (o: number | string | null | undefined, h: number | string | null | undefined): string[] =>
+    untracked
+      ? [...(o != null ? [odometer(o)] : []), ...(h != null ? [hoursText(h)] : [])]
+      : [...(tracksDistance ? [odometer(o)] : []), ...(tracksHours ? [hoursText(h)] : [])]
   const bound = (
     d: string | null | undefined,
     o: number | string | null | undefined,
     h: number | string | null | undefined
   ): string => {
-    const figures = [...(tracksDistance ? [odometer(o)] : []), ...(tracksHours ? [hoursText(h)] : [])]
-    return `${day(d)} @ ${figures.join(' · ')}`
+    const figures = figuresAt(o, h)
+    return figures.length > 0 ? `${day(d)} @ ${figures.join(' · ')}` : day(d)
   }
-  /* A period with a figure on the other axis only: the vehicle switched, or one was left out. */
+  const firstInstalled = (date: string, period: TireMountPeriod): string => {
+    if (!untracked) {
+      return t('tireList.firstInstalled', {
+        date,
+        odometer: axis === 'hours' ? hoursText(period.mounted_hours) : odometer(period.mounted_odometer_km),
+      })
+    }
+    const figures = figuresAt(period.mounted_odometer_km, period.mounted_hours)
+    return figures.length > 0
+      ? t('tireList.firstInstalled', { date, odometer: figures.join(' · ') })
+      : t('tireList.firstInstalledDateOnly', { date })
+  }
+  /* A period with a figure on the other axis only: the vehicle switched, or one was left out.
+     A trailer takes neither, so there's nothing to add. */
   const missingAxis =
-    axis === 'hours'
+    !untracked &&
+    (axis === 'hours'
       ? periods.some((p) => p.mounted_odometer_km != null && p.mounted_hours == null)
-      : periods.some((p) => p.mounted_hours != null && p.mounted_odometer_km == null)
+      : periods.some((p) => p.mounted_hours != null && p.mounted_odometer_km == null))
 
   /* For a reading that shouldn't be there at all; a wrong value is fixed with
      Edit, which keeps the reading. The confirm portals above this drawer. */
@@ -180,11 +201,7 @@ export default function TireHistoryDrawer({
           )}
           <p className="text-sm">
             {tire?.installed_date && first
-              ? t('tireList.firstInstalled', {
-                  date: formatDateForDisplay(tire.installed_date),
-                  odometer:
-                    axis === 'hours' ? hoursText(first.mounted_hours) : odometer(first.mounted_odometer_km),
-                })
+              ? firstInstalled(formatDateForDisplay(tire.installed_date), first)
               : t('tireList.firstInstalledUnknown')}
           </p>
           {periods.length === 0 ? (

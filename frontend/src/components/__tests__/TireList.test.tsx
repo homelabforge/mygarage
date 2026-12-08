@@ -77,6 +77,7 @@ vi.mock('../../hooks/useUnitPreference', () => {
 import TireList from '../TireList'
 import { FOUR_LAYOUT } from '../../__tests__/factories'
 import { answerConfirm, escapeConfirm, withConfirm } from '../../__tests__/confirmHelpers'
+import { formatDateForDisplay } from '../../utils/dateUtils'
 
 const STORED_FL_TIRE = {
   id: 1,
@@ -998,5 +999,110 @@ describe('TireList – mount and dismount', () => {
     render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
 
     expect(screen.getByText('tireList.distance.nothingBounded')).toBeTruthy()
+  })
+})
+
+describe('TireList on a trailer', () => {
+  // What the server sends for a trailer: nothing tracked, so every status that
+  // needed an odometer reads usage_not_tracked and no period is left to fix.
+  const TRAILER = {
+    positions: ['SL', 'SR', 'SPARE'],
+    rotates: false,
+    wheel_layout: 'trailer_single',
+    usage_axis: 'distance',
+    tracks_distance: false,
+    tracks_hours: false,
+  }
+  const OPEN = {
+    id: 21,
+    position: 'SL',
+    mounted_on: '2026-05-02',
+    dismounted_on: null,
+    mounted_odometer_km: null,
+    dismounted_odometer_km: null,
+    mounted_hours: null,
+    dismounted_hours: null,
+    is_assumed: false,
+    observed_active_on: null,
+    notes: null,
+  }
+  const trailerTire = (overrides: Record<string, unknown> = {}) => ({
+    ...STORED_FL_TIRE,
+    position: 'SL',
+    usage_axis: 'distance',
+    wear_status: 'usage_not_tracked',
+    distance_status: 'usage_not_tracked',
+    blocking_period_ids: [],
+    history_faults: [],
+    mount_periods: [OPEN],
+    ...overrides,
+  })
+  const show = (tires: unknown[], layout: Record<string, unknown> = TRAILER): void => {
+    useTiresMock.mockReturnValue({ data: { tires, total: tires.length, ...layout }, isLoading: false, error: null })
+    render(<TireList vin="1HGCM82633A004352" />, { wrapper: withConfirm })
+  }
+  const row = (label: string): string | null | undefined => screen.getByText(label).nextElementSibling?.textContent
+
+  beforeEach(() => {
+    useUpsertTireMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useDeleteTireMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  })
+
+  it('a trailer tire says there is no odometer and offers no fix', () => {
+    show([trailerTire()])
+    expect(row('tireList.projection')).toBe('tireList.wear.usageNotTracked')
+    expect(row('tireList.distanceOnTire')).toBe('tireList.wear.usageNotTracked')
+    expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
+    // The mount line is the date, with no "odometer unknown" after it.
+    expect(row('tireList.mountedOn')).toBe(formatDateForDisplay('2026-05-02'))
+    expect(screen.queryByText(/mountedDateOnly|mountedUnknown|odometerUnknown/)).toBeNull()
+  })
+
+  it('a stored trailer tire says so too', () => {
+    show([trailerTire({ position: null, mount_periods: [{ ...OPEN, dismounted_on: '2026-09-01' }] })])
+    expect(row('tireList.distanceOnTire')).toBe('tireList.wear.usageNotTracked')
+    expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
+  })
+
+  it('a trailer mount with no date either just says the date is unknown', () => {
+    show([trailerTire({ mount_periods: [{ ...OPEN, mounted_on: null }] })])
+    expect(row('tireList.mountedOn')).toBe('tireList.dateUnknown')
+  })
+
+  it.each([
+    ['with', '2026-05-02', 'tireList.mountedLine'],
+    ['without', null, 'tireList.mountedOdometerOnly'],
+  ])('a trailer tire mounted back when it was a car keeps that odometer, %s a date', (_, mounted_on, line) => {
+    // Guard, passes before the change. That figure is history, so it still shows.
+    show([trailerTire({ mount_periods: [{ ...OPEN, mounted_on, mounted_odometer_km: '30000.00' }] })])
+    expect(row('tireList.mountedOn')).toBe(line)
+  })
+
+  it('a trailer tire keeps its thickness statuses', () => {
+    // Guard, passes before the change: the line follows the status, not the vehicle.
+    show([
+      trailerTire({ wear_status: 'at_or_below_minimum', distance_status: 'no_periods', mount_periods: [] }),
+    ])
+    expect(row('tireList.projection')).toBe('tireList.wear.replaceNow')
+    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.noPeriods')
+  })
+
+  it('a status this build does not know still shows the figure the server sent', () => {
+    // Guard, passes before the change: an unknown status reads as it always did.
+    show(
+      [
+        {
+          ...STORED_FL_TIRE,
+          wear_status: 'from_a_newer_server',
+          distance_status: 'from_a_newer_server',
+          projected_km_remaining: '16093.44',
+          mount_periods: [],
+        },
+      ],
+      FOUR_LAYOUT,
+    )
+    expect(row('tireList.projection')).toBe('~10,000 mi')
+    expect(row('tireList.distanceOnTire')).toBe('—')
   })
 })

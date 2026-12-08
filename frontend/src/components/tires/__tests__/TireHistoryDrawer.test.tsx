@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type React from 'react'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 
 const useDeleteReadingMock = vi.fn()
@@ -41,8 +42,30 @@ vi.mock('../../../hooks/useUnitPreference', () => ({
   }),
 }))
 
+/* The global mock hands back bare keys and drops the values, so a period's
+   bounds never reach the page. The trailer tests flip this to the real English
+   to read them; every other test still gets bare keys. */
+const i18n = vi.hoisted(() => ({ english: false }))
+vi.mock('react-i18next', async () => {
+  const { enT } = await import('@/__tests__/i18nEn')
+  const lang = { language: 'en', changeLanguage: () => Promise.resolve() }
+  const bare = (key: string): string => key
+  const english = new Map<string, ReturnType<typeof enT>>()
+  return {
+    useTranslation: (ns = 'common') => {
+      if (!i18n.english) return { t: bare, i18n: lang }
+      const t = english.get(ns) ?? enT(ns, { strict: true })
+      english.set(ns, t)
+      return { t, i18n: lang }
+    },
+    Trans: ({ children }: { children: React.ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
+
 import TireHistoryDrawer, { needsFix, needsOdometer } from '../TireHistoryDrawer'
 import { answerConfirm, escapeConfirm, withConfirm } from '../../../__tests__/confirmHelpers'
+import { formatDateForDisplay } from '../../../utils/dateUtils'
 
 const VIN = '1HGCM82633A004352'
 const labelFor = (p: string | null | undefined) => (p == null ? 'stored' : `pos-${p}`)
@@ -359,5 +382,58 @@ describe('TireHistoryDrawer', () => {
     render(<TireHistoryDrawer tire={tire({ mount_periods: [], readings: [], blocking_period_ids: [] }) as never} open onClose={vi.fn()} onEditPeriod={vi.fn()} onEditReading={vi.fn()} onAddPeriod={onAddPeriod} labelFor={labelFor} vin={VIN} />, { wrapper: withConfirm })
     fireEvent.click(drawer().getByText('tireList.addPastPeriod'))
     expect(onAddPeriod).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('TireHistoryDrawer on a trailer', () => {
+  beforeEach(() => {
+    i18n.english = true
+  })
+  afterEach(() => {
+    i18n.english = false
+  })
+
+  const day = (iso: string): string => formatDateForDisplay(iso)
+  const show = (shown: ReturnType<typeof tire>, tracks = { tracksDistance: false, tracksHours: false }): void => {
+    render(<TireHistoryDrawer tire={shown as never} open onClose={vi.fn()} onEditPeriod={vi.fn()} onEditReading={vi.fn()} onAddPeriod={vi.fn()} labelFor={labelFor} vin={VIN} {...tracks} />, { wrapper: withConfirm })
+  }
+  const period = (id: number, overrides: Record<string, unknown>) => ({
+    ...OPEN,
+    id,
+    mounted_odometer_km: null,
+    mounted_hours: null,
+    dismounted_hours: null,
+    notes: null,
+    ...overrides,
+  })
+
+  it('a period without an odometer shows its date alone', () => {
+    const closed = period(1, { mounted_on: '2026-03-01', dismounted_on: '2026-04-01' })
+    const current = period(2, { mounted_on: '2026-04-02' })
+    show(tire({ installed_date: '2026-03-01', blocking_period_ids: [], mount_periods: [closed, current] }))
+    expect(within(drawer().getByTestId('period-1')).getByText(`${day('2026-03-01')} to ${day('2026-04-01')}`)).toBeInTheDocument()
+    expect(within(drawer().getByTestId('period-2')).getByText(`since ${day('2026-04-02')}`)).toBeInTheDocument()
+    expect(drawer().getByText(`First installed ${day('2026-03-01')}`)).toBeInTheDocument()
+    expect(drawer().queryByText(/@|unknown/)).toBeNull()
+  })
+
+  it('a period from back when it was a car keeps its odometer', () => {
+    // That reading is history, so it stays. Only a missing one goes quiet.
+    show(tire({ installed_date: '2026-01-15', blocking_period_ids: [], mount_periods: [period(2, { mounted_on: '2026-01-15', mounted_odometer_km: '30000.00' })] }))
+    expect(drawer().getByText(`since ${day('2026-01-15')} @ 30,000 km`)).toBeInTheDocument()
+    expect(drawer().getByText(`First installed ${day('2026-01-15')} @ 30,000 km`)).toBeInTheDocument()
+  })
+
+  it('a period from back when it was a tractor keeps its hours and asks for no odometer', () => {
+    show(tire({ blocking_period_ids: [], mount_periods: [period(2, { mounted_on: '2026-01-15', mounted_hours: '120.0' })] }))
+    expect(drawer().getByText(`since ${day('2026-01-15')} @ 120.0 hr`)).toBeInTheDocument()
+    expect(drawer().queryByText(/odometer/i)).toBeNull()
+  })
+
+  it('a car still says which bound is unknown', () => {
+    // Guard, passes before the change: only a vehicle with nothing to read goes quiet.
+    show(tire({ installed_date: '2026-04-02', blocking_period_ids: [], mount_periods: [period(2, { mounted_on: '2026-04-02' })] }), { tracksDistance: true, tracksHours: false })
+    expect(drawer().getByText(`since ${day('2026-04-02')} @ odometer unknown`)).toBeInTheDocument()
+    expect(drawer().getByText(`First installed ${day('2026-04-02')} @ odometer unknown`)).toBeInTheDocument()
   })
 })

@@ -56,11 +56,14 @@ vi.mock('recharts', () => {
 
 /* The global mock returns the bare key, which would hide the DOT code and the
  * number. So the legend keys render their real English template here, and
- * everything else stays a bare key like every other test expects. */
+ * everything else stays a bare key like every other test expects. The trailer
+ * line is borrowed from vehicles, so a vehicles: key reads its real English too. */
 vi.mock('react-i18next', async () => {
   const en = (await import('../../locales/en/analytics.json')).default
+  const borrowed = (await import('@/__tests__/i18nEn')).enT('analytics', { strict: true })
   const tires = en.vehicle.tires as Record<string, string>
   const t = (key: string, opts?: Record<string, unknown>): string => {
+    if (key.startsWith('vehicles:')) return borrowed(key, opts)
     const leaf = key.replace('vehicle.tires.', '')
     if (!leaf.startsWith('trendSeries') || !(leaf in tires)) return key
     return tires[leaf].replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(opts?.[name]))
@@ -701,5 +704,61 @@ describe('TireAnalyticsSection tread chart readout (fix round 1)', () => {
     const width = chart.chrome.yAxis?.width
     expect(typeof width).toBe('number')
     expect(width as number).toBeGreaterThanOrEqual(60)
+  })
+})
+
+describe('TireAnalyticsSection on a trailer', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const NO_ODOMETER = 'No odometer on a trailer, so no wear estimate'
+  const PROMPTS = /actionMount(Odometer|Hours)|actionReading(Odometer|Hours)|noOdometerRecord|noHoursRecord/
+  // A trailer's summary: the server counts nothing to prompt for, and it never has an odometer record.
+  const summary = (tires: unknown[], records = false) =>
+    apiGet.mockResolvedValue({
+      data: {
+        readiness: { ...EMPTY_READINESS, total: tires.length },
+        usage_axis: 'distance',
+        has_usage_record: records,
+        has_odometer_record: records,
+        tires,
+      },
+    })
+  /** The projection and distance cells of the one tire's row. */
+  const cells = async (): Promise<[string | null, string | null]> => {
+    render(<TireAnalyticsSection vin={VIN} />)
+    const tds = (await screen.findByText(/Michelin/)).closest('tr')?.querySelectorAll('td')
+    return [tds?.[2]?.textContent ?? null, tds?.[3]?.textContent ?? null]
+  }
+
+  it('analytics shows no odometer prompt for a trailer', async () => {
+    summary([tire({ wear_status: 'usage_not_tracked', distance_status: 'usage_not_tracked' })])
+    expect(await cells()).toEqual([NO_ODOMETER, NO_ODOMETER])
+    expect(screen.queryByText(PROMPTS)).toBeNull()
+    expect(screen.getByText('vehicle.tires.allAnswered')).toBeInTheDocument()
+  })
+
+  it('a trailer tire with no mount yet asks for no mount odometer', async () => {
+    summary([tire({ wear_status: 'usage_not_tracked', distance_status: 'no_periods' })])
+    expect(await cells()).toEqual([NO_ODOMETER, 'Not recorded yet'])
+    expect(screen.queryByText(PROMPTS)).toBeNull()
+  })
+
+  it('a trailer tire with no minimum set still gets no odometer prompt', async () => {
+    // Its wear status is one a trailer keeps, so only the distance says it's a trailer.
+    summary([tire({ wear_status: 'no_minimum_set', distance_status: 'usage_not_tracked' })])
+    expect((await cells())[1]).toBe(NO_ODOMETER)
+    expect(screen.queryByText(PROMPTS)).toBeNull()
+  })
+
+  it('a car tire with no mount yet still asks for a mount odometer', async () => {
+    // Guard, passes before the change. Only a vehicle that reads usage_not_tracked goes quiet.
+    summary([tire({ wear_status: 'no_minimum_set', distance_status: 'no_periods' })], true)
+    expect((await cells())[1]).toBe('vehicle.tires.actionMountOdometer')
+  })
+
+  it('a status this build does not know reads as a dash, as before', async () => {
+    // Guard, passes before the change.
+    summary([tire({ wear_status: 'from_a_newer_server', distance_status: 'from_a_newer_server' })], true)
+    expect(await cells()).toEqual(['—', '—'])
   })
 })

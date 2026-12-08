@@ -1503,6 +1503,7 @@
     "exportToCSV": "Export every tire to CSV",
     "exporting": "Exporting...",
     "firstInstalled": "First installed {{date}} @ {{odometer}}",
+    "firstInstalledDateOnly": "First installed {{date}}",
     "firstInstalledUnknown": "First installed: unknown",
     "fix": "Fix",
     "history": "History",
