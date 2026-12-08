@@ -483,7 +483,8 @@ class TireResponse(TireBase):
     # Estimated calendar date of wear-out. Null even on a successful projection
     # when the two readings are same-day, so it is not a proxy for "projected".
     projected_wear_date: date_type | None = None
-    # Why a projection is or is not available. See WearStatus.
+    # Why a projection is or is not available. See WearStatus, plus
+    # `usage_not_tracked` on a vehicle with no meter, like a trailer.
     wear_status: str | None = None
     # Distance driven ON THIS TIRE, summed over its mount periods.
     distance_km: Decimal | None = None
@@ -491,7 +492,8 @@ class TireResponse(TireBase):
     # runs from. Non-null for `incomplete`.
     known_distance_km: Decimal | None = None
     known_distance_since: date_type | None = None
-    # Why the distance is or is not available. See DistanceStatus.
+    # Why the distance is or is not available. See DistanceStatus, plus
+    # `usage_not_tracked` on a vehicle with no meter, like a trailer.
     distance_status: str | None = None
     #: Which reading the figures run on: the hour meter on an hours-only vehicle (#217).
     usage_axis: UsageAxisName = "distance"
