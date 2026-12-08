@@ -73,6 +73,9 @@ REMINDER_SOURCE: dict[Axle, str] = {
 NO_BRAKES_ON_AXLE = "This axle has no brakes"
 #: The 422 for No brakes on a motor vehicle's axle.
 NO_BRAKES_ON_MOTOR_VEHICLE = "Only a trailer axle can be set to no brakes"
+#: The 409 for a disc or drum setup on a trailer with no brakes. Every read
+#: says none there, so the saved row would never show.
+NO_BRAKES_ON_TRAILER = "This trailer has no brakes. Set its Brake Type first."
 
 _LOW = (BrakeCondition.DUE_SOON, BrakeCondition.REPLACE_NOW)
 #: What the corners are judged on. The rotor and drum limits only flag a figure.
@@ -706,7 +709,8 @@ class BrakeService:
         """Save an axle's setup. Measurements of the other brake type stay in history.
 
         Only an axle the vehicle lists: its layout's, or one that still has
-        history. Only a trailer's can be set to no brakes.
+        history. Only a trailer's can be set to no brakes, and a trailer with
+        no brakes takes nothing else.
         """
         from app.services.auth import get_vehicle_or_403
 
@@ -719,6 +723,8 @@ class BrakeService:
             raise HTTPException(status_code=422, detail=f"This vehicle has no {axle} axle")
         if data.brake_type == "none" and not wheels.is_trailer:
             raise HTTPException(status_code=422, detail=NO_BRAKES_ON_MOTOR_VEHICLE)
+        if data.brake_type != "none" and not wheels.brakes_tracked:
+            raise HTTPException(status_code=409, detail=NO_BRAKES_ON_TRAILER)
         row = (
             await self.db.execute(
                 select(BrakeAxle).where(BrakeAxle.vin == vin, BrakeAxle.axle == axle)

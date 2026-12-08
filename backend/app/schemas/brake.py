@@ -14,15 +14,18 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.constants.wheel_layouts import Axle, AxleBrakeType, BrakePosition, WheelLayoutId
+from app.constants.wheel_layouts import (
+    Axle,
+    AxleBrakeType,
+    BrakePosition,
+    BrakeType,
+    WheelLayoutId,
+)
 from app.schemas._figures import to_stored_hundredth
 from app.schemas._nullability import reject_null
 from app.schemas.tire import HoursFigure, UsageAxisName
 from app.utils.household_time import household_today
 
-#: A brake job's type: a job is always on brakes. An axle can also have none
-#: (`AxleBrakeType`, a trailer's).
-BrakeType = Literal["disc", "drum"]
 Surface = Literal["replaced", "resurfaced"]
 BrakeConditionName = Literal["ok", "due_soon", "replace_now", "unknown"]
 BrakeWearStatusName = Literal[
@@ -316,8 +319,10 @@ class BrakeCornerResponse(BaseModel):
     #: The newest job of any type, for history: not where the estimate starts.
     last_job: BrakeJobResponse | None = None
     #: Newest first.
-    measurements: list[BrakeMeasurementResponse] = Field(default_factory=list)
-    jobs: list[BrakeJobResponse] = Field(default_factory=list)
+    measurements: list[BrakeMeasurementResponse] = Field(
+        default_factory=list[BrakeMeasurementResponse]
+    )
+    jobs: list[BrakeJobResponse] = Field(default_factory=list[BrakeJobResponse])
 
 
 class BrakeOverviewResponse(BaseModel):

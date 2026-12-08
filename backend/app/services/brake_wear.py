@@ -39,14 +39,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
-from typing import Literal, TypeIs, get_args
+from typing import TypeIs, get_args
 
-from app.constants.wheel_layouts import BRAKE_AXLE_OF, Axle, AxleBrakeType
+from app.constants.wheel_layouts import BRAKE_AXLE_OF, Axle, AxleBrakeType, BrakeType
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement
 from app.services.usage_axis import UsageAxis
-
-#: A brake job's type, and what pad history can show. Only an axle can have none.
-BrakeType = Literal["disc", "drum"]
 
 #: Every axle, in vocabulary order. Not the axles a vehicle has: those come
 #: from its layout (`layout_axles`).

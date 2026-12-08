@@ -31,6 +31,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 Headers = dict[str, str]
 NO_BRAKES = "This axle has no brakes"
+NO_BRAKES_ON_TRAILER = "This trailer has no brakes. Set its Brake Type first."
 #: Drum shoes, on the usual 1.50 / 5.00 limits: OK above 2.38, due soon at or under it.
 OK_SHOE = {"shoe_mm": "4.0"}
 LOW_SHOE = {"shoe_mm": "2.0"}
@@ -588,6 +589,53 @@ async def test_axle_setup_refuses_an_axle_the_vehicle_lacks(
     finally:
         await _drop(db_session, car)
         await _drop(db_session, trailer)
+
+
+@pytest.mark.parametrize(
+    ("vehicle_type", "details", "axle"),
+    [
+        ("Trailer", None, "single"),
+        ("FifthWheel", {"brake_type": "None", "axle_count": 2}, "front"),
+    ],
+    ids=["plain-trailer-no-details", "brake-type-none"],
+)
+async def test_an_unbraked_trailer_takes_no_axle_setup(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    vehicle_type: str,
+    details: dict[str, Any] | None,
+    axle: str,
+) -> None:
+    # Every read says none here, so a saved disc or drum would never show up.
+    vin = await _vehicle(client, auth_headers, vehicle_type)
+    try:
+        if details is not None:
+            await _trailer(client, auth_headers, vin, **details)
+        for brake_type in ("disc", "drum"):
+            refused = await _set_axle(client, auth_headers, vin, axle, brake_type)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"] == NO_BRAKES_ON_TRAILER
+        assert await _count(db_session, BrakeAxle, vin) == 0
+        assert _axles(await _overview(client, auth_headers, vin))[0] == (axle, "none", False)
+
+        # No brakes still saves, as it always has. It reads the same until the
+        # trailer gets a Brake Type, then the saved row wins.
+        saved = await _set_axle(client, auth_headers, vin, axle, "none")
+        assert saved.status_code == 200, saved.text
+        assert _axles(saved.json())[0] == (axle, "none", False)
+        db_session.expire_all()
+        stored = await db_session.execute(
+            select(BrakeAxle.axle, BrakeAxle.brake_type).where(BrakeAxle.vin == vin)
+        )
+        assert stored.all() == [(axle, "none")]
+        if details is None:
+            await _trailer(client, auth_headers, vin, brake_type="Electric")
+        else:
+            await _retrailer(client, auth_headers, vin, brake_type="Electric")
+        assert _axles(await _overview(client, auth_headers, vin))[0] == (axle, "none", True)
+    finally:
+        await _drop(db_session, vin)
 
 
 async def test_saving_an_untouched_guess_is_no_evidence(

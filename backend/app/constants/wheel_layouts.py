@@ -28,8 +28,10 @@ TirePosition = Literal[
 BrakePosition = Literal["FL", "FR", "RL", "RR", "F", "R", "SL", "SR", "ML", "MR"]
 #: The brake schemas and wear math share this one. `single` is a one-axle trailer's.
 Axle = Literal["front", "middle", "rear", "single"]
+#: A brake job's type, and what pad history can show: a job is always on brakes.
+BrakeType = Literal["disc", "drum"]
 #: What an axle's brakes are. Only a trailer axle can have none.
-AxleBrakeType = Literal["disc", "drum", "none"]
+AxleBrakeType = Literal[BrakeType, "none"]
 
 #: Towed, no engine, no odometer. `schemas.vehicle` re-exports it.
 TRAILER_TYPES: frozenset[str] = frozenset({"Trailer", "FifthWheel", "TravelTrailer"})
