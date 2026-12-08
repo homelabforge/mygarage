@@ -30,6 +30,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.fuel import CARTE_GRISE_ENERGY_CODES
@@ -442,6 +443,10 @@ async def apply_to_vehicle(
     if update:
         await VehicleService(db).update_vehicle(vehicle.vin, VehicleUpdate(**update), current_user)
         await db.refresh(vehicle)
+        # A sync after the save that fails rolls back, which expires the user too,
+        # and the tax records get written as them next.
+        if current_user is not None and inspect(current_user).expired:
+            await db.refresh(current_user)
 
     if result.inspection_due_date is not None:
         outcome.inspection_due_recorded = await record_inspection_due(

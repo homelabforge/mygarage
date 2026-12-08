@@ -24,6 +24,8 @@ from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.document import Document
@@ -34,7 +36,10 @@ from app.models.service_visit import ServiceVisit
 from app.models.tax import TaxRecord
 from app.models.vehicle import Vehicle
 from app.services import read_budget
+from app.services.brake_service import BrakeService
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
+from app.services.vehicle_lock import lock_vehicle_for_write
+from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -929,6 +934,55 @@ class TestParseToken:
         assert r.status_code == 201, r.text
         assert r.json()["taxes_created"] == []
         assert (await db_session.execute(select(TaxRecord).where(TaxRecord.vin == vin))).all() == []
+
+
+class TestAFailedBrakeSync:
+    """A type change into a trailer syncs the brakes after the vehicle's own
+    commit. A failed sync rolls back, which expires every row in the session,
+    the user the tax records are written as included."""
+
+    async def test_the_ticked_taxes_are_still_created(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ):
+        vin = await _create_vehicle(client, auth_headers)
+        text = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+        text = text.replace("J M1   J.1 VP", "J O1   J.1 REM")
+        failure = SQLAlchemyError("the brake sync fell over")
+
+        async def fails(self: BrakeService, vin: str) -> None:
+            # Fails holding the lock, so its transaction has to be ended.
+            await lock_vehicle_for_write(self.db, vin)
+            raise failure
+
+        monkeypatch.setattr(BrakeService, "resync_after_type_change", fails)
+        with (
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_text_read(text))),
+            caplog_only("app.services.vehicle_service"),
+        ):
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text)),
+                data={"tax_codes": ["Y.1"]},
+            )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert "vehicle_type" in body["applied"]
+        assert body["taxes_created"] == ["Y.1"]
+        (logged,) = problems(caplog, "app.services.vehicle_service")
+        assert logged.getMessage() == f"Brake reminder sync failed for {vin}: {failure}"
+
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+            assert stored.scalar_one() == "Trailer"
+            taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
+            assert len(taxes.all()) == 1
 
 
 class TestRecordInspectionDue:
