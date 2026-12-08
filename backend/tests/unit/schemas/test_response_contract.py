@@ -702,7 +702,8 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.services.insurance_service.InsuranceService.history",
         "copies the computed InsurancePolicyResponse.status",
     ),
-    # Worked out like VehicleResponse's: the stored override, once checked, else the type's default.
+    # Worked out like VehicleResponse's: the stored override, once checked, else
+    # the default for the type and a trailer's axle count.
     ("QuickEntryVehicle", "effective_wheel_layout"): (
         "app.constants.wheel_layouts.resolve_wheel_layout",
         "a WHEEL_LAYOUTS entry's id, the stored one only once it's checked",
@@ -764,15 +765,17 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.routes.livelink_vehicle.get_vehicle_livelink_status",
         "follows `online` (R7): a ternary of two constants, never the stored column",
     ),
-    # The stored override reads leniently; these two are worked out from it
-    # and the type, and an unknown stored id falls back to the type's default.
+    # The stored override reads leniently; these two are worked out from it,
+    # the type and a trailer's axle count (its trailer_details copy), and an
+    # unknown stored id falls back to that default.
     ("VehicleResponse", "effective_wheel_layout"): (
         "app.constants.wheel_layouts.resolve_wheel_layout",
         "a WHEEL_LAYOUTS entry's id, the stored one only once it's checked",
     ),
     ("VehicleResponse", "default_wheel_layout"): (
         "app.constants.wheel_layouts.default_wheel_layout",
-        "a constant per branch, or a _TRAILER_LAYOUT_BY_AXLES value with a constant fallback",
+        "a constant per branch, or the trailer axle count's _TRAILER_LAYOUT_BY_AXLES value "
+        "with a constant fallback",
     ),
     **{
         ("UnitSet", quantity): (

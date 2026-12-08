@@ -42,16 +42,25 @@ class QuickEntryVehicle(BaseModel):
     thumbnail_url: str | None
     # The tire check and brakes show only where the vehicle page has those tabs.
     wheel_layout: LenientWheelLayout = Field(default=None)
+    # Inputs to the two below, never served, as on VehicleResponse.
+    trailer_axle_count: int | None = Field(default=None, exclude=True)
+    trailer_brake_type: str | None = Field(default=None, exclude=True)
 
     model_config = ConfigDict(from_attributes=True)
 
     @computed_field
     @property
     def effective_wheel_layout(self) -> WheelLayoutId:
-        """The layout in force: the stored override, else the vehicle type's default (#272)."""
+        """The layout in force: the stored override, else the default for the type and axles (#272)."""
         return wheel_layouts.resolve_wheel_layout(
-            self.wheel_layout, self.vehicle_type, vin=self.vin
+            self.wheel_layout, self.vehicle_type, axle_count=self.trailer_axle_count, vin=self.vin
         ).id
+
+    @computed_field
+    @property
+    def brakes_tracked(self) -> bool:
+        """False for a trailer whose Brake Type says it has none, so it offers no brake log."""
+        return wheel_layouts.brakes_tracked(self.vehicle_type, self.trailer_brake_type)
 
 
 class QuickEntryVehicleList(BaseModel):
@@ -105,6 +114,8 @@ async def list_quick_entry_vehicles(
                 distance_unit=vehicle.distance_unit,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
                 thumbnail_url=thumbnail_url,
                 wheel_layout=vehicle.wheel_layout,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
+                trailer_axle_count=vehicle.trailer_axle_count,
+                trailer_brake_type=vehicle.trailer_brake_type,
             )
         )
 

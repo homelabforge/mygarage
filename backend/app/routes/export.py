@@ -285,7 +285,8 @@ _HOURS_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {
 }
 #: The owner here (the import targets a vehicle that exists), the photo and
 #: sticker files (full backup only, J4), the legacy hours cache (the hours
-#: history carries the readings) and two notification markers.
+#: history carries the readings), two notification markers, and the read-only
+#: copies of trailer_details, which aren't vehicles columns.
 _VEHICLE_JSON_EXCLUDE = frozenset(
     {
         "user_id",
@@ -297,6 +298,8 @@ _VEHICLE_JSON_EXCLUDE = frozenset(
         "def_low_notified_at",
         "created_at",
         "updated_at",
+        "trailer_axle_count",
+        "trailer_brake_type",
     }
 )
 _NOTE_JSON_EXCLUDE = _ALWAYS_EXCLUDED

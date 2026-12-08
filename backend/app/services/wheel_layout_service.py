@@ -15,27 +15,48 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.wheel_layouts import WheelLayout, default_wheel_layout, resolve_wheel_layout
+from app.constants.wheel_layouts import (
+    VehicleWheels,
+    WheelLayout,
+    default_wheel_layout,
+    wheels_for,
+)
 from app.models.vehicle import Vehicle
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
 
 
-async def vehicle_wheel_layout(db: AsyncSession, vin: str) -> WheelLayout:
-    """The layout this vehicle has: its stored choice, or its type's default.
+async def vehicle_wheels(db: AsyncSession, vin: str) -> VehicleWheels:
+    """The vehicle's layout and what its brakes start as, a trailer's off its trailer details.
 
     Not a gate. Every caller has already passed the vehicle's access check, so
-    this only reads two columns of a row the caller may see.
+    this only reads four columns of a row the caller may see.
     """
     row = (
         await db.execute(
-            select(Vehicle.wheel_layout, Vehicle.vehicle_type).where(Vehicle.vin == vin)
+            select(
+                Vehicle.wheel_layout,
+                Vehicle.vehicle_type,
+                Vehicle.trailer_axle_count,
+                Vehicle.trailer_brake_type,
+            ).where(Vehicle.vin == vin)
         )
     ).one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Vehicle not found")
-    return resolve_wheel_layout(row.wheel_layout, row.vehicle_type, vin=vin)
+    return wheels_for(
+        vehicle_type=row.vehicle_type,
+        wheel_layout=row.wheel_layout,
+        axle_count=row.trailer_axle_count,
+        trailer_brake_type=row.trailer_brake_type,
+        vin=vin,
+    )
+
+
+async def vehicle_wheel_layout(db: AsyncSession, vin: str) -> WheelLayout:
+    """The layout this vehicle has: its stored choice, or the default for its type and axles."""
+    return (await vehicle_wheels(db, vin)).layout
 
 
 def refuse_off_layout(
