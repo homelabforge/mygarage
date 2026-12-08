@@ -496,15 +496,14 @@ async def pause_vehicle_locked(db: AsyncSession, vin: str) -> None:
         )
 
 
-async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool = False) -> bool:
+async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool = False) -> None:
     """The hook a vehicle or preference write calls after its own commit.
 
     Goes through `maintenance_service.reconcile_vehicle`, which locks, runs
     every active rule and this engine, commits, and logs a failure instead
-    of failing the request that already persisted the change.
-
-    Returns False when it was deferred on a busy lock. Nothing rolls back
-    then, so on PostgreSQL the transaction stays dead until the caller does.
+    of failing the request that already persisted the change. Either way the
+    session is left clean, so a caller reloads what a rollback expired
+    (`refresh_if_expired`) and carries on.
     """
     try:
         await maintenance_service.reconcile_vehicle(
@@ -518,8 +517,9 @@ async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool =
             sanitize_for_log(vin),
             sanitize_for_log(exc.detail),
         )
-        return False
-    return True
+        # On PostgreSQL the timeout also aborted the transaction, so it's
+        # rolled back for whatever runs next.
+        await db.rollback()
 
 
 async def resync_user_vehicles(db: AsyncSession, user_id: int) -> None:

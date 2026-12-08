@@ -23,9 +23,9 @@ from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.document import Document
@@ -981,6 +981,73 @@ class TestAFailedBrakeSync:
         async with test_sessionmaker() as fresh:
             stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
             assert stored.scalar_one() == "Trailer"
+            taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
+            assert len(taxes.all()) == 1
+
+
+class TestADeferredInspectionSync:
+    """The overwrite's inspection sync can't get the vehicle lock in time. On
+    PostgreSQL that aborts the transaction, and the import still has the
+    vehicle, the user and the taxes to read and write after it."""
+
+    async def test_the_ticked_taxes_are_still_created(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_engine: AsyncEngine,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ):
+        if test_engine.dialect.name == "sqlite":
+            pytest.skip("Only PostgreSQL leaves a dead transaction behind a lock that timed out")
+        from app.services import maintenance_service
+
+        vin = await _create_vehicle(client, auth_headers)
+        # Same type, so no brake sync: only the inspection fields move.
+        text_ = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+        real_lock = maintenance_service.lock_vehicle_for_write
+        contended: list[str] = []
+
+        async def held_elsewhere(db: AsyncSession, locked_vin: str) -> None:
+            # Another writer holds the row for longer than the wait, for real. Once.
+            if contended:
+                await real_lock(db, locked_vin)
+                return
+            contended.append(locked_vin)
+            async with test_sessionmaker() as holder:
+                await real_lock(holder, locked_vin)
+                try:
+                    await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                    await real_lock(db, locked_vin)
+                finally:
+                    await holder.rollback()
+
+        monkeypatch.setattr(maintenance_service, "lock_vehicle_for_write", held_elsewhere)
+        with (
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_text_read(text_))),
+            caplog_only("app.services.vehicle_lock", "app.services.inspection_schedule_service"),
+        ):
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text_)),
+                data={"tax_codes": ["Y.1"]},
+            )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert "first_registration_date" in body["applied"]
+        assert body["taxes_created"] == ["Y.1"]
+        assert contended == [vin]
+        (deferred,) = problems(caplog, "app.services.inspection_schedule_service")
+        assert deferred.getMessage().startswith(f"Inspection schedule sync deferred for {vin}")
+
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(
+                select(Vehicle.first_registration_date).where(Vehicle.vin == vin)
+            )
+            assert stored.scalar_one() == date(2023, 3, 12)
             taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
             assert len(taxes.all()) == 1
 
