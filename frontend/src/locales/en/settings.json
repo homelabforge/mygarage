@@ -134,7 +134,8 @@
     "title": "Mobile Experience",
     "description": "Customize how the app behaves on mobile devices.",
     "quickEntry": "Quick Entry on Mobile",
-    "quickEntryDescription": "After signing in on a mobile device, go directly to Quick Entry instead of the dashboard"
+    "quickEntryDescription": "After signing in on a mobile device, go directly to Quick Entry instead of the dashboard",
+    "quickEntryDeviceDescription": "Open Quick Entry instead of the dashboard when the app starts on this phone or tablet. Sign-in is off, so each device keeps its own setting."
   },
   "family": {
     "title": "Family Management",

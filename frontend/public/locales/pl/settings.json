@@ -134,7 +134,8 @@
     "title": "Interfejs mobilny",
     "description": "Dostosuj zachowanie aplikacji na urządzeniach mobilnych.",
     "quickEntry": "Szybkie wprowadzanie na urządzeniach mobilnych",
-    "quickEntryDescription": "Po zalogowaniu na urządzeniu mobilnym przejdź bezpośrednio do Szybkiego wprowadzania zamiast do panelu sterowania"
+    "quickEntryDescription": "Po zalogowaniu na urządzeniu mobilnym przejdź bezpośrednio do Szybkiego wprowadzania zamiast do panelu sterowania",
+    "quickEntryDeviceDescription": "Otwieraj Szybkie wprowadzanie zamiast panelu sterowania po uruchomieniu aplikacji na tym telefonie lub tablecie. Logowanie jest wyłączone, więc każde urządzenie ma własne ustawienie."
   },
   "family": {
     "title": "Zarządzanie rodziną",

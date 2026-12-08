@@ -134,7 +134,8 @@
     "title": "Interface móvel",
     "description": "Personalize o comportamento do aplicativo em dispositivos móveis.",
     "quickEntry": "Entrada rápida em dispositivos móveis",
-    "quickEntryDescription": "Ao fazer login em um dispositivo móvel, ir diretamente para a Entrada Rápida em vez do painel de controle"
+    "quickEntryDescription": "Ao fazer login em um dispositivo móvel, ir diretamente para a Entrada Rápida em vez do painel de controle",
+    "quickEntryDeviceDescription": "Abrir a Entrada Rápida em vez do painel de controle quando o aplicativo iniciar neste celular ou tablet. O login está desativado, então cada dispositivo guarda sua própria configuração."
   },
   "family": {
     "title": "Gestão familiar",

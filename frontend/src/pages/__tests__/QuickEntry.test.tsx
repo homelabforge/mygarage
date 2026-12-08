@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   online: true,
   loading: false,
   error: false,
+  user: { id: 1 } as { id: number } | null,
 }))
 
 // The saved toast names its record kind, so the t mock shows the label it was given.
@@ -39,7 +40,7 @@ vi.mock('../../hooks/queries/useQuickEntryVehicles', () => ({
     refetch: vi.fn(),
   }),
 }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 } }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: h.user }) }))
 
 // Each form is its own suite; here only which one opens matters.
 vi.mock('../../components/FuelRecordForm', () => ({ default: () => <div>form:fuel</div> }))
@@ -136,6 +137,8 @@ beforeEach(() => {
   h.online = true
   h.loading = false
   h.error = false
+  h.user = { id: 1 }
+  sessionStorage.clear()
   vi.mocked(toast.success).mockClear()
 })
 
@@ -473,5 +476,21 @@ describe('QuickEntry deep links follow the vehicle', () => {
     renderAt(`/quick-entry?action=${action}&vin=${VIN}`)
 
     expect(openForm()?.textContent).toMatch(new RegExp(`^form:${kind}(:${VIN})?$`))
+  })
+})
+
+// Opening Quick Entry counts as this session's trip there, so Dashboard stays put after.
+describe('QuickEntry marks the session', () => {
+  it('for the signed-in user', () => {
+    renderAt()
+
+    expect(sessionStorage.getItem('qe_redirected:1')).toBe('1')
+  })
+
+  it('for this browser with sign-in off', () => {
+    h.user = null
+    renderAt()
+
+    expect(sessionStorage.getItem('qe_redirected:device')).toBe('1')
   })
 })

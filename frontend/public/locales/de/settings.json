@@ -134,7 +134,8 @@
     "title": "Mobile Nutzung",
     "description": "Passe das Verhalten der App auf Mobilgeräten an.",
     "quickEntry": "Schnelleingabe auf Mobilgeräten",
-    "quickEntryDescription": "Nach der Anmeldung auf einem Mobilgerät direkt zur Schnelleingabe statt zum Dashboard weiterleiten"
+    "quickEntryDescription": "Nach der Anmeldung auf einem Mobilgerät direkt zur Schnelleingabe statt zum Dashboard weiterleiten",
+    "quickEntryDeviceDescription": "Beim Start der App auf diesem Smartphone oder Tablet die Schnelleingabe statt des Dashboards öffnen. Die Anmeldung ist ausgeschaltet, daher hat jedes Gerät seine eigene Einstellung."
   },
   "family": {
     "title": "Familienverwaltung",

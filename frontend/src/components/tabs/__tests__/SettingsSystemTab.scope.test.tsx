@@ -54,12 +54,17 @@ vi.mock('@/contexts/AuthContext', () => ({
   }),
 }))
 
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), loading: vi.fn() },
+}))
+
 // Children with their own data fetching; not under test here.
 vi.mock('@/components/ArchivedVehiclesList', () => ({ default: () => null }))
 vi.mock('@/components/modals/OIDCModal', () => ({ default: () => null }))
 vi.mock('@/components/modals/FamilyManagementModal', () => ({ default: () => null }))
 
 import api from '@/services/api'
+import { toast } from 'sonner'
 import SettingsSystemTab from '../SettingsSystemTab'
 import { withConfirm } from '../../../__tests__/confirmHelpers'
 
@@ -90,6 +95,8 @@ const ADMIN_READS = ['/settings', '/auth/oidc/config/admin', '/auth/users/count'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.restoreAllMocks()
+  localStorage.clear()
   h.isAdmin = true
   h.isAuthenticated = true
   h.authMode = 'local'
@@ -178,5 +185,52 @@ describe('SettingsSystemTab: auth off', () => {
     expect(await screen.findByText('systemConfig.title')).toBeInTheDocument()
     expect(screen.getByText('auth.title')).toBeInTheDocument()
     expect(mockedApi.get).toHaveBeenCalledWith('/settings')
+  })
+
+  describe('Quick Entry on mobile', () => {
+    beforeEach(() => {
+      h.isAdmin = false
+      h.isAuthenticated = false
+      h.authMode = 'none'
+    })
+
+    it('is offered, off until turned on, and says it is kept on this device', async () => {
+      renderTab()
+
+      const toggle = await screen.findByRole('checkbox', { name: 'mobile.quickEntry' })
+      expect(toggle).not.toBeChecked()
+      expect(screen.getByText('mobile.quickEntryDeviceDescription')).toBeInTheDocument()
+      expect(screen.queryByText('mobile.quickEntryDescription')).toBeNull()
+    })
+
+    it('saves on this device, not to an account there is none of', async () => {
+      renderTab()
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'mobile.quickEntry' }))
+
+      expect(screen.getByRole('checkbox', { name: 'mobile.quickEntry' })).toBeChecked()
+      expect(localStorage.getItem('mygarage:quick-entry-first')).toBe('1')
+      expect(toast.success).toHaveBeenCalledWith('preferences.mobileSaved')
+      expect(mockedApi.put).not.toHaveBeenCalledWith('/auth/me', expect.anything())
+    })
+
+    it('shows a device setting already on', async () => {
+      localStorage.setItem('mygarage:quick-entry-first', '1')
+      renderTab()
+
+      expect(await screen.findByRole('checkbox', { name: 'mobile.quickEntry' })).toBeChecked()
+    })
+
+    it('says so and stays off when the device can not keep it', async () => {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('QuotaExceededError')
+      })
+      renderTab()
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'mobile.quickEntry' }))
+
+      expect(toast.error).toHaveBeenCalledWith('preferences.mobileError')
+      expect(screen.getByRole('checkbox', { name: 'mobile.quickEntry' })).not.toBeChecked()
+    })
   })
 })
