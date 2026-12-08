@@ -721,7 +721,7 @@ function VehicleDetailPage() {
         {activePrimaryTab === 'maintenance' && activeSubTab === 'odometer' && vin && <OdometerTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'hours' && vin && <HoursTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'tires' && vin && logKinds.tires && (
-          <TireList key={vin} vin={vin} onLogBrakes={isMotorized ? openBrakeLog : undefined} />
+          <TireList key={vin} vin={vin} onLogBrakes={logKinds.brakes ? openBrakeLog : undefined} />
         )}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'brakes' && vin && logKinds.brakes && (
           <BrakeList key={vin} vin={vin} logOnOpen={brakeLogRequested} onLogOpened={clearBrakeLog} />

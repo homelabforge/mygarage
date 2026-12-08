@@ -17,8 +17,8 @@ describe('vehicleLogKinds', () => {
       defHistory: false,
       odometer: false,
       hours: false,
-      tires: false,
-      brakes: false,
+      tires: true,
+      brakes: true,
       spotRentals: true,
     })
   })
@@ -78,11 +78,57 @@ describe('vehicleLogKinds', () => {
     expect([kinds.tires, kinds.brakes]).toEqual([false, false])
   })
 
-  it('gives a trailer neither, whatever its layout', () => {
-    // Today's rule: wheels need a motorized vehicle. Trailer tires are their own plan.
-    const kinds = vehicleLogKinds({ vehicle_type: 'FifthWheel', effective_wheel_layout: 'four' })
+  it('gives a fifth wheel tires and brakes', () => {
+    const kinds = vehicleLogKinds({
+      vehicle_type: 'FifthWheel',
+      effective_wheel_layout: 'trailer_tandem',
+      brakes_tracked: true,
+    })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, true])
+  })
+
+  it('gives a trailer tires and no brakes when its brakes are not tracked', () => {
+    // A plain trailer with no Brake Type set, or one set to None.
+    const kinds = vehicleLogKinds({
+      vehicle_type: 'Trailer',
+      effective_wheel_layout: 'trailer_single',
+      brakes_tracked: false,
+    })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, false])
+  })
+
+  it('gives a trailer with a none layout neither', () => {
+    // Guard, passes at t=0: four axles or more resolve to none, and so does a
+    // none override. Mutant: give every trailer tires whatever its layout.
+    const kinds = vehicleLogKinds({
+      vehicle_type: 'TravelTrailer',
+      effective_wheel_layout: 'none',
+      brakes_tracked: true,
+    })
 
     expect([kinds.tires, kinds.brakes]).toEqual([false, false])
+  })
+
+  it('still gives a trailer no odometer', () => {
+    // Its tires don't bring an odometer along, even when it says it tracks distance.
+    const kinds = vehicleLogKinds({
+      vehicle_type: 'FifthWheel',
+      usage_unit: 'distance',
+      effective_wheel_layout: 'trailer_tandem',
+      brakes_tracked: true,
+    })
+
+    expect([kinds.tires, kinds.odometer]).toEqual([true, false])
+  })
+
+  it('reads a row without brakes_tracked as braked', () => {
+    // A Quick Entry row or offline copy cached by an older build has no
+    // brakes_tracked. Brakes stay put until the refetch lands.
+    const kinds = vehicleLogKinds({ vehicle_type: 'FifthWheel', effective_wheel_layout: 'trailer_tandem' })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, true])
   })
 
   it('reads a missing layout as wheels', () => {

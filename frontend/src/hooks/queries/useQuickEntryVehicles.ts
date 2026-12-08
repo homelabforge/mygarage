@@ -31,9 +31,9 @@ export function useQuickEntryVehicles() {
  * Keep the Quick Entry list in step with a vehicle just saved (#172): the list
  * serves cached rows before any refetch lands, so a changed odometer unit
  * would otherwise open the next form in the old one, and a changed wheel
- * layout would offer (or hide) the tire check and brakes. Patches only a list that
- * is already cached; creating one here would hand Quick Entry a one-row list
- * and auto-select that vehicle.
+ * layout or trailer brakes would offer (or hide) the tire check and brakes.
+ * Patches only a list that is already cached; creating one here would hand
+ * Quick Entry a one-row list and auto-select that vehicle.
  *
  * @returns A callback taking the saved vehicle.
  */
@@ -49,6 +49,7 @@ export function useSyncQuickEntryVehicle(): (vehicle: Vehicle) => void {
                 distance_unit: vehicle.distance_unit ?? null,
                 wheel_layout: vehicle.wheel_layout ?? null,
                 effective_wheel_layout: vehicle.effective_wheel_layout,
+                brakes_tracked: vehicle.brakes_tracked,
               }
             : row
         )

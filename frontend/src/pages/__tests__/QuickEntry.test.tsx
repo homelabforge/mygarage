@@ -103,9 +103,10 @@ const vehicle = (over: Record<string, unknown>) => ({
   ...over,
 })
 
-// A fifth wheel's row still carries a layout; it's the trailer rule that drops tires.
-const fifthWheel = () => vehicle({ vehicle_type: 'FifthWheel', fuel_type: null })
-const FIFTH_WHEEL_OFFERS = ['propane', 'serviceVisit', 'note', 'spotRental']
+// A fifth wheel's row as the API sends it: tandem axles, brakes on.
+const fifthWheel = () =>
+  vehicle({ vehicle_type: 'FifthWheel', fuel_type: null, effective_wheel_layout: 'trailer_tandem', brakes_tracked: true })
+const FIFTH_WHEEL_OFFERS = ['propane', 'serviceVisit', 'tireCheck', 'brakes', 'note', 'spotRental']
 const CAR_OFFERS = ['fuelUp', 'serviceVisit', 'mileage', 'tireCheck', 'brakes', 'note']
 
 function renderAt(url = '/quick-entry'): void {
@@ -204,14 +205,14 @@ describe('QuickEntry actions follow the vehicle', () => {
     expect(offered()).toEqual(CAR_OFFERS)
   })
 
-  it('offers a fifth wheel a note and a spot rental, and no tires or brakes', () => {
+  it('offers a fifth wheel a note, a spot rental, the tire check and brakes', () => {
     h.vehicles = [fifthWheel()]
     renderAt()
 
     expect(offered()).toContain('note')
     expect(offered()).toContain('spotRental')
-    expect(offered()).not.toContain('tireCheck')
-    expect(offered()).not.toContain('brakes')
+    expect(offered()).toContain('tireCheck')
+    expect(offered()).toContain('brakes')
   })
 
   it('offers a none-layout car no tires or brakes', () => {
@@ -310,18 +311,35 @@ describe('QuickEntry deep links follow the vehicle', () => {
     expect(screen.getByText(`form:tires:${VIN}`)).toBeInTheDocument()
   })
 
-  it('opens nothing for tires on a fifth wheel', () => {
+  it('opens the tire check for tires on a fifth wheel', () => {
     h.vehicles = [fifthWheel()]
     renderAt('/quick-entry?action=tires')
 
+    expect(screen.getByText(`form:tires:${VIN}`)).toBeInTheDocument()
+  })
+
+  it('drops ?action=brakes on a trailer without brakes', () => {
+    // Brake Type None, or a plain trailer with none set: tires yes, brakes no.
+    const CAR_VIN = 'VIN00000000000002'
+    h.vehicles = [
+      vehicle({ vehicle_type: 'Trailer', fuel_type: null, effective_wheel_layout: 'trailer_single', brakes_tracked: false }),
+      vehicle({ vin: CAR_VIN, nickname: 'Car' }),
+    ]
+    renderAt(`/quick-entry?action=brakes&vin=${VIN}`)
     expect(openForm()).not.toBeInTheDocument()
-    expect(offered()).toEqual(FIFTH_WHEEL_OFFERS)
+    expect(offered()).toEqual(['serviceVisit', 'tireCheck', 'note'])
+
+    // Dropped, not held: picking a car with brakes doesn't open them out of nowhere.
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })
+
+    expect(openForm()).not.toBeInTheDocument()
+    expect(offered()).toEqual(CAR_OFFERS)
   })
 
   it('drops a link the linked vehicle cannot log, so picking another opens nothing', () => {
     const CAR_VIN = 'VIN00000000000002'
     h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
-    renderAt(`/quick-entry?action=tires&vin=${VIN}`)
+    renderAt(`/quick-entry?action=odometer&vin=${VIN}`)
     expect(openForm()).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })

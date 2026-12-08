@@ -257,6 +257,29 @@ describe('one save handler for every vehicle writer', () => {
     expect([row.wheel_layout, row.effective_wheel_layout]).toEqual(['none', 'none'])
   })
 
+  it('a brakes change reaches the Quick Entry row before its refetch', async () => {
+    // Same deal for brakes: a trailer switched to Brake Type None must not
+    // offer them from the cached row.
+    vi.mocked(vehicleService.get).mockResolvedValue({
+      ...vehicle,
+      vehicle_type: 'Trailer',
+      effective_wheel_layout: 'trailer_single',
+      default_wheel_layout: 'trailer_single',
+    })
+    writer.next = { distance_unit: 'mi', brakes_tracked: false }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [
+      { ...qeRow(VIN), vehicle_type: 'Trailer', effective_wheel_layout: 'trailer_single' },
+    ])
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
+    expect(row.brakes_tracked).toBe(false)
+  })
+
   it('never creates a Quick Entry list that was not cached', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderPage(client)
