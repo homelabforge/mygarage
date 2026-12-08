@@ -47,6 +47,23 @@ async def vehicle(db_session, test_user):
     await db_session.commit()
 
 
+@pytest_asyncio.fixture
+async def trailer(db_session, test_user):
+    vin = f"TXRETRL{uuid.uuid4().hex[:10].upper()}".replace("I", "X")[:17]
+    db_session.add(
+        Vehicle(
+            vin=vin,
+            user_id=test_user["id"],
+            nickname="Analytics Fifth Wheel",
+            vehicle_type="FifthWheel",
+        )
+    )
+    await db_session.commit()
+    yield vin
+    await db_session.execute(delete(Vehicle).where(Vehicle.vin == vin))
+    await db_session.commit()
+
+
 async def _mount(client: AsyncClient, headers, vin: str, position: str, **extra) -> dict:
     body = {"vin": vin, "position": position, "tread_depth_mm": "8.0", **extra}
     response = await client.post(
@@ -166,6 +183,36 @@ class TestTheEndpoint:
         assert readiness["total"] == 2
         assert readiness["can_trend"] == 1
         assert readiness["needs_second_reading"] == 1
+
+    async def test_trailer_tire_analytics_asks_for_no_odometer(
+        self, client: AsyncClient, auth_headers, trailer
+    ):
+        """A trailer has no odometer, so no tire on it can be missing one.
+
+        A stored tire with two tread readings and no odometers: on a car that's
+        one prompt for a mount odometer and one for reading odometers.
+        """
+        created = await client.post(
+            f"/api/vehicles/{trailer}/tires",
+            headers=auth_headers,
+            json={"vin": trailer, "tread_depth_mm": "8.0"},
+        )
+        assert created.status_code == 201, created.text
+        tire_id = created.json()["id"]
+        for day, tread in (("2026-01-01", "8.0"), ("2026-06-01", "7.0")):
+            logged = await client.post(
+                f"/api/vehicles/{trailer}/tires/{tire_id}/readings",
+                headers=auth_headers,
+                json={"recorded_at": day, "tread_depth_mm": tread},
+            )
+            assert logged.status_code == 201, logged.text
+
+        body = (await client.get(ENDPOINT.format(vin=trailer), headers=auth_headers)).json()
+        [tire] = body["tires"]
+        assert tire["distance_status"] == "no_periods"
+        readiness = body["readiness"]
+        assert readiness["can_trend"] == 1
+        assert (readiness["needs_mount_odometer"], readiness["needs_reading_usage"]) == (0, 0)
 
     async def test_an_unknown_vin_is_refused(self, client: AsyncClient, auth_headers):
         """Through the access gate, not around it.

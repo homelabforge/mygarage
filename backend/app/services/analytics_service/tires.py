@@ -58,7 +58,9 @@ def _tread_bearing(tire: TireResponse) -> list[TireReadingResponse]:
     )
 
 
-def tire_readiness(tires: Sequence[TireResponse], axis: str = "distance") -> TireReadiness:
+def tire_readiness(
+    tires: Sequence[TireResponse], axis: str = "distance", *, usage_tracked: bool = True
+) -> TireReadiness:
     """Count what this vehicle's live tires can and cannot answer.
 
     Retired tires are excluded from every count (B10). Their distance and wear
@@ -69,6 +71,8 @@ def tire_readiness(tires: Sequence[TireResponse], axis: str = "distance") -> Tir
     Args:
         tires: Every tire for the vehicle, retired ones included.
         axis: The vehicle's tire axis, `"distance"` or `"hours"`.
+        usage_tracked: False for a vehicle with no odometer and no hour meter,
+            like a trailer. Then nothing prompts for a mount or reading figure.
 
     Returns:
         The counts, over non-retired tires only.
@@ -96,7 +100,9 @@ def tire_readiness(tires: Sequence[TireResponse], axis: str = "distance") -> Tir
         # The newest two are the pair `project_wear` differences, so those are
         # the two whose odometers matter. A third, older reading without one
         # costs nothing.
-        if _axis_value(readings[0], axis) is None or _axis_value(readings[1], axis) is None:
+        if usage_tracked and (
+            _axis_value(readings[0], axis) is None or _axis_value(readings[1], axis) is None
+        ):
             needs_reading_usage += 1
 
     return TireReadiness(
@@ -108,5 +114,9 @@ def tire_readiness(tires: Sequence[TireResponse], axis: str = "distance") -> Tir
         needs_second_reading=needs_second_reading,
         needs_reading_usage=needs_reading_usage,
         needs_minimum_tread=sum(1 for t in live if t.min_tread_mm is None),
-        needs_mount_odometer=sum(1 for t in live if t.distance_status in _DISTANCE_NEEDS_ODOMETER),
+        needs_mount_odometer=(
+            sum(1 for t in live if t.distance_status in _DISTANCE_NEEDS_ODOMETER)
+            if usage_tracked
+            else 0
+        ),
     )

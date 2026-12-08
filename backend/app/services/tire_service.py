@@ -53,6 +53,7 @@ from app.services.tire_history import (
     validate_period_history,
 )
 from app.services.tire_results import (
+    USAGE_NOT_TRACKED,
     DistanceResult,
     DistanceStatus,
     IntervalResult,
@@ -119,6 +120,15 @@ ODOMETER_SOURCE_TIRE_DISMOUNT: Final = "tire_dismount"
 #: must never find it as the tire reading's row. One row per kind per axis.
 ODOMETER_SOURCE_TIRE_RETIRE: Final = "tire_retire"
 ODOMETER_SOURCE_TIRE_LONE_DISMOUNT: Final = "tire_lone_dismount"
+
+#: The statuses a tire on a vehicle with no meter keeps, since none of them
+#: needs one. Every other status reads `USAGE_NOT_TRACKED` there.
+_WEAR_WITHOUT_A_METER: Final[frozenset[WearStatus]] = frozenset(
+    {WearStatus.AT_OR_BELOW_MINIMUM, WearStatus.NO_MINIMUM_SET}
+)
+_DISTANCE_WITHOUT_A_METER: Final[frozenset[DistanceStatus]] = frozenset(
+    {DistanceStatus.SPARE_ONLY, DistanceStatus.NO_PERIODS}
+)
 
 #: Kinds whose row stands for every event of theirs that day, so it keeps the
 #: day's highest: a tire's readings, and the day's rotations.
@@ -1554,6 +1564,17 @@ class TireService:
         axis = axes.primary
         wear = project_wear(tire, current_odometer, readings, axis=axis)
         distance = distance_on_tire(tire, current_odometer, axis)
+        wear_status: str = wear.status.value
+        distance_status: str = distance.status.value
+        if axes.untracked:
+            # A trailer has no odometer, so nothing gets projected or added up, not
+            # even off figures stored back when it was a car. No period to fix either.
+            if wear.status not in _WEAR_WITHOUT_A_METER:
+                wear_status = USAGE_NOT_TRACKED
+            if distance.status not in _DISTANCE_WITHOUT_A_METER:
+                distance_status = USAGE_NOT_TRACKED
+            wear = WearResult(status=wear.status)
+            distance = DistanceResult(status=distance.status)
         below = bool(
             tire.tread_depth_mm is not None
             and tire.min_tread_mm is not None
@@ -1564,8 +1585,8 @@ class TireService:
         # have silently dropped `projected_wear_date`, which the tire card
         # renders beside the km figure.
         payload.projected_wear_date = wear.wear_date
-        payload.wear_status = wear.status.value
-        payload.distance_status = distance.status.value
+        payload.wear_status = wear_status
+        payload.distance_status = distance_status
         payload.usage_axis = axis.kind
         payload.usage_on_tire = distance.all_time_value
         payload.known_usage = distance.known_value
