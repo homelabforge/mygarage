@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
-from app.database import get_db
+from app.database import get_db, refresh_if_expired
 from app.models.csrf_token import CSRFToken
 from app.models.settings import Setting
 from app.models.user import User
@@ -363,6 +363,7 @@ async def update_current_user(
         from app.services.inspection_schedule_service import resync_user_vehicles
 
         await resync_user_vehicles(db, current_user.id)
+        await refresh_if_expired(db, current_user)
 
     return current_user
 

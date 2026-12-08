@@ -12,10 +12,11 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, inspect, select
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import HoursRecord
+from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.services import maintenance_service
 from app.services.vehicle_lock import LOCK_BUSY_DETAIL
@@ -915,6 +916,52 @@ class TestAFailedInspectionSyncKeepsTheSave:
                 stored = await fresh.execute(select(Vehicle.archived_at).where(Vehicle.vin == vin))
                 assert stored.scalar_one() is None
         finally:
+            await self._drop(db_session, vin)
+
+    async def test_a_profile_edit_still_answers_200(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_user: dict[str, Any],
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # A new country hands every vehicle of the user to the engine, after the profile's
+        # own commit. The rollback expires the user the response is built from.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        try:
+            self._fail_reconcile(monkeypatch)
+            with caplog_only("app.services.maintenance_service"):
+                response = await client.put(
+                    "/api/auth/me", headers=auth_headers, json={"country": "DE"}
+                )
+            assert response.status_code == 200, response.text
+            assert response.json()["country"] == "DE"
+            failed = [
+                r
+                for r in problems(caplog, "app.services.maintenance_service")
+                if r.getMessage().startswith(f"Maintenance reconcile failed for {vin}")
+            ]
+            assert len(failed) == 1
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(User.country).where(User.id == test_user["id"]))
+                assert stored.scalar_one() == "DE"
+        finally:
+            async with test_sessionmaker() as fresh:
+                await fresh.execute(
+                    update(User).where(User.id == test_user["id"]).values(country=None)
+                )
+                await fresh.commit()
             await self._drop(db_session, vin)
 
     async def test_an_unarchive_whose_sync_never_got_the_lock_doesnt_reload(

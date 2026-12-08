@@ -159,6 +159,18 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             await session.close()
 
 
+async def refresh_if_expired(db: AsyncSession, instance: Base) -> None:
+    """Reload a row a rollback expired, and only then.
+
+    A sync that runs after a save logs its failure and rolls back, which
+    expires every row the session holds, and the response or the next step
+    still reads them. Nothing to reload otherwise. Not `expired_attributes`:
+    relationships that were never loaded sit in it for good.
+    """
+    if inspect(instance).expired:
+        await db.refresh(instance)
+
+
 def get_db_context():
     """
     Context manager for database sessions outside of request context.
