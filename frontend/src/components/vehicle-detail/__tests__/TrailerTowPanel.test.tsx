@@ -1,15 +1,20 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import type { Vehicle } from '../../../types/vehicle'
+import { createTestQueryClient } from '../../../__tests__/queryClient'
 
 const listMock = vi.fn()
+const getMock = vi.fn()
 const getTrailerDetailsMock = vi.fn()
 const listTowedTrailersMock = vi.fn()
 
 vi.mock('../../../services/vehicleService', () => ({
   default: {
     list: (...a: unknown[]) => listMock(...a),
+    get: (...a: unknown[]) => getMock(...a),
     getTrailerDetails: (...a: unknown[]) => getTrailerDetailsMock(...a),
     listTowedTrailers: (...a: unknown[]) => listTowedTrailersMock(...a),
     createTrailerDetails: vi.fn(),
@@ -19,22 +24,41 @@ vi.mock('../../../services/vehicleService', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import TrailerTowPanel from '../TrailerTowPanel'
+import vehicleService from '../../../services/vehicleService'
+import { useSyncQuickEntryVehicle, type QuickEntryVehicle } from '../../../hooks/queries/useQuickEntryVehicles'
 
 const TOW_VEHICLE = { vin: '3C63R3PL1SG545506', nickname: 'Ram', vehicle_type: 'Truck' } as Vehicle
 const TRAILER = { vin: '4EZFD3821P6080615', nickname: 'KZ-Durango', vehicle_type: 'FifthWheel' } as Vehicle
 
-const renderPanel = (vehicle: Vehicle) =>
+// The panel reloads reminder counts through react-query after a save, so it
+// needs a client even where a test never saves.
+const renderPanel = (
+  vehicle: Vehicle,
+  onVehicleUpdated?: (v: Vehicle) => void,
+  client: QueryClient = createTestQueryClient(),
+) =>
   render(
-    <MemoryRouter>
-      <TrailerTowPanel vehicle={vehicle} />
-    </MemoryRouter>
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <TrailerTowPanel vehicle={vehicle} onVehicleUpdated={onVehicleUpdated} />
+      </MemoryRouter>
+    </QueryClientProvider>
   )
+
+// Opens the editor, lets the test fill the drawer, then hits Save.
+const saveFromDrawer = async (fill: (drawer: HTMLElement) => void = () => {}) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'detail.tow.editTitle' }))
+  const drawer = await screen.findByRole('dialog')
+  fill(drawer)
+  fireEvent.click(within(drawer).getByRole('button', { name: 'common:save' }))
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
   listMock.mockResolvedValue({ vehicles: [TOW_VEHICLE] })
   listTowedTrailersMock.mockResolvedValue([])
   getTrailerDetailsMock.mockResolvedValue({})
+  getMock.mockResolvedValue(TRAILER)
 })
 
 describe('TrailerTowPanel', () => {
@@ -115,5 +139,130 @@ describe('TrailerTowPanel', () => {
     const picker = within(await screen.findByRole('dialog')).getByLabelText('detail.tow.towVehicle')
     const offered = within(picker).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)
     expect(offered).toEqual(['', TOW_VEHICLE.vin, unknown.vin])
+  })
+
+  describe('a save refreshes the page', () => {
+    it('hands the refetched vehicle up after a save', async () => {
+      // Three axles make it a triple, which only the server works out.
+      const refetched = { ...TRAILER, effective_wheel_layout: 'trailer_triple' } as Vehicle
+      getMock.mockResolvedValue(refetched)
+      const onVehicleUpdated = vi.fn()
+      renderPanel(TRAILER, onVehicleUpdated)
+
+      await saveFromDrawer((drawer) => {
+        fireEvent.change(within(drawer).getByLabelText('detail.tow.axles'), { target: { value: '3' } })
+      })
+
+      await waitFor(() => expect(onVehicleUpdated).toHaveBeenCalledTimes(1))
+      expect(onVehicleUpdated).toHaveBeenCalledWith(refetched)
+      expect(getMock).toHaveBeenCalledWith(TRAILER.vin)
+      expect(vehicleService.updateTrailerDetails).toHaveBeenCalledWith(
+        TRAILER.vin,
+        expect.objectContaining({ axle_count: 3 }),
+      )
+    })
+
+    it('a failed refetch still reads as saved', async () => {
+      getMock.mockRejectedValue(new Error('offline'))
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const onVehicleUpdated = vi.fn()
+      try {
+        renderPanel(TRAILER, onVehicleUpdated)
+        await saveFromDrawer()
+
+        // Wait for the refetch to fail and get logged, so the toast checks
+        // below can't pass just because nothing has settled yet.
+        await waitFor(() =>
+          expect(logged).toHaveBeenCalledWith(expect.stringContaining('refresh'), expect.any(Error)),
+        )
+        expect(toast.success).toHaveBeenCalledWith('detail.tow.saved')
+        expect(toast.error).not.toHaveBeenCalled()
+        expect(onVehicleUpdated).not.toHaveBeenCalled()
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    it('a save refreshes the reminder counts', async () => {
+      // The save can close brake reminders, so they and the hero's counts reload.
+      // No onVehicleUpdated here: the reload doesn't hang off the refetch.
+      const client = createTestQueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      renderPanel(TRAILER, undefined, client)
+
+      await saveFromDrawer()
+
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', TRAILER.vin] }),
+      )
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['vehicleDetailStats', TRAILER.vin] })
+      // Nothing to hand a refetched vehicle to, so no refetch either.
+      expect(getMock).not.toHaveBeenCalled()
+    })
+
+    it('a failed save neither refetches nor hands anything up', async () => {
+      vi.mocked(vehicleService.updateTrailerDetails).mockRejectedValueOnce(new Error('nope'))
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const client = createTestQueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      const onVehicleUpdated = vi.fn()
+      try {
+        renderPanel(TRAILER, onVehicleUpdated, client)
+        await saveFromDrawer()
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('detail.tow.saveError'))
+        expect(getMock).not.toHaveBeenCalled()
+        expect(onVehicleUpdated).not.toHaveBeenCalled()
+        expect(invalidate).not.toHaveBeenCalled()
+        expect(toast.success).not.toHaveBeenCalled()
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    it('a Brake Type save carries brakes_tracked through to Quick Entry', async () => {
+      // The chain the vehicle page runs: the panel hands up the refetched row,
+      // and the Quick Entry sync patches it into the cached list.
+      getTrailerDetailsMock.mockResolvedValue({ brake_type: 'Electric', axle_count: 2 })
+      getMock.mockResolvedValue({ ...TRAILER, brakes_tracked: false } as Vehicle)
+      const client = createTestQueryClient()
+      const row = { vin: TRAILER.vin, brakes_tracked: true } as QuickEntryVehicle
+      const other = { vin: TOW_VEHICLE.vin, brakes_tracked: true } as QuickEntryVehicle
+      client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [row, other])
+      const handedUp = vi.fn()
+      function PageLikeSync() {
+        const sync = useSyncQuickEntryVehicle()
+        return (
+          <MemoryRouter>
+            <TrailerTowPanel
+              vehicle={TRAILER}
+              onVehicleUpdated={(v) => {
+                handedUp(v)
+                sync(v)
+              }}
+            />
+          </MemoryRouter>
+        )
+      }
+      render(
+        <QueryClientProvider client={client}>
+          <PageLikeSync />
+        </QueryClientProvider>
+      )
+
+      await saveFromDrawer((drawer) => {
+        fireEvent.change(within(drawer).getByLabelText('detail.tow.brakes'), { target: { value: 'None' } })
+      })
+
+      await waitFor(() => expect(handedUp).toHaveBeenCalledTimes(1))
+      expect(vehicleService.updateTrailerDetails).toHaveBeenCalledWith(
+        TRAILER.vin,
+        expect.objectContaining({ brake_type: 'None' }),
+      )
+      expect(handedUp.mock.calls[0][0]).toMatchObject({ vin: TRAILER.vin, brakes_tracked: false })
+      const rows = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])!
+      expect(rows.find((r) => r.vin === TRAILER.vin)?.brakes_tracked).toBe(false)
+      expect(rows.find((r) => r.vin === TOW_VEHICLE.vin)?.brakes_tracked).toBe(true)
+    })
   })
 })

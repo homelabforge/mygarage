@@ -34,7 +34,7 @@ interface VehicleOverviewTabProps {
   /** Opens the shared field editor sidecar for an info card (basic / details /
    *  powertrain / warranty). Omitted → those cards are read-only. */
   onEditCard?: (card: VehicleCardKey) => void
-  /** Receives the server's updated vehicle after Specs save. */
+  /** Receives the server's updated vehicle after a Specs or trailer panel save. */
   onVehicleUpdated?: (vehicle: Vehicle) => void
 }
 
@@ -244,7 +244,7 @@ export default function VehicleOverviewTab({
       {/* #211 — what the vehicle's country asks of it; renders nothing without a profile. */}
       <VehicleCompliancePanel vin={vin} vehicle={vehicle} />
 
-      <TrailerTowPanel vehicle={vehicle} />
+      <TrailerTowPanel vehicle={vehicle} onVehicleUpdated={onVehicleUpdated} />
 
       {onVehicleUpdated && (
         <VehicleSpecsPanel

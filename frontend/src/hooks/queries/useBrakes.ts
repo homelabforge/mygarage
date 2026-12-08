@@ -26,8 +26,9 @@ export function useBrakes(vin: string) {
  * Everything a brake write moves: the brakes, the axle reminders it raises
  * or completes, and the hero's reminder counts. Brake writes never touch the
  * odometer or hour meter history, so the reading views stay as they are.
+ * A trailer's axle or Brake Type save moves the same things, so the tow panel uses it too.
  */
-function invalidateBrakeViews(queryClient: ReturnType<typeof useQueryClient>, vin: string): void {
+export function invalidateBrakeViews(queryClient: ReturnType<typeof useQueryClient>, vin: string): void {
   for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
     void queryClient.invalidateQueries({ queryKey: [key, vin] })
   }

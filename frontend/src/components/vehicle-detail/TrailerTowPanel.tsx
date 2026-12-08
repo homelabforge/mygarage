@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { Save } from 'lucide-react'
 import { toast } from 'sonner'
+import { useQueryClient } from '@tanstack/react-query'
 import { Card, CardHeader, Button, Drawer, Field, Select, NumberInput, Mono } from '../ui'
 import EditableCard from './EditableCard'
 import vehicleService from '../../services/vehicleService'
+import { invalidateBrakeViews } from '../../hooks/queries/useBrakes'
 import { NON_MOTORIZED_TYPES } from '../../schemas/vehicle'
 import type { TrailerDetails, Vehicle } from '../../types/vehicle'
 import { parseDecimalInput } from '../../utils/decimalInput'
@@ -14,6 +16,9 @@ import { identifierValue, vinForDisplay } from '../../utils/vehicleIdentifier'
 
 interface TrailerTowPanelProps {
   vehicle: Vehicle
+  /** Gets the vehicle fetched again after a save, since axles and Brake Type
+   *  set its wheel layout and whether it has brakes. */
+  onVehicleUpdated?: (vehicle: Vehicle) => void
 }
 
 const HITCH_OPTIONS = [
@@ -32,8 +37,9 @@ const BRAKE_OPTIONS = [
  * Trailer details + tow-vehicle pairing for trailer-like vehicles,
  * or a list of linked trailers when viewing a tow vehicle.
  */
-export default function TrailerTowPanel({ vehicle }: TrailerTowPanelProps) {
+export default function TrailerTowPanel({ vehicle, onVehicleUpdated }: TrailerTowPanelProps) {
   const { t } = useTranslation('vehicles')
+  const queryClient = useQueryClient()
   // A type the app doesn't know (null) isn't a trailer: it counts as motorized.
   const isTrailerLike =
     vehicle.vehicle_type != null &&
@@ -101,6 +107,18 @@ export default function TrailerTowPanel({ vehicle }: TrailerTowPanelProps) {
       (v.vehicle_type == null || !(NON_MOTORIZED_TYPES as readonly string[]).includes(v.vehicle_type)),
   )
 
+  // Axles and Brake Type decide the wheel layout and brakes, so the page gets
+  // the vehicle again and its tabs follow. The save already landed, so a failed
+  // refetch gets logged and the page just stays stale until the next load.
+  const refreshVehicle = async (): Promise<void> => {
+    if (!onVehicleUpdated) return
+    try {
+      onVehicleUpdated(await vehicleService.get(vehicle.vin))
+    } catch (err) {
+      console.error('Failed to refresh the vehicle after a trailer save:', err)
+    }
+  }
+
   const save = async () => {
     setSaving(true)
     try {
@@ -130,7 +148,9 @@ export default function TrailerTowPanel({ vehicle }: TrailerTowPanelProps) {
       }
       toast.success(t('detail.tow.saved'))
       setEditing(false)
-      await load()
+      // The save can close brake reminders, so those and the hero's counts reload.
+      invalidateBrakeViews(queryClient, vehicle.vin)
+      await Promise.all([load(), refreshVehicle()])
     } catch (err) {
       toast.error(t('detail.tow.saveError'))
       console.error(err)
