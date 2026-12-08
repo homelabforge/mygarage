@@ -445,9 +445,9 @@ async def apply_to_vehicle(
 
     if update:
         await VehicleService(db).update_vehicle(vehicle.vin, VehicleUpdate(**update), current_user)
-        await db.refresh(vehicle)
-        # A sync after the save that fails rolls back, which expires the user too,
-        # and the tax records get written as them next.
+        # A sync after the save that fails or gets deferred rolls back and expires
+        # everything. update_vehicle reloads the vehicle but not the user, and the
+        # tax records get written as them next.
         if current_user is not None:
             await refresh_if_expired(db, current_user)
 

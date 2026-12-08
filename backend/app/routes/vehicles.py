@@ -700,7 +700,7 @@ async def unarchive_vehicle(
     logger.info("Unarchived vehicle %s", sanitize_for_log(vin))
     # #211 — back in service: the inspection engine takes the vehicle back.
     await inspection_schedule_service.resync_vehicle(db, vin, force_reactivate=True)
-    # A failed sync rolls back, which expires the vehicle the response reads.
+    # A failed or deferred sync rolls back, which expires the vehicle the response reads.
     await refresh_if_expired(db, vehicle)
     return VehicleResponse.model_validate(vehicle)
 
