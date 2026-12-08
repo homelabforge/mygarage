@@ -614,3 +614,7 @@ class TireAnalyticsSummary(BaseModel):
     usage_axis: Literal["distance", "hours"] = "distance"
     #: False when the vehicle has no reading at all on `usage_axis`. The page reads this one.
     has_usage_record: bool = False
+    #: Which readings the vehicle takes, as on the tire list. A trailer takes
+    #: neither, and its tires can't always say so through their statuses.
+    tracks_distance: bool = True
+    tracks_hours: bool = False

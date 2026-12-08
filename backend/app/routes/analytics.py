@@ -1777,6 +1777,8 @@ async def get_tire_analytics(
         has_odometer_record=odometer_km is not None,
         usage_axis=listed.usage_axis,
         has_usage_record=current is not None,
+        tracks_distance=listed.tracks_distance,
+        tracks_hours=listed.tracks_hours,
     )
 
 

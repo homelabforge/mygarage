@@ -214,6 +214,32 @@ class TestTheEndpoint:
         assert readiness["can_trend"] == 1
         assert (readiness["needs_mount_odometer"], readiness["needs_reading_usage"]) == (0, 0)
 
+    async def test_the_summary_says_what_the_vehicle_tracks(
+        self, client: AsyncClient, auth_headers, vehicle, trailer
+    ):
+        """The page reads these to know a trailer, since its tires can't always say.
+
+        A stored trailer tire worn to its minimum keeps at_or_below_minimum and
+        no_periods, the same two statuses a car tire can have.
+        """
+        created = await client.post(
+            f"/api/vehicles/{trailer}/tires",
+            headers=auth_headers,
+            json={"vin": trailer, "tread_depth_mm": "1.5"},
+        )
+        assert created.status_code == 201, created.text
+
+        body = (await client.get(ENDPOINT.format(vin=trailer), headers=auth_headers)).json()
+        [tire] = body["tires"]
+        assert (tire["wear_status"], tire["distance_status"]) == (
+            "at_or_below_minimum",
+            "no_periods",
+        )
+        assert (body["tracks_distance"], body["tracks_hours"]) == (False, False)
+
+        car = (await client.get(ENDPOINT.format(vin=vehicle), headers=auth_headers)).json()
+        assert (car["tracks_distance"], car["tracks_hours"]) == (True, False)
+
     async def test_an_unknown_vin_is_refused(self, client: AsyncClient, auth_headers):
         """Through the access gate, not around it.
 
