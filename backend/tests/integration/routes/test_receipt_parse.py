@@ -361,6 +361,41 @@ class TestReceiptParse:
         assert draft["date"] is None
         assert draft["notes"] == "pump 4"
 
+    @pytest.mark.parametrize(
+        ("printed", "kept"),
+        [
+            # OCR reads the Loves heart logo as a copyright sign.
+            ("© Loves", "Loves"),
+            ("Love's Travel Stop ®", "Love's Travel Stop"),
+            ("™Pilot", "Pilot"),
+            ("7-Eleven", "7-Eleven"),
+            ("Shell (Main St)", "Shell (Main St)"),
+            ("  Circle\u00a0 K \n", "Circle K"),
+            ("\ufeffShell\u200b", "Shell"),
+            ("©", None),
+            (" ", None),
+        ],
+    )
+    async def test_symbols_round_the_station_name_come_off(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session,
+        printed: str,
+        kept: str | None,
+    ):
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {"station_name": printed, "notes": "© pump 4 "},
+        )
+        assert draft["station_name"] == kept
+        # Notes keep what the receipt printed.
+        assert draft["notes"] == "© pump 4 "
+
     async def test_the_prompt_asks_for_the_date_the_form_takes(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
     ):
