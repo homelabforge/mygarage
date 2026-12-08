@@ -245,3 +245,34 @@ describe('JobEditor', () => {
     })
   })
 })
+
+describe('MeasurementEditor on an axle with no brakes', () => {
+  // A trailer: no odometer, and the rear set to no brakes after these readings.
+  const TRAILER: BrakeOverview = { ...OVERVIEW, tracks_distance: false, wheel_layout: 'trailer_tandem', no_brakes_allowed: true }
+  const DRUMS = { id: 21, position: 'RL' as const, recorded_at: '2026-05-01', shoe_mm: '3.00', drum_mm: '230.00', notes: 'before' }
+  const DISCS = { id: 22, position: 'RL' as const, recorded_at: '2026-05-01', inner_pad_mm: '6.00', rotor_mm: '24.00', notes: 'before' }
+  const FIGURES = ['inner_pad_mm', 'outer_pad_mm', 'rotor_mm', 'shoe_mm', 'drum_mm']
+
+  it.each([
+    ['drum', DRUMS],
+    ['disc', DISCS],
+  ])("editing a no-brake axle's measurement does not crash (%s figures from before)", (_type, measurement) => {
+    render(
+      <MeasurementEditor vin={VIN} overview={TRAILER} measurement={measurement} brakeType="none" open onClose={vi.fn()} />,
+      { wrapper: withConfirm },
+    )
+    // Date and notes only: the server takes no figure on a no-brake axle.
+    expect(document.getElementById('brake-measurement-edit-date')).not.toBeNull()
+    for (const name of FIGURES) expect(document.getElementById(`brake-measurement-edit-${name}`)).toBeNull()
+    expect(screen.queryAllByText('brakes.otherTypeFigure')).toHaveLength(0)
+
+    fireEvent.change(document.getElementById('brake-measurement-edit-notes') as HTMLInputElement, {
+      target: { value: 'pulled the drums' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    expect(updateMeasurementMock).toHaveBeenCalledTimes(1)
+    const payload = updateMeasurementMock.mock.calls[0][0]
+    expect(payload).toEqual({ id: measurement.id, notes: 'pulled the drums', recorded_at: '2026-05-01' })
+    for (const name of FIGURES) expect(payload).not.toHaveProperty(name)
+  })
+})

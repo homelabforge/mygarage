@@ -45,7 +45,7 @@ interface LogBrakeMeasurementsDrawerProps {
 }
 
 /**
- * One form for every corner on the layout, because the wheels usually come off
+ * One form for every braked corner on the layout, because the wheels usually come off
  * together. A corner left blank is skipped. Remount it (with a `key`) to start
  * the form over.
  */
@@ -60,25 +60,24 @@ function LogBrakeMeasurementsDrawer({
   const text = useBrakeText()
   const log = useLogBrakeMeasurements(vin)
   const refuseUnreadable = useRefuseUnreadableNumbers()
-  // The layout's corners only; an off-layout corner keeps its history but takes no new figures.
-  const positions = overview.corners.filter((c) => c.on_layout).map((c) => c.position)
+  const typeOf = (position: BrakePosition) =>
+    overview.axles.find((axle) => axle.axle === AXLE_OF[position])?.brake_type ?? 'disc'
+  /* The layout's braked corners only. An off-layout corner, or one on an axle
+     with no brakes, keeps its history but takes no new figures. */
+  const positions = overview.corners
+    .filter((c) => c.on_layout && typeOf(c.position) !== 'none')
+    .map((c) => c.position)
   const [date, setDate] = useState(() => formatDateForInput())
   const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
   const [hours, setHours] = useState('')
-  const [corners, setCorners] = useState<Record<BrakePosition, CornerFields>>({
-    FL: EMPTY_CORNER,
-    FR: EMPTY_CORNER,
-    RL: EMPTY_CORNER,
-    RR: EMPTY_CORNER,
-    F: EMPTY_CORNER,
-    R: EMPTY_CORNER,
-  })
-
-  const typeOf = (position: BrakePosition) =>
-    overview.axles.find((axle) => axle.axle === AXLE_OF[position])?.brake_type ?? 'disc'
+  // Only what's been typed; an untouched corner reads as empty.
+  const [corners, setCorners] = useState<Partial<Record<BrakePosition, CornerFields>>>({})
+  const cornerOf = (position: BrakePosition): CornerFields => corners[position] ?? EMPTY_CORNER
+  // Every axle set to no brakes: say where to change it instead of showing an empty form.
+  const braked = positions.length > 0
 
   const setField = (position: BrakePosition, name: keyof CornerFields, value: string): void =>
-    setCorners((prev) => ({ ...prev, [position]: { ...prev[position], [name]: value } }))
+    setCorners((prev) => ({ ...prev, [position]: { ...(prev[position] ?? EMPTY_CORNER), [name]: value } }))
 
   const fieldLabels: Record<keyof CornerFields, string> = {
     inner_pad_mm: t('brakes.innerPad'),
@@ -100,7 +99,7 @@ function LogBrakeMeasurementsDrawer({
         [t('common:engineHours'), overview.tracks_hours && hours],
         ...positions.flatMap((position) =>
           (typeOf(position) === 'drum' ? DRUM_FIELDS : DISC_FIELDS).map(
-            (name) => [`${text.labelFor(position)} · ${fieldLabels[name]}`, corners[position][name]] as const
+            (name) => [`${text.labelFor(position)} · ${fieldLabels[name]}`, cornerOf(position)[name]] as const
           )
         ),
       ])
@@ -112,7 +111,7 @@ function LogBrakeMeasurementsDrawer({
       const figures: Partial<Record<keyof CornerFields, number>> = {}
       for (const name of names) {
         // A blank figure is left out, so the corner's other figures are kept; 0 stays 0.
-        const value = numberFromField(corners[position][name])
+        const value = numberFromField(cornerOf(position)[name])
         if (value !== null) figures[name] = value
       }
       if (Object.keys(figures).length > 0) measured.push({ position, ...figures })
@@ -153,54 +152,60 @@ function LogBrakeMeasurementsDrawer({
           <Button variant="ghost" onClick={onClose}>
             {t('common:cancel')}
           </Button>
-          <Button variant="primary" disabled={log.isPending} onClick={handleSave}>
-            {t('common:save')}
-          </Button>
+          {braked && (
+            <Button variant="primary" disabled={log.isPending} onClick={handleSave}>
+              {t('common:save')}
+            </Button>
+          )}
         </>
       }
     >
-      <div className="space-y-4">
-        <MountEventFields
-          vin={vin}
-          idPrefix="brake-log"
-          dateLabel={t('common:date')}
-          date={date}
-          onDateChange={setDate}
-          odometerLabel={t('brakes.odometerWithUnit', { unit: u.distance.label })}
-          odometer={odometer}
-          onOdometerChange={setOdometer}
-          tracksDistance={overview.tracks_distance}
-          tracksHours={overview.tracks_hours}
-          hours={hours}
-          onHoursChange={setHours}
-        />
-        <div className="grid gap-3 sm:grid-cols-2">
-          {positions.map((position) => {
-            const type = typeOf(position)
-            const names = type === 'drum' ? DRUM_FIELDS : DISC_FIELDS
-            return (
-              <fieldset key={position} className="space-y-2 rounded-card border border-border p-3">
-                <legend className="px-1 text-sm font-semibold">
-                  {text.labelFor(position)} · {text.typeLabel(type)}
-                </legend>
-                {names.map((name) => {
-                  const id = `brake-log-${position}-${name}`
-                  return (
-                    <Field key={name} id={id} label={fieldLabels[name]} unit="mm">
-                      <NumberInput
-                        id={id}
-                        value={corners[position][name]}
-                        onChange={(e) => setField(position, name, e.target.value)}
-                      />
-                    </Field>
-                  )
-                })}
-              </fieldset>
-            )
-          })}
+      {braked ? (
+        <div className="space-y-4">
+          <MountEventFields
+            vin={vin}
+            idPrefix="brake-log"
+            dateLabel={t('common:date')}
+            date={date}
+            onDateChange={setDate}
+            odometerLabel={t('brakes.odometerWithUnit', { unit: u.distance.label })}
+            odometer={odometer}
+            onOdometerChange={setOdometer}
+            tracksDistance={overview.tracks_distance}
+            tracksHours={overview.tracks_hours}
+            hours={hours}
+            onHoursChange={setHours}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            {positions.map((position) => {
+              const type = typeOf(position)
+              const names = type === 'drum' ? DRUM_FIELDS : DISC_FIELDS
+              return (
+                <fieldset key={position} className="space-y-2 rounded-card border border-border p-3">
+                  <legend className="px-1 text-sm font-semibold">
+                    {text.labelFor(position)} · {text.typeLabel(type)}
+                  </legend>
+                  {names.map((name) => {
+                    const id = `brake-log-${position}-${name}`
+                    return (
+                      <Field key={name} id={id} label={fieldLabels[name]} unit="mm">
+                        <NumberInput
+                          id={id}
+                          value={cornerOf(position)[name]}
+                          onChange={(e) => setField(position, name, e.target.value)}
+                        />
+                      </Field>
+                    )
+                  })}
+                </fieldset>
+              )
+            })}
+          </div>
+          <p className="text-sm text-text-mute">{t('brakes.logHint')}</p>
         </div>
-        <p className="text-sm text-text-mute">{t('brakes.logHint')}</p>
-      </div>
+      ) : (
+        <p className="text-sm text-text-mute">{t('brakes.noBrakedAxle')}</p>
+      )}
     </Drawer>
   )
 }

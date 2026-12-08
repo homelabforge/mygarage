@@ -105,3 +105,26 @@ describe('useBrakeText axleLabel', () => {
     expect(result.current.axleLabel('single')).toBe('Axle')
   })
 })
+
+describe('useBrakeText on a trailer', () => {
+  const chip = (c: BrakeCorner) => {
+    const { result } = renderHook(() => useBrakeText())
+    return result.current.chip(c)
+  }
+
+  it('a trailer corner reads no odometer', () => {
+    // The chip still follows the thickness band; only the estimate is gone.
+    const fine = corner({ wear_status: 'usage_not_tracked', condition: 'ok', shoe_mm: '4.00', thinnest_mm: '4.00' })
+    expect(summary(fine)).toBe('No odometer on a trailer, so no wear estimate')
+    expect(summary(fine, 'hours')).toBe('No odometer on a trailer, so no wear estimate')
+    expect(chip(fine)).toEqual({ label: 'OK', tone: 'success' })
+    expect(chip({ ...fine, condition: 'due_soon' })).toEqual({ label: 'Due soon', tone: 'warning' })
+  })
+
+  it('a no-brake corner says so', () => {
+    const none = corner({ brake_type: 'none', wear_status: 'no_brakes', condition: 'unknown' })
+    expect(summary(none)).toBe('This axle has no brakes')
+    // Not "Not measured": there's nothing on it to measure.
+    expect(chip(none)).toEqual({ label: 'No brakes', tone: 'muted' })
+  })
+})

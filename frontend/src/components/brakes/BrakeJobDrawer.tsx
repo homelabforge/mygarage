@@ -33,7 +33,7 @@ interface BrakeJobDrawerProps {
 }
 
 /**
- * Record work on any of the layout's corners: pads or shoes, and the rotor or drum.
+ * Record work on any of the layout's braked corners: pads or shoes, and the rotor or drum.
  * New pads start the corner's wear estimate over, from the new thickness when
  * it's filled in. Remount it (with a `key`) to start the form over.
  */
@@ -49,12 +49,16 @@ function BrakeJobDrawer({
   const text = useBrakeText()
   const create = useCreateBrakeJob(vin)
   const refuseUnreadable = useRefuseUnreadableNumbers()
-  /* Only the layout's corners are offered. An off-layout one keeps its history
-     but takes no new work, and a stale caller can't pre-tick one we don't show. */
-  const offered = overview.corners.filter((c) => c.on_layout)
+  const axleOf = (axle: BrakeAxleName) => overview.axles.find((a) => a.axle === axle)
+  /* Only the layout's braked corners are offered. An off-layout one, or one on
+     an axle with no brakes, keeps its history but takes no new work, and a
+     stale caller can't pre-tick one we don't show. */
+  const offered = overview.corners.filter((c) => c.on_layout && axleOf(c.axle)?.brake_type !== 'none')
   const offeredPositions = offered.map((c) => c.position)
   const axleCorners = (axle: BrakeAxleName): BrakePosition[] =>
     offered.filter((c) => c.axle === axle).map((c) => c.position)
+  // The server's axles in its order, each with a corner to pick.
+  const pickable = overview.axles.map((a) => a.axle).filter((axle) => axleCorners(axle).length > 0)
   const [date, setDate] = useState(() => formatDateForInput())
   const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
   const [hours, setHours] = useState('')
@@ -64,15 +68,11 @@ function BrakeJobDrawer({
   const [friction, setFriction] = useState(true)
   const [surface, setSurface] = useState<BrakeSurface | null>(null)
   const [notes, setNotes] = useState('')
-  const axleOf = (axle: BrakeAxleName) => overview.axles.find((a) => a.axle === axle)
-  const [newThickness, setNewThickness] = useState<Record<BrakeAxleName, string>>(() => ({
-    front: String(Number(axleOf('front')?.new_thickness_mm ?? 10)),
-    rear: String(Number(axleOf('rear')?.new_thickness_mm ?? 10)),
-  }))
-
-  const axles = (['front', 'rear'] as const).filter((axle) =>
-    corners.some((position) => AXLE_OF[position] === axle)
+  const [newThickness, setNewThickness] = useState<Partial<Record<BrakeAxleName, string>>>(() =>
+    Object.fromEntries(pickable.map((axle) => [axle, String(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
   )
+
+  const axles = pickable.filter((axle) => corners.some((position) => AXLE_OF[position] === axle))
   const types = new Set(axles.map((axle) => axleOf(axle)?.brake_type ?? 'disc'))
   const onlyDrum = types.size === 1 && types.has('drum')
   const onlyDisc = types.size === 1 && types.has('disc')
@@ -88,11 +88,14 @@ function BrakeJobDrawer({
       ? t('brakes.padsReplaced')
       : t('brakes.padsOrShoesReplaced')
   const surfaceLabel = onlyDrum ? t('brakes.drums') : onlyDisc ? t('brakes.rotors') : t('brakes.rotorsOrDrums')
-  const newThicknessLabel = (axle: BrakeAxleName): string => {
-    const drum = axleOf(axle)?.brake_type === 'drum'
-    if (axle === 'front') return drum ? t('brakes.newShoesFront') : t('brakes.newPadsFront')
-    return drum ? t('brakes.newShoesRear') : t('brakes.newPadsRear')
+  const newThicknessLabels: Record<BrakeAxleName, { pads: string; shoes: string }> = {
+    front: { pads: t('brakes.newPadsFront'), shoes: t('brakes.newShoesFront') },
+    middle: { pads: t('brakes.newPadsMiddle'), shoes: t('brakes.newShoesMiddle') },
+    rear: { pads: t('brakes.newPadsRear'), shoes: t('brakes.newShoesRear') },
+    single: { pads: t('brakes.newPadsSingle'), shoes: t('brakes.newShoesSingle') },
   }
+  const newThicknessLabel = (axle: BrakeAxleName): string =>
+    axleOf(axle)?.brake_type === 'drum' ? newThicknessLabels[axle].shoes : newThicknessLabels[axle].pads
   const odometerLabel = t('brakes.odometerWithUnit', { unit: u.distance.label })
 
   const handleSave = (): void => {
@@ -112,12 +115,12 @@ function BrakeJobDrawer({
       refuseUnreadable([
         [odometerLabel, overview.tracks_distance && odometer.typed],
         [t('common:engineHours'), overview.tracks_hours && hours],
-        ...axles.map((axle) => [newThicknessLabel(axle), friction && newThickness[axle]] as const),
+        ...axles.map((axle) => [newThicknessLabel(axle), friction && (newThickness[axle] ?? '')] as const),
       ])
     )
       return
     const thickness = (position: BrakePosition): number | null =>
-      friction ? numberFromField(newThickness[AXLE_OF[position]]) : null
+      friction ? numberFromField(newThickness[AXLE_OF[position]] ?? '') : null
     create.mutate(
       {
         performed_on: date,
@@ -192,12 +195,11 @@ function BrakeJobDrawer({
             ))}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setCorners(axleCorners('front'))}>
-              {t('brakes.frontAxle')}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setCorners(axleCorners('rear'))}>
-              {t('brakes.rearAxle')}
-            </Button>
+            {pickable.map((axle) => (
+              <Button key={axle} size="sm" variant="ghost" onClick={() => setCorners(axleCorners(axle))}>
+                {text.axleLabel(axle)}
+              </Button>
+            ))}
             <Button size="sm" variant="ghost" onClick={() => setCorners([...offeredPositions])}>
               {t('brakes.allCorners')}
             </Button>
@@ -213,7 +215,7 @@ function BrakeJobDrawer({
               <Field key={axle} id={id} label={newThicknessLabel(axle)} unit="mm" hint={t('brakes.newThicknessHint')}>
                 <NumberInput
                   id={id}
-                  value={newThickness[axle]}
+                  value={newThickness[axle] ?? ''}
                   onChange={(e) => setNewThickness((prev) => ({ ...prev, [axle]: e.target.value }))}
                 />
               </Field>

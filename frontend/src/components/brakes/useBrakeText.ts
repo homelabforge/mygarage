@@ -107,6 +107,10 @@ export function useBrakeText(): BrakeText {
         return hours ? t('brakes.wear.needsLaterHours') : t('brakes.wear.needsLaterOdometer')
       case 'not_decreasing':
         return t('brakes.wear.notDecreasing')
+      case 'no_brakes':
+        return t('brakes.wear.noBrakes')
+      case 'usage_not_tracked':
+        return t('brakes.wear.usageNotTracked')
       default:
         return t('brakes.wear.notMeasured')
     }
@@ -117,6 +121,8 @@ export function useBrakeText(): BrakeText {
     typeLabel: (type) => typeLabels[type],
     axleLabel: (axle) => axleLabels[axle],
     chip: (corner) => {
+      // Nothing on it to measure, so not "Not measured" either.
+      if (corner.wear_status === 'no_brakes') return { label: t('brakes.none'), tone: 'muted' }
       switch (corner.condition) {
         case 'replace_now':
           return { label: t('brakes.condition.replaceNow'), tone: 'danger' }

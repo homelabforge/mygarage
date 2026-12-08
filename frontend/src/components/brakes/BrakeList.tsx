@@ -3,12 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Disc, Plus, Settings2, Wrench } from 'lucide-react'
 
 import { useBrakes } from '../../hooks/queries/useBrakes'
-import {
-  type BrakeAxleName,
-  type BrakeJob,
-  type BrakeMeasurement,
-  type BrakePosition,
-} from '../../types/brake'
+import { type BrakeJob, type BrakeMeasurement, type BrakePosition } from '../../types/brake'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip } from '../ui'
 import AxleSetupDrawer from './AxleSetupDrawer'
@@ -78,7 +73,6 @@ export default function BrakeList({ vin, logOnOpen = false, onLogOpened }: Brake
     setHistoryPosition(position)
     setHistoryOpen(true)
   }
-  const axleOf = (name: BrakeAxleName) => data.axles.find((axle) => axle.axle === name) ?? data.axles[0]
   const historyCorner = data.corners.find((corner) => corner.position === historyPosition) ?? null
   const nothingYet = data.corners.every(
     (corner) => (corner.measurements ?? []).length === 0 && (corner.jobs ?? []).length === 0
@@ -106,15 +100,17 @@ export default function BrakeList({ vin, logOnOpen = false, onLogOpened }: Brake
 
       {nothingYet && <p className="text-sm text-text-mute">{t('brakes.emptyHint')}</p>}
 
-      {(['front', 'rear'] as const).map((name) => {
-        const axle = axleOf(name)
+      {/* The server's axles in its order: the layout's front to back, then any
+          off-layout one that still has history. A no-brake axle lists only the
+          corners with history. */}
+      {data.axles.map((axle) => {
         // Off-layout corners with history list here too, but a job only covers the layout's.
-        const corners = data.corners.filter((corner) => corner.axle === name)
+        const corners = data.corners.filter((corner) => corner.axle === axle.axle)
         const jobCorners = corners.filter((corner) => corner.on_layout).map((corner) => corner.position)
         return (
-          <section key={name} className="space-y-2">
+          <section key={axle.axle} className="space-y-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-text-mute">
-              {name === 'front' ? t('brakes.frontAxle') : t('brakes.rearAxle')}
+              {text.axleLabel(axle.axle)}
               <Chip>{text.typeLabel(axle.brake_type)}</Chip>
             </h3>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -153,6 +149,7 @@ export default function BrakeList({ vin, logOnOpen = false, onLogOpened }: Brake
         key={`setup-${setupKey}`}
         vin={vin}
         axles={data.axles}
+        noBrakesAllowed={data.no_brakes_allowed}
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
       />

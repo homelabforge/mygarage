@@ -35,7 +35,11 @@ vi.mock('../../../hooks/useUnitPreference', async () => {
 
 import BrakeList from '../BrakeList'
 import BrakeJobDrawer from '../BrakeJobDrawer'
+import LogBrakeMeasurementsDrawer from '../LogBrakeMeasurementsDrawer'
+import { AXLE_OF } from '../../../types/brake'
 import { brakeCorner, brakeOverview, type BrakeCorner, type BrakeOverview } from '../../../__tests__/factories'
+import type { BrakeAxle } from '../../../__tests__/factories'
+import { enT } from '../../../__tests__/i18nEn'
 import { toast } from 'sonner'
 import { withConfirm } from '../../../__tests__/confirmHelpers'
 
@@ -178,5 +182,191 @@ describe('an off-layout corner with history', () => {
     save()
     expect(jobMock).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('brakes.pickACorner')
+  })
+})
+
+/*
+ * A trailer's axles come from its Axles field (single, tandem, triple), each
+ * one disc, drum or no brakes. A no-brake axle lists only the corners that
+ * still have history, and no drawer offers them.
+ */
+const trailerAxle = (axle: BrakeAxle['axle'], extra: Partial<BrakeAxle> = {}): BrakeAxle => ({
+  axle,
+  brake_type: 'drum',
+  min_thickness_mm: '1.50',
+  new_thickness_mm: '5.00',
+  configured: true,
+  due_soon_mm: '2.38',
+  ...extra,
+})
+const trailerCorner = (position: BrakeCorner['position'], extra: Partial<BrakeCorner> = {}): BrakeCorner =>
+  brakeCorner(position, { axle: AXLE_OF[position], brake_type: 'drum', ...extra })
+
+/** The server's own order: the layout's axles front to back, then its corners. */
+function trailer(axles: BrakeAxle[], corners: BrakeCorner[], wheel_layout: BrakeOverview['wheel_layout']): BrakeOverview {
+  return brakeOverview({ wheel_layout, no_brakes_allowed: true, tracks_distance: false, axles, corners })
+}
+const TRIPLE_POSITIONS = ['FL', 'FR', 'ML', 'MR', 'RL', 'RR'] as const
+const triple = (middle: Partial<BrakeAxle> = {}): BrakeOverview =>
+  trailer(
+    [trailerAxle('front'), trailerAxle('middle', middle), trailerAxle('rear')],
+    TRIPLE_POSITIONS.map((p) => trailerCorner(p, AXLE_OF[p] === 'middle' && middle.brake_type ? { brake_type: middle.brake_type } : {})),
+    'trailer_triple'
+  )
+const single = (extra: Partial<BrakeAxle> = {}): BrakeOverview =>
+  trailer(
+    [trailerAxle('single', extra)],
+    (['SL', 'SR'] as const).map((p) => trailerCorner(p, extra.brake_type ? { brake_type: extra.brake_type } : {})),
+    'trailer_single'
+  )
+
+// A tandem braked up front only. RL kept a reading from before; RR has none, so the server leaves it out.
+const RL_HISTORY = trailerCorner('RL', {
+  brake_type: 'none',
+  wear_status: 'no_brakes',
+  condition: 'unknown',
+  measurements: [{ id: 31, position: 'RL', recorded_at: '2026-05-01', shoe_mm: '3.00' }],
+})
+const frontBrakedOnly = (): BrakeOverview =>
+  trailer(
+    [trailerAxle('front'), trailerAxle('rear', { brake_type: 'none' })],
+    [trailerCorner('FL'), trailerCorner('FR'), RL_HISTORY],
+    'trailer_tandem'
+  )
+
+const headings = (): (string | null | undefined)[] =>
+  screen.getAllByRole('heading', { level: 3 }).map((h) => h.firstChild?.textContent)
+
+describe('brake screens on a trailer', () => {
+  it("renders a triple's axles in order", () => {
+    useBrakesMock.mockReturnValue({ data: triple(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+
+    expect(headings()).toEqual(['brakes.frontAxle', 'brakes.middleAxle', 'brakes.rearAxle'])
+    const middle = section('brakes.middleAxle')
+    expect(within(middle).getAllByRole('button', { name: 'brakes.historyOpen' })).toHaveLength(2)
+    expect(within(middle).getByText('tireList.positions.ML')).toBeInTheDocument()
+    expect(within(middle).getByText('tireList.positions.MR')).toBeInTheDocument()
+  })
+
+  it('titles a single axle "Axle"', () => {
+    useBrakesMock.mockReturnValue({ data: single(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+
+    expect(headings()).toEqual(['brakes.singleAxle'])
+    const axle = section('brakes.singleAxle')
+    expect(within(axle).getByText('tireList.positions.SL')).toBeInTheDocument()
+    expect(within(axle).getByText('tireList.positions.SR')).toBeInTheDocument()
+  })
+
+  it("shows a no-brake axle's history only", () => {
+    useBrakesMock.mockReturnValue({ data: frontBrakedOnly(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+
+    const rear = section('brakes.rearAxle')
+    const heading = within(rear).getByRole('heading', { level: 3 })
+    expect(within(heading).getByText('brakes.none')).toBeInTheDocument()
+    expect(within(rear).getAllByRole('button', { name: 'brakes.historyOpen' })).toHaveLength(1)
+
+    // No pads, no limits and no rotor or drum to show; it says why instead.
+    const card = cardOf('tireList.positions.RL')
+    expect(within(card).getByText('brakes.wear.noBrakes')).toBeInTheDocument()
+    expect(within(card).queryByText('brakes.drumLimits')).toBeNull()
+    expect(within(card).queryByText('brakes.discLimits')).toBeNull()
+    expect(within(card).queryByText('brakes.drum')).toBeNull()
+    expect(within(card).queryByText('brakes.rotor')).toBeNull()
+  })
+
+  it('the log drawer offers six corners on a triple and none on a no-brake axle', () => {
+    useBrakesMock.mockReturnValue({ data: triple(), isLoading: false, error: null })
+    const { unmount } = render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'brakes.logMeasurements' }))
+    for (const p of TRIPLE_POSITIONS) expect(document.getElementById(`brake-log-${p}-shoe_mm`)).not.toBeNull()
+
+    fireEvent.change(field('brake-log-date'), { target: { value: '2026-10-01' } })
+    fireEvent.change(field('brake-log-ML-shoe_mm'), { target: { value: '3.5' } })
+    fireEvent.change(field('brake-log-MR-drum_mm'), { target: { value: '305' } })
+    save()
+    expect(logMock).toHaveBeenCalledTimes(1)
+    expect(logMock.mock.calls[0][0]).toEqual({
+      recorded_at: '2026-10-01',
+      corners: [
+        { position: 'ML', shoe_mm: 3.5 },
+        { position: 'MR', drum_mm: 305 },
+      ],
+    })
+    unmount()
+
+    // The rear has no brakes: RL lists for its history, but takes no new figures.
+    useBrakesMock.mockReturnValue({ data: frontBrakedOnly(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByRole('button', { name: 'brakes.logMeasurements' }))
+    expect(document.getElementById('brake-log-FL-shoe_mm')).not.toBeNull()
+    expect(document.getElementById('brake-log-FR-shoe_mm')).not.toBeNull()
+    for (const p of ['RL', 'RR']) {
+      for (const name of ['inner_pad_mm', 'shoe_mm']) expect(document.getElementById(`brake-log-${p}-${name}`)).toBeNull()
+    }
+  })
+
+  it('the log drawer explains a trailer with no braked axle', () => {
+    const none = trailer(
+      [trailerAxle('front', { brake_type: 'none' }), trailerAxle('rear', { brake_type: 'none' })],
+      [],
+      'trailer_tandem'
+    )
+    render(<LogBrakeMeasurementsDrawer vin={VIN} overview={none} open onClose={vi.fn()} />)
+
+    expect(within(dialog()).getByText('brakes.noBrakedAxle')).toBeInTheDocument()
+    // Nothing to fill in, so nothing to save.
+    expect(document.getElementById('brake-log-date')).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'common:save' })).toBeNull()
+    expect(within(dialog()).getByRole('button', { name: 'common:cancel' })).toBeInTheDocument()
+  })
+
+  it('the job drawer offers only braked corners, by their own axle', () => {
+    useBrakesMock.mockReturnValue({ data: frontBrakedOnly(), isLoading: false, error: null })
+    const { unmount } = render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getAllByRole('button', { name: 'brakes.brakeJob' })[0])
+    const chips = within(dialog())
+    expect(chips.getByRole('button', { name: 'tireList.positions.FL' })).toBeInTheDocument()
+    expect(chips.queryByRole('button', { name: 'tireList.positions.RL' })).toBeNull()
+    // No button for an axle with nothing to pick.
+    expect(chips.queryByRole('button', { name: 'brakes.rearAxle' })).toBeNull()
+    unmount()
+
+    // A triple picks its middle axle by name.
+    useBrakesMock.mockReturnValue({ data: triple(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getAllByRole('button', { name: 'brakes.brakeJob' })[0])
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'brakes.middleAxle' }))
+    save()
+    expect(jobMock).toHaveBeenCalledTimes(1)
+    expect(jobMock.mock.calls[0][0].corners).toEqual([
+      { position: 'ML', new_thickness_mm: 5 },
+      { position: 'MR', new_thickness_mm: 5 },
+    ])
+  })
+
+  it('the job drawer labels middle and single thickness fields', () => {
+    const labelled = (overview: BrakeOverview, corners: BrakeCorner['position'][], key: string): void => {
+      const { unmount } = render(
+        <BrakeJobDrawer vin={VIN} overview={overview} open onClose={vi.fn()} initialCorners={corners} />
+      )
+      expect(within(dialog()).getByLabelText(`${key} (mm)`)).toBeInTheDocument()
+      unmount()
+    }
+    labelled(triple({ brake_type: 'disc' }), ['ML'], 'brakes.newPadsMiddle')
+    labelled(triple(), ['MR'], 'brakes.newShoesMiddle')
+    labelled(single({ brake_type: 'disc' }), ['SL'], 'brakes.newPadsSingle')
+    labelled(single(), ['SR'], 'brakes.newShoesSingle')
+
+    // The copy table's words, verbatim.
+    const en = enT('vehicles', { strict: true })
+    expect(['brakes.newPadsMiddle', 'brakes.newShoesMiddle', 'brakes.newPadsSingle', 'brakes.newShoesSingle'].map((k) => en(k))).toEqual([
+      'New middle pad thickness',
+      'New middle shoe lining',
+      'New pad thickness',
+      'New shoe lining',
+    ])
   })
 })

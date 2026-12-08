@@ -42,6 +42,8 @@ export default function BrakeCornerCard({
   const text = useBrakeText()
   const chip = text.chip(corner)
   const drum = corner.brake_type === 'drum'
+  // A no-brake axle's corner is only listed for its history: no limits, rotor or drum to show.
+  const braked = corner.brake_type !== 'none'
   const full = Number(axle.new_thickness_mm)
 
   /* `on` is when that pad was last measured. A one-pad check keeps the other
@@ -80,17 +82,19 @@ export default function BrakeCornerCard({
           {!corner.on_layout && <Chip tone="muted">{t('tireList.offLayout')}</Chip>}
           <Chip tone={chip.tone}>{chip.label}</Chip>
         </div>
-        <div className="text-sm text-text-mute">
-          {drum
-            ? t('brakes.drumLimits', {
-                new: formatMm(axle.new_thickness_mm),
-                min: formatMm(axle.min_thickness_mm),
-              })
-            : t('brakes.discLimits', {
-                new: formatMm(axle.new_thickness_mm),
-                min: formatMm(axle.min_thickness_mm),
-              })}
-        </div>
+        {braked && (
+          <div className="text-sm text-text-mute">
+            {drum
+              ? t('brakes.drumLimits', {
+                  new: formatMm(axle.new_thickness_mm),
+                  min: formatMm(axle.min_thickness_mm),
+                })
+              : t('brakes.discLimits', {
+                  new: formatMm(axle.new_thickness_mm),
+                  min: formatMm(axle.min_thickness_mm),
+                })}
+          </div>
+        )}
       </div>
 
       {measuredPads.length > 0 && (
@@ -116,16 +120,20 @@ export default function BrakeCornerCard({
       )}
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-        <dt className="text-text-mute">{drum ? t('brakes.drum') : t('brakes.rotor')}</dt>
-        <dd className="flex items-center gap-1 font-mono text-xs">
-          {surface}
-          {corner.surface_past_limit && (
-            <span className="inline-flex items-center gap-1 font-sans text-danger">
-              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-              {t('brakes.pastLimit')}
-            </span>
-          )}
-        </dd>
+        {braked && (
+          <>
+            <dt className="text-text-mute">{drum ? t('brakes.drum') : t('brakes.rotor')}</dt>
+            <dd className="flex items-center gap-1 font-mono text-xs">
+              {surface}
+              {corner.surface_past_limit && (
+                <span className="inline-flex items-center gap-1 font-sans text-danger">
+                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                  {t('brakes.pastLimit')}
+                </span>
+              )}
+            </dd>
+          </>
+        )}
         <dt className="text-text-mute">{t('brakes.wearEstimate')}</dt>
         <dd className="font-mono text-xs">{text.wearSummary(corner, overview)}</dd>
         <dt className="text-text-mute">{t('brakes.lastMeasured')}</dt>
