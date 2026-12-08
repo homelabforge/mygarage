@@ -182,7 +182,8 @@ class VehicleService:
         from app.services.inspection_schedule_service import resync_vehicle
 
         await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
-        if inspect(vehicle).expired_attributes:
+        # Not expired_attributes: relationships that were never loaded sit in it for good.
+        if inspect(vehicle).expired:
             await self.db.refresh(vehicle)
 
     async def _resync_brakes(self, vehicle: Vehicle) -> None:

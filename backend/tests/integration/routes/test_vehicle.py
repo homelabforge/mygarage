@@ -7,15 +7,18 @@ Tests vehicle CRUD operations, access control, and archive workflows.
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import HoursRecord
 from app.models.vehicle import Vehicle
 from app.services import maintenance_service
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL
 from tests._logged import CaplogOnly, problems
 
 
@@ -820,6 +823,60 @@ class TestAFailedInspectionSyncKeepsTheSave:
             async with test_sessionmaker() as fresh:
                 stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
                 assert stored.scalar_one() == vehicle_type
+        finally:
+            await self._drop(db_session, vin)
+
+    async def test_a_sync_that_never_got_the_lock_doesnt_reload_the_vehicle(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # A busy lock bails before any rollback, so nothing's expired. On
+        # PostgreSQL that transaction is dead, and reloading off it is the 500.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        refused: list[str] = []
+        reloaded: list[object] = []
+        real_refresh = db_session.refresh
+
+        async def busy(_db: AsyncSession, locked_vin: str) -> None:
+            refused.append(locked_vin)
+            raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+
+        async def watched_refresh(instance: object, *args: Any, **kwargs: Any) -> None:
+            if refused and isinstance(instance, Vehicle):
+                reloaded.append(inspect(instance).identity)
+            await real_refresh(instance, *args, **kwargs)
+
+        try:
+            monkeypatch.setattr(maintenance_service, "lock_vehicle_for_write", busy)
+            monkeypatch.setattr(db_session, "refresh", watched_refresh)
+            with caplog_only("app.services.inspection_schedule_service"):
+                response = await client.put(
+                    f"/api/vehicles/{vin}",
+                    headers=auth_headers,
+                    json={"vehicle_type": "Truck"},
+                )
+            assert response.status_code == 200, response.text
+            assert response.json()["vehicle_type"] == "Truck"
+            assert refused == [vin]
+            assert reloaded == []
+            (logged,) = problems(caplog, "app.services.inspection_schedule_service")
+            assert logged.getMessage().startswith(f"Inspection schedule sync deferred for {vin}")
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+                assert stored.scalar_one() == "Truck"
         finally:
             await self._drop(db_session, vin)
 
