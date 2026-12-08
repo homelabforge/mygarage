@@ -624,7 +624,7 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeCornerResponse", "axle"): (
         "app.services.brake_service.BrakeService._corner_response",
-        "the corner's axle from AXLE_OF, one of two constants",
+        "the corner's axle from AXLE_OF, one of four constants",
     ),
     ("BrakeCornerResponse", "brake_type"): (
         "app.services.brake_wear.axle_setup",
@@ -772,7 +772,7 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("VehicleResponse", "default_wheel_layout"): (
         "app.constants.wheel_layouts.default_wheel_layout",
-        "a constant per branch",
+        "a constant per branch, or a _TRAILER_LAYOUT_BY_AXLES value with a constant fallback",
     ),
     **{
         ("UnitSet", quantity): (

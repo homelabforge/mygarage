@@ -176,21 +176,38 @@ class TestTrailers:
             ("Car", 3, "four"),
         ],
     )
-    def test_a_trailer_layout_comes_from_its_axles(self, vehicle_type, axles, expected) -> None:
+    def test_a_trailer_layout_comes_from_its_axles(
+        self, vehicle_type: str, axles: int | None, expected: str
+    ) -> None:
         assert default_wheel_layout(vehicle_type, axles) == expected
         assert resolve_wheel_layout(None, vehicle_type, axle_count=axles).id == expected
 
     def test_a_stored_none_still_wins_on_a_trailer(self) -> None:
         assert resolve_wheel_layout("none", "FifthWheel", axle_count=2).id == "none"
 
-    def test_any_other_stored_layout_is_ignored_on_a_trailer(self, caplog) -> None:
+    def test_any_other_stored_layout_is_ignored_on_a_trailer(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         with caplog.at_level(logging.WARNING, logger=_LOGGER):
             assert resolve_wheel_layout("four", "Trailer").id == "trailer_single"
             assert resolve_wheel_layout("dually", "FifthWheel", axle_count=3).id == "trailer_triple"
         assert caplog.records == []
 
-    def test_a_stored_trailer_id_on_a_motor_vehicle_reads_as_its_default(self) -> None:
-        assert resolve_wheel_layout("trailer_tandem", "Car").id == "four"
+    def test_an_unknown_layout_on_a_trailer_still_warns(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+            assert resolve_wheel_layout("hovercraft", "FifthWheel").id == "trailer_tandem"
+        (warning,) = [r for r in caplog.records if r.name == _LOGGER]
+        assert "'hovercraft' read as trailer_tandem" in warning.getMessage()
+
+    def test_a_stored_trailer_id_on_a_motor_vehicle_reads_as_its_default(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+            assert resolve_wheel_layout("trailer_tandem", "Car").id == "four"
+        (warning,) = [r for r in caplog.records if r.name == _LOGGER]
+        assert "'trailer_tandem' read as four" in warning.getMessage()
 
     def test_only_the_six_old_ids_are_stored(self) -> None:
         stored = ("four", "two", "trike_2f1r", "trike_1f2r", "dually", "none")
@@ -222,7 +239,9 @@ class TestTrailers:
             ("FifthWheel", "None", "none"),
         ],
     )
-    def test_starting_brake_type(self, vehicle_type, brake_type, expected) -> None:
+    def test_starting_brake_type(
+        self, vehicle_type: str, brake_type: str | None, expected: str
+    ) -> None:
         assert default_axle_brake_type(vehicle_type, brake_type) == expected
         assert brakes_tracked(vehicle_type, brake_type) is (expected != "none")
 
