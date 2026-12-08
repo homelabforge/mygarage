@@ -664,6 +664,30 @@ class BrakeService:
             vin, wheels, setups, listed, corners, evidence=(), raise_only=True
         )
 
+    async def sync_trailer_brakes(self, vin: str) -> None:
+        """Bring the axle reminders in step with a saved axle count or Brake Type. No lock, no commit.
+
+        The trailer panel's save calls it holding the vehicle lock, with its
+        write flushed. A trailer details write leaves the old copies on any
+        Vehicle the session holds, so the wheels come from `vehicle_wheels`.
+        It's no pad news: nothing completes on an OK axle, but an axle with no
+        brakes (every axle, once the brakes are off) closes its reminder, and
+        a LOW one keeps its title and due date current. A motor vehicle's
+        brakes never read trailer details, so it's left alone.
+        """
+        wheels = await vehicle_wheels(self.db, vin)
+        if not wheels.is_trailer:
+            return
+        vehicle = await self.db.get(Vehicle, vin)
+        assert vehicle is not None, "vehicle_wheels just found it"
+        axes = VehicleAxes.for_vehicle(
+            vehicle.usage_unit, vehicle.secondary_usage_enabled, vehicle_type=vehicle.vehicle_type
+        )
+        setups, listed, corners = await self._corners(vin, axes, wheels)
+        await self._sync_axle_reminders(
+            vin, wheels, setups, listed, corners, evidence=(), raise_only=False
+        )
+
     async def refresh_reminders(self) -> None:
         """Raise the axle reminders that time alone has made due. The daily job, at 08:00.
 

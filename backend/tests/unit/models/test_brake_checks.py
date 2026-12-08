@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import CheckConstraint, String, Table
 
 import app.models.brake  # noqa: F401 (registers the brake tables on Base.metadata)
-from app.constants.wheel_layouts import Axle, AxleBrakeType, BrakePosition
+from app.constants.wheel_layouts import Axle, AxleBrakeType, BrakePosition, BrakeType
 from app.database import Base
 
 pytestmark = pytest.mark.unit
@@ -62,4 +62,6 @@ def test_check_takes_the_vocabulary(
 
 def test_brake_jobs_never_take_no_brakes() -> None:
     # A job is always on braked corners, so none stays an axle's alone.
-    assert _in_list("brake_jobs", "check_brake_jobs_brake_type") == ["disc", "drum"]
+    taken = sorted(_in_list("brake_jobs", "check_brake_jobs_brake_type"))
+    assert taken == sorted(get_args(BrakeType))
+    assert "none" not in taken

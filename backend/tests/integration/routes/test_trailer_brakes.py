@@ -17,15 +17,19 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+import app.routes.vehicles as vehicles_route
 from app.constants.wheel_layouts import VehicleWheels
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.reminder import Reminder
 from app.models.vehicle import Vehicle
 from app.services.brake_service import BrakeService
 from app.services.usage_axis import NO_USAGE_ON_TRAILER, VehicleAxes
+from app.services.vehicle_lock import lock_vehicle_for_write
+from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -844,6 +848,8 @@ async def test_a_vanished_axle_is_found_by_its_reminder_or_its_marks(
     try:
         await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
         mid = _measurement_id((await _log(client, auth_headers, vin, RL=LOW_SHOE)).json(), "RL")
+        # Cut to one axle first: that save syncs the rear and would put back what's taken away below.
+        await _retrailer(client, auth_headers, vin, axle_count=1)
         if left == "reminder":
             await db_session.execute(delete(BrakeReminderMark).where(BrakeReminderMark.vin == vin))
             await db_session.commit()
@@ -855,7 +861,6 @@ async def test_a_vanished_axle_is_found_by_its_reminder_or_its_marks(
                 f"/api/vehicles/{vin}/reminders/{reminder_id}/done", headers=auth_headers
             )
             assert done.status_code == 200, done.text
-        await _retrailer(client, auth_headers, vin, axle_count=1)
 
         gone = await client.delete(
             f"/api/vehicles/{vin}/brakes/measurements/{mid}", headers=auth_headers
@@ -910,5 +915,243 @@ async def test_a_car_keeps_its_reminder_when_the_check_goes(
             ("low_brakes_front", "pending")
         ]
         assert await _marks(db_session, vin) == ["FL"]
+    finally:
+        await _drop(db_session, vin)
+
+
+# -- Saving the trailer panel ------------------------------------------------------
+
+
+def _record_syncs(monkeypatch: pytest.MonkeyPatch, *, run: bool = False) -> list[str]:
+    """Swap in a recorder for the trailer brake sync: the vins it ran for, in order.
+
+    With `run` it still does the real sync after noting the call.
+    """
+    real = BrakeService.sync_trailer_brakes
+    calls: list[str] = []
+
+    async def recorder(self: BrakeService, vin: str) -> None:
+        calls.append(vin)
+        if run:
+            await real(self, vin)
+
+    monkeypatch.setattr(BrakeService, "sync_trailer_brakes", recorder)
+    return calls
+
+
+async def test_trailer_brake_type_none_closes_pending_brake_reminders(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        await _log(client, auth_headers, vin, RL=LOW_SHOE)
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_rear", "pending", "Rear brake shoes low")
+        ]
+        assert await _marks(db_session, vin) == ["RL"]
+
+        # Held by the session like a request's own load, so its copies go stale.
+        held = await db_session.get(Vehicle, vin)
+        assert held is not None and held.trailer_brake_type == "Electric"
+        await _retrailer(client, auth_headers, vin, brake_type="None")
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+        assert await _marks(db_session, vin) == []
+
+        # And the 08:00 pass doesn't bring it back, since no axle has brakes now.
+        await BrakeService(db_session).refresh_reminders()
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+        assert await _marks(db_session, vin) == []
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_trailer_save_that_leaves_axles_and_brakes_alone_runs_no_sync(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        synced = _record_syncs(monkeypatch)
+        await _trailer(client, auth_headers, vin, hitch_type="Ball")
+        await _retrailer(client, auth_headers, vin, hitch_type="Pintle")
+        assert synced == []
+
+        await _retrailer(client, auth_headers, vin, axle_count=3)
+        assert synced == [vin]
+        # Sending the same count again is no change.
+        await _retrailer(client, auth_headers, vin, axle_count=3)
+        assert synced == [vin]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_first_trailer_save_with_brakes_runs_the_sync(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        synced = _record_syncs(monkeypatch)
+        await _trailer(client, auth_headers, vin, brake_type="Electric")
+        assert synced == [vin]
+    finally:
+        await _drop(db_session, vin)
+
+
+@pytest.mark.parametrize("first_save", [True, False], ids=["post", "put"])
+async def test_a_failed_sync_leaves_the_trailer_as_it_was(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+    first_save: bool,
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    url = f"/api/vehicles/{vin}/trailer"
+    try:
+        if not first_save:
+            await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        await _log(client, auth_headers, vin, RL=LOW_SHOE)
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_rear", "pending")
+        ]
+        real = BrakeService.sync_trailer_brakes
+        failure = SQLAlchemyError("the brake sync fell over")
+
+        async def fails(self: BrakeService, vin: str) -> None:
+            # Gets as far as closing the reminder, then gives way.
+            await real(self, vin)
+            raise failure
+
+        async def save() -> Response:
+            if first_save:
+                return await client.post(
+                    url, headers=auth_headers, json={"vin": vin, "brake_type": "None"}
+                )
+            return await client.put(url, headers=auth_headers, json={"brake_type": "None"})
+
+        with caplog_only("app.utils.error_handlers"), pytest.MonkeyPatch.context() as mp:
+            mp.setattr(BrakeService, "sync_trailer_brakes", fails)
+            response = await save()
+        assert response.status_code == 500, response.text
+        (logged,) = problems(caplog, "app.utils.error_handlers")
+        assert logged.exc_info is not None and logged.exc_info[1] is failure
+
+        shown = await client.get(url, headers=auth_headers)
+        if first_save:
+            assert shown.status_code == 404, shown.text
+        else:
+            assert shown.status_code == 200, shown.text
+            assert shown.json()["brake_type"] == "Electric"
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_rear", "pending")
+        ]
+
+        # Nothing stuck, so the retry still sees the change and syncs.
+        synced = _record_syncs(monkeypatch, run=True)
+        retried = await save()
+        assert retried.status_code == (201 if first_save else 200), retried.text
+        assert synced == [vin]
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_the_trailer_save_takes_the_vehicle_lock_first(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    order: list[str] = []
+
+    async def recording(db: AsyncSession, locked_vin: str) -> None:
+        order.append("lock")
+        await lock_vehicle_for_write(db, locked_vin)
+
+    def statements(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        # The row itself, not the copies that ride in every vehicle SELECT.
+        if statement.lstrip().startswith("SELECT trailer_details."):
+            order.append("read trailer")
+
+    monkeypatch.setattr(vehicles_route, "lock_vehicle_for_write", recording)
+    event.listen(test_engine.sync_engine, "before_cursor_execute", statements)
+    try:
+        await _trailer(client, auth_headers, vin, axle_count=2)
+        first = order.copy()
+        order.clear()
+        await _retrailer(client, auth_headers, vin, axle_count=3)
+        second = order.copy()
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", statements)
+        await _drop(db_session, vin)
+
+    for seen in (first, second):
+        assert seen.count("lock") == 1, seen
+        assert seen.index("lock") < seen.index("read trailer"), seen
+
+
+async def test_a_trailer_save_is_no_news_about_the_pads(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only a brake write can say the shoes are fine, so a pending reminder on an OK axle stays.
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        await _log(client, auth_headers, vin, "2026-05-01", RL=OK_SHOE)
+        low = await _log(client, auth_headers, vin, "2026-06-01", RL=LOW_SHOE)
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/brakes/measurements/{_measurement_id(low.json(), 'RL')}",
+            headers=auth_headers,
+        )
+        assert gone.status_code == 204
+        assert [r[1] for r in await _reminders(db_session, vin)] == ["pending"]
+
+        synced = _record_syncs(monkeypatch, run=True)
+        await _retrailer(client, auth_headers, vin, axle_count=3)
+        assert synced == [vin]
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_rear", "pending")
+        ]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_cars_trailer_save_leaves_its_reminders_alone(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Guard: a motor vehicle's brakes never read trailer details, so saving them changes nothing.
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        # A worn pad stored straight in, so only the 08:00 pass would raise off it.
+        db_session.add(
+            BrakeMeasurement(
+                vin=vin,
+                position="FL",
+                recorded_at=dt.date(2026, 6, 1),
+                inner_pad_mm=Decimal("4"),
+            )
+        )
+        await db_session.commit()
+
+        synced = _record_syncs(monkeypatch, run=True)
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        assert synced == [vin]
+        assert await _reminders(db_session, vin) == []
     finally:
         await _drop(db_session, vin)

@@ -36,11 +36,13 @@ from app.services.auth import (
     get_vehicle_or_403,
     require_auth,
 )
+from app.services.brake_service import BrakeService
 from app.services.fuel_service import calculate_average_hours_economy
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.odometer_service import latest_odometer_km_and_date
 from app.services.reminder_service import count_pending_reminders
 from app.services.service_visit_service import service_visit_cost_load_options
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.services.vehicle_service import VehicleService
 from app.utils.datetime_utils import utc_now
 from app.utils.household_time import household_today
@@ -66,6 +68,22 @@ async def _validate_tow_vehicle_vin(
             detail="Tow vehicle must be a motorized vehicle (not a trailer)",
         )
     return tow_vin
+
+
+async def _flush_trailer(
+    db: AsyncSession,
+    vin: str,
+    trailer: TrailerDetails,
+    before: tuple[int | None, str | None],
+) -> None:
+    """Flush a trailer details write, then sync the brake reminders if the axles or brakes changed.
+
+    `before` is the axle count and Brake Type as read under the vehicle lock.
+    The caller commits once after, so a failed sync takes the write with it.
+    """
+    await db.flush()
+    if (trailer.axle_count, trailer.brake_type) != before:
+        await BrakeService(db).sync_trailer_brakes(vin)
 
 
 @router.get("", response_model=VehicleListResponse)
@@ -404,6 +422,8 @@ async def create_trailer_details(
     try:
         # Child-record write -> write-share required (D-4).
         _ = await get_vehicle_or_403(vin, current_user, db, require_write=True)
+        # Lock before the read, so the brake sync below compares against the last save.
+        await lock_vehicle_for_write(db, vin)
 
         # Check if trailer details already exist
         result = await db.execute(select(TrailerDetails).where(TrailerDetails.vin == vin))
@@ -422,6 +442,8 @@ async def create_trailer_details(
         )
         trailer = TrailerDetails(**payload)
         db.add(trailer)
+        # No row yet, so the axle count and Brake Type were both unset.
+        await _flush_trailer(db, vin, trailer, (None, None))
         await db.commit()
         await db.refresh(trailer)
 
@@ -468,6 +490,8 @@ async def update_trailer_details(
     try:
         # Child-record write -> write-share required (D-4).
         await get_vehicle_or_403(vin, current_user, db, require_write=True)
+        # Lock before the read, so the brake sync below compares against the last save.
+        await lock_vehicle_for_write(db, vin)
 
         # Get existing trailer details
         result = await db.execute(select(TrailerDetails).where(TrailerDetails.vin == vin))
@@ -475,6 +499,7 @@ async def update_trailer_details(
 
         if not trailer:
             raise HTTPException(status_code=404, detail=f"Trailer details not found for VIN {vin}")
+        before = (trailer.axle_count, trailer.brake_type)
 
         # Update fields
         update_data = trailer_data.model_dump(exclude_unset=True)
@@ -485,6 +510,7 @@ async def update_trailer_details(
         for field, value in update_data.items():
             setattr(trailer, field, value)
 
+        await _flush_trailer(db, vin, trailer, before)
         await db.commit()
         await db.refresh(trailer)
 
