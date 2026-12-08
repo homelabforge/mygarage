@@ -26,6 +26,9 @@ The rules, in short:
   estimate. Each pad runs at the pace of its own checks, so the two can come
   from different pads. When the thinnest has none, the corner says why, and
   the other pad's date still counts toward the chip: the corner can't outlast it.
+- An axle with no brakes (a trailer's) has nothing to wear. A trailer has no
+  odometer or hour meter either, so it gets no rate at all, not even from
+  figures logged before it was a trailer: its corners go on thickness alone.
 """
 
 from __future__ import annotations
@@ -36,12 +39,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, TypeIs, get_args
 
-from app.constants.wheel_layouts import BRAKE_AXLE_OF, Axle
+from app.constants.wheel_layouts import BRAKE_AXLE_OF, Axle, AxleBrakeType
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement
 from app.services.usage_axis import UsageAxis
 
+#: A brake job's type, and what pad history can show. Only an axle can have none.
 BrakeType = Literal["disc", "drum"]
 
 AXLES: tuple[Axle, ...] = ("front", "rear")
@@ -62,18 +66,23 @@ class AxleLimits:
     new_thickness_mm: Decimal
 
 
-DEFAULT_LIMITS: dict[BrakeType, AxleLimits] = {
+_DRUM_LIMITS = AxleLimits(Decimal("1.50"), Decimal("5.00"))
+DEFAULT_LIMITS: dict[AxleBrakeType, AxleLimits] = {
     "disc": AxleLimits(Decimal("3.00"), Decimal("10.00")),
-    "drum": AxleLimits(Decimal("1.50"), Decimal("5.00")),
+    "drum": _DRUM_LIMITS,
+    # Nothing to wear, but a trailer's usual brake is a drum, so the figures
+    # are ready if it gets brakes.
+    "none": _DRUM_LIMITS,
 }
+_AXLE_BRAKE_TYPES: frozenset[str] = frozenset(get_args(AxleBrakeType))
 
 
 @dataclass(frozen=True)
 class AxleSetup:
-    """One axle's setup: the saved row, or the disc defaults when there is none."""
+    """One axle's setup: the saved row, or a starting guess when there is none."""
 
     axle: Axle
-    brake_type: BrakeType
+    brake_type: AxleBrakeType
     min_thickness_mm: Decimal
     new_thickness_mm: Decimal
     rotor_min_mm: Decimal | None
@@ -92,29 +101,62 @@ class AxleSetup:
         return band.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def axle_setup(axle: Axle, row: BrakeAxle | None) -> AxleSetup:
-    """The axle's setup from its row, or the disc defaults when it has none."""
+def _is_axle_brake_type(value: str) -> TypeIs[AxleBrakeType]:
+    return value in _AXLE_BRAKE_TYPES
+
+
+def axle_setup(
+    axle: Axle,
+    row: BrakeAxle | None,
+    default_type: AxleBrakeType = "disc",
+    *,
+    history_type: BrakeType | None = None,
+) -> AxleSetup:
+    """The axle's setup from its row, or a starting guess when it has none.
+
+    The guess is the type the axle's own pad history shows, else
+    `default_type`, with that type's usual limits. A saved row always wins.
+    """
     if row is None:
-        limits = DEFAULT_LIMITS["disc"]
+        brake_type = history_type if history_type is not None else default_type
+        limits = DEFAULT_LIMITS[brake_type]
         return AxleSetup(
             axle=axle,
-            brake_type="disc",
+            brake_type=brake_type,
             min_thickness_mm=limits.min_thickness_mm,
             new_thickness_mm=limits.new_thickness_mm,
             rotor_min_mm=None,
             drum_max_mm=None,
             configured=False,
         )
-    brake_type: BrakeType = "drum" if row.brake_type == "drum" else "disc"
+    stored = row.brake_type
     return AxleSetup(
         axle=axle,
-        brake_type=brake_type,
+        brake_type=stored if _is_axle_brake_type(stored) else "disc",
         min_thickness_mm=row.min_thickness_mm,
         new_thickness_mm=row.new_thickness_mm,
         rotor_min_mm=row.rotor_min_mm,
         drum_max_mm=row.drum_max_mm,
         configured=True,
     )
+
+
+def history_type(measurements: Iterable[BrakeMeasurement]) -> BrakeType | None:
+    """The brake type an axle's pad history shows, for an axle nobody has set up.
+
+    The newest check with a pad or shoe figure decides: a shoe says drum, a
+    pad says disc. None when nothing measured either.
+    """
+
+    def shows(m: BrakeMeasurement) -> BrakeType | None:
+        if m.shoe_mm is not None:
+            return "drum"
+        if m.inner_pad_mm is not None or m.outer_pad_mm is not None:
+            return "disc"
+        return None
+
+    newest = max((m for m in measurements if shows(m) is not None), key=_order, default=None)
+    return shows(newest) if newest is not None else None
 
 
 class BrakeWearStatus(StrEnum):
@@ -136,6 +178,10 @@ class BrakeWearStatus(StrEnum):
     #: The thinnest pad reads as thick as, or thicker than, it did, or was
     #: measured only once.
     NOT_DECREASING = "not_decreasing"
+    #: The axle has no brakes (a trailer's), so there's nothing to wear.
+    NO_BRAKES = "no_brakes"
+    #: A trailer has no odometer or hour meter, so no rate: the thickness alone.
+    USAGE_NOT_TRACKED = "usage_not_tracked"
 
 
 class BrakeCondition(StrEnum):
@@ -190,16 +236,28 @@ def _order(m: BrakeMeasurement) -> tuple[dt.date, int]:
     return (m.recorded_at, m.id or 0)
 
 
-def pad_thickness(m: BrakeMeasurement, brake_type: str) -> Decimal | None:
-    """The thinner pad this one measurement took on a disc corner, or its shoe on a drum one."""
-    if brake_type == "drum":
-        return m.shoe_mm
-    known = [v for v in (m.inner_pad_mm, m.outer_pad_mm) if v is not None]
+#: Each brake type's pads and the field that holds each. No brakes, no pads.
+_PAD_FIELDS: dict[AxleBrakeType, dict[str, str]] = {
+    "disc": {"inner": "inner_pad_mm", "outer": "outer_pad_mm"},
+    "drum": {"shoe": "shoe_mm"},
+    "none": {},
+}
+
+
+def pad_thickness(m: BrakeMeasurement, brake_type: AxleBrakeType) -> Decimal | None:
+    """The thinner pad this one measurement took on a disc corner, or its shoe on a drum one.
+
+    None on an axle with no brakes, whatever the row holds.
+    """
+    fields = _PAD_FIELDS[brake_type].values()
+    known = [v for field in fields if (v := getattr(m, field)) is not None]
     return min(known) if known else None
 
 
-def surface_figure(m: BrakeMeasurement, brake_type: str) -> Decimal | None:
-    """The rotor thickness on a disc corner, or the drum diameter on a drum one."""
+def surface_figure(m: BrakeMeasurement, brake_type: AxleBrakeType) -> Decimal | None:
+    """A disc corner's rotor thickness, a drum corner's drum diameter, or None with no brakes."""
+    if brake_type == "none":
+        return None
     return m.drum_mm if brake_type == "drum" else m.rotor_mm
 
 
@@ -267,7 +325,7 @@ def estimate_reads(
     went drum still is). Anything else it doesn't read: a rotor-only check,
     history from before the pad job (an older pad job too, or one dated back
     behind another), the other brake type's checks, and its jobs except
-    through such a figure.
+    through such a figure. Nothing at all on an axle with no brakes.
     """
     reading = "engine_hours" if axis.is_hours else "odometer_km"
     checks = pad_checks(measurements, jobs, setup)
@@ -292,13 +350,8 @@ def _usage(m: BrakeMeasurement, axis: UsageAxis) -> Decimal | None:
 #: One pad's checks in the segment, oldest first: the measurement and its figure.
 _Checks = list[tuple[BrakeMeasurement, Decimal]]
 
-_PAD_FIELDS: dict[str, dict[str, str]] = {
-    "disc": {"inner": "inner_pad_mm", "outer": "outer_pad_mm"},
-    "drum": {"shoe": "shoe_mm"},
-}
 
-
-def _pads(measured: Sequence[BrakeMeasurement], brake_type: str) -> dict[str, _Checks]:
+def _pads(measured: Sequence[BrakeMeasurement], brake_type: AxleBrakeType) -> dict[str, _Checks]:
     """Each pad (or the shoe) with the checks that read it, oldest first.
 
     A disc check often reads one pad only: the outer one shows through the
@@ -388,6 +441,8 @@ def project_brake_wear(
     jobs: Sequence[BrakeJob],
     setup: AxleSetup,
     axis: UsageAxis,
+    *,
+    usage_tracked: bool = True,
 ) -> BrakeWear:
     """Estimate how long one corner's pads (or shoes) have left.
 
@@ -396,7 +451,10 @@ def project_brake_wear(
         jobs: The corner's brake jobs, any order.
         setup: The corner's axle setup: brake type and minimum.
         axis: Which figure the rate runs on.
+        usage_tracked: False on a trailer: no rate at all, the thickness alone.
     """
+    if setup.brake_type == "none":
+        return BrakeWear(status=BrakeWearStatus.NO_BRAKES)
     measured = pad_checks(measurements, jobs, setup)
     if not measured:
         status = (
@@ -444,6 +502,9 @@ def project_brake_wear(
 
     minimum = setup.min_thickness_mm
     if thinnest <= minimum:
+        if not usage_tracked:
+            # Still replace now, just without a "0 km left": a trailer has no figures.
+            return result(BrakeWearStatus.AT_OR_BELOW_MINIMUM)
         # A safety statement that needs no rate: dated by the measurement that
         # showed it, which a carried pad makes older than the newest one.
         return result(
@@ -451,6 +512,10 @@ def project_brake_wear(
             usage_remaining=axis.zero,
             wear_date=seen.recorded_at,
         )
+    if not usage_tracked:
+        # A trailer takes no readings, so any on these checks were logged
+        # before it was one and say nothing about how far it's gone since.
+        return result(BrakeWearStatus.USAGE_NOT_TRACKED)
     if len(measured) < 2:
         return result(BrakeWearStatus.INSUFFICIENT_MEASUREMENTS)
 
@@ -483,7 +548,7 @@ def brake_condition(wear: BrakeWear, setup: AxleSetup, today: dt.date) -> BrakeC
     """The corner's chip, from its estimate and the axle's limits."""
     if wear.status is BrakeWearStatus.AT_OR_BELOW_MINIMUM:
         return BrakeCondition.REPLACE_NOW
-    if wear.status is BrakeWearStatus.NO_MEASUREMENTS:
+    if wear.status in (BrakeWearStatus.NO_MEASUREMENTS, BrakeWearStatus.NO_BRAKES):
         return BrakeCondition.UNKNOWN
     if wear.status is BrakeWearStatus.REPLACED_NOT_MEASURED:
         return BrakeCondition.OK

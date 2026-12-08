@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,7 +69,7 @@ async def _count(db: AsyncSession, model: Any, vin: str) -> int:
     ).scalar_one()
 
 
-async def _log_brakes(client: AsyncClient, headers: Headers, vin: str, **figure: str):
+async def _log_brakes(client: AsyncClient, headers: Headers, vin: str, **figure: str) -> Response:
     return await client.post(
         f"/api/vehicles/{vin}/brakes/measurements",
         headers=headers,
