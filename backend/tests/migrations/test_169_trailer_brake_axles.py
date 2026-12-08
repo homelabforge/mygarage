@@ -9,6 +9,7 @@ side is a table rebuild, so most of this is about what has to survive it.
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Callable
 
 import pytest
@@ -488,6 +489,62 @@ def test_sqlite_widens_every_check(tmp_path):
         assert ddl is not None and ddl.count(_NEW_POSITION_LIST) == 2
     finally:
         engine.dispose()
+
+
+def test_pg_widens_every_axle_check(engine_for_migration):
+    # Two narrow axle CHECKs: leaving either one would still refuse single.
+    dialect, engine, _url = engine_for_migration
+    if dialect != "pg":
+        pytest.skip("constraint names are a PostgreSQL lookup")
+    _vehicles(engine)
+    _build_131_154(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE brake_axles ADD CONSTRAINT brake_axles_axle_check "
+                "CHECK (axle IN ('front', 'rear'))"
+            )
+        )
+
+    _upgrade(engine)
+
+    _insert_axle(engine, "single", "disc")
+    assert set(_checks(engine, "brake_axles")) == {
+        "check_brake_axles_axle",
+        "check_brake_axles_brake_type",
+    }
+
+
+def test_sqlite_a_rebuild_that_orphans_rows_rolls_back(brake_db, monkeypatch):
+    # The FK net: a rebuild that ever lost a parent row stops the boot and
+    # leaves everything as it was.
+    dialect, engine = brake_db
+    if dialect != "sqlite":
+        pytest.skip("the FK net is the SQLite rebuild's")
+    _insert_axle(engine, "front", "disc")
+
+    def axle_ddl() -> str | None:
+        with engine.connect() as conn:
+            return conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE name = 'brake_axles'"
+            ).scalar()
+
+    before = axle_ddl()
+    mod = load_migration(_NAME)
+    real_rebuild = mod._rebuild
+
+    def rebuild_and_lose_the_vehicle(cur: sqlite3.Cursor, plan: object) -> None:
+        real_rebuild(cur, plan)
+        cur.execute("DELETE FROM vehicles WHERE vin = ?", (_VIN,))
+
+    monkeypatch.setattr(mod, "_rebuild", rebuild_and_lose_the_vehicle)
+    with pytest.raises(RuntimeError, match="FK violations"):
+        mod.upgrade(engine)
+
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT vin FROM vehicles")).scalars().all() == [_VIN]
+    assert len(_dump(engine, "brake_axles")) == 1
+    assert axle_ddl() == before
 
 
 def test_sqlite_an_orphan_from_before_does_not_stop_it(brake_db):

@@ -53,7 +53,11 @@ def _build_131(engine: Engine) -> None:
 
 
 def _build_old_create_all(engine: Engine) -> None:
-    """The brake tables as create_all wrote them before 154: the model's DDL, old list."""
+    """The brake tables as create_all wrote them before 154: the model's DDL, old list.
+
+    brake_axles goes in as the model has it now (169's VARCHAR(6) and lists).
+    154 never touches it, so that's fine.
+    """
     from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 
     with engine.begin() as conn:
