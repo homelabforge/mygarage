@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent, cleanup } from '@testing-library/react'
 import { render } from '../../../__tests__/test-utils'
 import type { Vehicle } from '../../../types/vehicle'
 import { makeUser, makeUnitSet, IMPERIAL_UNITS, type User } from '../../../__tests__/factories'
@@ -168,6 +168,43 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     renderTab({ ...bareVehicle, wheel_layout: null, effective_wheel_layout: 'four' } as unknown as Vehicle)
     expect(screen.queryByText('wheelLayout.label')).toBeNull()
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(3)
+  })
+
+  it('the overview shows no stale car layout on a trailer', () => {
+    // A `dually` from its Car days would read "Dual rear wheels" beside a Tandem tab.
+    const dually = { ...bareVehicle, wheel_layout: 'dually' }
+    const staleTrailer = { ...dually, vehicle_type: 'FifthWheel', effective_wheel_layout: 'trailer_tandem' }
+    renderTab(staleTrailer as unknown as Vehicle)
+    expect(screen.queryByText('wheelLayout.label')).toBeNull()
+    // Details counts as empty too. No Powertrain on a trailer, so Details and Warranty.
+    expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(2)
+
+    // With something else in Details the grid shows, still without the layout row.
+    cleanup()
+    renderTab({ ...staleTrailer, trim: 'Limited' } as unknown as Vehicle)
+    expect(screen.getByText('Limited')).toBeInTheDocument()
+    expect(screen.queryByText('wheelLayout.label')).toBeNull()
+    expect(screen.queryByText('wheelLayout.dually')).toBeNull()
+
+    // The same stored value on a Car is its layout again.
+    cleanup()
+    renderTab({ ...dually, effective_wheel_layout: 'dually' } as unknown as Vehicle)
+    expect(screen.getByText('wheelLayout.label')).toBeInTheDocument()
+    expect(screen.getByText('wheelLayout.dually')).toBeInTheDocument()
+  })
+
+  it('shows No wheels on a trailer set to it', () => {
+    // Guard, passes at t=0. Mutant: never show a layout row on a trailer.
+    renderTab({
+      ...bareVehicle,
+      vehicle_type: 'FifthWheel',
+      wheel_layout: 'none',
+      effective_wheel_layout: 'none',
+    } as unknown as Vehicle)
+    expect(screen.getByText('wheelLayout.label')).toBeInTheDocument()
+    expect(screen.getByText('wheelLayout.none')).toBeInTheDocument()
+    // Only Warranty is empty.
+    expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(1)
   })
 
   it('renders real values rather than the empty line when data exists', () => {

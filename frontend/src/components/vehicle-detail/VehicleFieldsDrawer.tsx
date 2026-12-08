@@ -15,7 +15,7 @@ import { INVALID_NUMBER } from '../../schemas/shared'
 import { makeVehicleWholeNumberFields } from '../../schemas/vehicle'
 import { parseApiError } from '../../utils/httpErrorHandler'
 import { IDENTIFIER_TYPES, identifierTypeLabel, isSyntheticKey } from '../../utils/vehicleIdentifier'
-import { WHEEL_LAYOUT_IDS, useWheelLayoutText } from '../tires/useWheelLayoutText'
+import { chosenWheelLayout, offeredWheelLayouts, useWheelLayoutText } from '../tires/useWheelLayoutText'
 
 /** The four Overview info cards that open this shared editor sidecar. */
 export type VehicleCardKey = 'basic' | 'details' | 'powertrain' | 'warranty'
@@ -142,6 +142,11 @@ function getCardConfig(card: VehicleCardKey): CardConfig {
 function seedForm(config: CardConfig, v: Vehicle): Record<string, string> {
   const out: Record<string, string> = {}
   for (const f of config.fields) {
+    if (f.kind === 'wheelLayout') {
+      // A layout this type isn't offered (a trailer's `four` from its Car days) seeds as Automatic.
+      out[f.key] = chosenWheelLayout(v) ?? ''
+      continue
+    }
     const keys = f.seedKeys ?? [f.key]
     let value = ''
     for (const k of keys) {
@@ -201,13 +206,14 @@ export default function VehicleFieldsDrawer({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const wholeNumbers = useMemo(() => makeVehicleWholeNumberFields(t), [t])
   const { layoutLabel, autoLabel } = useWheelLayoutText()
-  // Every layout for every type: the override is free, so a Car can be a dually.
+  // A motor vehicle gets every layout, so a Car can be a dually. A trailer's
+  // comes from its axles, so it gets Automatic or No wheels.
   const wheelLayoutChoices = useMemo(
     () => [
       { value: '', label: autoLabel(vehicle.default_wheel_layout) },
-      ...WHEEL_LAYOUT_IDS.map((id) => ({ value: id, label: layoutLabel(id) })),
+      ...offeredWheelLayouts(vehicle.vehicle_type).map((id) => ({ value: id, label: layoutLabel(id) })),
     ],
-    [autoLabel, layoutLabel, vehicle.default_wheel_layout],
+    [autoLabel, layoutLabel, vehicle.default_wheel_layout, vehicle.vehicle_type],
   )
   // Snapshot of the seeded values, so save can send only the fields the user
   // actually changed (a true partial PUT). Load-bearing for the exterior-color

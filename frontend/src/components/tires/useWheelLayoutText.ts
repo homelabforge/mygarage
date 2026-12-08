@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { NON_MOTORIZED_TYPES } from '../../schemas/vehicle'
 import type { Vehicle, VehicleUpdate } from '../../types/vehicle'
 
 /** One of the wheel layouts the backend knows (#272), the trailer ones included. */
@@ -18,6 +19,27 @@ export const WHEEL_LAYOUT_IDS = [
   'dually',
   'none',
 ] as const satisfies readonly StoredWheelLayoutId[]
+
+/** A trailer's layout comes from its axle count, so No wheels is all it can pick. */
+const TRAILER_WHEEL_LAYOUT_IDS = ['none'] as const satisfies readonly StoredWheelLayoutId[]
+
+/** The layouts the picker offers this vehicle type. An unknown (null) type gets the full list. */
+export function offeredWheelLayouts(vehicleType: string | null | undefined): readonly StoredWheelLayoutId[] {
+  return (NON_MOTORIZED_TYPES as readonly string[]).includes(vehicleType ?? '')
+    ? TRAILER_WHEEL_LAYOUT_IDS
+    : WHEEL_LAYOUT_IDS
+}
+
+/**
+ * The stored layout, if the picker offers it to this vehicle's type. A trailer still
+ * holding `four` from its Car days gets null, since the backend ignores it until it's a Car again.
+ */
+export function chosenWheelLayout(
+  vehicle: Pick<Vehicle, 'vehicle_type' | 'wheel_layout'>,
+): StoredWheelLayoutId | null {
+  const stored = vehicle.wheel_layout
+  return stored != null && offeredWheelLayouts(vehicle.vehicle_type).includes(stored) ? stored : null
+}
 
 interface WheelLayoutText {
   /** "Four wheels", "Two wheels (front and rear)" and so on. */
