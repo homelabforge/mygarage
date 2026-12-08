@@ -880,6 +880,92 @@ class TestAFailedInspectionSyncKeepsTheSave:
         finally:
             await self._drop(db_session, vin)
 
+    async def test_an_unarchive_still_answers_200(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # Back in service hands the vehicle to the inspection engine, after the unarchive's commit.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        try:
+            archived = await client.post(
+                f"/api/vehicles/{vin}/archive", headers=auth_headers, json={"reason": "Sold"}
+            )
+            assert archived.status_code == 200, archived.text
+            self._fail_reconcile(monkeypatch)
+            with caplog_only("app.services.maintenance_service"):
+                response = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
+            assert response.status_code == 200, response.text
+            assert response.json()["archived_at"] is None
+            (logged,) = problems(caplog, "app.services.maintenance_service")
+            assert logged.getMessage().startswith(f"Maintenance reconcile failed for {vin}")
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(Vehicle.archived_at).where(Vehicle.vin == vin))
+                assert stored.scalar_one() is None
+        finally:
+            await self._drop(db_session, vin)
+
+    async def test_an_unarchive_whose_sync_never_got_the_lock_doesnt_reload(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # Nothing rolled back, so nothing's expired, and on PostgreSQL a reload off the dead
+        # transaction would be the 500.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        refused: list[str] = []
+        reloaded: list[object] = []
+        real_refresh = db_session.refresh
+
+        async def busy(_db: AsyncSession, locked_vin: str) -> None:
+            refused.append(locked_vin)
+            raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+
+        async def watched_refresh(instance: object, *args: Any, **kwargs: Any) -> None:
+            if refused and isinstance(instance, Vehicle):
+                reloaded.append(inspect(instance).identity)
+            await real_refresh(instance, *args, **kwargs)
+
+        try:
+            archived = await client.post(
+                f"/api/vehicles/{vin}/archive", headers=auth_headers, json={"reason": "Sold"}
+            )
+            assert archived.status_code == 200, archived.text
+            monkeypatch.setattr(maintenance_service, "lock_vehicle_for_write", busy)
+            monkeypatch.setattr(db_session, "refresh", watched_refresh)
+            with caplog_only("app.services.inspection_schedule_service"):
+                response = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
+            assert response.status_code == 200, response.text
+            assert response.json()["archived_at"] is None
+            assert refused == [vin]
+            assert reloaded == []
+            (logged,) = problems(caplog, "app.services.inspection_schedule_service")
+            assert logged.getMessage().startswith(f"Inspection schedule sync deferred for {vin}")
+        finally:
+            await self._drop(db_session, vin)
+
     async def test_a_new_vehicle_still_answers_201(
         self,
         client: AsyncClient,

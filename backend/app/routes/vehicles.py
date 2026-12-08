@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -700,6 +700,9 @@ async def unarchive_vehicle(
     logger.info("Unarchived vehicle %s", sanitize_for_log(vin))
     # #211 — back in service: the inspection engine takes the vehicle back.
     await inspection_schedule_service.resync_vehicle(db, vin, force_reactivate=True)
+    # A failed sync rolls back, which expires the vehicle the response reads.
+    if inspect(vehicle).expired:
+        await db.refresh(vehicle)
     return VehicleResponse.model_validate(vehicle)
 
 
