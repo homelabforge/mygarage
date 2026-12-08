@@ -304,8 +304,8 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
           </p>
           <ul className="text-garage-text-muted text-sm list-disc list-inside mt-1 space-y-0.5">
             <li>{t('vehicle.tires.canTrend', { count: readiness?.can_trend ?? 0 })}</li>
-            {/* On a trailer there's nothing to project or measure, so these would
-                only repeat the worn tread verdict each row already shows. */}
+            {/* On a trailer the project line just repeats the worn tread verdict,
+                and the distance line always says 0. So both go. */}
             {!untracked && (
               <>
                 <li>{t('vehicle.tires.canProject', { count: readiness?.can_project ?? 0 })}</li>

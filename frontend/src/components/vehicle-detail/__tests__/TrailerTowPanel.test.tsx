@@ -162,6 +162,30 @@ describe('TrailerTowPanel', () => {
       )
     })
 
+    it('the first save on a trailer with no details yet refreshes the page too', async () => {
+      // No details row yet, so the save creates one instead of updating it.
+      getTrailerDetailsMock.mockRejectedValue(new Error('404'))
+      const refetched = { ...TRAILER, effective_wheel_layout: 'trailer_single' } as Vehicle
+      getMock.mockResolvedValue(refetched)
+      const client = createTestQueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      const onVehicleUpdated = vi.fn()
+      renderPanel(TRAILER, onVehicleUpdated, client)
+
+      await saveFromDrawer((drawer) => {
+        fireEvent.change(within(drawer).getByLabelText('detail.tow.axles'), { target: { value: '1' } })
+      })
+
+      await waitFor(() => expect(onVehicleUpdated).toHaveBeenCalledTimes(1))
+      expect(onVehicleUpdated).toHaveBeenCalledWith(refetched)
+      expect(vehicleService.createTrailerDetails).toHaveBeenCalledWith(
+        TRAILER.vin,
+        expect.objectContaining({ vin: TRAILER.vin, axle_count: 1 }),
+      )
+      expect(vehicleService.updateTrailerDetails).not.toHaveBeenCalled()
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', TRAILER.vin] })
+    })
+
     it('a failed refetch still reads as saved', async () => {
       getMock.mockRejectedValue(new Error('offline'))
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
