@@ -318,6 +318,14 @@ describe('QuickEntry deep links follow the vehicle', () => {
     expect(screen.getByText(`form:tires:${VIN}`)).toBeInTheDocument()
   })
 
+  it('opens the brake log for brakes on a braked fifth wheel', () => {
+    // Guard, passes at t=0. Mutant: a trailer keeps its Brakes button but its brakes link drops.
+    h.vehicles = [fifthWheel()]
+    renderAt('/quick-entry?action=brakes')
+
+    expect(screen.getByText(`form:brakes:${VIN}`)).toBeInTheDocument()
+  })
+
   it('drops ?action=brakes on a trailer without brakes', () => {
     // Brake Type None, or a plain trailer with none set: tires yes, brakes no.
     const CAR_VIN = 'VIN00000000000002'

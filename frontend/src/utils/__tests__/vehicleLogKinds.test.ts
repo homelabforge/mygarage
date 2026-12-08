@@ -131,6 +131,18 @@ describe('vehicleLogKinds', () => {
     expect([kinds.tires, kinds.brakes]).toEqual([true, true])
   })
 
+  it('reads a null brakes_tracked as braked', () => {
+    // Guard, passes at t=0: only a false turns brakes off. Mutants: `brakes_tracked === true`,
+    // and one that keeps a missing field braked but reads null as off.
+    const kinds = vehicleLogKinds({
+      vehicle_type: 'FifthWheel',
+      effective_wheel_layout: 'trailer_tandem',
+      brakes_tracked: null,
+    })
+
+    expect([kinds.tires, kinds.brakes]).toEqual([true, true])
+  })
+
   it('reads a missing layout as wheels', () => {
     // The vehicle page's old `!== 'none'`: a row without the field keeps its tabs.
     const kinds = vehicleLogKinds({ vehicle_type: 'Car' })
