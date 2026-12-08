@@ -19,7 +19,7 @@ from app.constants import wheel_layouts
 from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
 from app.constants.fuel import UNKNOWN_FUEL_TYPE, normalize_fuel_type
 from app.constants.units import DistanceUnit
-from app.constants.wheel_layouts import WheelLayoutId
+from app.constants.wheel_layouts import TRAILER_TYPES, WheelLayoutId
 from app.schemas._figures import to_stored_tenth
 from app.schemas._money import OptionalMoney
 from app.schemas._nullability import reject_null
@@ -127,7 +127,8 @@ VehicleType = Literal[
 ]
 
 # Trailer-like types: no engine, no odometer, towed by something else.
-NON_MOTORIZED_VEHICLE_TYPES: frozenset[str] = frozenset({"Trailer", "FifthWheel", "TravelTrailer"})
+# The wheel layouts own the set, so the two can't drift.
+NON_MOTORIZED_VEHICLE_TYPES: frozenset[str] = TRAILER_TYPES
 
 UsageUnit = Literal["distance", "hours"]
 

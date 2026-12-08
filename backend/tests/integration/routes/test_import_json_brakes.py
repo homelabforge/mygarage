@@ -250,8 +250,8 @@ _CHECK = {"position": "FL", "recorded_at": "2026-01-01", "inner_pad_mm": 6}
 
 _REFUSED = [
     pytest.param(
-        {"brake_axles": [{**_AXLE, "axle": "middle"}]},
-        "Brake axle 0: axle must be one of front, rear",
+        {"brake_axles": [{**_AXLE, "axle": "back"}]},
+        "Brake axle 0: axle must be one of front, middle, rear, single",
         id="axle-word",
     ),
     pytest.param(
@@ -306,7 +306,7 @@ _REFUSED = [
     ),
     pytest.param(
         {"brake_measurements": [{**_CHECK, "position": "SPARE"}]},
-        "Brake measurement 0: position must be one of FL, FR, RL, RR, F, R",
+        "Brake measurement 0: position must be one of FL, FR, RL, RR, F, R, SL, SR, ML, MR",
         id="measurement-position-word",
     ),
     pytest.param(

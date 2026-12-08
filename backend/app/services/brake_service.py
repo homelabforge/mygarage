@@ -576,6 +576,10 @@ class BrakeService:
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+        # Stopgap until the axle list comes from the layout: only front and rear
+        # can be set up for now.
+        if axle not in AXLES:
+            raise HTTPException(status_code=422, detail=f"This vehicle has no {axle} axle")
         axes = await self._lock(vin, current_user)
         row = (
             await self.db.execute(
