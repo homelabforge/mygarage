@@ -668,7 +668,10 @@ class VehicleResponse(VehicleBase):
     @computed_field
     @property
     def effective_wheel_layout(self) -> WheelLayoutId:
-        """The layout in force: the stored override, else the default for the type and axles (#272)."""
+        """The layout in force: a known stored override, else the default for the type and axles.
+
+        A trailer honours only a stored none (#272).
+        """
         return wheel_layouts.resolve_wheel_layout(
             self.wheel_layout, self.vehicle_type, axle_count=self.trailer_axle_count, vin=self.vin
         ).id
@@ -682,7 +685,7 @@ class VehicleResponse(VehicleBase):
     @computed_field
     @property
     def brakes_tracked(self) -> bool:
-        """False for a trailer whose Brake Type says it has none. Every motor vehicle has brakes."""
+        """False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise."""
         return wheel_layouts.brakes_tracked(self.vehicle_type, self.trailer_brake_type)
 
     # Served, never refused: the column has no CHECK, and a strict Literal here

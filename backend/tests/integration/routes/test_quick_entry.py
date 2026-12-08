@@ -368,6 +368,8 @@ class TestQuickEntryVehicles:
         """A trailer's row reads its axles and Brake Type off its trailer
         details, so the picker offers the right corners and no brake log
         for an unbraked one. The details themselves stay home."""
+        from app.main import app
+
         vin = "QEWHEELTRAVEL0001"
         await self._add_vehicle(db_session, vin, None, vehicle_type="TravelTrailer")
         db_session.add(TrailerDetails(vin=vin, axle_count=1, brake_type="None"))
@@ -382,6 +384,10 @@ class TestQuickEntryVehicles:
         assert (row["effective_wheel_layout"], row["brakes_tracked"]) == ("trailer_single", False)
         assert "trailer_axle_count" not in row
         assert "trailer_brake_type" not in row
+        properties = app.openapi()["components"]["schemas"]["QuickEntryVehicle"]["properties"]
+        assert "trailer_axle_count" not in properties
+        assert "trailer_brake_type" not in properties
+        assert "brakes_tracked" in properties
 
     async def test_auth_disabled_returns_all_vehicles(
         self, client: AsyncClient, test_vehicle, db_session

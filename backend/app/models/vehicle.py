@@ -319,6 +319,8 @@ class TrailerDetails(Base):
 # because the towed-trailers list joins trailer_details itself. Saving the
 # vehicle can't change its trailer details, so a flush keeps the loaded copy;
 # expiring it would make the next read a lazy load, and that raises in async.
+# A trailer_details write doesn't touch a Vehicle the session already holds, so
+# after one read `vehicle_wheels` or refresh the vehicle.
 Vehicle.trailer_axle_count = column_property(
     select(TrailerDetails.axle_count)
     .where(TrailerDetails.vin == Vehicle.vin)

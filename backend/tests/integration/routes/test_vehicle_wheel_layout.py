@@ -253,10 +253,13 @@ async def test_listing_vehicles_does_not_query_per_trailer(
         finally:
             event.remove(test_engine.sync_engine, "before_cursor_execute", count)
         assert response.status_code == 200, response.text
-        # 5 at BASE (9e46e550, before the trailer copies existed), measured with
-        # this same listener: auth's two settings reads, the user, the page, the
-        # count. The copies ride in the page's SELECT, so it's still 5.
-        assert len(statements) == 5, statements
+        # The copies ride in the page's own SELECT: nothing else reads
+        # trailer_details, not per row and not in a second batch. No exact
+        # count, so auth's queries and the dialect don't matter.
+        trailer_reads = [s for s in statements if "trailer_details" in s]
+        pages = [s for s in statements if "FROM vehicles" in s and "vehicles.wheel_layout" in s]
+        assert len(pages) == 1, statements
+        assert trailer_reads == pages, statements
         rows = {v["vin"]: v for v in response.json()["vehicles"]}
         assert [
             (rows[vin]["effective_wheel_layout"], rows[vin]["brakes_tracked"]) for vin in vins
