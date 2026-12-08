@@ -30,7 +30,7 @@ async def get_brakes(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> BrakeOverviewResponse:
-    """A vehicle's brakes: both axles and the four corners, with wear estimates and history."""
+    """A vehicle's brakes: its axles and corners, with wear estimates and history."""
     return await BrakeService(db).overview(vin, current_user)
 
 
@@ -42,7 +42,10 @@ async def update_brake_axle(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> BrakeOverviewResponse:
-    """Save an axle's setup: disc or drum, its minimum and new thickness, and the rotor or drum limit."""
+    """Save an axle's setup: disc, drum or (a trailer's) none, its thicknesses and the rotor or drum limit.
+
+    Only for an axle the vehicle has: its layout's, or one that still has history.
+    """
     return await BrakeService(db).update_axle(vin, axle, data, current_user)
 
 
@@ -53,7 +56,7 @@ async def log_brake_measurements(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> BrakeOverviewResponse:
-    """Record one to four corners measured on one day.
+    """Record one to six corners measured on one day.
 
     Returns the whole overview: a measurement can move a corner's condition
     and its axle's reminder.
@@ -91,7 +94,7 @@ async def create_brake_job(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_auth),
 ) -> BrakeOverviewResponse:
-    """Record a brake job on one to four corners.
+    """Record a brake job on one to six corners.
 
     A pads or shoes job starts those corners' wear estimates over, from the
     new thickness when one is given.

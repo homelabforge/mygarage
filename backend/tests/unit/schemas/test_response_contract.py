@@ -616,11 +616,12 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeAxleResponse", "axle"): (
         "app.services.brake_service.BrakeService._respond",
-        "the setup's axle, one of AXLES",
+        "a listed axle's setup: layout_axles or AXLE_OF of a stored position, one of AXLES",
     ),
     ("BrakeAxleResponse", "brake_type"): (
         "app.services.brake_wear.axle_setup",
-        "a ternary of two constants",
+        "the stored word only if it's an AxleBrakeType, else disc; with no row the history "
+        "type or the vehicle's default, both AxleBrakeType constants",
     ),
     ("BrakeCornerResponse", "axle"): (
         "app.services.brake_service.BrakeService._corner_response",
@@ -628,7 +629,8 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeCornerResponse", "brake_type"): (
         "app.services.brake_wear.axle_setup",
-        "a ternary of two constants",
+        "the stored word only if it's an AxleBrakeType, else disc; with no row the history "
+        "type or the vehicle's default, both AxleBrakeType constants",
     ),
     ("BrakeCornerResponse", "condition"): (
         "app.services.brake_wear.brake_condition",
@@ -636,15 +638,16 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeCornerResponse", "position"): (
         "app.services.brake_service.BrakeService._corners",
-        "the layout's brake_positions, then off-layout BrakePosition codes with rows",
+        "the layout's brake_positions (less unbraked ones with no rows), then off-layout "
+        "BrakePosition codes with rows",
     ),
     ("BrakeCornerResponse", "wear_status"): (
         "app.services.brake_wear.project_brake_wear",
         "every branch returns a BrakeWearStatus member",
     ),
     ("BrakeOverviewResponse", "wheel_layout"): (
-        "app.services.wheel_layout_service.vehicle_wheel_layout",
-        "a WHEEL_LAYOUTS entry's id, via resolve_wheel_layout",
+        "app.services.wheel_layout_service.vehicle_wheels",
+        "a WHEEL_LAYOUTS entry's id, via wheels_for and resolve_wheel_layout",
     ),
     ("BrakeOverviewResponse", "usage_axis"): (
         "app.services.brake_service.BrakeService._respond",

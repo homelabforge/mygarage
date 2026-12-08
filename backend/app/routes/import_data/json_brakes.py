@@ -35,6 +35,7 @@ from app.routes.import_data._families import (
 from app.schemas.brake import (
     MEASURES,
     Axle,
+    AxleBrakeType,
     BrakeAxleUpdate,
     BrakePosition,
     BrakeType,
@@ -50,7 +51,9 @@ from app.services.wheel_layout_service import keep_wheel_tabs
 logger = logging.getLogger(__name__)
 
 _AXLES: tuple[str, ...] = get_args(Axle)
-_TYPES: tuple[str, ...] = get_args(BrakeType)
+# An axle can have no brakes (a trailer's), a job never: it's always on brakes.
+_AXLE_TYPES: tuple[str, ...] = get_args(AxleBrakeType)
+_JOB_TYPES: tuple[str, ...] = get_args(BrakeType)
 _POSITIONS: tuple[str, ...] = get_args(BrakePosition)
 _SURFACES: tuple[str, ...] = get_args(Surface)
 
@@ -72,7 +75,7 @@ def _axle_from_json(vin: str, index: int, raw: Any) -> BrakeAxle:
     try:
         row = as_object(raw)
         axle = required_word(row, "axle", _AXLES)
-        brake_type = required_word(row, "brake_type", _TYPES)
+        brake_type = required_word(row, "brake_type", _AXLE_TYPES)
         min_thickness_mm = _json_decimal(row, "min_thickness_mm")
         new_thickness_mm = _json_decimal(row, "new_thickness_mm")
         rotor_min_mm = _json_decimal(row, "rotor_min_mm")
@@ -114,7 +117,7 @@ def _job_from_json(vin: str, index: int, raw: Any) -> BrakeJob:
     try:
         row = as_object(raw)
         position = required_word(row, "position", _POSITIONS)
-        brake_type = required_word(row, "brake_type", _TYPES)
+        brake_type = required_word(row, "brake_type", _JOB_TYPES)
         performed_on = _json_row_date(row, "performed_on")
         odometer_km = _json_decimal(row, "odometer_km")
         engine_hours = _json_decimal(row, "engine_hours")

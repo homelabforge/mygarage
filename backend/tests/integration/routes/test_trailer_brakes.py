@@ -1,0 +1,866 @@
+"""Trailer brakes follow the trailer: its axles, its brake type, and axles with no brakes.
+
+The axles come from the layout (single, tandem, triple), each starts as the
+trailer's Brake Type says until someone saves Axle setup, and an axle can be
+set to no brakes. Motor vehicles keep their disc default and never get no
+brakes. Each vehicle gets a unique VIN and is deleted in `finally`, since the
+suite shares one database.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import uuid
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.constants.wheel_layouts import VehicleWheels
+from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
+from app.models.reminder import Reminder
+from app.models.vehicle import Vehicle
+from app.services.brake_service import BrakeService
+from app.services.usage_axis import NO_USAGE_ON_TRAILER, VehicleAxes
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+Headers = dict[str, str]
+NO_BRAKES = "This axle has no brakes"
+#: Drum shoes, on the usual 1.50 / 5.00 limits: OK above 2.38, due soon at or under it.
+OK_SHOE = {"shoe_mm": "4.0"}
+LOW_SHOE = {"shoe_mm": "2.0"}
+
+
+def _vin() -> str:
+    return ("TRB" + uuid.uuid4().hex.upper())[:17]
+
+
+async def _vehicle(client: AsyncClient, headers: Headers, vehicle_type: str) -> str:
+    vin = _vin()
+    body = {"vin": vin, "nickname": f"TRB {vin[-4:]}", "vehicle_type": vehicle_type}
+    response = await client.post("/api/vehicles", headers=headers, json=body)
+    assert response.status_code == 201, response.text
+    return vin
+
+
+async def _drop(db: AsyncSession, vin: str) -> None:
+    await db.rollback()
+    await db.execute(delete(Vehicle).where(Vehicle.vin == vin))
+    await db.commit()
+
+
+async def _trailer(client: AsyncClient, headers: Headers, vin: str, **details: Any) -> None:
+    """The trailer's first save of its details."""
+    response = await client.post(
+        f"/api/vehicles/{vin}/trailer", headers=headers, json={"vin": vin, **details}
+    )
+    assert response.status_code == 201, response.text
+
+
+async def _retrailer(client: AsyncClient, headers: Headers, vin: str, **details: Any) -> None:
+    response = await client.put(f"/api/vehicles/{vin}/trailer", headers=headers, json=details)
+    assert response.status_code == 200, response.text
+
+
+async def _retype(client: AsyncClient, headers: Headers, vin: str, **fields: Any) -> None:
+    response = await client.put(f"/api/vehicles/{vin}", headers=headers, json=fields)
+    assert response.status_code == 200, response.text
+
+
+async def _overview(client: AsyncClient, headers: Headers, vin: str) -> dict[str, Any]:
+    response = await client.get(f"/api/vehicles/{vin}/brakes", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _axles(body: dict[str, Any]) -> list[tuple[str, str, bool]]:
+    return [(a["axle"], a["brake_type"], a["configured"]) for a in body["axles"]]
+
+
+def _positions(body: dict[str, Any]) -> list[str]:
+    return [c["position"] for c in body["corners"]]
+
+
+def _corner(body: dict[str, Any], position: str) -> dict[str, Any]:
+    return next(c for c in body["corners"] if c["position"] == position)
+
+
+async def _log(
+    client: AsyncClient,
+    headers: Headers,
+    vin: str,
+    day: str = "2026-06-01",
+    /,
+    **corners: dict[str, str],
+) -> Response:
+    return await client.post(
+        f"/api/vehicles/{vin}/brakes/measurements",
+        headers=headers,
+        json={
+            "recorded_at": day,
+            "corners": [{"position": p, **figures} for p, figures in corners.items()],
+        },
+    )
+
+
+async def _job(client: AsyncClient, headers: Headers, vin: str, *positions: str) -> Response:
+    return await client.post(
+        f"/api/vehicles/{vin}/brakes/jobs",
+        headers=headers,
+        json={
+            "performed_on": "2026-06-10",
+            "friction_replaced": True,
+            "corners": [{"position": p} for p in positions],
+        },
+    )
+
+
+async def _set_axle(
+    client: AsyncClient, headers: Headers, vin: str, axle: str, brake_type: str, **limits: str
+) -> Response:
+    figures = {"min_thickness_mm": "1.5", "new_thickness_mm": "5"} | limits
+    return await client.put(
+        f"/api/vehicles/{vin}/brakes/axles/{axle}",
+        headers=headers,
+        json={"brake_type": brake_type, **figures},
+    )
+
+
+def _measurement_id(body: dict[str, Any], position: str) -> int:
+    return _corner(body, position)["measurements"][0]["id"]
+
+
+async def _reminders(db: AsyncSession, vin: str) -> list[tuple[str, str, str]]:
+    """Every brake reminder on the vehicle: (source, status, title), oldest first."""
+    db.expire_all()
+    rows = await db.execute(
+        select(Reminder.source, Reminder.status, Reminder.title)
+        .where(Reminder.vin == vin, Reminder.source.like("low_brakes_%"))
+        .order_by(Reminder.id)
+    )
+    return [(source or "", status, title) for source, status, title in rows.all()]
+
+
+async def _marks(db: AsyncSession, vin: str) -> list[str]:
+    db.expire_all()
+    rows = await db.execute(
+        select(BrakeReminderMark.position)
+        .where(BrakeReminderMark.vin == vin)
+        .order_by(BrakeReminderMark.position)
+    )
+    return list(rows.scalars().all())
+
+
+async def _count(db: AsyncSession, model: Any, vin: str) -> int:
+    db.expire_all()
+    return (
+        await db.execute(select(func.count()).select_from(model).where(model.vin == vin))
+    ).scalar_one()
+
+
+# -- The axles a trailer has, and what they start as -----------------------------
+
+
+async def test_a_tandem_fifth_wheel_starts_with_drums(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    # No trailer details at all: a fifth wheel reads as a tandem with brakes.
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        body = await _overview(client, auth_headers, vin)
+        assert body["wheel_layout"] == "trailer_tandem"
+        assert _axles(body) == [("front", "drum", False), ("rear", "drum", False)]
+        assert _positions(body) == ["FL", "FR", "RL", "RR"]
+        assert Decimal(body["axles"][0]["min_thickness_mm"]) == Decimal("1.50")
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_hydraulic_trailer_starts_with_discs(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "TravelTrailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Hydraulic", axle_count=2)
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("front", "disc", False), ("rear", "disc", False)]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_triple_lists_three_axles_in_order(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, axle_count=3)
+        body = await _overview(client, auth_headers, vin)
+        assert body["wheel_layout"] == "trailer_triple"
+        assert [a["axle"] for a in body["axles"]] == ["front", "middle", "rear"]
+        assert _positions(body) == ["FL", "FR", "ML", "MR", "RL", "RR"]
+
+        six = {p: OK_SHOE for p in ("FL", "FR", "ML", "MR", "RL", "RR")}
+        logged = await _log(client, auth_headers, vin, **six)
+        assert logged.status_code == 201, logged.text
+        assert {c["condition"] for c in logged.json()["corners"]} == {"ok"}
+        assert _corner(logged.json(), "MR")["axle"] == "middle"
+        made = await _job(client, auth_headers, vin, *six)
+        assert made.status_code == 201, made.text
+        assert all(len(c["jobs"]) == 1 for c in made.json()["corners"])
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_single_axle_trailer_has_one_axle(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=1)
+        body = await _overview(client, auth_headers, vin)
+        assert body["wheel_layout"] == "trailer_single"
+        assert _axles(body) == [("single", "drum", False)]
+        assert _positions(body) == ["SL", "SR"]
+        assert {c["axle"] for c in body["corners"]} == {"single"}
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_plain_trailer_without_details_has_no_brakes(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # No trailer details, so no Brake Type: a plain Trailer reads as unbraked.
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("single", "none", False)]
+        assert body["corners"] == []
+
+        refused = await _log(client, auth_headers, vin, SL=OK_SHOE)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == NO_BRAKES
+        assert await _count(db_session, BrakeMeasurement, vin) == 0
+
+        # Shoes worn out, stored from before (an import would do the same).
+        # Its own history says drum, but the trailer still has no brakes.
+        db_session.add(
+            BrakeMeasurement(
+                vin=vin, position="SL", recorded_at=dt.date(2026, 6, 1), shoe_mm=Decimal("1.0")
+            )
+        )
+        await db_session.commit()
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("single", "none", False)]
+        assert (_corner(body, "SL")["wear_status"], _corner(body, "SL")["condition"]) == (
+            "no_brakes",
+            "unknown",
+        )
+
+        # The daily pass logs a vehicle it fails on and carries on, so read the log.
+        caplog.set_level(logging.ERROR)
+        caplog.clear()
+        await BrakeService(db_session).refresh_reminders()
+        assert vin not in caplog.text
+        assert await _reminders(db_session, vin) == []
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_unsaved_shoe_history_keeps_an_axle_drum(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        logged = await _log(client, auth_headers, vin, RL=OK_SHOE)
+        assert logged.status_code == 201, logged.text
+        # Hydraulic says discs, but nobody set the rear up and its shoes say drums.
+        await _trailer(client, auth_headers, vin, brake_type="Hydraulic", axle_count=2)
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("front", "disc", False), ("rear", "drum", False)]
+        rl = _corner(body, "RL")
+        assert (rl["brake_type"], rl["condition"], Decimal(rl["shoe_mm"])) == (
+            "drum",
+            "ok",
+            Decimal("4.00"),
+        )
+        # The writes read the same: shoes still go on the rear, pads on the front.
+        again = await _log(client, auth_headers, vin, "2026-06-15", RL={"shoe_mm": "3.9"})
+        assert again.status_code == 201, again.text
+        front = await _log(client, auth_headers, vin, "2026-06-15", FR={"inner_pad_mm": "8"})
+        assert front.status_code == 201, front.text
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_car_keeps_disc_whatever_its_history(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    # Guard: only a trailer's unset axle goes by its history. A car starts on disc as ever.
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        db_session.add(
+            BrakeMeasurement(
+                vin=vin, position="RL", recorded_at=dt.date(2026, 6, 1), shoe_mm=Decimal("4.0")
+            )
+        )
+        await db_session.commit()
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("front", "disc", False), ("rear", "disc", False)]
+        assert _corner(body, "RL")["wear_status"] == "no_measurements"
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_trailer_corner_reads_no_odometer(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _log(client, auth_headers, vin, "2026-03-01", RL={"shoe_mm": "4.5"})
+        logged = await _log(client, auth_headers, vin, "2026-06-01", RL=OK_SHOE)
+        assert logged.status_code == 201, logged.text
+        rl = _corner(logged.json(), "RL")
+        assert rl["wear_status"] == "usage_not_tracked"
+        assert rl["condition"] == "ok"
+        assert (
+            rl["reading_needed_on"],
+            rl["worn_by"],
+            rl["projected_wear_date"],
+            rl["projected_usage_remaining"],
+        ) == (None, None, None, None)
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_old_odometers_do_not_project_on_a_trailer(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        for day, km, pad in (("2026-01-01", "10000", "10"), ("2026-04-11", "20000", "9")):
+            logged = await client.post(
+                f"/api/vehicles/{vin}/brakes/measurements",
+                headers=auth_headers,
+                json={
+                    "recorded_at": day,
+                    "odometer_km": km,
+                    "corners": [{"position": "FL", "inner_pad_mm": pad}],
+                },
+            )
+            assert logged.status_code == 201, logged.text
+        fl = _corner(logged.json(), "FL")
+        assert (fl["wear_status"], fl["worn_by"]) == ("projected", "2027-12-02")
+
+        # Those odometers were the car's. A trailer has none, so they say nothing now.
+        await _retype(client, auth_headers, vin, vehicle_type="FifthWheel")
+        fl = _corner(await _overview(client, auth_headers, vin), "FL")
+        assert fl["wear_status"] == "usage_not_tracked"
+        assert (
+            fl["projected_wear_date"],
+            fl["worn_by"],
+            fl["projected_usage_remaining"],
+            fl["reading_needed_on"],
+        ) == (None, None, None, None)
+        # Still read on its pads: the front's own history keeps it disc.
+        assert (fl["brake_type"], Decimal(fl["thinnest_mm"])) == ("disc", Decimal("9.00"))
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_trailer_brake_edit_refuses_an_odometer(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        logged = await _log(client, auth_headers, vin, FL=OK_SHOE)
+        assert logged.status_code == 201, logged.text
+        mid = _measurement_id(logged.json(), "FL")
+        refused = await client.put(
+            f"/api/vehicles/{vin}/brakes/measurements/{mid}",
+            headers=auth_headers,
+            json={"odometer_km": "1200"},
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
+
+        made = await _job(client, auth_headers, vin, "FR")
+        assert made.status_code == 201, made.text
+        job_id = _corner(made.json(), "FR")["jobs"][0]["id"]
+        refused = await client.put(
+            f"/api/vehicles/{vin}/brakes/jobs/{job_id}",
+            headers=auth_headers,
+            json={"engine_hours": "12.0"},
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == NO_USAGE_ON_TRAILER
+    finally:
+        await _drop(db_session, vin)
+
+
+# -- Axles with no brakes ----------------------------------------------------------
+
+
+async def test_a_none_axle_refuses_new_rows(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        assert (await _set_axle(client, auth_headers, vin, "rear", "none")).status_code == 200
+        # A shoe or a pad, a check or a job: no brakes is no brakes, never a 422 or a 500.
+        for figures in (OK_SHOE, {"inner_pad_mm": "8"}):
+            refused = await _log(client, auth_headers, vin, RL=figures)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"] == NO_BRAKES
+        for positions in (("RR",), ("FL", "RR")):
+            refused = await _job(client, auth_headers, vin, *positions)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"] == NO_BRAKES
+        assert await _count(db_session, BrakeMeasurement, vin) == 0
+        assert await _count(db_session, BrakeJob, vin) == 0
+
+        # The front axle still has its brakes.
+        assert (await _log(client, auth_headers, vin, FL=OK_SHOE)).status_code == 201
+        assert (await _job(client, auth_headers, vin, "FL")).status_code == 201
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_none_axle_keeps_its_history(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        mid = _measurement_id((await _log(client, auth_headers, vin, RL=OK_SHOE)).json(), "RL")
+        # RR has a job and nothing measured: a job is history too.
+        assert (await _job(client, auth_headers, vin, "RR")).status_code == 201
+        body = (await _set_axle(client, auth_headers, vin, "rear", "none")).json()
+        assert _positions(body) == ["FL", "FR", "RL", "RR"]
+        assert len(_corner(body, "RR")["jobs"]) == 1
+        rl = _corner(body, "RL")
+        assert (rl["brake_type"], rl["wear_status"], rl["condition"]) == (
+            "none",
+            "no_brakes",
+            "unknown",
+        )
+        assert Decimal(rl["measurements"][0]["shoe_mm"]) == Decimal("4.00")
+
+        url = f"/api/vehicles/{vin}/brakes/measurements/{mid}"
+        noted = await client.put(
+            url,
+            headers=auth_headers,
+            json={"notes": "before the axle swap", "recorded_at": "2026-05-30"},
+        )
+        assert noted.status_code == 200, noted.text
+        for figure in ({"shoe_mm": "3.5"}, {"inner_pad_mm": "8"}):
+            refused = await client.put(url, headers=auth_headers, json=figure)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"] == NO_BRAKES
+
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        # Nothing left, and no brakes, so the corner goes.
+        assert _positions(await _overview(client, auth_headers, vin)) == ["FL", "FR", "RR"]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_none_axle_without_history_lists_no_corners(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        body = (await _set_axle(client, auth_headers, vin, "rear", "none")).json()
+        assert _positions(body) == ["FL", "FR"]
+        # The axle itself stays listed, so it can get its brakes back.
+        assert _axles(body) == [("front", "drum", False), ("rear", "none", True)]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_none_setup_takes_no_rotor_or_drum_limit(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        for limit in ({"rotor_min_mm": "20"}, {"drum_max_mm": "230"}):
+            refused = await _set_axle(client, auth_headers, vin, "rear", "none", **limit)
+            assert refused.status_code == 422, refused.text
+            assert "An axle with no brakes has no rotor or drum limit" in refused.text
+        assert await _count(db_session, BrakeAxle, vin) == 0
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_no_brakes_is_trailer_only(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    car = await _vehicle(client, auth_headers, "Car")
+    trailer = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        refused = await _set_axle(client, auth_headers, car, "front", "none")
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == "Only a trailer axle can be set to no brakes"
+        assert await _count(db_session, BrakeAxle, car) == 0
+        assert (await _overview(client, auth_headers, car))["no_brakes_allowed"] is False
+        assert (await _overview(client, auth_headers, trailer))["no_brakes_allowed"] is True
+    finally:
+        await _drop(db_session, car)
+        await _drop(db_session, trailer)
+
+
+async def test_a_car_reads_a_stored_none_row_as_unset(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        assert (await _set_axle(client, auth_headers, vin, "rear", "none")).status_code == 200
+        await _retype(client, auth_headers, vin, vehicle_type="Car")
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("front", "disc", False), ("rear", "disc", False)]
+        assert _positions(body) == ["FL", "FR", "RL", "RR"]
+        # Kept, in case it goes back to being a trailer.
+        db_session.expire_all()
+        stored = await db_session.execute(
+            select(BrakeAxle.axle, BrakeAxle.brake_type).where(BrakeAxle.vin == vin)
+        )
+        assert stored.all() == [("rear", "none")]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_brake_type_none_turns_every_axle_off(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, axle_count=2)
+        saved = await _set_axle(
+            client, auth_headers, vin, "front", "disc", min_thickness_mm="3", new_thickness_mm="10"
+        )
+        assert saved.status_code == 200, saved.text
+        low = await _log(client, auth_headers, vin, FL={"inner_pad_mm": "4"})
+        assert _corner(low.json(), "FL")["condition"] == "due_soon"
+
+        await _retrailer(client, auth_headers, vin, brake_type="None")
+        body = await _overview(client, auth_headers, vin)
+        assert [(a["axle"], a["brake_type"]) for a in body["axles"]] == [
+            ("front", "none"),
+            ("rear", "none"),
+        ]
+        # The history stays listed, with nothing to wear.
+        assert _positions(body) == ["FL"]
+        fl = _corner(body, "FL")
+        assert (fl["wear_status"], fl["condition"]) == ("no_brakes", "unknown")
+        # The saved disc row is kept, never written over.
+        db_session.expire_all()
+        types = await db_session.execute(select(BrakeAxle.brake_type).where(BrakeAxle.vin == vin))
+        assert types.scalars().all() == ["disc"]
+    finally:
+        await _drop(db_session, vin)
+
+
+# -- Axle setup on the axles a vehicle has -----------------------------------------
+
+
+async def test_axle_setup_refuses_an_axle_the_vehicle_lacks(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    car = await _vehicle(client, auth_headers, "Car")
+    trailer = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        refused = await _set_axle(client, auth_headers, car, "middle", "disc")
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == "This vehicle has no middle axle"
+
+        await _trailer(client, auth_headers, trailer, brake_type="Electric", axle_count=1)
+        refused = await _set_axle(client, auth_headers, trailer, "front", "drum")
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == "This vehicle has no front axle"
+        assert await _count(db_session, BrakeAxle, trailer) == 0
+        assert (await _set_axle(client, auth_headers, trailer, "single", "drum")).status_code == 200
+    finally:
+        await _drop(db_session, car)
+        await _drop(db_session, trailer)
+
+
+async def test_saving_an_untouched_guess_is_no_evidence(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _log(client, auth_headers, vin, "2026-05-01", RL=OK_SHOE)
+        low = await _log(client, auth_headers, vin, "2026-06-01", RL=LOW_SHOE)
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_rear", "pending", "Rear brake shoes low")
+        ]
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/brakes/measurements/{_measurement_id(low.json(), 'RL')}",
+            headers=auth_headers,
+        )
+        assert gone.status_code == 204
+        # A delete is no news, so the reminder stays with the OK check left.
+        assert [r[1] for r in await _reminders(db_session, vin)] == ["pending"]
+
+        # Saved just as shown: drum, 1.50, 5.00. Nothing about the shoes changed.
+        saved = await _set_axle(client, auth_headers, vin, "rear", "drum")
+        assert saved.status_code == 200, saved.text
+        assert [r[1] for r in await _reminders(db_session, vin)] == ["pending"]
+    finally:
+        await _drop(db_session, vin)
+
+
+# -- Reminders on a trailer's axles ------------------------------------------------
+
+
+async def test_setting_an_axle_to_none_closes_its_reminder(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _log(client, auth_headers, vin, RL=LOW_SHOE)
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_rear", "pending", "Rear brake shoes low")
+        ]
+        assert await _marks(db_session, vin) == ["RL"]
+
+        assert (await _set_axle(client, auth_headers, vin, "rear", "none")).status_code == 200
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+        assert await _marks(db_session, vin) == []
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_middle_axle_raises_its_own_reminder(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, axle_count=3)
+        logged = await _log(client, auth_headers, vin, ML=LOW_SHOE)
+        assert logged.status_code == 201, logged.text
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_middle", "pending", "Middle brake shoes low")
+        ]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_single_axle_reminder_has_no_axle_word(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=1)
+        logged = await _log(client, auth_headers, vin, SL=LOW_SHOE)
+        assert logged.status_code == 201, logged.text
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_single", "pending", "Brake shoes low")
+        ]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_the_daily_pass_reads_the_axle_count_and_brake_type(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    triple = await _vehicle(client, auth_headers, "FifthWheel")
+    unbraked = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, triple, axle_count=3)
+        await _trailer(client, auth_headers, unbraked, axle_count=2, brake_type="None")
+        # Worn shoes stored straight in, so only the 08:00 pass can raise off them.
+        for vin, position in ((triple, "ML"), (unbraked, "FL")):
+            db_session.add(
+                BrakeMeasurement(
+                    vin=vin,
+                    position=position,
+                    recorded_at=dt.date(2026, 6, 1),
+                    shoe_mm=Decimal("2.0"),
+                )
+            )
+        await db_session.commit()
+
+        seen: list[tuple[str, VehicleWheels]] = []
+        corners = BrakeService._corners
+
+        async def spy(self: BrakeService, vin: str, axes: VehicleAxes, wheels: VehicleWheels):
+            seen.append((vin, wheels))
+            return await corners(self, vin, axes, wheels)
+
+        monkeypatch.setattr(BrakeService, "_corners", spy)
+        for vin in (triple, unbraked):
+            await BrakeService(db_session).raise_reminders_for(vin)
+            await db_session.commit()
+
+        # The pass sees the trailer's own axles and brakes, like the overview does.
+        assert [(vin, w.layout.id, w.default_brake_type, w.is_trailer) for vin, w in seen] == [
+            (triple, "trailer_triple", "drum", True),
+            (unbraked, "trailer_tandem", "none", True),
+        ]
+        assert await _reminders(db_session, triple) == [
+            ("low_brakes_middle", "pending", "Middle brake shoes low")
+        ]
+        assert await _reminders(db_session, unbraked) == []
+    finally:
+        await _drop(db_session, triple)
+        await _drop(db_session, unbraked)
+
+
+async def test_a_trailer_cut_to_one_axle_keeps_its_front_history(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        mid = _measurement_id((await _log(client, auth_headers, vin, FL=LOW_SHOE)).json(), "FL")
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_front", "pending")
+        ]
+
+        await _retrailer(client, auth_headers, vin, axle_count=1)
+        body = await _overview(client, auth_headers, vin)
+        # The layout's axle first, then the one that still has history.
+        assert [a["axle"] for a in body["axles"]] == ["single", "front"]
+        assert [(c["position"], c["on_layout"]) for c in body["corners"]] == [
+            ("SL", True),
+            ("SR", True),
+            ("FL", False),
+        ]
+        assert _corner(body, "FL")["condition"] == "due_soon"
+
+        noted = await client.put(
+            f"/api/vehicles/{vin}/brakes/measurements/{mid}",
+            headers=auth_headers,
+            json={"notes": "from when it had two axles"},
+        )
+        assert noted.status_code == 200, noted.text
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_front", "pending")
+        ]
+        # Its axle can still be set up, since it's listed.
+        assert (await _set_axle(client, auth_headers, vin, "front", "drum")).status_code == 200
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_reminder_on_a_vanished_axle_still_closes(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        mid = _measurement_id((await _log(client, auth_headers, vin, RL=LOW_SHOE)).json(), "RL")
+        assert await _reminders(db_session, vin) == [
+            ("low_brakes_rear", "pending", "Rear brake shoes low")
+        ]
+
+        await _retrailer(client, auth_headers, vin, axle_count=1)
+        body = await _overview(client, auth_headers, vin)
+        assert [(c["position"], c["on_layout"]) for c in body["corners"]][-1] == ("RL", False)
+        assert [r[1] for r in await _reminders(db_session, vin)] == ["pending"]
+
+        # The last of the rear's history goes. No brake write can reach that
+        # axle now, so this is the one chance to close its reminder.
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/brakes/measurements/{mid}", headers=auth_headers
+        )
+        assert gone.status_code == 204
+        body = await _overview(client, auth_headers, vin)
+        assert [a["axle"] for a in body["axles"]] == ["single"]
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+        assert await _marks(db_session, vin) == []
+
+        await BrakeService(db_session).raise_reminders_for(vin)
+        await db_session.commit()
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+    finally:
+        await _drop(db_session, vin)
+
+
+@pytest.mark.parametrize("left", ["reminder", "marks"])
+async def test_a_vanished_axle_is_found_by_its_reminder_or_its_marks(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession, left: str
+) -> None:
+    # Either one alone is enough for the sync to visit the axle and clear it.
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        mid = _measurement_id((await _log(client, auth_headers, vin, RL=LOW_SHOE)).json(), "RL")
+        if left == "reminder":
+            await db_session.execute(delete(BrakeReminderMark).where(BrakeReminderMark.vin == vin))
+            await db_session.commit()
+        else:
+            [reminder_id] = (
+                await db_session.execute(select(Reminder.id).where(Reminder.vin == vin))
+            ).scalars()
+            done = await client.post(
+                f"/api/vehicles/{vin}/reminders/{reminder_id}/done", headers=auth_headers
+            )
+            assert done.status_code == 200, done.text
+        await _retrailer(client, auth_headers, vin, axle_count=1)
+
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/brakes/measurements/{mid}", headers=auth_headers
+        )
+        assert gone.status_code == 204
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_rear", "done")]
+        assert await _marks(db_session, vin) == []
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_the_daily_pass_leaves_a_vanished_axles_reminder(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    # Only a write closes it. A day passing is no news (the delete rule).
+    vin = await _vehicle(client, auth_headers, "Trailer")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=2)
+        await _log(client, auth_headers, vin, RL=LOW_SHOE)
+        await _retrailer(client, auth_headers, vin, axle_count=1)
+        # Gone without a write, the way a restore could leave it.
+        await db_session.execute(delete(BrakeMeasurement).where(BrakeMeasurement.vin == vin))
+        await db_session.commit()
+
+        await BrakeService(db_session).raise_reminders_for(vin)
+        await db_session.commit()
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_rear", "pending")
+        ]
+        assert await _marks(db_session, vin) == ["RL"]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_car_keeps_its_reminder_when_the_check_goes(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    # Guard: the vanished-axle rule is a trailer's. A car's reminder waits for news.
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        logged = await _log(client, auth_headers, vin, FL={"inner_pad_mm": "4"})
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_front", "pending")
+        ]
+        await _retype(client, auth_headers, vin, wheel_layout="none")
+        gone = await client.delete(
+            f"/api/vehicles/{vin}/brakes/measurements/{_measurement_id(logged.json(), 'FL')}",
+            headers=auth_headers,
+        )
+        assert gone.status_code == 204
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_front", "pending")
+        ]
+        assert await _marks(db_session, vin) == ["FL"]
+    finally:
+        await _drop(db_session, vin)

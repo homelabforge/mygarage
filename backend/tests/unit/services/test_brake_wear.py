@@ -796,6 +796,14 @@ class TestStartingType:
         assert history_type([m("2026-01-01", rotor="28.0"), m("2026-02-01", drum="229.0")]) is None
         assert history_type([]) is None
 
+    def test_a_check_with_a_shoe_and_a_pad_reads_as_drum(self):
+        # Odd, but an import can hold one. The shoe is looked at first.
+        both = m("2026-02-01", inner="8.0", shoe="4.0")
+        assert history_type([both]) == "drum"
+        assert history_type([m("2026-01-01", outer="8.0"), both]) == "drum"
+        # Still the newest check that decides, not the shoe anywhere in history.
+        assert history_type([both, m("2026-03-01", outer="7.5")]) == "disc"
+
 
 class TestNoBrakes:
     def test_a_none_corner_has_no_estimate(self):
@@ -881,6 +889,31 @@ class TestUntracked:
             Decimal("0.00"),
             dt.date(2026, 3, 1),
         )
+
+    def test_an_untracked_disc_corner_keeps_both_pads(self):
+        # A Hydraulic trailer's discs: each pad's own figure and date, still no rate.
+        ms = [
+            m("2026-01-01", "1000", inner="9.0", outer="8.0"),
+            m("2026-03-01", "2000", outer="7.5"),
+        ]
+        result = project_brake_wear(ms, [], DISC, DISTANCE, usage_tracked=False)
+        assert result.status is BrakeWearStatus.USAGE_NOT_TRACKED
+        assert (result.inner_pad_mm, result.inner_measured_on) == (
+            Decimal("9.0"),
+            dt.date(2026, 1, 1),
+        )
+        assert (result.outer_pad_mm, result.outer_measured_on) == (
+            Decimal("7.5"),
+            dt.date(2026, 3, 1),
+        )
+        assert (result.thinnest_mm, result.shoe_mm) == (Decimal("7.5"), None)
+        assert (
+            result.usage_remaining,
+            result.wear_date,
+            result.worn_by,
+            result.reading_needed_on,
+        ) == (None, None, None, None)
+        assert cond(result, DISC) is BrakeCondition.OK
 
     def test_an_untracked_corner_keeps_the_statuses_that_need_no_rate(self):
         assert untracked([]).status is BrakeWearStatus.NO_MEASUREMENTS

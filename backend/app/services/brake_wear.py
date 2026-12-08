@@ -48,7 +48,9 @@ from app.services.usage_axis import UsageAxis
 #: A brake job's type, and what pad history can show. Only an axle can have none.
 BrakeType = Literal["disc", "drum"]
 
-AXLES: tuple[Axle, ...] = ("front", "rear")
+#: Every axle, in vocabulary order. Not the axles a vehicle has: those come
+#: from its layout (`layout_axles`).
+AXLES: tuple[Axle, ...] = get_args(Axle)
 # Old name, so brake_service imports stay put.
 AXLE_OF = BRAKE_AXLE_OF
 
