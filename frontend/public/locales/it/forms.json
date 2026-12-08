@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Usa valori rilevati",
     "receiptDraftDismiss": "Ignora",
     "receiptDraftEmpty": "La bozza non ha restituito campi utilizzabili.",
+    "receiptAttachments": "Scontrino",
+    "attachReceipt": "Allega {{name}} a questo rifornimento al salvataggio",
+    "receiptNotAttachable": "Impossibile allegare {{name}} al rifornimento: gli allegati devono essere file PDF, JPEG, PNG o GIF.",
+    "receiptAttachFailed": "Il rifornimento è stato salvato, ma non è stato possibile allegare {{name}}: {{message}}",
     "fuelTypeUsed": "Carburante utilizzato (questo rifornimento)",
     "fuelTypeUsedHint": "Disponibile perché questo veicolo dispone di doppia alimentazione.",
     "octane": "Numero di ottano",
@@ -161,6 +165,10 @@
     "needsReading": "Inserisci una lettura: il contachilometri oppure, per un veicolo monitorato a ore, le ore motore",
     "priceBasisNeedsKwh": "Il prezzo al kWh richiede i kWh ricaricati.",
     "priceBasisNeedsVolume": "Il prezzo per volume ({{unit}}) richiede la quantità rifornita."
+  },
+  "pendingAttachments": {
+    "add": "Aggiungi foto o PDF",
+    "remove": "Rimuovi {{name}}"
   },
   "hours": {
     "createTitle": "Aggiungi lettura ore motore",
@@ -837,7 +845,7 @@
     "invoiceAiOff": "Per leggere le fatture devi attivare «Leggi i documenti caricati con un modello di visione» in Impostazioni → Integrazioni.",
     "readInvoiceAction": "leggere la fattura",
     "attachInvoice": "Allega {{name}} a questa visita al salvataggio",
-    "invoiceAttachFailed": "La visita è stata salvata, ma non è stato possibile allegare la fattura: {{message}}",
+    "visitAttachFailed": "La visita è stata salvata, ma non è stato possibile allegare {{name}}: {{message}}",
     "invoiceSourceOcr": "dal testo della scansione",
     "invoiceFees": "{{count}} voci di spesa sono state inserite in Spese varie ({{amount}}): {{lines}}",
     "invoiceFees_one": "{{count}} voce di spesa è stata inserita in Spese varie ({{amount}}): {{lines}}",

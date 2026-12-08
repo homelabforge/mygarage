@@ -5351,6 +5351,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/fuel/{record_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fuel Attachments
+         * @description A fill-up's attachments, newest first.
+         */
+        get: operations["list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get"];
+        put?: never;
+        /**
+         * Upload Fuel Attachment
+         * @description Upload a receipt (JPG, PNG, GIF or PDF, up to 10 MB) to a fill-up.
+         *
+         *     Access comes first, so a vehicle you can't write answers the same whatever
+         *     the record id. Then the record, under the vehicle lock the delete takes too.
+         */
+        post: operations["upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/hours": {
         parameters: {
             query?: never;
@@ -7393,6 +7420,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/tires/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tire Readings
+         * @description Record a reading for each listed tire, on one day at one odometer: a tire check. All or nothing.
+         *
+         *     Each entry names the corner the check showed the tire at. A tire that's
+         *     no longer on the vehicle is a 404; one that moved, went to storage or was
+         *     retired since is a 409 starting with that corner. Returns the whole tire list.
+         */
+        post: operations["add_tire_readings_api_vehicles__vin__tires_readings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/tires/rotate": {
         parameters: {
             query?: never;
@@ -9271,6 +9322,11 @@ export interface components {
             file: string;
             /** Title */
             title: string;
+        };
+        /** Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post */
+        Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post: {
+            /** File */
+            file: string;
         };
         /** Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post */
         Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post: {
@@ -11617,6 +11673,12 @@ export interface components {
          * @description Response for opt-in LLM receipt parse (a draft only).
          */
         FuelReceiptParseResponse: {
+            /**
+             * Attachable
+             * @description Whether the file sent would pass the attachment upload's checks, so the form only offers what it takes
+             * @default false
+             */
+            attachable: boolean;
             draft: components["schemas"]["FuelReceiptDraft"];
             /**
              * Source
@@ -11908,6 +11970,12 @@ export interface components {
          *     }
          */
         FuelRecordResponse: {
+            /**
+             * Attachment Count
+             * @description How many receipts or other files are attached to this fill-up
+             * @default 0
+             */
+            attachment_count: number;
             /**
              * Battery Soh Pct
              * @description Optional battery state-of-health (%)
@@ -15604,6 +15672,12 @@ export interface components {
         QuickEntryVehicle: {
             /** Distance Unit */
             distance_unit?: ("km" | "mi") | null;
+            /**
+             * Effective Wheel Layout
+             * @description The layout in force: the stored override, else the vehicle type's default (#272).
+             * @enum {string}
+             */
+            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
             /** Fuel Type */
             fuel_type?: string | null;
             /** Fuel Type Secondary */
@@ -15630,6 +15704,8 @@ export interface components {
             vehicle_type: ("Car" | "Truck" | "SUV" | "Motorcycle" | "ATV" | "RV" | "Trailer" | "FifthWheel" | "TravelTrailer" | "Electric" | "Hybrid" | "Boat" | "UTV" | "Snowmobile" | "Bicycle" | "EBike" | "Tractor" | "Mower" | "Generator" | "SmallEngine" | "Attachment" | "Equipment") | null;
             /** Vin */
             vin: string;
+            /** Wheel Layout */
+            wheel_layout?: ("four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none") | null;
             /** Year */
             year: number | null;
         };
@@ -18592,6 +18668,48 @@ export interface components {
              * @default 0
              */
             under_minimum: number;
+        };
+        /**
+         * TireReadingBatchCreate
+         * @description A tire check: a reading for each listed tire, on one day at one odometer.
+         *
+         *     Each entry carries a single reading's bounds and rule itself, so
+         *     `reading_for` builds a reading that passes.
+         */
+        TireReadingBatchCreate: {
+            /** Engine Hours */
+            engine_hours?: number | string | null;
+            /** Odometer Km */
+            odometer_km?: number | string | null;
+            /** Readings */
+            readings: components["schemas"]["TireReadingBatchEntry"][];
+            /**
+             * Recorded At
+             * Format: date
+             */
+            recorded_at: string;
+        };
+        /**
+         * TireReadingBatchEntry
+         * @description One tire in a tire check: the corner the check showed it at, and what was measured.
+         *
+         *     Its measurements take a single reading's bounds and rule, so a refusal
+         *     lands on this entry's own loc and the check can say which corner it is.
+         */
+        TireReadingBatchEntry: {
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Position
+             * @enum {string}
+             */
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            /** Pressure Kpa */
+            pressure_kpa?: number | string | null;
+            /** Tire Id */
+            tire_id: number;
+            /** Tread Depth Mm */
+            tread_depth_mm?: number | string | null;
         };
         /**
          * TireReadingCreate
@@ -31125,6 +31243,74 @@ export interface operations {
             };
         };
     };
+    list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentListResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
     list_hours_records_api_vehicles__vin__hours_get: {
         parameters: {
             query?: {
@@ -34700,6 +34886,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TireResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    add_tire_readings_api_vehicles__vin__tires_readings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TireReadingBatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TireListResponse"];
                 };
             };
             /** @description Validation error, or a request the server refused */

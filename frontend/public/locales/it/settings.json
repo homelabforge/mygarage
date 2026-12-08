@@ -134,7 +134,8 @@
     "title": "Esperienza su dispositivi mobili",
     "description": "Personalizza il comportamento dell'applicazione sui dispositivi mobili.",
     "quickEntry": "Inserimento rapido su mobile",
-    "quickEntryDescription": "Dopo l'accesso da un dispositivo mobile, apri direttamente l'Inserimento rapido anziché la dashboard"
+    "quickEntryDescription": "Dopo l'accesso da un dispositivo mobile, apri direttamente l'Inserimento rapido anziché la dashboard",
+    "quickEntryDeviceDescription": "Apri l'Inserimento rapido anziché la dashboard all'avvio dell'app su questo telefono o tablet. L'accesso è disattivato, quindi ogni dispositivo mantiene la propria impostazione."
   },
   "family": {
     "title": "Gestione famiglia",

@@ -96,6 +96,28 @@ async def test_a_sideways_phone_photo_reaches_tesseract_upright(service: type):
     assert _is_light(image.getpixel((150, 50)))
 
 
+@pytest.mark.parametrize("service", SERVICES)
+async def test_a_page_keeps_tesseracts_own_layout(service: type):
+    # Window stickers, invoices and policies run in columns; only a receipt is one block.
+    _, kwargs = await _handed_to_tesseract(_sideways_jpeg(), service)
+    assert "--psm" not in kwargs.get("config", "")
+
+
+async def test_a_receipt_is_read_as_one_block():
+    seen: list[dict[str, Any]] = []
+
+    def _capture(_image: Image.Image, *_a: Any, **kwargs: Any) -> str:
+        seen.append(kwargs)
+        return "text"
+
+    with patch("pytesseract.image_to_string", side_effect=_capture):
+        text = await DocumentOCRService().extract_text_from_bytes(
+            _sideways_jpeg(), is_pdf=False, single_column=True
+        )
+    assert text == "text"
+    assert [kwargs["config"] for kwargs in seen] == ["--psm 6"]
+
+
 async def test_a_transparent_screenshot_is_laid_on_white():
     page = Image.new("RGBA", (120, 60), (0, 0, 0, 0))
     page.paste((0, 0, 0, 255), (0, 0, 30, 30))

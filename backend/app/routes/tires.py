@@ -15,6 +15,7 @@ from app.schemas.tire import (
     TireDismountRequest,
     TireListResponse,
     TireMountRequest,
+    TireReadingBatchCreate,
     TireReadingCreate,
     TireReadingUpdate,
     TireResponse,
@@ -81,6 +82,22 @@ async def rotate_tires(
     would leave the caller to re-fetch the rest.
     """
     return await TireService(db).rotate_tires(vin, data, current_user)
+
+
+@router.post("/{vin}/tires/readings", response_model=TireListResponse, status_code=201)
+async def add_tire_readings(
+    vin: str,
+    data: TireReadingBatchCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+) -> TireListResponse:
+    """Record a reading for each listed tire, on one day at one odometer: a tire check. All or nothing.
+
+    Each entry names the corner the check showed the tire at. A tire that's
+    no longer on the vehicle is a 404; one that moved, went to storage or was
+    retired since is a 409 starting with that corner. Returns the whole tire list.
+    """
+    return await TireService(db).add_readings(vin, data, current_user)
 
 
 @router.post("/{vin}/tires/create-and-mount", response_model=TireResponse, status_code=201)

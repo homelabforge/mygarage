@@ -26,10 +26,10 @@
   "screenshots": [],
   "shortcuts": [
     {
-      "name": "Add Service Record",
-      "short_name": "Service",
-      "description": "Quickly add a service record",
-      "url": "./quick-entry?action=add-service",
+      "name": "Add Fuel Record",
+      "short_name": "Fuel",
+      "description": "Quickly add a fuel record",
+      "url": "./quick-entry?action=add-fuel",
       "icons": [
         {
           "src": "./icon-192.png",
@@ -38,10 +38,10 @@
       ]
     },
     {
-      "name": "Add Fuel Record",
-      "short_name": "Fuel",
-      "description": "Quickly add a fuel record",
-      "url": "./quick-entry?action=add-fuel",
+      "name": "Tire Check",
+      "short_name": "Tires",
+      "description": "Quickly log tire pressures",
+      "url": "./quick-entry?action=tires",
       "icons": [
         {
           "src": "./icon-192.png",
@@ -62,10 +62,10 @@
       ]
     },
     {
-      "name": "Log Engine Hours",
-      "short_name": "Hours",
-      "description": "Quickly log an engine-hours reading",
-      "url": "./quick-entry?action=hours",
+      "name": "Add Service Record",
+      "short_name": "Service",
+      "description": "Quickly add a service record",
+      "url": "./quick-entry?action=add-service",
       "icons": [
         {
           "src": "./icon-192.png",

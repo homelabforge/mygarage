@@ -131,12 +131,14 @@ describe('FuelRecordForm holds its units while open', () => {
   it('guard: closing and reopening takes the new units', async () => {
     setUnitPrefs({ units: IMPERIAL_UNITS, unit_preference: null, show_both_units: false })
     const { unmount } = render(form())
-    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    // Each render's vehicle and settings reads land inside act, not after the test.
+    await act(async () => {})
     act(() => setUnitPrefs({ units: METRIC_UNITS, unit_preference: null, show_both_units: false }))
     unmount()
 
     render(form())
     expect(labelText('liters')).toBe('fuel.volume (L)')
     expect(labelText('odometer_km')).toBe('common:mileage (km)')
+    await act(async () => {})
   })
 })

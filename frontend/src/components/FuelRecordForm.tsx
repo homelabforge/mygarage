@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Save, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
+import { Save, ChevronDown, ChevronUp, Sparkles, Paperclip } from 'lucide-react'
+import { toast } from 'sonner'
 import FormModalWrapper from './FormModalWrapper'
 import AddressBookAutocomplete from './AddressBookAutocomplete'
 import AddressBookQuickAddModal from './AddressBookQuickAddModal'
@@ -26,11 +27,21 @@ import { useCountryProfile } from '../hooks/queries/useCountryProfile'
 import { useFuelPrices, type FuelPrice } from '../hooks/queries/useFuelPrices'
 import FuelPriceHint from './FuelPriceHint'
 import { FormError } from './FormError'
+import PendingAttachments from './PendingAttachments'
+import RecordAttachmentList from './RecordAttachmentList'
+import RecordAttachmentUpload from './RecordAttachmentUpload'
+import { normalizedAttachment, uploadPendingAttachments, type PendingFile } from '../utils/attachmentFile'
 import api from '../services/api'
 import { isSettingOn } from '../utils/settingSwitch'
 import type { PublicSetting } from '../utils/publicUnitDefaults'
 import { usePublicSettingsQuery } from '../hooks/queries/usePublicSettings'
-import { useCreateFuelRecord, useUpdateFuelRecord, useParseFuelReceipt, type FuelReceiptDraft } from '../hooks/queries/useFuelRecords'
+import {
+  useCreateFuelRecord,
+  useUpdateFuelRecord,
+  useParseFuelReceipt,
+  useRefreshFuelRecords,
+  type FuelReceiptDraft,
+} from '../hooks/queries/useFuelRecords'
 import { useUnitPreference } from '../hooks/useUnitPreference'
 import { useAuth } from '../contexts/AuthContext'
 import { UnitFormatter } from '../utils/units'
@@ -60,7 +71,7 @@ import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInp
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
-import { actionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
+import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveLocale } from '../constants/i18n'
 import { parseDecimalInput } from '../utils/decimalInput'
@@ -241,6 +252,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // An accepted receipt's odometer and amounts, waiting to land in the boxes the vehicle shows.
   const [pendingReceipt, setPendingReceipt] = useState<FuelReceiptDraft | null>(null)
   const receiptFileRef = useRef<HTMLInputElement>(null)
+  // Receipts picked or read on a new fill-up, uploaded once it's saved.
+  const [receiptFiles, setReceiptFiles] = useState<PendingFile[]>([])
+  const [attachmentRefreshKey, setAttachmentRefreshKey] = useState(0)
+  // The list rows carry attachment counts, so every upload or delete refreshes them.
+  const refreshFuelRecords = useRefreshFuelRecords(vin)
 
   useEffect(() => {
     if (record) return
@@ -818,6 +834,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setObcSuggestion(null)
   }
 
+  const receiptNotAttachable = (name: string): string => t('fuel.receiptNotAttachable', { name })
+
   const parseReceipt = async (file?: File | null) => {
     setReceiptMessage(null)
     setReceiptDraft(null)
@@ -825,12 +843,24 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       setReceiptMessage(t('fuel.receiptNeedInput'))
       return
     }
+    // Typed before the read too, or the server reads an empty type as octet-stream and calls it unattachable.
+    const sent = file ? normalizedAttachment(file) : null
     const formData = new FormData()
     if (receiptText.trim()) formData.append('text', receiptText.trim())
-    if (file) formData.append('file', file)
+    if (sent) formData.append('file', sent)
     try {
       const result = await parseReceiptMutation.mutateAsync(formData)
       setReceiptDraft(result.draft)
+      // The file read goes on the list to attach, once: reading it again replaces its row.
+      if (sent) {
+        const attachable = result.attachable === true
+        setReceiptFiles((prev) => [
+          ...prev.filter((entry) => entry.file !== sent),
+          { file: sent, attachable, attach: true },
+        ])
+        // The row says so too, but it can sit out of sight on a phone.
+        if (!attachable) toast.warning(receiptNotAttachable(sent.name))
+      }
     } catch (e: unknown) {
       const err = e as { response?: { status?: number; data?: { detail?: string } } }
       if (err?.response?.status === 403) {
@@ -990,6 +1020,21 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setEditReady(true)
     if (total !== undefined) setValue('cost', total)
   }, [vehicleLoaded, editTotals, totalFor, setValue])
+
+  // The fill-up is saved by now: a failed upload is a warning per file, never a lost record.
+  const attachReceiptsTo = async (recordId: number): Promise<void> => {
+    if (!receiptFiles.some((entry) => entry.attachable && entry.attach)) return
+    await uploadPendingAttachments(receiptFiles, `/vehicles/${vin}/fuel/${recordId}/attachments`, (file, err) => {
+      toast.error(
+        t('fuel.receiptAttachFailed', {
+          name: file.name,
+          message: getActionErrorMessage(err, t('vehicles:serviceVisitAttachmentUpload.uploadAction')),
+        })
+      )
+    })
+    // Whatever landed, the list's count says so.
+    refreshFuelRecords()
+  }
 
   // On create the resolver has already left out amount boxes the vehicle doesn't show.
   const onSubmit = async (data: FuelRecordFormData) => {
@@ -1191,7 +1236,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       if (isEdit) {
         await updateMutation.mutateAsync({ id: record.id, ...payload })
       } else {
-        await createMutation.mutateAsync(payload as FuelRecordCreate)
+        const created = await createMutation.mutateAsync(payload as FuelRecordCreate)
+        if (created?.id != null) await attachReceiptsTo(created.id)
       }
 
       onSuccess()
@@ -1518,6 +1564,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   type="file"
                   accept="image/*,.pdf,application/pdf"
                   className="hidden"
+                  aria-label={t('fuel.receiptUpload')}
+                  data-testid="fuel-receipt-file"
                   onChange={(e) => {
                     const file = e.target.files?.[0]
                     void parseReceipt(file)
@@ -2133,6 +2181,36 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           <Field id="notes" label={t('common:notes')} error={errors.notes}>
             <Textarea id="notes" rows={3} {...register('notes')} placeholder={t('common:additionalNotes')} invalid={!!errors.notes} disabled={isSubmitting} />
           </Field>
+
+          {/* A new fill-up holds its receipts until it's saved; an edit uploads straight to the record. */}
+          <div className="space-y-4 pt-4 border-t border-border">
+            <div className="flex items-center gap-2">
+              <Paperclip aria-hidden="true" className="w-4 h-4 text-text-mute" />
+              <h3 className="text-sm font-semibold text-text-mute uppercase tracking-wide">{t('fuel.receiptAttachments')}</h3>
+            </div>
+            {isEdit && record ? (
+              <>
+                <RecordAttachmentList
+                  listUrl={`/vehicles/${vin}/fuel/${record.id}/attachments`}
+                  refreshTrigger={attachmentRefreshKey}
+                  onChanged={refreshFuelRecords}
+                />
+                <RecordAttachmentUpload
+                  uploadUrl={`/vehicles/${vin}/fuel/${record.id}/attachments`}
+                  onUploadSuccess={() => setAttachmentRefreshKey((k) => k + 1)}
+                  onChanged={refreshFuelRecords}
+                />
+              </>
+            ) : (
+              <PendingAttachments
+                files={receiptFiles}
+                onChange={setReceiptFiles}
+                disabled={isSubmitting}
+                attachLabel={(name) => t('fuel.attachReceipt', { name })}
+                notAttachableLabel={receiptNotAttachable}
+              />
+            )}
+          </div>
         </form>
 
         <AddressBookQuickAddModal

@@ -702,6 +702,11 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.services.insurance_service.InsuranceService.history",
         "copies the computed InsurancePolicyResponse.status",
     ),
+    # Worked out like VehicleResponse's: the stored override, once checked, else the type's default.
+    ("QuickEntryVehicle", "effective_wheel_layout"): (
+        "app.constants.wheel_layouts.resolve_wheel_layout",
+        "a WHEEL_LAYOUTS entry's id, the stored one only once it's checked",
+    ),
     ("ReminderResponse", "due_status"): (
         "app.services.reminder_service.reminder_due_status",
         "every branch returns a constant",

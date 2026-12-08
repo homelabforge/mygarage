@@ -690,8 +690,24 @@ async def delete_user(
     from sqlalchemy import or_
 
     from app.models.fuel import FuelRecord
+    from app.models.vehicle import Vehicle
     from app.models.vehicle_share import VehicleShare
     from app.models.vehicle_transfer import VehicleTransfer
+    from app.services import vehicle_lock
+
+    owned_query = select(Vehicle.vin, Vehicle.window_sticker_file_path).where(
+        Vehicle.user_id == user_id
+    )
+    # Their vehicles' locks, so an attachment upload can't land between the
+    # purge below and the cascade. Right here: any earlier and the last-admin
+    # race turns into "database is locked", any later and SQLite refuses it.
+    # Then read again under them: a transfer can commit in between, and one
+    # that moved away keeps its files. One that moved in is covered too:
+    # SQLite's lock is database-wide, and on PostgreSQL the user row lock
+    # above holds the transfer's FK check back.
+    owned = (await db.execute(owned_query)).all()
+    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned])
+    owned = (await db.execute(owned_query)).all()
 
     await db.execute(delete(VehicleShare).where(VehicleShare.shared_by == user_id))
     await db.execute(
@@ -712,15 +728,9 @@ async def delete_user(
 
     # Their vehicles go by FK cascade, which never reaches the attachment rows
     # or anything on disk, so clean up the way a vehicle delete does.
-    from app.models.vehicle import Vehicle
     from app.services.attachment_cleanup import purge_vehicle_attachments, remove_attachment_files
     from app.services.vehicle_service import VehicleService
 
-    owned = (
-        await db.execute(
-            select(Vehicle.vin, Vehicle.window_sticker_file_path).where(Vehicle.user_id == user_id)
-        )
-    ).all()
     attachment_paths = await purge_vehicle_attachments(db, [v.vin for v in owned])
 
     # The cascade would drop each vehicle's policy link but leave the premium

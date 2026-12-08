@@ -2,7 +2,21 @@ import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
-import { Car, Fuel, Flame, Droplets, Wrench, Gauge, ChevronRight, LayoutDashboard, Timer } from 'lucide-react'
+import {
+  Car,
+  ChevronRight,
+  CircleDot,
+  Disc,
+  Droplets,
+  Flame,
+  Fuel,
+  Gauge,
+  LayoutDashboard,
+  MapPin,
+  StickyNote,
+  Timer,
+  Wrench,
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import FuelRecordForm from '../components/FuelRecordForm'
@@ -11,18 +25,81 @@ import DEFRecordForm from '../components/DEFRecordForm'
 import ServiceVisitForm from '../components/ServiceVisitForm'
 import OdometerRecordForm from '../components/OdometerRecordForm'
 import HoursRecordForm from '../components/HoursRecordForm'
+import NoteForm from '../components/NoteForm'
+import SpotRentalForm from '../components/SpotRentalForm'
+import OfflineBanner from '../components/OfflineBanner'
+import QuickTireCheck from '../components/quick-entry/QuickTireCheck'
+import QuickBrakeLog from '../components/quick-entry/QuickBrakeLog'
 import { Select } from '../components/ui'
 import { useQuickEntryVehicles } from '../hooks/queries/useQuickEntryVehicles'
 import { vehicleLabel } from '../utils/vehicleLabel'
 import { withBase } from '../utils/basePath'
-import { fillUpKind, vehicleLogKinds } from '../utils/vehicleLogKinds'
+import { fillUpKind, vehicleLogKinds, type VehicleLogKinds } from '../utils/vehicleLogKinds'
+import { markQuickEntryVisited } from '../utils/quickEntryFirst'
 import { VehicleUnitScope } from '../contexts/VehicleUnitScope'
 
-type EntryType = 'fuel' | 'def' | 'propane' | 'service' | 'odometer' | 'hours' | null
+export type EntryType =
+  | 'fuel'
+  | 'def'
+  | 'propane'
+  | 'service'
+  | 'odometer'
+  | 'hours'
+  | 'tires'
+  | 'brakes'
+  | 'note'
+  | 'spotRental'
+
+/**
+ * What a deep link's `?action=` opens, the manifest shortcuts' included.
+ * "fuel" is the vehicle's own fill-up, so on a fifth wheel it's propane.
+ */
+export const ACTION_ALIASES: Readonly<Record<string, EntryType>> = {
+  fuel: 'fuel',
+  'add-fuel': 'fuel',
+  def: 'def',
+  'add-def': 'def',
+  propane: 'propane',
+  'add-propane': 'propane',
+  service: 'service',
+  'add-service': 'service',
+  odometer: 'odometer',
+  'add-odometer': 'odometer',
+  hours: 'hours',
+  'add-hours': 'hours',
+  'engine-hours': 'hours',
+  tires: 'tires',
+  'tire-check': 'tires',
+  brakes: 'brakes',
+  'brake-check': 'brakes',
+  note: 'note',
+  'add-note': 'note',
+  'spot-rental': 'spotRental',
+  'add-spot-rental': 'spotRental',
+}
+
+/** The entry a deep link's `?action=` names, or undefined for one it doesn't know. */
+export function entryForAction(action: string | null): EntryType | undefined {
+  const name = (action ?? '').toLowerCase()
+  // hasOwn, so ?action=constructor isn't read off the prototype.
+  return Object.hasOwn(ACTION_ALIASES, name) ? ACTION_ALIASES[name] : undefined
+}
+
+/** Whether the vehicle logs this entry. Service and notes go on anything. */
+function logs(type: EntryType, kinds: VehicleLogKinds): boolean {
+  switch (type) {
+    case 'service':
+    case 'note':
+      return true
+    case 'spotRental':
+      return kinds.spotRentals
+    default:
+      return kinds[type]
+  }
+}
 
 interface Action {
-  type: Exclude<EntryType, null>
-  offered: boolean
+  type: EntryType
   icon: LucideIcon
   tint: string
   title: string
@@ -34,34 +111,27 @@ export default function QuickEntry() {
   const { user } = useAuth()
   const [searchParams] = useSearchParams()
   const [selectedVin, setSelectedVin] = useState<string>('')
-  const [entryType, setEntryType] = useState<EntryType>(null)
+  const [entryType, setEntryType] = useState<EntryType | null>(null)
 
   // Fetched via TanStack Query so a transient failure retries and refetches on
   // focus instead of leaving a permanent empty screen (#114).
   const { data: vehicles = [], isLoading, isError, isFetching, refetch } = useQuickEntryVehicles()
 
-  // Set user-scoped session flag so returning to "/" renders Dashboard, not another redirect
+  // Session flag so returning to "/" renders Dashboard, not another redirect.
+  // With sign-in off it's this browser's.
   useEffect(() => {
-    if (user?.id) {
-      sessionStorage.setItem(`qe_redirected:${user.id}`, '1')
-    }
+    markQuickEntryVisited(user?.id)
   }, [user?.id])
 
-  // Deep links / PWA shortcuts: /quick-entry?action=add-fuel|add-service|odometer&vin=...
+  // Deep links / PWA shortcuts: /quick-entry?action=add-fuel|tires|note|...&vin=...
   useEffect(() => {
-    const action = (searchParams.get('action') || '').toLowerCase()
+    const entry = entryForAction(searchParams.get('action'))
     const vinParam = (searchParams.get('vin') || '').toUpperCase()
     if (vinParam) {
       setSelectedVin(vinParam)
     }
-    if (action === 'add-fuel' || action === 'fuel') {
-      setEntryType('fuel')
-    } else if (action === 'add-service' || action === 'service') {
-      setEntryType('service')
-    } else if (action === 'odometer' || action === 'add-odometer') {
-      setEntryType('odometer')
-    } else if (action === 'hours' || action === 'add-hours' || action === 'engine-hours') {
-      setEntryType('hours')
+    if (entry) {
+      setEntryType(entry)
     }
   }, [searchParams])
 
@@ -74,6 +144,12 @@ export default function QuickEntry() {
   }, [vehicles])
 
   const selectedVehicle = vehicles.find(v => v.vin === selectedVin)
+  // A link's vin that isn't one of these (a typo, or a sold vehicle) gets dropped
+  // once the list is in, so the picker asks instead of showing a menu for nothing.
+  // A one-vehicle account just lands on its own.
+  if (!isLoading && !isError && selectedVin && !selectedVehicle) {
+    setSelectedVin(vehicles.length === 1 ? vehicles[0].vin : '')
+  }
   // The vehicle page's rule, so a fifth wheel offers propane here as it does
   // there, and no fuel or mileage.
   const kinds = vehicleLogKinds(selectedVehicle)
@@ -82,36 +158,46 @@ export default function QuickEntry() {
   // and whatever the vehicle is, so it is resolved here: "add fuel" is the
   // vehicle's own fill-up (propane on a fifth wheel), and an entry the vehicle
   // does not log opens nothing.
-  const openEntry: EntryType =
+  const openEntry: EntryType | null =
     !selectedVehicle || entryType === null
       ? null
       : entryType === 'fuel'
         ? fillUpKind(kinds)
-        : entryType === 'service' || kinds[entryType]
+        : logs(entryType, kinds)
           ? entryType
           : null
+  // A link to something the vehicle doesn't log is dropped once the vehicle is
+  // known, so picking another vehicle afterwards doesn't open it out of nowhere.
+  if (selectedVehicle && entryType !== null && openEntry === null) setEntryType(null)
 
   // In the vehicle page's order: fill-ups (fuel, DEF, propane), then service,
-  // then usage.
+  // then usage, then the checks and the rest.
   const actions: Action[] = [
-    { type: 'fuel', offered: kinds.fuel, icon: Fuel, tint: 'text-blue-500 bg-blue-500/10', title: t('quickEntry.fuelUp'), description: t('quickEntry.fuelUpDesc') },
-    { type: 'def', offered: kinds.def, icon: Droplets, tint: 'text-sky-500 bg-sky-500/10', title: t('quickEntry.def'), description: t('quickEntry.defDesc') },
-    { type: 'propane', offered: kinds.propane, icon: Flame, tint: 'text-amber-500 bg-amber-500/10', title: t('quickEntry.propane'), description: t('quickEntry.propaneDesc') },
-    { type: 'service', offered: true, icon: Wrench, tint: 'text-orange-500 bg-orange-500/10', title: t('quickEntry.serviceVisit'), description: t('quickEntry.serviceVisitDesc') },
-    { type: 'odometer', offered: kinds.odometer, icon: Gauge, tint: 'text-green-500 bg-green-500/10', title: t('quickEntry.mileage'), description: t('quickEntry.mileageDesc') },
-    { type: 'hours', offered: kinds.hours, icon: Timer, tint: 'text-teal-500 bg-teal-500/10', title: t('quickEntry.engineHours'), description: t('quickEntry.engineHoursDesc') },
+    { type: 'fuel', icon: Fuel, tint: 'text-blue-500 bg-blue-500/10', title: t('quickEntry.fuelUp'), description: t('quickEntry.fuelUpDesc') },
+    { type: 'def', icon: Droplets, tint: 'text-sky-500 bg-sky-500/10', title: t('quickEntry.def'), description: t('quickEntry.defDesc') },
+    { type: 'propane', icon: Flame, tint: 'text-amber-500 bg-amber-500/10', title: t('quickEntry.propane'), description: t('quickEntry.propaneDesc') },
+    { type: 'service', icon: Wrench, tint: 'text-orange-500 bg-orange-500/10', title: t('quickEntry.serviceVisit'), description: t('quickEntry.serviceVisitDesc') },
+    { type: 'odometer', icon: Gauge, tint: 'text-green-500 bg-green-500/10', title: t('quickEntry.mileage'), description: t('quickEntry.mileageDesc') },
+    { type: 'hours', icon: Timer, tint: 'text-teal-500 bg-teal-500/10', title: t('quickEntry.engineHours'), description: t('quickEntry.engineHoursDesc') },
+    { type: 'tires', icon: CircleDot, tint: 'text-violet-500 bg-violet-500/10', title: t('quickEntry.tireCheck'), description: t('quickEntry.tireCheckDesc') },
+    { type: 'brakes', icon: Disc, tint: 'text-rose-500 bg-rose-500/10', title: t('quickEntry.brakes'), description: t('quickEntry.brakesDesc') },
+    { type: 'note', icon: StickyNote, tint: 'text-indigo-500 bg-indigo-500/10', title: t('quickEntry.note'), description: t('quickEntry.noteDesc') },
+    { type: 'spotRental', icon: MapPin, tint: 'text-emerald-500 bg-emerald-500/10', title: t('quickEntry.spotRental'), description: t('quickEntry.spotRentalDesc') },
   ]
 
-  const handleSuccess = (type: EntryType) => {
-    const labels: Record<string, string> = {
+  // The tire check and brake drawers toast their own saves, so they never come through here.
+  const handleSuccess = (type: EntryType): void => {
+    const labels: Partial<Record<EntryType, string>> = {
       fuel: t('quickEntry.fuelRecord'),
       def: t('quickEntry.defRecord'),
       propane: t('quickEntry.propaneRecord'),
       service: t('quickEntry.serviceVisit'),
       odometer: t('quickEntry.mileage'),
       hours: t('quickEntry.engineHours'),
+      note: t('quickEntry.noteRecord'),
+      spotRental: t('quickEntry.spotRentalRecord'),
     }
-    toast.success(t('quickEntry.recordSaved', { type: labels[type as string] ?? t('quickEntry.record') }))
+    toast.success(t('quickEntry.recordSaved', { type: labels[type] ?? t('quickEntry.record') }))
     setEntryType(null)
   }
 
@@ -131,6 +217,10 @@ export default function QuickEntry() {
           {t('common:dashboard')}
         </Link>
       </header>
+
+      {/* Under the header, as in the app shell: above it the banner would sit
+          under the iOS status bar the header pads for. */}
+      <OfflineBanner />
 
       <main className="flex-1 px-4 py-6 max-w-lg mx-auto w-full">
         <h1 className="text-xl font-bold text-garage-text mb-6">{t('quickEntry.title')}</h1>
@@ -199,7 +289,7 @@ export default function QuickEntry() {
               <div>
                 <p className="text-sm font-medium text-garage-text mb-3">{t('quickEntry.whatLogging')}</p>
                 <div className="grid grid-cols-1 gap-3">
-                  {actions.filter((action) => action.offered).map(({ type, icon: Icon, tint, title, description }) => (
+                  {actions.filter((action) => logs(action.type, kinds)).map(({ type, icon: Icon, tint, title, description }) => (
                     <button
                       key={type}
                       onClick={() => setEntryType(type)}
@@ -276,6 +366,26 @@ export default function QuickEntry() {
               vin={selectedVin}
               onClose={() => setEntryType(null)}
               onSuccess={() => handleSuccess('hours')}
+            />
+          )}
+
+          {openEntry === 'tires' && <QuickTireCheck vin={selectedVin} onClose={() => setEntryType(null)} />}
+
+          {openEntry === 'brakes' && <QuickBrakeLog vin={selectedVin} onClose={() => setEntryType(null)} />}
+
+          {openEntry === 'note' && (
+            <NoteForm
+              vin={selectedVin}
+              onClose={() => setEntryType(null)}
+              onSuccess={() => handleSuccess('note')}
+            />
+          )}
+
+          {openEntry === 'spotRental' && (
+            <SpotRentalForm
+              vin={selectedVin}
+              onClose={() => setEntryType(null)}
+              onSuccess={() => handleSuccess('spotRental')}
             />
           )}
         </VehicleUnitScope>

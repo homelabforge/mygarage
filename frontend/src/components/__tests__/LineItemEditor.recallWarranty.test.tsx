@@ -44,8 +44,8 @@ vi.mock('../../hooks/queries/useWarrantyRecords', () => ({
   useWarrantyRecords: (...args: unknown[]) => useWarrantyRecordsMock(...args),
 }))
 vi.mock('../VendorSearch', () => ({ default: () => <div data-testid="vendor-search" /> }))
-vi.mock('../ServiceVisitAttachmentUpload', () => ({ default: () => <div /> }))
-vi.mock('../ServiceVisitAttachmentList', () => ({ default: () => <div /> }))
+vi.mock('../RecordAttachmentUpload', () => ({ default: () => <div /> }))
+vi.mock('../RecordAttachmentList', () => ({ default: () => <div /> }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 const VIN = 'TEST12345678901234'

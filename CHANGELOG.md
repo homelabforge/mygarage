@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Address Book gas stations show what you've spent there over how many fill-ups, and an average price per fuel in your units (a fill with two fuels on one cost counts in spend, not the averages).
 - Tires export and import as CSV, one row per tire. Imported tires come in unmounted and sets are made by name; mount history and readings stay in the JSON export.
 - A service line's Description list offers what you've typed before in that category, most used first, above the built-in suggestions (#320).
+- Tire check: log the pressure (and, optionally, the tread) of every mounted tire in one save, from the Tires tab or Quick Entry.
+- Fuel records keep attachments, and adding a fill-up or a service visit can attach its receipt or invoice, with AI reading on or off.
+- Quick Entry logs brakes, notes and spot rentals, opens any of its forms from a `?action=` link and shows when you're offline.
+- The home-screen shortcuts are Fuel, Tire Check, Odometer and Service. Engine Hours left them: Quick Entry offers it to vehicles with an hour meter.
+- With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
@@ -47,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 
 ### Fixed
+- The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - A crafted PDF can no longer freeze the whole app while it's read: PDFs are read in a separate process that's stopped when its time runs out.
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
 - The red Admin badge is hidden from 900px up, so English top links fit for admins on a 1280px screen.

@@ -76,6 +76,10 @@
     "receiptDraftAccept": "Gunakan nilai draf",
     "receiptDraftDismiss": "Abaikan",
     "receiptDraftEmpty": "Draf tidak mengandungi medan yang boleh digunakan.",
+    "receiptAttachments": "Resit",
+    "attachReceipt": "Lampirkan {{name}} pada pengisian ini semasa menyimpan",
+    "receiptNotAttachable": "{{name}} tidak boleh dilampirkan pada pengisian: lampiran mestilah fail PDF, JPEG, PNG atau GIF.",
+    "receiptAttachFailed": "Pengisian telah disimpan, tetapi gagal melampirkan {{name}}: {{message}}",
     "fuelTypeUsed": "Bahan api digunakan (pengisian ini)",
     "fuelTypeUsedHint": "Tersedia kerana kenderaan ini menyokong bahan api sekunder.",
     "octane": "Oktana",
@@ -161,6 +165,10 @@
     "needsReading": "Masukkan bacaan: odometer, atau jam enjin bagi kenderaan yang dijejaki mengikut jam",
     "priceBasisNeedsKwh": "Setiap kWh memerlukan jumlah kWh yang dicas.",
     "priceBasisNeedsVolume": "Setiap isi padu ({{unit}}) memerlukan jumlah yang diisi."
+  },
+  "pendingAttachments": {
+    "add": "Tambah foto atau PDF",
+    "remove": "Buang {{name}}"
   },
   "hours": {
     "createTitle": "Tambah Bacaan Jam Enjin",
@@ -835,7 +843,7 @@
     "invoiceAiOff": "Untuk membaca invois, aktifkan “Baca dokumen yang dimuat naik dengan model penglihatan” dalam Tetapan → Integrasi.",
     "readInvoiceAction": "membaca invois",
     "attachInvoice": "Lampirkan {{name}} pada lawatan ini semasa menyimpan",
-    "invoiceAttachFailed": "Lawatan telah disimpan, tetapi invois tidak dapat dilampirkan: {{message}}",
+    "visitAttachFailed": "Lawatan telah disimpan, tetapi gagal melampirkan {{name}}: {{message}}",
     "invoiceSourceOcr": "teks imbasan",
     "invoiceFees": "{{count}} item caj dimasukkan ke dalam Caj Lain-lain ({{amount}}): {{lines}}",
     "invoiceFees_other": "{{count}} item caj dimasukkan ke dalam Caj Lain-lain ({{amount}}): {{lines}}",

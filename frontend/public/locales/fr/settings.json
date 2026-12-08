@@ -134,7 +134,8 @@
     "title": "Expérience mobile",
     "description": "Personnalisez le comportement de l’application sur les appareils mobiles.",
     "quickEntry": "Saisie rapide sur mobile",
-    "quickEntryDescription": "Après connexion sur un appareil mobile, aller directement à la saisie rapide au lieu du tableau de bord"
+    "quickEntryDescription": "Après connexion sur un appareil mobile, aller directement à la saisie rapide au lieu du tableau de bord",
+    "quickEntryDeviceDescription": "Ouvrir la saisie rapide au lieu du tableau de bord au démarrage de l’application sur ce téléphone ou cette tablette. La connexion est désactivée, chaque appareil garde donc son propre réglage."
   },
   "family": {
     "title": "Gestion de la famille",

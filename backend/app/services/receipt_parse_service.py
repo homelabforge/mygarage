@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -77,7 +78,7 @@ _PROMPT_KEYS = (
     "station_name",
 )
 
-_TEXT_KEYS = ("date", "fuel_type_used", "notes", "station_name")
+_TEXT_KEYS = ("fuel_type_used", "notes", "station_name")
 
 # Spellings we trust, lowercased. Anything else and the value is null, since a
 # guessed unit is worse than an empty field.
@@ -119,6 +120,7 @@ _KWH_COL = _column_type("kwh")
 # of those is how a receipt prints a number. Fifteen whole digits is more than
 # any column holds, and a million-digit one would overflow the mi/gal maths.
 _PLAIN_DECIMAL = re.compile(r"-?[0-9]{1,15}(?:\.[0-9]+)?")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _number(value: Any) -> Decimal | None:
@@ -134,6 +136,16 @@ def _number(value: Any) -> Decimal | None:
     if isinstance(value, str) and _PLAIN_DECIMAL.fullmatch(text := value.strip()):
         return Decimal(text)
     return None
+
+
+def _iso_date(value: Any) -> str | None:
+    """A real YYYY-MM-DD date, the only form the date field takes; anything else is None."""
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(text := value.strip()):
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
 
 
 def _unit(value: Any, allowed: tuple[str, ...]) -> str | None:
@@ -211,6 +223,8 @@ def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
         key: value if isinstance(value := raw.get(key), str) else None for key in _TEXT_KEYS
     }
     draft.update(
+        # As printed ("12/06/2026") it turned the date field red.
+        date=_iso_date(raw.get("date")),
         odometer_km=_positive(_stored(_ODOMETER_COL, odometer)),
         liters=liters,
         price_per_unit=price_per_unit,
@@ -252,7 +266,7 @@ async def parse_receipt_draft(
         try:
             receipt_text = (
                 await ocr.extract_text_from_bytes(
-                    file_bytes, is_pdf=is_pdf, image_formats=RECEIPT_FORMATS
+                    file_bytes, is_pdf=is_pdf, image_formats=RECEIPT_FORMATS, single_column=True
                 )
                 or ""
             ).strip()
@@ -282,7 +296,8 @@ async def parse_receipt_draft(
         "You extract vehicle fuel/charge receipt fields. "
         "Reply with ONLY a JSON object using keys: "
         + ", ".join(_PROMPT_KEYS)
-        + ". Give every number exactly as printed and never convert units. "
+        + ". Give the date as YYYY-MM-DD. "
+        "Give every number exactly as printed and never convert units. "
         "odometer_unit is km or mi, volume_unit is L or gal, and price_volume_unit "
         "is the unit price_per_unit is per (L, gal or kWh). Gallons are US gallons. "
         "Use null for anything the receipt doesn't say, including a unit."

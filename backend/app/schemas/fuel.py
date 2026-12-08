@@ -885,6 +885,9 @@ class FuelRecordResponse(FuelRecordBase):
             "station_address_book_id / station_name_freetext (issue #108)."
         ),
     )
+    attachment_count: int = Field(
+        default=0, description="How many receipts or other files are attached to this fill-up"
+    )
 
     model_config = {
         "from_attributes": True,
@@ -999,3 +1002,7 @@ class FuelReceiptParseResponse(BaseModel):
 
     draft: FuelReceiptDraft
     source: str = "llm"
+    attachable: bool = Field(
+        default=False,
+        description="Whether the file sent would pass the attachment upload's checks, so the form only offers what it takes",
+    )

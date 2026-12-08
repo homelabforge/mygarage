@@ -31,6 +31,7 @@ from app.schemas.tire import (
     TireDismountRequest,
     TireListResponse,
     TireMountRequest,
+    TireReadingBatchCreate,
     TireReadingCreate,
     TireReadingResponse,
     TireReadingUpdate,
@@ -510,6 +511,15 @@ def refuse_untracked(
 def past_retirement(retired_on: dt.date) -> str:
     """The 409 for a period that runs past the tire's retirement (G4-71)."""
     return f"This tire was retired on {retired_on.isoformat()}. A mount period can't run past that."
+
+
+#: A tire check (`add_readings`) naming a tire that isn't on this vehicle any more.
+CHECK_TIRE_GONE: Final = "A tire in this check is no longer on this vehicle"
+
+
+def check_tire_moved(position: str) -> str:
+    """The 409 for a tire check whose tire left the corner the check showed it at."""
+    return f"{position}: this tire has moved or been retired since the check was opened"
 
 
 def reading_past_retirement(retired_on: dt.date) -> str:
@@ -2085,6 +2095,68 @@ class TireService:
         """
         return {p.id for p in tire.mount_periods or [] if p.dismounted_on is None}
 
+    async def _append_reading(self, vin: str, tire: Tire, data: TireReadingCreate) -> None:
+        """Add one reading to a loaded tire and carry it onto the tire and the usage log.
+
+        The caller holds the vehicle lock and has made its own refusals; this
+        writes, never commits. `tire.readings` must be loaded.
+        """
+        reading = TireReading(
+            tire_id=tire.id,
+            vin=vin,
+            position=tire.position,
+            recorded_at=data.recorded_at,
+            odometer_km=data.odometer_km,
+            engine_hours=data.engine_hours,
+            tread_depth_mm=data.tread_depth_mm,
+            pressure_kpa=data.pressure_kpa,
+            notes=data.notes,
+        )
+        self.db.add(reading)
+        # Only the newest observation defines current state. A backdated
+        # backfill previously overwrote a worn tire's tread with an old
+        # healthy value, recomputed below_threshold from it, and completed a
+        # genuinely needed low-tread reminder.
+        #
+        # Deliberately NOT falling back to tire.updated_at when history is
+        # empty: that column is onupdate=func.now(), so an unrelated edit
+        # would bump it to today and silently refuse a reading dated
+        # yesterday. The upsert-supplied tread carries no measurement date,
+        # so the first dated reading wins. Closing that gap needs a
+        # tread_measured_at column, which needs a migration.
+        #
+        # Each measurement is carried across only when the reading actually
+        # supplies it. Tread used to be assigned unconditionally, which was
+        # harmless only while the column was NOT NULL. Since 094 a
+        # pressure-only reading (#152: a slow leak, no tread gauge) would
+        # otherwise null the parent tire's tread, and an unknown tread is
+        # not a measurement of a healthy one: `below_threshold` would drop
+        # to False and `sync_low_tread_reminder` would mark a live
+        # low-tread reminder done. Logging a pressure would have silently
+        # dismissed the warning that the tire is worn out.
+        # Per measure, so a later pressure-only reading doesn't hold back a
+        # tread, and the other way round. A same-day reading wins: it has the
+        # highest id, so it's the newest by (recorded_at, id) too.
+        for measure in MEASURES:
+            value = getattr(data, measure)
+            newest = _newest_with(tire.readings or [], measure)
+            if value is not None and (newest is None or data.recorded_at >= newest.recorded_at):
+                setattr(tire, measure, value)
+        # A reading's odometer is vehicle context by this schema's own
+        # words, not an observation of the tire. Without publishing it the
+        # five writers above make things WORSE for someone who only records
+        # readings: mounting gives the open period an upper bound equal to
+        # its own start, and the card reports a confident "0 km" instead of
+        # admitting it does not know.
+        await self._publish_event(
+            vin,
+            data.recorded_at,
+            ODOMETER_SOURCE_TIRE,
+            tire.id,
+            odometer_km=data.odometer_km,
+            engine_hours=data.engine_hours,
+        )
+
     async def _reload_and_sync(self, tire_id: int, vin: str, axes: VehicleAxes) -> TireResponse:
         """Flush, reload, run the low-tread reminder sync, commit once, and serialise.
 
@@ -2731,61 +2803,7 @@ class TireService:
                     status_code=409, detail=reading_past_retirement(tire.retired_on)
                 )
 
-            reading = TireReading(
-                tire_id=tire.id,
-                vin=vin,
-                position=tire.position,
-                recorded_at=data.recorded_at,
-                odometer_km=data.odometer_km,
-                engine_hours=data.engine_hours,
-                tread_depth_mm=data.tread_depth_mm,
-                pressure_kpa=data.pressure_kpa,
-                notes=data.notes,
-            )
-            self.db.add(reading)
-            # Only the newest observation defines current state. A backdated
-            # backfill previously overwrote a worn tire's tread with an old
-            # healthy value, recomputed below_threshold from it, and completed a
-            # genuinely needed low-tread reminder.
-            #
-            # Deliberately NOT falling back to tire.updated_at when history is
-            # empty: that column is onupdate=func.now(), so an unrelated edit
-            # would bump it to today and silently refuse a reading dated
-            # yesterday. The upsert-supplied tread carries no measurement date,
-            # so the first dated reading wins. Closing that gap needs a
-            # tread_measured_at column, which needs a migration.
-            #
-            # Each measurement is carried across only when the reading actually
-            # supplies it. Tread used to be assigned unconditionally, which was
-            # harmless only while the column was NOT NULL. Since 094 a
-            # pressure-only reading (#152: a slow leak, no tread gauge) would
-            # otherwise null the parent tire's tread, and an unknown tread is
-            # not a measurement of a healthy one: `below_threshold` would drop
-            # to False and `sync_low_tread_reminder` would mark a live
-            # low-tread reminder done. Logging a pressure would have silently
-            # dismissed the warning that the tire is worn out.
-            # Per measure, so a later pressure-only reading doesn't hold back a
-            # tread, and the other way round. A same-day reading wins: it has the
-            # highest id, so it's the newest by (recorded_at, id) too.
-            for measure in MEASURES:
-                value = getattr(data, measure)
-                newest = _newest_with(tire.readings or [], measure)
-                if value is not None and (newest is None or data.recorded_at >= newest.recorded_at):
-                    setattr(tire, measure, value)
-            # A reading's odometer is vehicle context by this schema's own
-            # words, not an observation of the tire. Without publishing it the
-            # five writers above make things WORSE for someone who only records
-            # readings: mounting gives the open period an upper bound equal to
-            # its own start, and the card reports a confident "0 km" instead of
-            # admitting it does not know.
-            await self._publish_event(
-                vin,
-                data.recorded_at,
-                ODOMETER_SOURCE_TIRE,
-                tire.id,
-                odometer_km=data.odometer_km,
-                engine_hours=data.engine_hours,
-            )
+            await self._append_reading(vin, tire, data)
             return await self._reload_and_sync(tire.id, vin, axes)
         except HTTPException:
             raise
@@ -2797,6 +2815,84 @@ class TireService:
                 sanitize_for_log(e),
             )
             raise HTTPException(status_code=503, detail="Database temporarily unavailable")
+
+    async def add_readings(
+        self, vin: str, data: TireReadingBatchCreate, current_user: User | None
+    ) -> TireListResponse:
+        """Record a reading for each listed tire, on one day at one odometer: a tire check.
+
+        All or nothing. A check is of the tires at the corners it showed, so a
+        tire that's gone, moved, gone to storage or been retired since it opened
+        refuses the whole check before anything is written (404, 409), the
+        retire day included, unlike a single reading. One lock, one commit, so a
+        failure after the first write takes every reading, carry-over, usage row
+        and reminder with it.
+        """
+        from app.services.auth import get_vehicle_or_403
+
+        vin = vin.upper().strip()
+        try:
+            await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
+            await lock_vehicle_for_write(self.db, vin)
+            axes = await self.request_axes(current_user, vin)
+            refuse_untracked(axes, odometers=(data.odometer_km,), hours=(data.engine_hours,))
+            tire_ids = [entry.tire_id for entry in data.readings]
+            tires = {
+                tire.id: tire
+                for tire in (
+                    await self.db.execute(
+                        select(Tire)
+                        .where(Tire.id.in_(tire_ids), Tire.vin == vin)
+                        .options(selectinload(Tire.readings), selectinload(Tire.mount_periods))
+                    )
+                )
+                .scalars()
+                .all()
+            }
+            if any(tire_id not in tires for tire_id in tire_ids):
+                raise HTTPException(status_code=404, detail=CHECK_TIRE_GONE)
+            for entry in data.readings:
+                tire = tires[entry.tire_id]
+                # Retiring nulls the position, so the mismatch covers a normal
+                # retire; `retired_on` is for an older row that kept its corner.
+                if tire.retired_on is not None or tire.position != entry.position:
+                    raise HTTPException(status_code=409, detail=check_tire_moved(entry.position))
+
+            for entry in data.readings:
+                await self._append_reading(vin, tires[entry.tire_id], data.reading_for(entry))
+            # As `_reload_and_sync`, for every tire: flush, re-read with the new
+            # readings, sync each reminder, then the one commit.
+            await self.db.flush()
+            reloaded = {
+                tire.id: tire
+                for tire in (
+                    await self.db.execute(
+                        select(Tire)
+                        .where(Tire.id.in_(tire_ids))
+                        .options(selectinload(Tire.readings), selectinload(Tire.mount_periods))
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            }
+            for tire_id in tire_ids:
+                await sync_low_tread_reminder(self.db, reloaded[tire_id])
+            # The answer is read before the commit, so a failure reading it
+            # takes the readings back too and a retry can't log them twice.
+            answer = await self.list_tires(vin, current_user)
+            await self.db.commit()
+        except HTTPException:
+            raise
+        except OperationalError as e:
+            await self.db.rollback()
+            logger.error(
+                "DB error logging a tire check on %s: %s",
+                sanitize_for_log(vin),
+                sanitize_for_log(e),
+            )
+            raise HTTPException(status_code=503, detail="Database temporarily unavailable")
+        return answer
 
     async def delete_reading(
         self, vin: str, tire_id: int, reading_id: int, current_user: User | None

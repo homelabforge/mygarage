@@ -9,6 +9,7 @@ import { readPublicDefaultCountry } from '../utils/publicCountryDefault'
 import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
 import { claimOfflineData, forgetOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
+import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
 
 /**
  * The user shape comes from the generated schema, not from a hand-maintained
@@ -133,7 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       }
       // Clear QE session flag before nulling user so user.id is still available
       if (user?.id) {
-        sessionStorage.removeItem(`qe_redirected:${user.id}`)
+        sessionStorage.removeItem(quickEntryRedirectKey(user.id))
       }
       setToken(null)
       setUser(null)

@@ -14,8 +14,10 @@ import { SERVICE_CATEGORIES } from '../schemas/serviceVisit'
 import { MONEY_MAX } from '../schemas/shared'
 import VendorSearch from './VendorSearch'
 import LineItemEditor from './LineItemEditor'
-import ServiceVisitAttachmentUpload from './ServiceVisitAttachmentUpload'
-import ServiceVisitAttachmentList from './ServiceVisitAttachmentList'
+import RecordAttachmentUpload from './RecordAttachmentUpload'
+import RecordAttachmentList from './RecordAttachmentList'
+import PendingAttachments from './PendingAttachments'
+import { uploadPendingAttachments, type PendingFile } from '../utils/attachmentFile'
 import ServiceInvoiceReader from './ServiceInvoiceReader'
 import type { ServiceInvoiceReadResponse } from '../services/serviceInvoiceService'
 import { useAiDocumentReading } from '../hooks/queries/useAiDocumentReading'
@@ -35,7 +37,7 @@ import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage, getActionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors, withoutFieldError } from '../utils/apiFormErrors'
-import { Badge, Button, Checkbox, Chip, Field, Input, NumberInput, Textarea, Mono, type SelectOption } from './ui'
+import { Badge, Button, Chip, Field, Input, NumberInput, Textarea, Mono, type SelectOption } from './ui'
 import CurrencyInput from './common/CurrencyInput'
 import { formatCurrency, formatCurrencyZero } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -114,14 +116,6 @@ interface InvoiceRead {
   /** Whether the invoice number's chip was on before it, when it filled the number. */
   invoiceRefOn?: boolean
   file: File
-}
-
-/** A file an invoice was read from, attached to the visit on save when ticked. */
-interface InvoiceFile {
-  file: File
-  /** The server checked it the way the visit's attachments would. */
-  attachable: boolean
-  attach: boolean
 }
 
 /** Chip order, and the id each ref's input keeps for tests and labels. */
@@ -236,8 +230,9 @@ function ServiceVisitForm({
   const [submitting, setSubmitting] = useState(false)
   const [attachmentRefreshKey, setAttachmentRefreshKey] = useState(0)
   const { enabled: aiReadingEnabled } = useAiDocumentReading()
-  // The invoices the form was filled from, in the order read.
-  const [invoiceFiles, setInvoiceFiles] = useState<InvoiceFile[]>([])
+  // Files to attach on save: the invoices the form was read from, in the order
+  // read, and any picked on a new visit.
+  const [invoiceFiles, setInvoiceFiles] = useState<PendingFile[]>([])
   const [invoiceSummary, setInvoiceSummary] = useState<
     {
       lines: number
@@ -622,6 +617,8 @@ function ServiceVisitForm({
    * this one replaces it (a better read of the same invoice) or adds to it
    * (the next page); the first read just fills the form.
    */
+  const invoiceNotAttachable = (name: string): string => t('service.invoiceNotAttachable', { name })
+
   const handleInvoiceRead = (result: ServiceInvoiceReadResponse, file: File): void => {
     if (lastReadRef.current) {
       setPendingRead({ result, file })
@@ -718,10 +715,13 @@ function ServiceVisitForm({
     } else if (restoreRefOn !== undefined) {
       setRefsOn((prev) => ({ ...prev, invoice_number: restoreRefOn }))
     }
+    const attachable = result.attachable ?? false
     setInvoiceFiles((prev) => [
       ...prev.filter((entry) => entry.file !== last?.file),
-      { file, attachable: result.attachable ?? false, attach: true },
+      { file, attachable, attach: true },
     ])
+    // The row says so too, but it can sit out of sight on a phone.
+    if (!attachable) toast.warning(invoiceNotAttachable(file.name))
 
     lastReadRef.current = {
       tempIds: new Set(read.map((item) => item.tempId)),
@@ -916,20 +916,15 @@ function ServiceVisitForm({
   }
 
   // The visit is saved by now: a failed upload is a warning, never a lost visit.
-  const attachInvoicesTo = async (visitId: number): Promise<void> => {
-    for (const { file, attachable, attach } of invoiceFiles) {
-      if (!attachable || !attach) continue
-      const form = new FormData()
-      form.append('file', file)
-      try {
-        await api.post(`/service-visits/${visitId}/attachments`, form, {
-          headers: { 'Content-Type': 'multipart/form-data' },
+  const attachInvoicesTo = (visitId: number): Promise<void> =>
+    uploadPendingAttachments(invoiceFiles, `/service-visits/${visitId}/attachments`, (file, err) => {
+      toast.error(
+        t('service.visitAttachFailed', {
+          name: file.name,
+          message: getActionErrorMessage(err, t('vehicles:serviceVisitAttachmentUpload.uploadAction')),
         })
-      } catch (err) {
-        toast.error(t('service.invoiceAttachFailed', { message: getActionErrorMessage(err, t('service.attachments').toLowerCase()) }))
-      }
-    }
-  }
+      )
+    })
 
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -1221,25 +1216,6 @@ function ServiceVisitForm({
                 {invoiceSummary.warnings.map((w) => (
                   <p key={w} className="text-warning">{w}</p>
                 ))}
-                {invoiceFiles.map((entry, index) =>
-                  entry.attachable ? (
-                    <Checkbox
-                      key={index}
-                      id={`attach-invoice-${index}`}
-                      label={t('service.attachInvoice', { name: entry.file.name })}
-                      checked={entry.attach}
-                      onChange={(e) => {
-                        const attach = e.target.checked
-                        setInvoiceFiles((prev) => prev.map((f, i) => (i === index ? { ...f, attach } : f)))
-                      }}
-                      disabled={submitting}
-                    />
-                  ) : (
-                    <p key={index} className="text-text-mute" data-testid="invoice-not-attachable">
-                      {t('service.invoiceNotAttachable', { name: entry.file.name })}
-                    </p>
-                  )
-                )}
               </div>
             )}
 
@@ -1468,17 +1444,31 @@ function ServiceVisitForm({
             )}
           </div>
 
-          {/* Attachments (only in edit mode) */}
-          {isEdit && visit && (
-            <div className="space-y-4 pt-4 border-t border-border">
-              <div className="flex items-center gap-2">
-                <Paperclip aria-hidden="true" className="w-4 h-4 text-text-mute" />
-                <h3 className="text-sm font-semibold text-text-mute uppercase tracking-wide">{t('service.attachments')}</h3>
-              </div>
-              <ServiceVisitAttachmentList visitId={visit.id} refreshTrigger={attachmentRefreshKey} />
-              <ServiceVisitAttachmentUpload visitId={visit.id} onUploadSuccess={() => setAttachmentRefreshKey((k) => k + 1)} />
+          {/* Attachments. A new visit holds its files until it's saved; an edit
+              uploads straight to the visit, and only shows the read invoices' rows. */}
+          <div className="space-y-4 pt-4 border-t border-border">
+            <div className="flex items-center gap-2">
+              <Paperclip aria-hidden="true" className="w-4 h-4 text-text-mute" />
+              <h3 className="text-sm font-semibold text-text-mute uppercase tracking-wide">{t('service.attachments')}</h3>
             </div>
-          )}
+            <PendingAttachments
+              files={invoiceFiles}
+              onChange={setInvoiceFiles}
+              disabled={submitting}
+              showPicker={!isEdit}
+              attachLabel={(name) => t('service.attachInvoice', { name })}
+              notAttachableLabel={invoiceNotAttachable}
+            />
+            {isEdit && visit && (
+              <>
+                <RecordAttachmentList listUrl={`/service-visits/${visit.id}/attachments`} refreshTrigger={attachmentRefreshKey} />
+                <RecordAttachmentUpload
+                  uploadUrl={`/service-visits/${visit.id}/attachments`}
+                  onUploadSuccess={() => setAttachmentRefreshKey((k) => k + 1)}
+                />
+              </>
+            )}
+          </div>
           {isEdit && !editHydrated && (
             <p className="text-sm text-text-mute">
               {suppliesError ? t('service.suppliesLoadFailed') : t('service.suppliesLoading')}

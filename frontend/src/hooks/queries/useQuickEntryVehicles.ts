@@ -30,7 +30,8 @@ export function useQuickEntryVehicles() {
 /**
  * Keep the Quick Entry list in step with a vehicle just saved (#172): the list
  * serves cached rows before any refetch lands, so a changed odometer unit
- * would otherwise open the next form in the old one. Patches only a list that
+ * would otherwise open the next form in the old one, and a changed wheel
+ * layout would offer (or hide) the tire check and brakes. Patches only a list that
  * is already cached; creating one here would hand Quick Entry a one-row list
  * and auto-select that vehicle.
  *
@@ -42,7 +43,14 @@ export function useSyncQuickEntryVehicle(): (vehicle: Vehicle) => void {
     (vehicle: Vehicle) => {
       queryClient.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], (old) =>
         old?.map((row) =>
-          row.vin === vehicle.vin ? { ...row, distance_unit: vehicle.distance_unit ?? null } : row
+          row.vin === vehicle.vin
+            ? {
+                ...row,
+                distance_unit: vehicle.distance_unit ?? null,
+                wheel_layout: vehicle.wheel_layout ?? null,
+                effective_wheel_layout: vehicle.effective_wheel_layout,
+              }
+            : row
         )
       )
       void queryClient.invalidateQueries({ queryKey: ['quickEntryVehicles'] })

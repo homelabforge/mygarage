@@ -19,6 +19,7 @@ import InstanceUnitDefaultsCard from '@/components/settings/InstanceUnitDefaults
 import { NumberInput, Select, Toggle, useConfirm } from '../ui'
 import { getActiveLocale } from '@/constants/i18n'
 import { parseDecimalInput } from '@/utils/decimalInput'
+import { deviceQuickEntryFirst, rememberDeviceQuickEntryFirst } from '@/utils/quickEntryFirst'
 
 type RawSetting = {
   key: string
@@ -88,7 +89,9 @@ export default function SettingsSystemTab() {
   const [autoArchiveSaving, setAutoArchiveSaving] = useState(false)
 
   // Mobile experience state
-  const [mobileQuickEntry, setMobileQuickEntry] = useState(true)
+  const [mobileQuickEntry, setMobileQuickEntry] = useState(() =>
+    currentUser ? (currentUser.mobile_quick_entry_enabled ?? true) : deviceQuickEntryFirst(),
+  )
   const [mobileQuickEntrySaving, setMobileQuickEntrySaving] = useState(false)
 
   // Fuel-tracking form defaults (issue #69)
@@ -293,6 +296,15 @@ export default function SettingsSystemTab() {
   }
 
   const handleMobileQuickEntryChange = async (enabled: boolean) => {
+    if (!currentUser) {
+      if (rememberDeviceQuickEntryFirst(enabled)) {
+        setMobileQuickEntry(enabled)
+        toast.success(t('preferences.mobileSaved'))
+      } else {
+        toast.error(t('preferences.mobileError'))
+      }
+      return
+    }
     setMobileQuickEntrySaving(true)
     setMobileQuickEntry(enabled)
 
@@ -564,32 +576,31 @@ export default function SettingsSystemTab() {
       </div>
       )}
 
-      {/* Mobile Experience Card */}
-      {isAuthenticated && (
-        <div className="bg-garage-surface rounded-lg border border-garage-border p-6 space-y-4">
-          <div className="flex items-start gap-3">
-            <Smartphone className="w-6 h-6 text-(--accent-fg) mt-1" />
-            <div className="flex-1">
-              <h2 className="text-xl font-semibold text-garage-text mb-1">{t('mobile.title')}</h2>
-              <p className="text-sm text-garage-text-muted">
-                {t('mobile.description')}
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <Toggle
-              label={t('mobile.quickEntry')}
-              checked={mobileQuickEntry}
-              onChange={handleMobileQuickEntryChange}
-              disabled={mobileQuickEntrySaving}
-            />
-            <p className="mt-1 text-sm text-garage-text-muted">
-              {t('mobile.quickEntryDescription')}
+      {/* Mobile Experience Card. With sign-in off there's no account, so the
+          setting is this device's own. */}
+      <div className="bg-garage-surface rounded-lg border border-garage-border p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <Smartphone className="w-6 h-6 text-(--accent-fg) mt-1" />
+          <div className="flex-1">
+            <h2 className="text-xl font-semibold text-garage-text mb-1">{t('mobile.title')}</h2>
+            <p className="text-sm text-garage-text-muted">
+              {t('mobile.description')}
             </p>
           </div>
         </div>
-      )}
+
+        <div>
+          <Toggle
+            label={t('mobile.quickEntry')}
+            checked={mobileQuickEntry}
+            onChange={handleMobileQuickEntryChange}
+            disabled={mobileQuickEntrySaving}
+          />
+          <p className="mt-1 text-sm text-garage-text-muted">
+            {currentUser ? t('mobile.quickEntryDescription') : t('mobile.quickEntryDeviceDescription')}
+          </p>
+        </div>
+      </div>
 
       {/* Fuel Tracking Defaults Card (issue #69) */}
       {isAuthenticated && (

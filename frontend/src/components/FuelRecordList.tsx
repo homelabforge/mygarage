@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Fuel, Plus, Edit, Trash2, TrendingUp, Search, Download, Upload, Truck, Gauge, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Fuel, Plus, Edit, Trash2, TrendingUp, Search, Download, Upload, Truck, Gauge, ChevronLeft, ChevronRight, Paperclip } from 'lucide-react'
 import { toast } from 'sonner'
 import type { FuelRecord } from '../types/fuel'
 import type { Vehicle } from '../types/vehicle'
@@ -260,6 +260,19 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     { id: 'actions', header: t('fuelList.actions'), align: 'right',
       render: (r) => (
         <div className="flex justify-end gap-2">
+          {/* The files live on the edit form, so the paperclip opens it. */}
+          {r.attachment_count > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Paperclip}
+              aria-label={t('fuelList.attachmentCount', { count: r.attachment_count })}
+              title={t('fuelList.attachmentCount', { count: r.attachment_count })}
+              onClick={() => onEditClick(r)}
+            >
+              <Mono>{r.attachment_count}</Mono>
+            </Button>
+          )}
           <IconButton icon={Edit} label={t('common:edit')} variant="ghost" size="sm" onClick={() => onEditClick(r)} />
           <IconButton
             icon={Trash2}

@@ -17,6 +17,7 @@ import type {
   TireDismountRequest,
   TireListResponse,
   TireMountRequest,
+  TireReadingBatchCreate,
   TireReadingCreate,
   TireReadingUpdate,
   TireRotationRequest,
@@ -74,8 +75,10 @@ export function useTires(vin: string, includeRetired = false) {
  * a set showed the set still reading "Tires: 0" until something else forced a
  * refetch -- caught by an end-to-end test, and invisible to the component
  * tests because they mock these hooks away.
+ *
+ * Exported for the tire check, which refreshes the list after a refusal too.
  */
-function invalidateTireViews(queryClient: ReturnType<typeof useQueryClient>, vin: string) {
+export function invalidateTireViews(queryClient: ReturnType<typeof useQueryClient>, vin: string): void {
   queryClient.invalidateQueries({ queryKey: ['tire-sets', vin] })
   // Every tire write publishes, moves or deletes a vehicle odometer record
   // (the nearest-reading suggestion lives under that prefix too), which moves
@@ -240,6 +243,25 @@ export function useAddTireReading(vin: string) {
         `/vehicles/${vin}/tires/${tireId}/readings`,
         payload
       )
+      return data
+    },
+    onSuccess: () => invalidateTireViews(queryClient, vin),
+  })
+}
+
+/**
+ * A tire check: one reading per listed tire, on one day, all or nothing.
+ *
+ * A tire that left, moved or retired since the check opened refuses the lot
+ * (404 or 409), and the caller refreshes the list.
+ */
+export function useLogTireReadings(
+  vin: string
+): UseMutationResult<TireListResponse, Error, TireReadingBatchCreate> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (payload: TireReadingBatchCreate) => {
+      const { data } = await api.post<TireListResponse>(`/vehicles/${vin}/tires/readings`, payload)
       return data
     },
     onSuccess: () => invalidateTireViews(queryClient, vin),

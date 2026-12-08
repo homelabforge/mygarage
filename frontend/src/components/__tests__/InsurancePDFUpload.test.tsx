@@ -50,7 +50,7 @@ describe('InsurancePDFUpload — labelled dropzone: upload guard + parse + confi
   it('rejects a non-PDF file via the real labelled dropzone: shows the invalid-type error, offers no Parse action, and never calls the API (fails if the type guard is dropped or the input is unassociated)', async () => {
     // applyAccept:false is a setup()-time Option (userEvent v14 instance .upload() takes NO
     // per-call options arg), so the component's OWN guard — not userEvent's accept filter — is
-    // what rejects the .txt. Mirrors the P6b ServiceVisitAttachmentUpload precedent exactly.
+    // what rejects the .txt. Mirrors the P6b RecordAttachmentUpload precedent exactly.
     const user = userEvent.setup({ applyAccept: false })
     render(<InsurancePDFUpload onDataExtracted={vi.fn()} onClose={vi.fn()} />)
     await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: 'text/plain' }))

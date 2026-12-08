@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.attachment import Attachment
+from app.models.fuel import FuelRecord
 from app.models.service_visit import ServiceVisit
 from app.models.supply import Supply, SupplyPurchase
 from app.models.user import User
@@ -112,6 +113,28 @@ async def test_deleting_a_service_visit_removes_its_attachments(
     response = await client.delete(
         f"/api/vehicles/{vin}/service-visits/{visit_id}", headers=auth_headers
     )
+
+    assert response.status_code == 204, response.text
+    assert not await _attachment_exists(db_session, attachment_id), "attachment row orphaned"
+    assert not path.exists(), "attachment file orphaned"
+
+
+async def test_deleting_a_fuel_record_removes_its_attachments(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    attachments_dir: Path,
+    stray_attachments: list[int],
+) -> None:
+    vin = own_vehicle.vin
+    record = FuelRecord(vin=vin, date=_DAY)
+    db_session.add(record)
+    await db_session.commit()
+    attachment_id, path = await _attach(db_session, attachments_dir, "fuel", record.id)
+    stray_attachments.append(attachment_id)
+
+    response = await client.delete(f"/api/vehicles/{vin}/fuel/{record.id}", headers=auth_headers)
 
     assert response.status_code == 204, response.text
     assert not await _attachment_exists(db_session, attachment_id), "attachment row orphaned"

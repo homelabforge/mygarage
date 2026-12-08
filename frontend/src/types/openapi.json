@@ -2398,6 +2398,20 @@
         "title": "Body_upload_document_api_vehicles__vin__documents_post",
         "type": "object"
       },
+      "Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post",
+        "type": "object"
+      },
       "Body_upload_receipt_api_supplies__supply_id__purchases__purchase_id__receipt_post": {
         "properties": {
           "file": {
@@ -8655,6 +8669,12 @@
       "FuelReceiptParseResponse": {
         "description": "Response for opt-in LLM receipt parse (a draft only).",
         "properties": {
+          "attachable": {
+            "default": false,
+            "description": "Whether the file sent would pass the attachment upload's checks, so the form only offers what it takes",
+            "title": "Attachable",
+            "type": "boolean"
+          },
           "draft": {
             "$ref": "#/components/schemas/FuelReceiptDraft"
           },
@@ -9333,6 +9353,12 @@
           }
         ],
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "description": "How many receipts or other files are attached to this fill-up",
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "battery_soh_pct": {
             "anyOf": [
               {
@@ -17910,6 +17936,20 @@
             ],
             "title": "Distance Unit"
           },
+          "effective_wheel_layout": {
+            "description": "The layout in force: the stored override, else the vehicle type's default (#272).",
+            "enum": [
+              "four",
+              "two",
+              "trike_2f1r",
+              "trike_1f2r",
+              "dually",
+              "none"
+            ],
+            "readOnly": true,
+            "title": "Effective Wheel Layout",
+            "type": "string"
+          },
           "fuel_type": {
             "anyOf": [
               {
@@ -18029,6 +18069,25 @@
             "title": "Vin",
             "type": "string"
           },
+          "wheel_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "four",
+                  "two",
+                  "trike_2f1r",
+                  "trike_1f2r",
+                  "dually",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wheel Layout"
+          },
           "year": {
             "anyOf": [
               {
@@ -18048,7 +18107,8 @@
           "make",
           "model",
           "vehicle_type",
-          "thumbnail_url"
+          "thumbnail_url",
+          "effective_wheel_layout"
         ],
         "title": "QuickEntryVehicle",
         "type": "object"
@@ -25727,6 +25787,139 @@
           }
         },
         "title": "TireReadiness",
+        "type": "object"
+      },
+      "TireReadingBatchCreate": {
+        "additionalProperties": false,
+        "description": "A tire check: a reading for each listed tire, on one day at one odometer.\n\nEach entry carries a single reading's bounds and rule itself, so\n`reading_for` builds a reading that passes.",
+        "properties": {
+          "engine_hours": {
+            "anyOf": [
+              {
+                "maximum": 999999999.9,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Hours"
+          },
+          "odometer_km": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odometer Km"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/TireReadingBatchEntry"
+            },
+            "maxItems": 11,
+            "minItems": 1,
+            "title": "Readings",
+            "type": "array"
+          },
+          "recorded_at": {
+            "format": "date",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "readings"
+        ],
+        "title": "TireReadingBatchCreate",
+        "type": "object"
+      },
+      "TireReadingBatchEntry": {
+        "additionalProperties": false,
+        "description": "One tire in a tire check: the corner the check showed it at, and what was measured.\n\nIts measurements take a single reading's bounds and rule, so a refusal\nlands on this entry's own loc and the check can say which corner it is.",
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "position": {
+            "enum": [
+              "FL",
+              "FR",
+              "RL",
+              "RR",
+              "F",
+              "R",
+              "RLO",
+              "RLI",
+              "RRI",
+              "RRO",
+              "SPARE"
+            ],
+            "title": "Position",
+            "type": "string"
+          },
+          "pressure_kpa": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pressure Kpa"
+          },
+          "tire_id": {
+            "title": "Tire Id",
+            "type": "integer"
+          },
+          "tread_depth_mm": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tread Depth Mm"
+          }
+        },
+        "required": [
+          "tire_id",
+          "position"
+        ],
+        "title": "TireReadingBatchEntry",
         "type": "object"
       },
       "TireReadingCreate": {
@@ -51900,6 +52093,142 @@
         ]
       }
     },
+    "/api/vehicles/{vin}/fuel/{record_id}/attachments": {
+      "get": {
+        "description": "A fill-up's attachments, newest first.",
+        "operationId": "list_fuel_attachments_api_vehicles__vin__fuel__record_id__attachments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Fuel Attachments",
+        "tags": [
+          "Attachments"
+        ]
+      },
+      "post": {
+        "description": "Upload a receipt (JPG, PNG, GIF or PDF, up to 10 MB) to a fill-up.\n\nAccess comes first, so a vehicle you can't write answers the same whatever\nthe record id. Then the record, under the vehicle lock the delete takes too.",
+        "operationId": "upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_fuel_attachment_api_vehicles__vin__fuel__record_id__attachments_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Fuel Attachment",
+        "tags": [
+          "Attachments"
+        ]
+      }
+    },
     "/api/vehicles/{vin}/hours": {
       "get": {
         "description": "Get all hours records for a vehicle.\n\n**Path Parameters:**\n- **vin**: Vehicle VIN\n\n**Query Parameters:**\n- **skip**: Number of records to skip (pagination)\n- **limit**: Maximum number of records to return\n\n**Returns:**\n- List of hours records with total count and the canonical latest reading",
@@ -59217,6 +59546,71 @@
           }
         ],
         "summary": "Create And Mount Tire",
+        "tags": [
+          "tires"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/tires/readings": {
+      "post": {
+        "description": "Record a reading for each listed tire, on one day at one odometer: a tire check. All or nothing.\n\nEach entry names the corner the check showed the tire at. A tire that's\nno longer on the vehicle is a 404; one that moved, went to storage or was\nretired since is a 409 starting with that corner. Returns the whole tire list.",
+        "operationId": "add_tire_readings_api_vehicles__vin__tires_readings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TireReadingBatchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TireListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Tire Readings",
         "tags": [
           "tires"
         ]

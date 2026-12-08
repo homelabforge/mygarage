@@ -233,6 +233,25 @@ describe('FuelRecordList — row actions fire the real handlers', () => {
     expect(deleteMutate).toHaveBeenCalledWith(1, expect.anything())
   })
 
+  it('shows a paperclip with the count', async () => {
+    const bare = { ...record, attachment_count: 0 } as FuelRecord
+    const withFiles = { ...record, id: 2, attachment_count: 2 } as FuelRecord
+    useFuelRecordsMock.mockReturnValue({
+      data: { records: [bare, withFiles], total: 2, average_l_per_100km: '8.5' },
+      isLoading: false,
+      error: null,
+    })
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalled())
+
+    // Only the row with something attached, and its count is the one it carries.
+    expect(within(table()).getAllByRole('button', { name: /fuelList\.attachmentCount/ })).toHaveLength(1)
+    const clip = within(table()).getByRole('button', { name: 'fuelList.attachmentCount (2)' })
+    expect(clip).toHaveTextContent('2')
+    fireEvent.click(clip)
+    expect(onEditClick).toHaveBeenCalledWith(withFiles)
+  })
+
   it('exposes row edit + delete by accessible NAME (not title alone) (fails if IconButton loses aria-label)', async () => {
     render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
     await waitFor(() => expect(apiGetMock).toHaveBeenCalled())

@@ -89,10 +89,10 @@ vi.mock('../../hooks/queries/useWarrantyRecords', () => ({ useWarrantyRecords: (
 vi.mock('../VendorSearch', () => ({
   default: () => <div data-testid="vendor-search" />,
 }))
-vi.mock('../ServiceVisitAttachmentUpload', () => ({
+vi.mock('../RecordAttachmentUpload', () => ({
   default: () => <div data-testid="attachment-upload" />,
 }))
-vi.mock('../ServiceVisitAttachmentList', () => ({
+vi.mock('../RecordAttachmentList', () => ({
   default: () => <div data-testid="attachment-list" />,
 }))
 vi.mock('sonner', () => ({

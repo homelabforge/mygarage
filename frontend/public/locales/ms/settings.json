@@ -134,7 +134,8 @@
     "title": "Pengalaman Mudah Alih",
     "description": "Sesuaikan cara aplikasi berfungsi pada peranti mudah alih.",
     "quickEntry": "Entri Pantas pada Mudah Alih",
-    "quickEntryDescription": "Selepas log masuk pada peranti mudah alih, terus ke Entri Pantas dan bukannya papan pemuka"
+    "quickEntryDescription": "Selepas log masuk pada peranti mudah alih, terus ke Entri Pantas dan bukannya papan pemuka",
+    "quickEntryDeviceDescription": "Buka Entri Pantas dan bukannya papan pemuka apabila aplikasi dimulakan pada telefon atau tablet ini. Log masuk dimatikan, jadi setiap peranti menyimpan tetapannya sendiri."
   },
   "family": {
     "title": "Pengurusan Keluarga",

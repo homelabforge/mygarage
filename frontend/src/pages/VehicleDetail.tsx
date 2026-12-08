@@ -475,14 +475,12 @@ function VehicleDetailPage() {
   }
 
   // Which records this vehicle logs: the fuel group's sub-tabs, Odometer vs.
-  // Hours, tires. Quick Entry reads the same rule, so the two cannot drift.
+  // Hours, tires, brakes, spot rentals. Quick Entry reads the same rule, so the
+  // two cannot drift.
   // RVs ARE motorized and keep fuel/odometer tabs; trailers are not.
   const logKinds = vehicleLogKinds(vehicle)
   const isMotorized = logKinds.motorized
   const showFuelLog = logKinds.fuel
-  // Tires and brakes need wheels too (#272): a boat or a `none` override gets neither tab.
-  const hasWheels = isMotorized && vehicle?.effective_wheel_layout !== 'none'
-
   // Equipment gets added by hand too, so every vehicle gets the pills, not
   // just one with a parsed window sticker. A plain trailer has nothing to
   // list, unless something's already saved there.
@@ -497,10 +495,6 @@ function VehicleDetailPage() {
   const isDiesel = logKinds.def
   // Diesel, or a DEF tank set: legacy non-diesel DEF history stays visible.
   const hasDEF = logKinds.defHistory
-
-  // Check if vehicle is RV, Fifth Wheel, or Travel Trailer (for spot rentals)
-  const isRVOrFifthWheel = vehicle?.vehicle_type != null &&
-    ['RV', 'FifthWheel', 'TravelTrailer'].includes(vehicle.vehicle_type)
 
   // Primary tabs configuration
   const primaryTabs = [
@@ -560,8 +554,8 @@ function VehicleDetailPage() {
       { id: 'service' as const, label: t('vehicleStats.service'), icon: Wrench },
       { id: 'odometer' as const, label: t('detail.misc.odometer'), icon: Gauge, visible: logKinds.odometer },
       { id: 'hours' as const, label: t('common:engineHours'), icon: Clock, visible: logKinds.hours },
-      { id: 'tires' as const, label: t('detail.misc.tires'), icon: CircleDot, visible: hasWheels },
-      { id: 'brakes' as const, label: t('detail.misc.brakes'), icon: Disc, visible: hasWheels },
+      { id: 'tires' as const, label: t('detail.misc.tires'), icon: CircleDot, visible: logKinds.tires },
+      { id: 'brakes' as const, label: t('detail.misc.brakes'), icon: Disc, visible: logKinds.brakes },
       { id: 'recalls' as const, label: t('detail.misc.recalls'), icon: AlertTriangle },
     ],
     fuel: [
@@ -581,7 +575,7 @@ function VehicleDetailPage() {
       { id: 'tax' as const, label: t('detail.misc.taxRegistration'), icon: DollarSign },
       { id: 'tolls' as const, label: t('detail.misc.tolls'), icon: CreditCard },
       { id: 'financing' as const, label: t('financingList.title'), icon: Landmark },
-      { id: 'spotrentals' as const, label: t('spotRentalList.title'), icon: MapPin, visible: isRVOrFifthWheel },
+      { id: 'spotrentals' as const, label: t('spotRentalList.title'), icon: MapPin, visible: logKinds.spotRentals },
       { id: 'suppliesused' as const, label: t('detail.misc.supplies'), icon: Package },
     ],
     // Each sub-tab is gated on the Capability that fills it. Live and Charts
@@ -726,10 +720,10 @@ function VehicleDetailPage() {
         {activePrimaryTab === 'fuel' && activeSubTab === 'propane' && vin && <PropaneTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'odometer' && vin && <OdometerTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'hours' && vin && <HoursTab vin={vin} />}
-        {activePrimaryTab === 'maintenance' && activeSubTab === 'tires' && vin && hasWheels && (
+        {activePrimaryTab === 'maintenance' && activeSubTab === 'tires' && vin && logKinds.tires && (
           <TireList key={vin} vin={vin} onLogBrakes={isMotorized ? openBrakeLog : undefined} />
         )}
-        {activePrimaryTab === 'maintenance' && activeSubTab === 'brakes' && vin && hasWheels && (
+        {activePrimaryTab === 'maintenance' && activeSubTab === 'brakes' && vin && logKinds.brakes && (
           <BrakeList key={vin} vin={vin} logOnOpen={brakeLogRequested} onLogOpened={clearBrakeLog} />
         )}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'recalls' && vin && <SafetyTab vin={vin} />}
