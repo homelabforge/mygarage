@@ -4,6 +4,8 @@ import asyncio
 import io
 import json
 import math
+import os
+import shutil
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +36,64 @@ _BMP = _bmp()
 
 #: The first bytes of a JPEG, so the upload passes the type check and OCR is what's tested.
 JPEG_HEAD = b"\xff\xd8\xff\xe0"
+
+#: The test image carries the binary and says so; a bare runner may not.
+_HAS_TESSERACT = (
+    shutil.which("tesseract") is not None or os.environ.get("MYGARAGE_REQUIRE_TESSERACT") == "1"
+)
+
+
+def _app_receipt() -> bytes:
+    """A fuel stop app's receipt as a phone screenshot: a white strip on the
+    app's dark frame, dashed rules, and the figures in a right-hand column."""
+    font = ImageFont.load_default(size=44)
+    width, height, left, right = 1320, 1500, 90, 1230
+    image = Image.new("RGB", (width, height), (30, 33, 48))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((left, 15, right, height), fill="white")
+    y = 60
+    for text in ("STORE 101", "12 Main St", "Springfield, MO 65801"):
+        draw.text(
+            ((left + right - draw.textlength(text, font=font)) / 2, y),
+            text,
+            font=font,
+            fill="black",
+        )
+        y += 56
+    y += 40
+    rows: list[tuple[int, str, str | None, str | None] | None] = [
+        (120, "11/14/2026 Tkt #12345678", None, None),
+        None,
+        (120, "Qty  Name", "Price", "Total"),
+        None,
+        (255, "PLS", None, "42.17"),
+        (285, "Pump:", "3", None),
+        (285, "Gallons:", "13.059", None),
+        (285, "Price / Gal:", "3.229", None),
+        None,
+        (120, "Subtotal", None, "42.17"),
+        (120, "Sales Tax", None, "0.00"),
+        (120, "Total", None, "42.17"),
+        None,
+        (120, "Date: 11/14/2026", None, None),
+    ]
+    for row in rows:
+        if row is None:
+            draw.text((115, y - 20), "-" * 45, font=font, fill="black")
+            y += 60
+            continue
+        x, label, middle, end = row
+        draw.text((x, y), label, font=font, fill="black")
+        if middle is not None:
+            draw.text((880, y), middle, font=font, fill="black")
+        if end is not None:
+            draw.text(
+                (right - 12 - draw.textlength(end, font=font), y), end, font=font, fill="black"
+            )
+        y += 68
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=95)
+    return buffer.getvalue()
 
 
 async def set_settings(db_session, settings_dict: dict[str, str]) -> None:
@@ -300,6 +360,77 @@ class TestReceiptParse:
         assert draft["station_name"] is None
         assert draft["date"] is None
         assert draft["notes"] == "pump 4"
+
+    async def test_the_prompt_asks_for_the_date_the_form_takes(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        _, system = await _parse_with_llm(
+            client, auth_headers, test_vehicle["vin"], db_session, {"date": "2026-12-06"}
+        )
+        assert "YYYY-MM-DD" in system
+
+    @pytest.mark.parametrize(
+        "printed",
+        [
+            # As printed on the receipt: the date field took it and went red.
+            "12/06/2026",
+            "2026-02-30",
+            "2026-12-6",
+            "20261206",
+            " ",
+        ],
+    )
+    async def test_a_date_the_form_cant_take_is_null(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session, printed: str
+    ):
+        draft, _ = await _parse_with_llm(
+            client, auth_headers, test_vehicle["vin"], db_session, {"date": printed}
+        )
+        assert draft["date"] is None
+
+    async def test_an_iso_date_with_spaces_round_it_is_kept(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        draft, _ = await _parse_with_llm(
+            client, auth_headers, test_vehicle["vin"], db_session, {"date": " 2026-12-06 "}
+        )
+        assert draft["date"] == "2026-12-06"
+
+    @pytest.mark.skipif(not _HAS_TESSERACT, reason="no tesseract binary on this runner")
+    async def test_an_app_receipt_hands_the_model_its_gallons_and_total(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """A fuel stop app's receipt (white strip on a dark frame, figures in a
+        right-hand column) lost every figure to Tesseract's page layout, so the
+        model saw a date and a store and nothing to fill in."""
+        await set_settings(
+            db_session,
+            {
+                "llm_receipt_parse_enabled": "true",
+                "llm_base_url": "http://127.0.0.1:11434/v1",
+                "llm_model": "llama3.2",
+            },
+        )
+        reply = MagicMock()
+        reply.raise_for_status = MagicMock()
+        reply.json = MagicMock(return_value={"choices": [{"message": {"content": "{}"}}]})
+        with patch("httpx.AsyncClient") as llm:
+            instance = AsyncMock()
+            instance.post = AsyncMock(return_value=reply)
+            instance.__aenter__ = AsyncMock(return_value=instance)
+            instance.__aexit__ = AsyncMock(return_value=None)
+            llm.return_value = instance
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("receipt.jpg", _app_receipt(), "image/jpeg")},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        messages = instance.post.await_args.kwargs["json"]["messages"]
+        sent = next(m["content"] for m in messages if m["role"] == "user")
+        assert "13.059" in sent
+        assert "42.17" in sent
 
     @pytest.mark.parametrize("price_unit", [None, "kWh", "gal", "L"])
     async def test_a_charge_receipt_prices_the_kwh_as_printed(

@@ -42,6 +42,10 @@ PADDLEOCR_ENABLED = os.getenv("ENABLE_PADDLEOCR", "false").lower() == "true"
 
 #: Tesseract gets this long per image; a page it chews on longer reads as nothing.
 TESSERACT_TIMEOUT_SECONDS = 60
+#: A receipt is one column of lines. Tesseract's own page layout split a fuel
+#: app's receipt (white strip on a dark frame) into regions and dropped the
+#: right-hand figures, so receipts are read as one block of text instead.
+SINGLE_COLUMN_CONFIG = "--psm 6"
 #: Pages of a scanned PDF that get OCR'd. The declarations (insurer, policy
 #: number, term, a page or so per vehicle) come first; past five it's the
 #: policy wording, and each page costs Tesseract a few seconds.
@@ -402,16 +406,20 @@ class DocumentOCRService:
         *,
         image_formats: tuple[str, ...] = PHOTO_FORMATS,
         ocr_seconds: float | None = None,
+        single_column: bool = False,
     ) -> str:
         """Extract text from raw bytes. Public: the receipt parser needs it.
         `image_formats` are the Pillow formats a non-PDF may be. `ocr_seconds`
         bounds a scanned PDF's render and OCR, counted from the start of the
         read (``SCAN_OCR_SECONDS`` when not given); the text read keeps the
-        full clock."""
+        full clock. `single_column` reads a photo as one block of lines (a
+        receipt); a PDF keeps the page layout."""
         if is_pdf:
             return (await self.read_pdf(file_bytes, ocr_seconds=ocr_seconds)).text
         else:
-            return await self._ocr_image_bytes(file_bytes, image_formats)
+            return await self._ocr_image_bytes(
+                file_bytes, image_formats, single_column=single_column
+            )
 
     async def _extract_text_from_pdf(self, file_path: str) -> str:
         """Extract text from a PDF file using PyMuPDF."""
@@ -496,10 +504,12 @@ class DocumentOCRService:
         timeout: int = TESSERACT_TIMEOUT_SECONDS,
         *,
         scan_page: bool = False,
+        single_column: bool = False,
     ) -> str:
         """OCR image from bytes in about ``timeout`` seconds. For a page of a
         scan (``scan_page``) running out of them is OcrTimeoutError, so the
-        scan can tell a page it gave up on from a blank one."""
+        scan can tell a page it gave up on from a blank one. `single_column`
+        has Tesseract read it as one block (``SINGLE_COLUMN_CONFIG``)."""
         began = time.monotonic()
         if PADDLEOCR_ENABLED:
             try:
@@ -527,6 +537,7 @@ class DocumentOCRService:
                     pytesseract.image_to_string,
                     image,
                     lang=await tesseract_languages(),
+                    config=SINGLE_COLUMN_CONFIG if single_column else "",
                     timeout=timeout,
                 )
             )
