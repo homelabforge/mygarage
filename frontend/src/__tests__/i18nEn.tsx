@@ -5,6 +5,10 @@
  * rows apart. Use it from a test file like this:
  *
  *   vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn())
+ *
+ * A label test that must never pass on a raw key takes the strict one:
+ *
+ *   vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
  */
 import type { ReactNode } from 'react'
 import { EN_RESOURCES } from '@/locales/enResources'
@@ -24,21 +28,42 @@ function lookup(ns: string, path: string): string | undefined {
 
 type Options = Record<string, unknown>
 
+interface EnMockOptions {
+  /**
+   * A key with no English string throws instead of coming back as the key, and
+   * a `{{name}}` with no option of that name stays showing. So no assertion can
+   * pass on a raw key or a misspelt option name.
+   */
+  strict?: boolean
+}
+
 /** Resolves like i18next does for en: `ns:` prefix, `_one`/`_other` on count, `{{x}}` filled in. */
-export function enT(defaultNs = 'common'): (key: string, options?: Options) => string {
+export function enT(
+  defaultNs = 'common',
+  { strict = false }: EnMockOptions = {},
+): (key: string, options?: Options) => string {
   return (key, options) => {
     const [ns, path] = key.includes(':') ? (key.split(':', 2) as [string, string]) : [defaultNs, key]
     const count = options?.count
     const plural =
       typeof count === 'number' ? lookup(ns, `${path}_${count === 1 ? 'one' : 'other'}`) : undefined
     const template = plural ?? lookup(ns, path)
-    if (template === undefined) return key
-    return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => String(options?.[name] ?? ''))
+    if (template === undefined) {
+      if (strict) throw new Error(`no English string for ${key}`)
+      return key
+    }
+    return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole: string, name: string) =>
+      strict
+        ? options && name in options
+          ? String(options[name])
+          : whole
+        : String(options?.[name] ?? ''),
+    )
   }
 }
 
 /** The module shape for `vi.mock('react-i18next', ...)`. `t` keeps one identity per namespace. */
-export function reactI18nextEn(): Record<string, unknown> {
+export function reactI18nextEn(mockOptions: EnMockOptions = {}): Record<string, unknown> {
   const cache = new Map<string, ReturnType<typeof enT>>()
   const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
   return {
@@ -46,7 +71,7 @@ export function reactI18nextEn(): Record<string, unknown> {
       const first = (Array.isArray(ns) ? ns[0] : ns) ?? 'common'
       let t = cache.get(first)
       if (!t) {
-        t = enT(first)
+        t = enT(first, mockOptions)
         cache.set(first, t)
       }
       return { t, i18n }

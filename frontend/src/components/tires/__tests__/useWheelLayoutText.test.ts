@@ -4,21 +4,8 @@ import { renderHook } from '@testing-library/react'
 import vehiclesEn from '../../../locales/en/vehicles.json'
 
 // t reads the shipped English and fills {{name}} from the options by name, so a
-// missing key throws instead of passing on the raw key. Same mock as useBrakeText.
-vi.mock('react-i18next', () => {
-  const t = (key: string, options?: Record<string, unknown>): string => {
-    const found = key.split('.').reduce<unknown>(
-      (node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined),
-      vehiclesEn,
-    )
-    if (typeof found !== 'string') throw new Error(`no English string for ${key}`)
-    return found.replace(/{{(\w+)}}/g, (whole, name: string) =>
-      options && name in options ? String(options[name]) : whole,
-    )
-  }
-  const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
-  return { useTranslation: () => ({ t, i18n }) }
-})
+// missing key throws instead of passing on the raw key.
+vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
 
 import { WHEEL_LAYOUT_IDS, useWheelLayoutText, type WheelLayoutId } from '../useWheelLayoutText'
 

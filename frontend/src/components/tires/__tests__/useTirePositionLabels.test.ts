@@ -2,22 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
 
 import type { MountedPosition } from '../../../types/tire'
-import vehiclesEn from '../../../locales/en/vehicles.json'
 
 // t reads the shipped English, so a missing key throws instead of passing on
-// the raw key. Same mock as useWheelLayoutText.
-vi.mock('react-i18next', () => {
-  const t = (key: string): string => {
-    const found = key.split('.').reduce<unknown>(
-      (node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined),
-      vehiclesEn,
-    )
-    if (typeof found !== 'string') throw new Error(`no English string for ${key}`)
-    return found
-  }
-  const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
-  return { useTranslation: () => ({ t, i18n }) }
-})
+// the raw key.
+vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
 
 import { useTirePositionLabels } from '../useTirePositionLabels'
 

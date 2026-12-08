@@ -3,26 +3,11 @@ import { renderHook } from '@testing-library/react'
 
 import type { BrakeCorner, BrakeOverview } from '../../../types/brake'
 import { formatDateForDisplay } from '../../../utils/dateUtils'
-import vehiclesEn from '../../../locales/en/vehicles.json'
 
 // t reads the shipped English and fills {{name}} from the options by name, so a
 // wrong option name leaves the placeholder showing. A key that isn't there
-// throws, so no assertion can pass on a raw key. Kept at module scope:
-// react-i18next hands out a stable t, and so must the mock.
-vi.mock('react-i18next', () => {
-  const t = (key: string, options?: Record<string, unknown>): string => {
-    const found = key.split('.').reduce<unknown>(
-      (node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined),
-      vehiclesEn,
-    )
-    if (typeof found !== 'string') throw new Error(`no English string for ${key}`)
-    return found.replace(/{{(\w+)}}/g, (whole, name: string) =>
-      options && name in options ? String(options[name]) : whole,
-    )
-  }
-  const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
-  return { useTranslation: () => ({ t, i18n }) }
-})
+// throws, so no assertion can pass on a raw key.
+vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
 
 vi.mock('../../../hooks/useUnitFormat', () => ({
   useUnitFormat: () => ({ distance: { format: (v: number | null) => `${v} km` } }),
