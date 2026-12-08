@@ -561,7 +561,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       case 'odometer_rollback':
         return t('tireList.distance.rollback')
       case 'usage_not_tracked':
-        return t('tireList.wear.usageNotTracked')
+        return t('tireList.distance.usageNotTracked')
       case null:
         return '—'
     }
@@ -580,13 +580,14 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const mountedLine = (tire: Tire): string => {
     const p = openPeriod(tire)
     if (!p) return '—'
-    const onHours = tire.usage_axis === 'hours'
     const date = p.mounted_on ? formatDateForDisplay(p.mounted_on) : null
+    // A trailer has no odometer, and one saved back when it was a car means nothing now,
+    // same as on the brake card. The history drawer still has it.
+    if (!tracksDistance && !tracksHours) return date ?? t('tireList.dateUnknown')
+    const onHours = tire.usage_axis === 'hours'
     const bound = onHours ? p.mounted_hours : p.mounted_odometer_km
     const odometer = bound != null ? usageText(tire, bound) : null
     if (date && odometer) return t('tireList.mountedLine', { date, odometer })
-    // A trailer has no odometer to be unknown. One saved back when it was a car still shows.
-    if (!tracksDistance && !tracksHours && !odometer) return date ?? t('tireList.dateUnknown')
     if (date) {
       return onHours
         ? t('tireList.mountedDateOnlyHours', { date })

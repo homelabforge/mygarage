@@ -18472,6 +18472,16 @@ export interface components {
             /** Tires */
             tires?: components["schemas"]["TireResponse"][];
             /**
+             * Tracks Distance
+             * @default true
+             */
+            tracks_distance: boolean;
+            /**
+             * Tracks Hours
+             * @default false
+             */
+            tracks_hours: boolean;
+            /**
              * Usage Axis
              * @default distance
              * @enum {string}

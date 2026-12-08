@@ -104,11 +104,11 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
   const onHours = data?.usage_axis === 'hours'
   const usageText = (value: number | string): string =>
     onHours ? formatHours(value) : u.distance.format(num(value))
-  /* The server only says usage_not_tracked on a vehicle with no odometer or hour
-     meter (a trailer), so one tire saying it settles it for the lot. */
-  const untracked = tires.some(
-    (tire) => wearStatusOf(tire) === 'usage_not_tracked' || distanceStatusOf(tire) === 'usage_not_tracked'
-  )
+  /* Which readings the vehicle takes, read the same way the tire list does. An older
+     response without them reads as tracked. A trailer takes neither. */
+  const tracksDistance = data?.tracks_distance ?? true
+  const tracksHours = data?.tracks_hours ?? false
+  const untracked = !tracksDistance && !tracksHours
 
   const label = (tire: Tire): string => {
     const where = tire.position ?? t('vehicle.tires.inStorage')
@@ -279,7 +279,7 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
       case 'odometer_rollback':
         return '—'
       case 'usage_not_tracked':
-        return t('vehicles:tireList.wear.usageNotTracked')
+        return t('vehicles:tireList.distance.usageNotTracked')
       case null:
         return '—'
     }
@@ -304,12 +304,17 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
           </p>
           <ul className="text-garage-text-muted text-sm list-disc list-inside mt-1 space-y-0.5">
             <li>{t('vehicle.tires.canTrend', { count: readiness?.can_trend ?? 0 })}</li>
-            <li>{t('vehicle.tires.canProject', { count: readiness?.can_project ?? 0 })}</li>
-            <li>
-              {onHours
-                ? t('vehicle.tires.canReportHours', { count: readiness?.can_report_usage ?? 0 })
-                : t('vehicle.tires.canReportDistance', { count: readiness?.can_report_usage ?? 0 })}
-            </li>
+            {/* Both need a meter, so on a trailer they'd only ever say 0. */}
+            {!untracked && (
+              <>
+                <li>{t('vehicle.tires.canProject', { count: readiness?.can_project ?? 0 })}</li>
+                <li>
+                  {onHours
+                    ? t('vehicle.tires.canReportHours', { count: readiness?.can_report_usage ?? 0 })
+                    : t('vehicle.tires.canReportDistance', { count: readiness?.can_report_usage ?? 0 })}
+                </li>
+              </>
+            )}
           </ul>
           <p className="mt-2 text-sm text-garage-text">
             <strong>
@@ -319,7 +324,7 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
           {/* Explained once, not per tire: an open period's upper bound is the
               vehicle's latest odometer or hour meter record, so with none there
               is no figure for any fitted tire however complete its history.
-              A trailer never gets one, so it isn't told to log one. */}
+              A trailer has no meter to log, so it isn't asked to. */}
           {!untracked && (data?.has_usage_record ?? data?.has_odometer_record) === false && (
             <p className="mt-2 flex items-start gap-2 text-sm text-garage-text-muted">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />

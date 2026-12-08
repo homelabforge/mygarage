@@ -1052,7 +1052,7 @@ describe('TireList on a trailer', () => {
   it('a trailer tire says there is no odometer and offers no fix', () => {
     show([trailerTire()])
     expect(row('tireList.projection')).toBe('tireList.wear.usageNotTracked')
-    expect(row('tireList.distanceOnTire')).toBe('tireList.wear.usageNotTracked')
+    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.usageNotTracked')
     expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
     // The mount line is the date, with no "odometer unknown" after it.
     expect(row('tireList.mountedOn')).toBe(formatDateForDisplay('2026-05-02'))
@@ -1061,7 +1061,7 @@ describe('TireList on a trailer', () => {
 
   it('a stored trailer tire says so too', () => {
     show([trailerTire({ position: null, mount_periods: [{ ...OPEN, dismounted_on: '2026-09-01' }] })])
-    expect(row('tireList.distanceOnTire')).toBe('tireList.wear.usageNotTracked')
+    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.usageNotTracked')
     expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
   })
 
@@ -1071,10 +1071,10 @@ describe('TireList on a trailer', () => {
   })
 
   it.each([
-    ['with', '2026-05-02', 'tireList.mountedLine'],
-    ['without', null, 'tireList.mountedOdometerOnly'],
-  ])('a trailer tire mounted back when it was a car keeps that odometer, %s a date', (_, mounted_on, line) => {
-    // Guard, passes before the change. That figure is history, so it still shows.
+    ['with', '2026-05-02', formatDateForDisplay('2026-05-02')],
+    ['without', null, 'tireList.dateUnknown'],
+  ])('a trailer tire mounted back when it was a car drops that odometer, %s a date', (_, mounted_on, line) => {
+    // Same as the brake card: on a trailer it means nothing now. The history drawer still has it.
     show([trailerTire({ mount_periods: [{ ...OPEN, mounted_on, mounted_odometer_km: '30000.00' }] })])
     expect(row('tireList.mountedOn')).toBe(line)
   })

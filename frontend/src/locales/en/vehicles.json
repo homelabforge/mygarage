@@ -1485,7 +1485,8 @@
       "nothingBoundedHours": "Not yet known: add the hour meter to this tire's mount",
       "noPeriods": "Not recorded yet",
       "spareOnly": "Spare, never rolled",
-      "rollback": "Cannot be calculated"
+      "rollback": "Cannot be calculated",
+      "usageNotTracked": "No odometer on a trailer"
     },
     "distanceOnTire": "Distance on tire",
     "dot": "DOT",

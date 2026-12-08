@@ -25204,6 +25204,16 @@
             "title": "Tires",
             "type": "array"
           },
+          "tracks_distance": {
+            "default": true,
+            "title": "Tracks Distance",
+            "type": "boolean"
+          },
+          "tracks_hours": {
+            "default": false,
+            "title": "Tracks Hours",
+            "type": "boolean"
+          },
           "usage_axis": {
             "default": "distance",
             "enum": [
