@@ -24,6 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pymupdf
 import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, select
@@ -54,6 +55,8 @@ _VIN = "RPTSVC00000000001"
 # A trailer has no VIN, so it gets a generated "Q" key and shows its serial.
 _TRAILER_KEY = "QRPTSVC0000000002"
 _TRAILER_SERIAL = "TRL-7"
+# A car of its own for the one-row-per-visit check, so the seed's totals stay put.
+_ONCE_VIN = "RPTSVC00000000003"
 _VENDOR_A = "RptSvc Garage A"
 _VENDOR_B = "RptSvc Body Shop B"
 
@@ -323,7 +326,7 @@ async def _seed(db: AsyncSession) -> dict[str, str]:
 
 async def _cleanup(db: AsyncSession) -> None:
     """Child-first, so teardown doesn't lean on the FK pragma."""
-    vins = (_VIN, _TRAILER_KEY)
+    vins = (_VIN, _TRAILER_KEY, _ONCE_VIN)
     visit_ids = (
         (await db.execute(select(ServiceVisit.id).where(ServiceVisit.vin.in_(vins))))
         .scalars()
@@ -536,9 +539,11 @@ class TestCostSummaryPdf:
                 {
                     "vehicle_info": _VEHICLE_INFO | {"vehicle_type": "Car"},
                     "cost_data": {
-                        # Six 2025 visits; the three 2024 ones and the 2024 fill stay out.
-                        "service_count": 6,
-                        "service_total": Decimal("876.99"),
+                        # Four of the six 2025 visits: the Collision and Upgrades ones
+                        # have their own rows. Both no-category visits stay, the
+                        # 12-20 one with no total included. The 2024 ones stay out.
+                        "service_count": 4,
+                        "service_total": Decimal("76.99"),
                         # The None-cost fill counts but adds nothing.
                         "fuel_count": 2,
                         "fuel_total": Decimal("55.00"),
@@ -585,6 +590,56 @@ class TestCostSummaryPdf:
                 "year": 2025,
             },
         )
+
+    async def test_each_visit_counts_once(
+        self, client: AsyncClient, db_session: AsyncSession, seeded: dict[str, str]
+    ) -> None:
+        """$100 maintenance + $40 upgrades + $60 collision prints $200, not $300:
+        the service row used to sum every visit, Collision and Upgrades included."""
+        owner = (await db_session.execute(select(User).where(User.username == _OWNER))).scalar_one()
+        db_session.add(
+            Vehicle(
+                vin=_ONCE_VIN,
+                user_id=owner.id,
+                nickname="Once Car",
+                vehicle_type="Car",
+                year=2020,
+                make="Once",
+                model="Car",
+            )
+        )
+        for category, cost in (
+            ("Maintenance", "100.00"),
+            ("Upgrades", "40.00"),
+            ("Collision", "60.00"),
+        ):
+            db_session.add(
+                ServiceVisit(
+                    vin=_ONCE_VIN,
+                    date=date(2025, 6, 1),
+                    service_category=category,
+                    total_cost=Decimal(cost),
+                )
+            )
+        await db_session.commit()
+
+        response = await _get(client, seeded, f"{_ONCE_VIN}/reports/cost-summary-pdf", year=2025)
+
+        doc = pymupdf.open(stream=response.content, filetype="pdf")
+        text = ""
+        for page in doc:
+            text += page.get_text()  # pyright: ignore[reportOperatorIssue]  # get_text() with no option returns str
+        doc.close()
+        lines = text.splitlines()
+        table = lines[lines.index("Category") :]
+        assert table[: table.index("Grand Total:") + 2] == [
+            "Category", "Count", "Total Cost", "Average",
+            "Service & Maintenance", "1", "$100.00", "$100.00",
+            "Fuel", "0", "$0.00", "$0.00",
+            "Collisions & Repairs", "1", "$60.00", "$60.00",
+            "Upgrades", "1", "$40.00", "$40.00",
+            "Grand Total:", "$200.00",
+        ]  # fmt: skip
 
 
 class TestTaxDeductionPdf:
