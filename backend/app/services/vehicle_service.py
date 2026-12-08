@@ -172,19 +172,21 @@ class VehicleService:
         vehicle = await get_vehicle_or_403(vin, current_user, self.db)
         return vehicle
 
-    async def _resync_inspection(self, vehicle: Vehicle, *, force_reactivate: bool) -> None:
+    async def _resync_inspection(self, vehicle: Vehicle, *, force_reactivate: bool) -> bool:
         """Hand the vehicle to the inspection engine after its own commit (#211).
 
         A failed sync logs and rolls back, which expires the saved vehicle, and
         the response still reads it, so it's reloaded then. Only then: a lock
         that timed out on PostgreSQL leaves no rollback and a dead transaction.
+        Returns False for that one, from `resync_vehicle`.
         """
         from app.services.inspection_schedule_service import resync_vehicle
 
-        await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
+        ran = await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
         # Not expired_attributes: relationships that were never loaded sit in it for good.
         if inspect(vehicle).expired:
             await self.db.refresh(vehicle)
+        return ran
 
     async def _resync_brakes(self, vehicle: Vehicle) -> None:
         """Bring the brake reminders in step after a type change into or out of a trailer.
@@ -378,11 +380,17 @@ class VehicleService:
             # #211 — the fields the inspection engine reads. A country, a
             # date or a sale may turn it on or off, so those reactivate a
             # paused rule; a type or fuel change only recomputes the cadence.
+            inspection_ran = True
             if update_data.keys() & _INSPECTION_REACTIVATING_FIELDS:
-                await self._resync_inspection(vehicle, force_reactivate=True)
+                inspection_ran = await self._resync_inspection(vehicle, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
-                await self._resync_inspection(vehicle, force_reactivate=False)
+                inspection_ran = await self._resync_inspection(vehicle, force_reactivate=False)
             if _type_change_moves_brakes(old_type, vehicle.vehicle_type):
+                if not inspection_ran:
+                    # Its lock timed out, and on PostgreSQL that leaves the transaction
+                    # dead, so the brake lock would fail on it too. Start clean.
+                    await self.db.rollback()
+                    await self.db.refresh(vehicle)
                 await self._resync_brakes(vehicle)
 
             return vehicle

@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, event, func, select, update
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -28,6 +28,7 @@ from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminde
 from app.models.reminder import Reminder
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleUpdate
+from app.services import maintenance_service
 from app.services.brake_service import BrakeService
 from app.services.usage_axis import NO_USAGE_ON_TRAILER, VehicleAxes
 from app.services.vehicle_lock import lock_vehicle_for_write
@@ -1457,5 +1458,56 @@ async def test_the_type_change_sync_reads_the_old_type_fresh(
         )
         # FifthWheel to Truck is out of a trailer, whatever the held copy said.
         assert synced == [vin]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_timed_out_inspection_lock_still_syncs_the_brakes(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+) -> None:
+    # The inspection sync runs first. A lock of its that times out on PostgreSQL
+    # leaves the transaction dead, and the brake sync's lock failed on it.
+    if test_engine.dialect.name == "sqlite":
+        pytest.skip("Only PostgreSQL leaves a dead transaction behind a lock that timed out")
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        await _log(client, auth_headers, vin, FL={"inner_pad_mm": "4"})
+        await _trailer(client, auth_headers, vin, brake_type="None")
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [
+            ("low_brakes_front", "pending")
+        ]
+        real_lock = maintenance_service.lock_vehicle_for_write
+
+        async def held_elsewhere(db: AsyncSession, locked_vin: str) -> None:
+            # Another writer holds the row for longer than the wait, for real.
+            async with test_sessionmaker() as holder:
+                await real_lock(holder, locked_vin)
+                try:
+                    await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                    await real_lock(db, locked_vin)
+                finally:
+                    await holder.rollback()
+
+        monkeypatch.setattr(maintenance_service, "lock_vehicle_for_write", held_elsewhere)
+        with caplog_only(
+            "app.services.vehicle_lock",
+            "app.services.inspection_schedule_service",
+            "app.services.vehicle_service",
+        ):
+            await _retype(client, auth_headers, vin, vehicle_type="FifthWheel")
+
+        (deferred,) = problems(caplog, "app.services.inspection_schedule_service")
+        assert deferred.getMessage().startswith(f"Inspection schedule sync deferred for {vin}")
+        assert [r.getMessage() for r in problems(caplog, "app.services.vehicle_service")] == []
+        # Same as a type change whose inspection sync went fine.
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_front", "done")]
+        assert await _marks(db_session, vin) == []
     finally:
         await _drop(db_session, vin)

@@ -496,12 +496,15 @@ async def pause_vehicle_locked(db: AsyncSession, vin: str) -> None:
         )
 
 
-async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool = False) -> None:
+async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool = False) -> bool:
     """The hook a vehicle or preference write calls after its own commit.
 
     Goes through `maintenance_service.reconcile_vehicle`, which locks, runs
     every active rule and this engine, commits, and logs a failure instead
     of failing the request that already persisted the change.
+
+    Returns False when it was deferred on a busy lock. Nothing rolls back
+    then, so on PostgreSQL the transaction stays dead until the caller does.
     """
     try:
         await maintenance_service.reconcile_vehicle(
@@ -515,6 +518,8 @@ async def resync_vehicle(db: AsyncSession, vin: str, *, force_reactivate: bool =
             sanitize_for_log(vin),
             sanitize_for_log(exc.detail),
         )
+        return False
+    return True
 
 
 async def resync_user_vehicles(db: AsyncSession, user_id: int) -> None:
