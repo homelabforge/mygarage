@@ -148,7 +148,9 @@ export default function AxleSetupDrawer({
       const min = mm(form.min)
       const fresh = mm(form.new)
       if (min === null || fresh === null) {
-        toast.error(t('brakes.limitsRequired'))
+        // "Both axles" only fits a car or a tandem with brakes on each.
+        const braked = forms.filter((f) => f.brake_type !== 'none').length
+        toast.error(t(braked === 2 ? 'brakes.limitsRequired' : 'brakes.limitsRequiredEach'))
         return
       }
       if (hundredths(fresh) <= hundredths(min)) {
@@ -231,7 +233,7 @@ export default function AxleSetupDrawer({
                   )}
                 </div>
               </fieldset>
-              {noBrakesAllowed && !axle.configured && (
+              {noBrakesAllowed && !axle.configured && form.brake_type !== 'none' && (
                 <p className="text-sm text-text-mute">{t('brakes.notSetUpHint')}</p>
               )}
               {form.brake_type !== 'none' && (

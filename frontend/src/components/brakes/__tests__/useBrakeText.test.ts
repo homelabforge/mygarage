@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react'
 
 import type { BrakeCorner, BrakeOverview } from '../../../types/brake'
 import { formatDateForDisplay } from '../../../utils/dateUtils'
+import { formatHours } from '../../../utils/hoursFormat'
 
 // t reads the shipped English and fills {{name}} from the options by name, so a
 // wrong option name leaves the placeholder showing. A key that isn't there
@@ -126,5 +127,31 @@ describe('useBrakeText on a trailer', () => {
     expect(summary(none)).toBe('This axle has no brakes')
     // Not "Not measured": there's nothing on it to measure.
     expect(chip(none)).toEqual({ label: 'No brakes', tone: 'muted' })
+  })
+
+  const measured = (c: BrakeCorner, o: BrakeOverview): string => {
+    const { result } = renderHook(() => useBrakeText())
+    return result.current.measuredLine(c, o)
+  }
+  // A reading from back when it was set up as a car, so the reading is there to drop.
+  const fromACar = { measured_on: '2026-04-01', measured_odometer_km: '30000.00', measured_hours: '120.0' }
+
+  it.each([
+    ['at the minimum', 'at_or_below_minimum'],
+    ['in the band', 'usage_not_tracked'],
+  ] as const)('a trailer corner %s shows the date without an old odometer', (_, wear_status) => {
+    const c = corner({ ...fromACar, wear_status })
+    const date = formatDateForDisplay('2026-04-01')
+    expect(measured(c, { ...overview('distance'), tracks_distance: false })).toBe(date)
+    expect(measured(c, { ...overview('hours'), tracks_hours: false })).toBe(date)
+  })
+
+  it('a car, a tractor and a car with an hour meter keep the reading', () => {
+    // Guard, passes at t=0. Mutants: drop it on either axis missing.
+    const c = corner({ ...fromACar, wear_status: 'at_or_below_minimum' })
+    const date = formatDateForDisplay('2026-04-01')
+    expect(measured(c, overview('distance'))).toBe(`${date} @ 30000 km`)
+    expect(measured(c, overview('hours'))).toBe(`${date} @ ${formatHours('120.0')}`)
+    expect(measured(c, { ...overview('distance'), tracks_hours: true })).toBe(`${date} @ 30000 km`)
   })
 })

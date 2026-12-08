@@ -27,18 +27,10 @@ vi.mock('../../../hooks/useUnitPreference', async () => {
 })
 
 import QuickBrakeLog from '../QuickBrakeLog'
-import { brakeCorner, brakeOverview, type BrakeAxle, type BrakeOverview } from '../../../__tests__/factories'
+import { brakeAxle, brakeCorner, brakeOverview, type BrakeOverview } from '../../../__tests__/factories'
 
 const VIN = '4EZFD3821P6080615'
 
-const axle = (name: BrakeAxle['axle'], brake_type: BrakeAxle['brake_type']): BrakeAxle => ({
-  axle: name,
-  brake_type,
-  min_thickness_mm: '1.50',
-  new_thickness_mm: '5.00',
-  configured: true,
-  due_soon_mm: '2.38',
-})
 const loaded = (data: BrakeOverview): void => {
   h.query = { data, error: null, isError: false, isFetching: false }
 }
@@ -54,8 +46,8 @@ describe('Quick Entry brake log on a trailer', () => {
         wheel_layout: 'trailer_single',
         no_brakes_allowed: true,
         tracks_distance: false,
-        axles: [axle('single', 'drum')],
-        corners: (['SL', 'SR'] as const).map((p) => brakeCorner(p, { axle: 'single', brake_type: 'drum' })),
+        axles: [brakeAxle('single')],
+        corners: (['SL', 'SR'] as const).map((p) => brakeCorner(p, { brake_type: 'drum' })),
       })
     )
     render(<QuickBrakeLog vin={VIN} onClose={vi.fn()} />)
@@ -80,7 +72,7 @@ describe('Quick Entry brake log on a trailer', () => {
         wheel_layout: 'trailer_tandem',
         no_brakes_allowed: true,
         tracks_distance: false,
-        axles: [axle('front', 'none'), axle('rear', 'none')],
+        axles: [brakeAxle('front', { brake_type: 'none' }), brakeAxle('rear', { brake_type: 'none' })],
         corners: [],
       })
     )

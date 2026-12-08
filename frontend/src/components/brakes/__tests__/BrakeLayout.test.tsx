@@ -37,8 +37,14 @@ import BrakeList from '../BrakeList'
 import BrakeJobDrawer from '../BrakeJobDrawer'
 import LogBrakeMeasurementsDrawer from '../LogBrakeMeasurementsDrawer'
 import { AXLE_OF } from '../../../types/brake'
-import { brakeCorner, brakeOverview, type BrakeCorner, type BrakeOverview } from '../../../__tests__/factories'
-import type { BrakeAxle } from '../../../__tests__/factories'
+import {
+  brakeAxle,
+  brakeCorner,
+  brakeOverview,
+  type BrakeAxle,
+  type BrakeCorner,
+  type BrakeOverview,
+} from '../../../__tests__/factories'
 import { enT } from '../../../__tests__/i18nEn'
 import { toast } from 'sonner'
 import { withConfirm } from '../../../__tests__/confirmHelpers'
@@ -190,17 +196,8 @@ describe('an off-layout corner with history', () => {
  * one disc, drum or no brakes. A no-brake axle lists only the corners that
  * still have history, and no drawer offers them.
  */
-const trailerAxle = (axle: BrakeAxle['axle'], extra: Partial<BrakeAxle> = {}): BrakeAxle => ({
-  axle,
-  brake_type: 'drum',
-  min_thickness_mm: '1.50',
-  new_thickness_mm: '5.00',
-  configured: true,
-  due_soon_mm: '2.38',
-  ...extra,
-})
 const trailerCorner = (position: BrakeCorner['position'], extra: Partial<BrakeCorner> = {}): BrakeCorner =>
-  brakeCorner(position, { axle: AXLE_OF[position], brake_type: 'drum', ...extra })
+  brakeCorner(position, { brake_type: 'drum', ...extra })
 
 /** The server's own order: the layout's axles front to back, then its corners. */
 function trailer(axles: BrakeAxle[], corners: BrakeCorner[], wheel_layout: BrakeOverview['wheel_layout']): BrakeOverview {
@@ -209,13 +206,13 @@ function trailer(axles: BrakeAxle[], corners: BrakeCorner[], wheel_layout: Brake
 const TRIPLE_POSITIONS = ['FL', 'FR', 'ML', 'MR', 'RL', 'RR'] as const
 const triple = (middle: Partial<BrakeAxle> = {}): BrakeOverview =>
   trailer(
-    [trailerAxle('front'), trailerAxle('middle', middle), trailerAxle('rear')],
+    [brakeAxle('front'), brakeAxle('middle', middle), brakeAxle('rear')],
     TRIPLE_POSITIONS.map((p) => trailerCorner(p, AXLE_OF[p] === 'middle' && middle.brake_type ? { brake_type: middle.brake_type } : {})),
     'trailer_triple'
   )
 const single = (extra: Partial<BrakeAxle> = {}): BrakeOverview =>
   trailer(
-    [trailerAxle('single', extra)],
+    [brakeAxle('single', extra)],
     (['SL', 'SR'] as const).map((p) => trailerCorner(p, extra.brake_type ? { brake_type: extra.brake_type } : {})),
     'trailer_single'
   )
@@ -229,7 +226,7 @@ const RL_HISTORY = trailerCorner('RL', {
 })
 const frontBrakedOnly = (): BrakeOverview =>
   trailer(
-    [trailerAxle('front'), trailerAxle('rear', { brake_type: 'none' })],
+    [brakeAxle('front'), brakeAxle('rear', { brake_type: 'none' })],
     [trailerCorner('FL'), trailerCorner('FR'), RL_HISTORY],
     'trailer_tandem'
   )
@@ -310,7 +307,7 @@ describe('brake screens on a trailer', () => {
 
   it('the log drawer explains a trailer with no braked axle', () => {
     const none = trailer(
-      [trailerAxle('front', { brake_type: 'none' }), trailerAxle('rear', { brake_type: 'none' })],
+      [brakeAxle('front', { brake_type: 'none' }), brakeAxle('rear', { brake_type: 'none' })],
       [],
       'trailer_tandem'
     )
@@ -368,5 +365,61 @@ describe('brake screens on a trailer', () => {
       'New pad thickness',
       'New shoe lining',
     ])
+  })
+
+  it('the job drawer explains a trailer with no braked axle', () => {
+    // RL still lists for its history, but it's no corner to work on.
+    const none = trailer(
+      [brakeAxle('front', { brake_type: 'none' }), brakeAxle('rear', { brake_type: 'none' })],
+      [RL_HISTORY],
+      'trailer_tandem'
+    )
+    render(<BrakeJobDrawer vin={VIN} overview={none} open onClose={vi.fn()} initialCorners={['RL']} />)
+
+    expect(within(dialog()).getByText('brakes.noBrakedAxle')).toBeInTheDocument()
+    expect(document.getElementById('brake-job-date')).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'brakes.allCorners' })).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'common:save' })).toBeNull()
+    expect(within(dialog()).getByRole('button', { name: 'common:cancel' })).toBeInTheDocument()
+  })
+
+  it('the page says so when no axle has brakes', () => {
+    const none = (corners: BrakeCorner[]): BrakeOverview =>
+      trailer(
+        [brakeAxle('front', { brake_type: 'none' }), brakeAxle('rear', { brake_type: 'none' })],
+        corners,
+        'trailer_tandem'
+      )
+    useBrakesMock.mockReturnValue({ data: none([]), isLoading: false, error: null })
+    const { unmount } = render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    expect(screen.getByText('brakes.noBrakedAxle')).toBeInTheDocument()
+    expect(screen.queryByText('brakes.emptyHint')).toBeNull()
+    unmount()
+
+    // Old history doesn't change that: there's still nothing to log.
+    useBrakesMock.mockReturnValue({ data: none([RL_HISTORY]), isLoading: false, error: null })
+    const again = render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    expect(screen.getByText('brakes.noBrakedAxle')).toBeInTheDocument()
+    again.unmount()
+
+    // A braked trailer with nothing logged yet gets the usual hint.
+    useBrakesMock.mockReturnValue({ data: triple(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+    expect(screen.getByText('brakes.emptyHint')).toBeInTheDocument()
+    expect(screen.queryByText('brakes.noBrakedAxle')).toBeNull()
+  })
+
+  it("a no-brake corner's card offers its history only", () => {
+    useBrakesMock.mockReturnValue({ data: frontBrakedOnly(), isLoading: false, error: null })
+    render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+
+    const rl = within(cardOf('tireList.positions.RL'))
+    expect(rl.queryByRole('button', { name: 'brakes.logMeasurement' })).toBeNull()
+    expect(rl.queryByRole('button', { name: 'brakes.brakeJob' })).toBeNull()
+    expect(rl.getByRole('button', { name: 'brakes.history' })).toBeInTheDocument()
+
+    const fl = within(cardOf('tireList.positions.FL'))
+    expect(fl.getByRole('button', { name: 'brakes.logMeasurement' })).toBeInTheDocument()
+    expect(fl.getByRole('button', { name: 'brakes.brakeJob' })).toBeInTheDocument()
   })
 })

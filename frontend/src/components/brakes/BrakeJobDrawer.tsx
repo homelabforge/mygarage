@@ -53,8 +53,10 @@ function BrakeJobDrawer({
   /* Only the layout's braked corners are offered. An off-layout one, or one on
      an axle with no brakes, keeps its history but takes no new work, and a
      stale caller can't pre-tick one we don't show. */
-  const offered = overview.corners.filter((c) => c.on_layout && axleOf(c.axle)?.brake_type !== 'none')
+  const offered = overview.corners.filter((c) => c.on_layout && c.brake_type !== 'none')
   const offeredPositions = offered.map((c) => c.position)
+  // Every axle set to no brakes: say where to change it instead of a form that can't save.
+  const braked = offered.length > 0
   const axleCorners = (axle: BrakeAxleName): BrakePosition[] =>
     offered.filter((c) => c.axle === axle).map((c) => c.position)
   // The server's axles in its order, each with a corner to pick.
@@ -159,88 +161,94 @@ function BrakeJobDrawer({
           <Button variant="ghost" onClick={onClose}>
             {t('common:cancel')}
           </Button>
-          <Button variant="primary" disabled={create.isPending} onClick={handleSave}>
-            {t('common:save')}
-          </Button>
+          {braked && (
+            <Button variant="primary" disabled={create.isPending} onClick={handleSave}>
+              {t('common:save')}
+            </Button>
+          )}
         </>
       }
     >
-      <div className="space-y-4">
-        <MountEventFields
-          vin={vin}
-          idPrefix="brake-job"
-          dateLabel={t('common:date')}
-          date={date}
-          onDateChange={setDate}
-          odometerLabel={odometerLabel}
-          odometer={odometer}
-          onOdometerChange={setOdometer}
-          tracksDistance={overview.tracks_distance}
-          tracksHours={overview.tracks_hours}
-          hours={hours}
-          onHoursChange={setHours}
-        />
+      {braked ? (
+        <div className="space-y-4">
+          <MountEventFields
+            vin={vin}
+            idPrefix="brake-job"
+            dateLabel={t('common:date')}
+            date={date}
+            onDateChange={setDate}
+            odometerLabel={odometerLabel}
+            odometer={odometer}
+            onOdometerChange={setOdometer}
+            tracksDistance={overview.tracks_distance}
+            tracksHours={overview.tracks_hours}
+            hours={hours}
+            onHoursChange={setHours}
+          />
 
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{t('brakes.corners')}</legend>
-          <div className="flex flex-wrap gap-2">
-            {offeredPositions.map((position) => (
-              <Chip
-                key={position}
-                selected={corners.includes(position)}
-                onClick={() => toggleCorner(position)}
-              >
-                {text.labelFor(position)}
-              </Chip>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {pickable.map((axle) => (
-              <Button key={axle} size="sm" variant="ghost" onClick={() => setCorners(axleCorners(axle))}>
-                {text.axleLabel(axle)}
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">{t('brakes.corners')}</legend>
+            <div className="flex flex-wrap gap-2">
+              {offeredPositions.map((position) => (
+                <Chip
+                  key={position}
+                  selected={corners.includes(position)}
+                  onClick={() => toggleCorner(position)}
+                >
+                  {text.labelFor(position)}
+                </Chip>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {pickable.map((axle) => (
+                <Button key={axle} size="sm" variant="ghost" onClick={() => setCorners(axleCorners(axle))}>
+                  {text.axleLabel(axle)}
+                </Button>
+              ))}
+              <Button size="sm" variant="ghost" onClick={() => setCorners([...offeredPositions])}>
+                {t('brakes.allCorners')}
               </Button>
-            ))}
-            <Button size="sm" variant="ghost" onClick={() => setCorners([...offeredPositions])}>
-              {t('brakes.allCorners')}
-            </Button>
-          </div>
-        </fieldset>
+            </div>
+          </fieldset>
 
-        <Toggle id="brake-job-friction" label={frictionLabel} checked={friction} onChange={setFriction} />
+          <Toggle id="brake-job-friction" label={frictionLabel} checked={friction} onChange={setFriction} />
 
-        {friction &&
-          axles.map((axle) => {
-            const id = `brake-job-new-${axle}`
-            return (
-              <Field key={axle} id={id} label={newThicknessLabel(axle)} unit="mm" hint={t('brakes.newThicknessHint')}>
-                <NumberInput
-                  id={id}
-                  value={newThickness[axle] ?? ''}
-                  onChange={(e) => setNewThickness((prev) => ({ ...prev, [axle]: e.target.value }))}
-                />
-              </Field>
-            )
-          })}
+          {friction &&
+            axles.map((axle) => {
+              const id = `brake-job-new-${axle}`
+              return (
+                <Field key={axle} id={id} label={newThicknessLabel(axle)} unit="mm" hint={t('brakes.newThicknessHint')}>
+                  <NumberInput
+                    id={id}
+                    value={newThickness[axle] ?? ''}
+                    onChange={(e) => setNewThickness((prev) => ({ ...prev, [axle]: e.target.value }))}
+                  />
+                </Field>
+              )
+            })}
 
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{surfaceLabel}</legend>
-          <div className="flex flex-wrap gap-2">
-            <Chip selected={surface === null} onClick={() => setSurface(null)}>
-              {t('brakes.surfaceNone')}
-            </Chip>
-            <Chip selected={surface === 'replaced'} onClick={() => setSurface('replaced')}>
-              {t('brakes.surfaceReplaced')}
-            </Chip>
-            <Chip selected={surface === 'resurfaced'} onClick={() => setSurface('resurfaced')}>
-              {t('brakes.surfaceResurfaced')}
-            </Chip>
-          </div>
-        </fieldset>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">{surfaceLabel}</legend>
+            <div className="flex flex-wrap gap-2">
+              <Chip selected={surface === null} onClick={() => setSurface(null)}>
+                {t('brakes.surfaceNone')}
+              </Chip>
+              <Chip selected={surface === 'replaced'} onClick={() => setSurface('replaced')}>
+                {t('brakes.surfaceReplaced')}
+              </Chip>
+              <Chip selected={surface === 'resurfaced'} onClick={() => setSurface('resurfaced')}>
+                {t('brakes.surfaceResurfaced')}
+              </Chip>
+            </div>
+          </fieldset>
 
-        <Field id="brake-job-notes" label={t('brakes.notes')}>
-          <Textarea id="brake-job-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </Field>
-      </div>
+          <Field id="brake-job-notes" label={t('brakes.notes')}>
+            <Textarea id="brake-job-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </Field>
+        </div>
+      ) : (
+        <p className="text-sm text-text-mute">{t('brakes.noBrakedAxle')}</p>
+      )}
     </Drawer>
   )
 }

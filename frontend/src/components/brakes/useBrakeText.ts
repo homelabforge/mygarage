@@ -149,6 +149,8 @@ export function useBrakeText(): BrakeText {
     measuredLine: (corner, overview) => {
       if (!corner.measured_on) return '—'
       const date = formatDateForDisplay(corner.measured_on)
+      // A trailer that used to be a car keeps its old odometer, but it means nothing now.
+      if (!overview.tracks_distance && !overview.tracks_hours) return date
       const reading =
         overview.usage_axis === 'hours' ? corner.measured_hours : corner.measured_odometer_km
       return reading != null ? `${date} @ ${usageText(overview, reading)}` : date

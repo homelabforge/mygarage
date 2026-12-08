@@ -1,9 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
-import { cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, within, cleanup } from '@testing-library/react'
 
-import type { BrakeCorner, BrakeOverview } from '../../../types/brake'
-import type { BrakeAxle } from '../../../types/brake'
+import type { BrakeAxle, BrakeCorner, BrakeOverview } from '../../../types/brake'
 
 const useBrakesMock = vi.fn()
 const logMock = vi.fn()
@@ -60,7 +58,7 @@ import { toast } from 'sonner'
 
 import BrakeList from '../BrakeList'
 import { formatDateForDisplay } from '../../../utils/dateUtils'
-import { brakeCorner, brakeOverview } from '../../../__tests__/factories'
+import { brakeAxle, brakeCorner, brakeOverview } from '../../../__tests__/factories'
 import { withConfirm } from '../../../__tests__/confirmHelpers'
 
 const VIN = '1HGCM82633A004352'
@@ -310,21 +308,12 @@ describe('BrakeList', () => {
  * still on its starting guess is saved as shown, so Save keeps what it says.
  * A car's setup works as it always has.
  */
-const trailerAxle = (axle: BrakeAxle['axle'], extra: Partial<BrakeAxle> = {}): BrakeAxle => ({
-  axle,
-  brake_type: 'drum',
-  min_thickness_mm: '1.50',
-  new_thickness_mm: '5.00',
-  configured: true,
-  due_soon_mm: '2.38',
-  ...extra,
-})
 function tandemTrailer(front: Partial<BrakeAxle> = {}, rear: Partial<BrakeAxle> = {}): BrakeOverview {
   return brakeOverview({
     wheel_layout: 'trailer_tandem',
     no_brakes_allowed: true,
     tracks_distance: false,
-    axles: [trailerAxle('front', front), trailerAxle('rear', rear)],
+    axles: [brakeAxle('front', front), brakeAxle('rear', rear)],
     corners: (['FL', 'FR', 'RL', 'RR'] as const).map((p) => brakeCorner(p, { brake_type: 'drum' })),
   })
 }
@@ -408,7 +397,7 @@ describe('axle setup on a trailer', () => {
       brakeOverview({
         wheel_layout: 'trailer_triple',
         no_brakes_allowed: true,
-        axles: [trailerAxle('front'), trailerAxle('middle'), trailerAxle('rear')],
+        axles: [brakeAxle('front'), brakeAxle('middle'), brakeAxle('rear')],
         corners: [],
       })
     )
@@ -428,5 +417,48 @@ describe('axle setup on a trailer', () => {
       rotor_min_mm: null,
       drum_max_mm: null,
     })
+  })
+
+  it('the not-set-up hint goes once No brakes is picked', () => {
+    openSetup(tandemTrailer({ configured: false }))
+    const front = within(setupSection('brakes.frontAxle'))
+    expect(front.getByText('brakes.notSetUpHint')).toBeInTheDocument()
+
+    // No figures left to be the usual ones.
+    fireEvent.click(front.getByRole('button', { name: 'brakes.none' }))
+    expect(front.queryByText('brakes.notSetUpHint')).toBeNull()
+
+    // Back to drums, back to the usual figures.
+    fireEvent.click(front.getByRole('button', { name: 'brakes.drum' }))
+    expect(front.getByText('brakes.notSetUpHint')).toBeInTheDocument()
+  })
+
+  // "Both axles" only reads right with two of them to fill in.
+  it.each([
+    ['a single axle', 'single', 'brakes.limitsRequiredEach'],
+    ['a triple', 'middle', 'brakes.limitsRequiredEach'],
+    ['a tandem braked at one end', 'front', 'brakes.limitsRequiredEach'],
+    ['a tandem', 'front', 'brakes.limitsRequired'],
+    ['a car', 'front', 'brakes.limitsRequired'],
+  ] as const)('a blank new thickness on %s asks for the right axles', async (vehicle, axle, key) => {
+    const data: Record<typeof vehicle, BrakeOverview> = {
+      'a single axle': brakeOverview({ wheel_layout: 'trailer_single', no_brakes_allowed: true, axles: [brakeAxle('single')], corners: [] }),
+      'a triple': brakeOverview({
+        wheel_layout: 'trailer_triple',
+        no_brakes_allowed: true,
+        axles: [brakeAxle('front'), brakeAxle('middle'), brakeAxle('rear')],
+        corners: [],
+      }),
+      'a tandem braked at one end': tandemTrailer({}, { brake_type: 'none' }),
+      'a tandem': tandemTrailer(),
+      'a car': overview(),
+    }
+    openSetup(data[vehicle])
+    fireEvent.change(field(`brake-setup-${axle}-new`), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(key))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(axleMock).not.toHaveBeenCalled()
   })
 })

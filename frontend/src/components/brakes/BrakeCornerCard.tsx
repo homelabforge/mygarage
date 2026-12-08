@@ -42,7 +42,7 @@ export default function BrakeCornerCard({
   const text = useBrakeText()
   const chip = text.chip(corner)
   const drum = corner.brake_type === 'drum'
-  // A no-brake axle's corner is only listed for its history: no limits, rotor or drum to show.
+  // A no-brake axle's corner is only listed for its history: no limits, rotor or drum, and nothing to log.
   const braked = corner.brake_type !== 'none'
   const full = Number(axle.new_thickness_mm)
 
@@ -141,12 +141,16 @@ export default function BrakeCornerCard({
       </dl>
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" onClick={onLog}>
-          {t('brakes.logMeasurement')}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onJob}>
-          {t('brakes.brakeJob')}
-        </Button>
+        {braked && (
+          <>
+            <Button size="sm" variant="secondary" onClick={onLog}>
+              {t('brakes.logMeasurement')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onJob}>
+              {t('brakes.brakeJob')}
+            </Button>
+          </>
+        )}
         <Button size="sm" variant="ghost" onClick={onHistory}>
           {t('brakes.history')}
         </Button>

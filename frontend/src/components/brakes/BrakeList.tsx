@@ -77,6 +77,8 @@ export default function BrakeList({ vin, logOnOpen = false, onLogOpened }: Brake
   const nothingYet = data.corners.every(
     (corner) => (corner.measurements ?? []).length === 0 && (corner.jobs ?? []).length === 0
   )
+  // A trailer with every axle on no brakes has nothing to log, history or not.
+  const nothingBraked = !data.corners.some((corner) => corner.on_layout && corner.brake_type !== 'none')
 
   return (
     <div className="space-y-4">
@@ -98,7 +100,11 @@ export default function BrakeList({ vin, logOnOpen = false, onLogOpened }: Brake
         </div>
       </div>
 
-      {nothingYet && <p className="text-sm text-text-mute">{t('brakes.emptyHint')}</p>}
+      {nothingBraked ? (
+        <p className="text-sm text-text-mute">{t('brakes.noBrakedAxle')}</p>
+      ) : (
+        nothingYet && <p className="text-sm text-text-mute">{t('brakes.emptyHint')}</p>
+      )}
 
       {/* The server's axles in its order: the layout's front to back, then any
           off-layout one that still has history. A no-brake axle lists only the

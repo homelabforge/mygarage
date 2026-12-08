@@ -65,7 +65,7 @@ function LogBrakeMeasurementsDrawer({
   /* The layout's braked corners only. An off-layout corner, or one on an axle
      with no brakes, keeps its history but takes no new figures. */
   const positions = overview.corners
-    .filter((c) => c.on_layout && typeOf(c.position) !== 'none')
+    .filter((c) => c.on_layout && c.brake_type !== 'none')
     .map((c) => c.position)
   const [date, setDate] = useState(() => formatDateForInput())
   const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)

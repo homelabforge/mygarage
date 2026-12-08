@@ -82,8 +82,8 @@ function MeasurementEditorForm({
     drum_mm: typed(measurement.drum_mm),
   })
   const [notes, setNotes] = useState(measurement.notes ?? '')
-  /* No brakes takes no figure (the server 409s even a blank one), so its rows
-     edit date, reading and notes only. */
+  /* The server 409s any figure on a no-brake axle, and these rows still hold
+     their old ones, which would go right back. So it's date, reading and notes only. */
   const editable: Figure[] = brakeType === 'none' ? [] : FIGURES[brakeType]
   const otherType: Figure[] = brakeType === 'none' ? [] : FIGURES[brakeType === 'disc' ? 'drum' : 'disc']
 
