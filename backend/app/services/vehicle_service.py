@@ -6,13 +6,14 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.constants.fuel import has_def_capacity, is_diesel_vehicle
 from app.constants.wheel_layouts import TRAILER_TYPES
+from app.database import refresh_if_expired
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleCreate, VehicleUpdate
@@ -183,9 +184,7 @@ class VehicleService:
         from app.services.inspection_schedule_service import resync_vehicle
 
         ran = await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
-        # Not expired_attributes: relationships that were never loaded sit in it for good.
-        if inspect(vehicle).expired:
-            await self.db.refresh(vehicle)
+        await refresh_if_expired(self.db, vehicle)
         return ran
 
     async def _resync_brakes(self, vehicle: Vehicle) -> None:
