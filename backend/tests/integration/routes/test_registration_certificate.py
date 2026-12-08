@@ -23,7 +23,7 @@ from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -983,6 +983,52 @@ class TestAFailedBrakeSync:
             assert stored.scalar_one() == "Trailer"
             taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
             assert len(taxes.all()) == 1
+
+
+class TestTheVehicleChangesDuringTheRead:
+    """The import loads the vehicle before a read of up to 90 s, so the copy
+    the session holds can be out of date by the time the patch is built."""
+
+    async def test_the_patch_is_built_against_the_row(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        vin = await _create_vehicle(client, auth_headers)
+        text_ = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+
+        async def read_while_retyped(*_args: Any, **_kwargs: Any) -> DocumentReadResult:
+            # Someone makes it a fifth wheel while the certificate is being read.
+            async with test_sessionmaker() as other:
+                await other.execute(
+                    update(Vehicle).where(Vehicle.vin == vin).values(vehicle_type="FifthWheel")
+                )
+                await other.commit()
+            return _text_read(text_)
+
+        real_sync = BrakeService.resync_after_type_change
+        synced: list[str] = []
+
+        async def recorded(self: BrakeService, synced_vin: str) -> None:
+            synced.append(synced_vin)
+            await real_sync(self, synced_vin)
+
+        monkeypatch.setattr(BrakeService, "resync_after_type_change", recorded)
+        with patch(READ_DOCUMENT, new=read_while_retyped):
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text_)),
+            )
+        assert r.status_code == 201, r.text
+        # The certificate says a car, and the row says a fifth wheel now.
+        assert "vehicle_type" in r.json()["applied"]
+        assert synced == [vin]
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+            assert stored.scalar_one() == "Car"
 
 
 class TestADeferredInspectionSync:

@@ -407,6 +407,9 @@ async def apply_to_vehicle(
     (it is never empty). The VIN is never written: a certificate whose VIN
     differs from the vehicle's gets a warning on the result instead.
     """
+    # Off the row, not the copy loaded before a read of up to 90 s: the vehicle
+    # can change meanwhile, and the patch and the type change are judged against it.
+    await db.refresh(vehicle)
     outcome = ApplyOutcome()
     update: dict[str, Any] = {}
     # Named by what people see: a vehicle without a VIN (#226) shows its
