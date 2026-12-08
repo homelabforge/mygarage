@@ -4,15 +4,19 @@ Integration tests for vehicle routes.
 Tests vehicle CRUD operations, access control, and archive workflows.
 """
 
+import uuid
 from datetime import date
 from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import HoursRecord
+from app.models.vehicle import Vehicle
+from app.services import maintenance_service
+from tests._logged import CaplogOnly, problems
 
 
 @pytest.mark.integration
@@ -753,3 +757,104 @@ class TestVehicleArchiveRoutes:
         )
 
         assert response.status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.vehicle
+@pytest.mark.asyncio
+class TestAFailedInspectionSyncKeepsTheSave:
+    """The inspection engine runs after the vehicle's own commit, so its failure can't undo the save.
+
+    It logs and rolls back, which expires the saved vehicle the response is
+    built from.
+    """
+
+    @staticmethod
+    async def _drop(db: AsyncSession, vin: str) -> None:
+        await db.rollback()
+        await db.execute(delete(Vehicle).where(Vehicle.vin == vin))
+        await db.commit()
+
+    @staticmethod
+    def _fail_reconcile(monkeypatch: pytest.MonkeyPatch) -> None:
+        async def fails(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("the inspection sync fell over")
+
+        monkeypatch.setattr(maintenance_service, "reconcile_vehicle_unlocked", fails)
+
+    @pytest.mark.parametrize(
+        "vehicle_type", ["Truck", "FifthWheel"], ids=["motor", "into-a-trailer"]
+    )
+    async def test_an_edit_still_answers_200(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+        vehicle_type: str,
+    ) -> None:
+        # A FifthWheel also runs the brake sync after it, off the same vehicle.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        try:
+            self._fail_reconcile(monkeypatch)
+            with caplog_only("app.services.maintenance_service"):
+                response = await client.put(
+                    f"/api/vehicles/{vin}",
+                    headers=auth_headers,
+                    json={"vehicle_type": vehicle_type},
+                )
+            assert response.status_code == 200, response.text
+            assert response.json()["vehicle_type"] == vehicle_type
+            (logged,) = problems(caplog, "app.services.maintenance_service")
+            assert logged.getMessage().startswith(f"Maintenance reconcile failed for {vin}")
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+                assert stored.scalar_one() == vehicle_type
+        finally:
+            await self._drop(db_session, vin)
+
+    async def test_a_new_vehicle_still_answers_201(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # A first registration date is what sends a new vehicle to the engine.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        try:
+            self._fail_reconcile(monkeypatch)
+            with caplog_only("app.services.maintenance_service"):
+                response = await client.post(
+                    "/api/vehicles",
+                    headers=auth_headers,
+                    json={
+                        "vin": vin,
+                        "nickname": "Inspection",
+                        "vehicle_type": "Car",
+                        "first_registration_date": "2020-03-01",
+                    },
+                )
+            assert response.status_code == 201, response.text
+            assert response.json()["first_registration_date"] == "2020-03-01"
+            (logged,) = problems(caplog, "app.services.maintenance_service")
+            assert logged.getMessage().startswith(f"Maintenance reconcile failed for {vin}")
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(Vehicle.vin).where(Vehicle.vin == vin))
+                assert stored.scalar_one() == vin
+        finally:
+            await self._drop(db_session, vin)

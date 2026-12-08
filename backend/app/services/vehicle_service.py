@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -172,11 +172,18 @@ class VehicleService:
         vehicle = await get_vehicle_or_403(vin, current_user, self.db)
         return vehicle
 
-    async def _resync_inspection(self, vin: str, *, force_reactivate: bool) -> None:
-        """Hand the vehicle to the inspection engine after its own commit (#211)."""
+    async def _resync_inspection(self, vehicle: Vehicle, *, force_reactivate: bool) -> None:
+        """Hand the vehicle to the inspection engine after its own commit (#211).
+
+        A failed sync logs and rolls back, which expires the saved vehicle, and
+        the response still reads it, so it's reloaded then. Only then: a lock
+        that timed out on PostgreSQL leaves no rollback and a dead transaction.
+        """
         from app.services.inspection_schedule_service import resync_vehicle
 
-        await resync_vehicle(self.db, vin, force_reactivate=force_reactivate)
+        await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
+        if inspect(vehicle).expired_attributes:
+            await self.db.refresh(vehicle)
 
     async def _resync_brakes(self, vehicle: Vehicle) -> None:
         """Bring the brake reminders in step after a type change into or out of a trailer.
@@ -269,7 +276,7 @@ class VehicleService:
             # #211 — a first registration date is what the inspection engine
             # schedules from; without one it has nothing to do yet.
             if vehicle.first_registration_date is not None:
-                await self._resync_inspection(vehicle.vin, force_reactivate=True)
+                await self._resync_inspection(vehicle, force_reactivate=True)
 
             return vehicle
 
@@ -368,9 +375,9 @@ class VehicleService:
             # date or a sale may turn it on or off, so those reactivate a
             # paused rule; a type or fuel change only recomputes the cadence.
             if update_data.keys() & _INSPECTION_REACTIVATING_FIELDS:
-                await self._resync_inspection(vehicle.vin, force_reactivate=True)
+                await self._resync_inspection(vehicle, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
-                await self._resync_inspection(vehicle.vin, force_reactivate=False)
+                await self._resync_inspection(vehicle, force_reactivate=False)
             if _type_change_moves_brakes(old_type, vehicle.vehicle_type):
                 await self._resync_brakes(vehicle)
 
