@@ -12,7 +12,7 @@ from decimal import Decimal
 from io import BytesIO, StringIO
 from typing import Any
 
-from sqlalchemy import Select, extract, func, select
+from sqlalchemy import Select, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -193,12 +193,21 @@ async def cost_summary_pdf(
 
     # total_cost caches calculated_total_cost (every visit write and import
     # recomputes it), so summing it in SQL matches what the history PDF shows.
+    # Collision and Upgrades get their own rows, so they stay out of this one or
+    # the grand total counts them twice. NOT IN skips a NULL category, so a
+    # visit with none is let in by name.
     service_result = await db.execute(
         select(
             func.count(ServiceVisit.id).label("count"),
             func.sum(ServiceVisit.total_cost).label("total"),
         )
         .where(ServiceVisit.vin == vin)
+        .where(
+            or_(
+                ServiceVisit.service_category.is_(None),
+                ServiceVisit.service_category.not_in(("Collision", "Upgrades")),
+            )
+        )
         .where(extract("year", ServiceVisit.date) == year)
     )
     service_stats = service_result.first()
