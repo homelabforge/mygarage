@@ -13,6 +13,8 @@ import { toast } from 'sonner'
 const h = vi.hoisted(() => ({
   vehicles: [] as Array<Record<string, unknown>>,
   online: true,
+  loading: false,
+  error: false,
 }))
 
 // The saved toast names its record kind, so the t mock shows the label it was given.
@@ -31,8 +33,8 @@ vi.mock('../../hooks/useOnlineStatus', () => ({ useOnlineStatus: () => h.online 
 vi.mock('../../hooks/queries/useQuickEntryVehicles', () => ({
   useQuickEntryVehicles: () => ({
     data: h.vehicles,
-    isLoading: false,
-    isError: false,
+    isLoading: h.loading,
+    isError: h.error,
     isFetching: false,
     refetch: vi.fn(),
   }),
@@ -132,6 +134,8 @@ const openForm = (): HTMLElement | null => screen.queryByText(/^form:/)
 beforeEach(() => {
   h.vehicles = []
   h.online = true
+  h.loading = false
+  h.error = false
   vi.mocked(toast.success).mockClear()
 })
 
@@ -331,6 +335,67 @@ describe('QuickEntry deep links follow the vehicle', () => {
     expect(openForm()).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })
+
+    expect(screen.getByText('form:fuel')).toBeInTheDocument()
+  })
+
+  it('drops a link vin that is none of the vehicles, and holds the action for the one picked', () => {
+    // A mistyped or sold vehicle's vin used to leave the picker blank over a
+    // service-and-note menu for a vehicle that isn't there.
+    const CAR_VIN = 'VIN00000000000002'
+    h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
+    renderAt('/quick-entry?action=add-fuel&vin=VIN0000000000000')
+
+    expect(screen.queryByText('quickEntry.serviceVisit')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toHaveValue('')
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: CAR_VIN } })
+
+    expect(screen.getByText('form:fuel')).toBeInTheDocument()
+  })
+
+  it('lands a one-vehicle account on its vehicle when the link vin is wrong', () => {
+    h.vehicles = [vehicle({})]
+    renderAt('/quick-entry?action=add-fuel&vin=VIN0000000000000')
+
+    expect(screen.getByText('form:fuel')).toBeInTheDocument()
+  })
+
+  it('drops a wrong vin from a link followed while the page is open', async () => {
+    const CAR_VIN = 'VIN00000000000002'
+    h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
+    render(
+      <MemoryRouter initialEntries={['/quick-entry']}>
+        <QuickEntry />
+        <GoTo to="/quick-entry?action=note&vin=VIN0000000000000" />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByText('go'))
+
+    expect(screen.queryByText('quickEntry.serviceVisit')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toHaveValue('')
+  })
+
+  it.each([
+    ['loading', 'loading'],
+    ['a failed load that retries', 'error'],
+  ] as const)('keeps a link vin through %s', (_label, state) => {
+    const CAR_VIN = 'VIN00000000000002'
+    h[state] = true
+    const { rerender } = render(
+      <MemoryRouter initialEntries={[`/quick-entry?action=add-fuel&vin=${CAR_VIN}`]}>
+        <QuickEntry />
+      </MemoryRouter>,
+    )
+
+    h[state] = false
+    h.vehicles = [fifthWheel(), vehicle({ vin: CAR_VIN, nickname: 'Car' })]
+    rerender(
+      <MemoryRouter initialEntries={[`/quick-entry?action=add-fuel&vin=${CAR_VIN}`]}>
+        <QuickEntry />
+      </MemoryRouter>,
+    )
 
     expect(screen.getByText('form:fuel')).toBeInTheDocument()
   })

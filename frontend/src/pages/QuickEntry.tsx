@@ -144,6 +144,12 @@ export default function QuickEntry() {
   }, [vehicles])
 
   const selectedVehicle = vehicles.find(v => v.vin === selectedVin)
+  // A link's vin that isn't one of these (a typo, or a sold vehicle) gets dropped
+  // once the list is in, so the picker asks instead of showing a menu for nothing.
+  // A one-vehicle account just lands on its own.
+  if (!isLoading && !isError && selectedVin && !selectedVehicle) {
+    setSelectedVin(vehicles.length === 1 ? vehicles[0].vin : '')
+  }
   // The vehicle page's rule, so a fifth wheel offers propane here as it does
   // there, and no fuel or mileage.
   const kinds = vehicleLogKinds(selectedVehicle)
