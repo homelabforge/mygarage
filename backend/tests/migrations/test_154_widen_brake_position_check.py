@@ -7,6 +7,7 @@ rebuild, so most of this is about what has to survive it.
 """
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -61,8 +62,9 @@ def _build_old_create_all(engine: Engine) -> None:
             assert isinstance(table, Table)
             ddl = str(CreateTable(table).compile(dialect=engine.dialect))
             if model is not BrakeAxle:
-                assert _NEW_LIST in ddl, model.__tablename__
-                ddl = ddl.replace(_NEW_LIST, _OLD_LIST)
+                # The model's list has grown since (169), so swap whatever it says now.
+                ddl, swapped = re.subn(r"position IN \([^)]*\)", f"position IN {_OLD_LIST}", ddl)
+                assert swapped == 1, model.__tablename__
             conn.exec_driver_sql(ddl)
             for index in table.indexes:
                 conn.execute(CreateIndex(index))
