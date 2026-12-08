@@ -123,3 +123,20 @@ def test_the_distance_axis_renders_in_the_callers_unit():
 def test_tire_history_still_exports_the_formatter():
     assert tire_history.format_km is format_km
     assert tire_history.distance_formatter is not None
+
+
+def test_a_trailer_tracks_no_distance() -> None:
+    axes = VehicleAxes.for_vehicle("distance", False, vehicle_type="FifthWheel")
+    assert axes.captured == () and axes.untracked
+    assert axes.primary.kind == "distance" and not axes.tracks("distance")
+
+
+def test_a_trailer_tracks_no_hours_either() -> None:
+    for unit, secondary in (("hours", False), ("distance", True)):
+        axes = VehicleAxes.for_vehicle(unit, secondary, vehicle_type="Trailer")
+        assert axes.captured == () and axes.untracked
+
+
+def test_a_motor_vehicle_still_tracks_distance() -> None:
+    axes = VehicleAxes.for_vehicle("distance", False, vehicle_type="Car")
+    assert [a.kind for a in axes.captured] == ["distance"] and not axes.untracked

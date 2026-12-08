@@ -1509,6 +1509,7 @@ class TireService:
             vehicle.usage_unit if vehicle is not None else None,
             vehicle.secondary_usage_enabled if vehicle is not None else None,
             format_distance,
+            vehicle_type=vehicle.vehicle_type if vehicle is not None else None,
         )
 
     @staticmethod

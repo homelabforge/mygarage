@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Literal
 
+from app.constants.wheel_layouts import TRAILER_TYPES
 from app.models.tire import TireMountPeriod, TireReading
 from app.utils.hours_formatting import format_hours
 from app.utils.hours_tolerance import hours_above, hours_below
@@ -127,7 +128,8 @@ class VehicleAxes:
     `primary` is what distance and wear are computed on: distance whenever the
     vehicle tracks it (tread wears with distance rolled, and an hour meter also
     counts idling). `captured` is every axis it tracks, recorded and checked
-    on each write.
+    on each write. A trailer captures nothing (`untracked`), and its `primary`
+    stays distance so a response still names an axis.
     """
 
     primary: UsageAxis
@@ -137,20 +139,33 @@ class VehicleAxes:
         """Whether the vehicle records this axis."""
         return any(axis.kind == kind for axis in self.captured)
 
+    @property
+    def untracked(self) -> bool:
+        """Whether the vehicle records no axis at all, like a trailer."""
+        return not self.captured
+
     @classmethod
     def for_vehicle(
         cls,
         usage_unit: str | None,
         secondary_usage_enabled: bool | None,
         format_distance: DistanceFormatter = format_km,
+        *,
+        vehicle_type: str | None = None,
     ) -> VehicleAxes:
-        """The axes for a vehicle's usage settings, distance first."""
+        """The axes for a vehicle's usage settings, distance first.
+
+        A trailer has no odometer and no hour meter, whatever its usage
+        settings say, so it captures neither.
+        """
         captured: list[UsageAxis] = []
-        if tracks_distance(usage_unit, secondary_usage_enabled):
-            captured.append(DISTANCE.with_fmt(format_distance))
-        if tracks_hours(usage_unit, secondary_usage_enabled):
-            captured.append(HOURS)
-        return cls(primary=captured[0], captured=tuple(captured))
+        if vehicle_type not in TRAILER_TYPES:
+            if tracks_distance(usage_unit, secondary_usage_enabled):
+                captured.append(DISTANCE.with_fmt(format_distance))
+            if tracks_hours(usage_unit, secondary_usage_enabled):
+                captured.append(HOURS)
+        primary = captured[0] if captured else DISTANCE.with_fmt(format_distance)
+        return cls(primary=primary, captured=tuple(captured))
 
     @classmethod
     def distance_only(cls, format_distance: DistanceFormatter = format_km) -> VehicleAxes:

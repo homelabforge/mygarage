@@ -215,7 +215,7 @@ class VehicleWheels:
 
     @property
     def brakes_tracked(self) -> bool:
-        """False for a trailer whose Brake Type says it has none."""
+        """False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise."""
         return self.default_brake_type != "none"
 
 
