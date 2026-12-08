@@ -1635,7 +1635,7 @@
     {
       "path": "src/components/MobileQuickEntryGate.tsx",
       "disposition": "no unit behaviour",
-      "digest": "ce6d068cd7fe8d71c378a2774dd489b976f38f3058f8368289090199b2aabf24",
+      "digest": "ff1c1f80985301c7d8d47806d7c11b9ae5d78d42aff4ab88c1d60200b166edca",
       "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-07 (login-off Quick Entry first): with no signed-in user the gate reads this browser's own setting (utils/quickEntryFirst) and flag key; no quantity, conversion or unit label added."
     },
     {
@@ -4084,7 +4084,7 @@
     {
       "path": "src/pages/QuickEntry.tsx",
       "disposition": "audited",
-      "digest": "7ee55bb9bfff7548ea9a499a2e552074573b1f20e251567f0e5ec120ce2fc550",
+      "digest": "7220fce1987bcaacc4ba5b985f095aa1bac7d3c32f7bcd10e6d3200aca8bdfce",
       "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 4 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. 2026-09-24 (Quick Entry parity): the actions come from vehicleLogKinds and add the propane and DEF forms; no quantity is read or shown here. 2026-09-24 (#172 per-vehicle distance unit): the open form sits in EntryUnitSession, which captures the selected vehicle's odometer unit on mount (lazy state, never an effect) and holds it until the form closes, so a background refetch cannot reinterpret typed text. Pinned in pages/__tests__/QuickEntry.unitSession.test.tsx. 2026-10-02 (lenient-vocabulary-reads H3): the service form gets selectedVehicle.vehicle_type without a cast, and an unknown (null) type is offered the motorized buttons through vehicleLogKinds. EntryUnitSession and the odometer unit it holds are untouched; no quantity, unit or conversion code changed. 2026-10-31 (b11 T7): EntryUnitSession is gone, superseding the notes above; each form that converts units pins itself through withUnitSession (R4, G5a-77), and HoursRecordForm reads no units. The modal block is a live VehicleUnitScope still keyed on entry and vin, so a deep link that swaps the vehicle remounts the open form in the new vehicle's unit. Pinned in pages/__tests__/QuickEntry.unitSession.test.tsx. 2026-11-01 (b12 T2): accent text moves off the base accent so it stays readable in light mode (G2a-31): 4 accent text classes to text-(--accent-fg). Class names only; no conversion, unit label or quantity changed. 2026-11-22 (#305, #308 iOS safe area): the header's padding adds the safe-area insets to its old px-4 py-3. Class names and CSS offsets only; no quantity, unit label or conversion touched. 2026-12-07 (quick entry T7): adds the tire check, brakes, note and spot rental entries, the ACTION_ALIASES deep-link table read through entryForAction, one logs() gate for the buttons and the open entry, and the OfflineBanner under the header. The tire check and brake log render through QuickTireCheck / QuickBrakeLog inside the same keyed VehicleUnitScope, so their drawers (withUnitSession) take the vehicle's odometer unit as the other forms do; NoteForm and SpotRentalForm read no units. No quantity, conversion or unit label in this file changed. 2026-12-07 (quick entry fix wave F-7): a link the chosen vehicle can't log is dropped once the vehicle is known. No quantity, conversion or unit label changed. 2026-12-07 (phone testing): a link vin that is none of the loaded vehicles is dropped (a one-vehicle account lands on its own). Vehicle selection only; no quantity, conversion or unit label changed. 2026-12-07 (login-off Quick Entry first): the session flag is set with sign-in off too, under this browser's key (quickEntryRedirectKey); no quantity, conversion or unit label changed.",
       "tests": [
         "pages/__tests__/QuickEntry.unitSession.test.tsx",
@@ -4813,7 +4813,7 @@
     {
       "path": "src/utils/quickEntryFirst.ts",
       "disposition": "no unit behaviour",
-      "digest": "409f26fb61b7e591ed155cd4af9750ecbc35da4d403bef64071dfe08a907f1e7",
+      "digest": "277b79fa7f44be3ac3b8ff625351225d539e9a90aa9d37494b9ed766c3fc3fe2",
       "reason": "no unit behaviour: the login-off 'Quick Entry first' on/off flag in localStorage and the once-a-session redirect key; no quantity. First reviewed 2026-12-07."
     },
     {

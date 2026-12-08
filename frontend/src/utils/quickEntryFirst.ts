@@ -32,3 +32,25 @@ export function rememberDeviceQuickEntryFirst(enabled: boolean): boolean {
 export function quickEntryRedirectKey(userId: number | null | undefined): string {
   return userId == null ? 'qe_redirected:device' : `qe_redirected:${userId}`
 }
+
+/** Sets that flag. A browser that won't keep it just doesn't remember the trip. */
+export function markQuickEntryVisited(userId: number | null | undefined): void {
+  try {
+    sessionStorage.setItem(quickEntryRedirectKey(userId), '1')
+  } catch {
+    // Nothing to keep it in.
+  }
+}
+
+/**
+ * Whether this session already went to Quick Entry. Storage that can't be read
+ * can't be written either, so it counts as yes: otherwise every trip back to
+ * Dashboard would bounce the phone to Quick Entry again.
+ */
+export function visitedQuickEntry(userId: number | null | undefined): boolean {
+  try {
+    return sessionStorage.getItem(quickEntryRedirectKey(userId)) !== null
+  } catch {
+    return true
+  }
+}

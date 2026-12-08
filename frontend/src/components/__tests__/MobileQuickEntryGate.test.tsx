@@ -65,6 +65,20 @@ describe('MobileQuickEntryGate', () => {
     expect(screen.getByText('Dashboard Content')).toBeInTheDocument()
   })
 
+  // Quick Entry can't leave its flag either, so sending the phone there again
+  // would bounce it back from every trip to the dashboard.
+  it('renders Dashboard when the browser keeps nothing', () => {
+    const refuse = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError')
+    })
+    try {
+      setup(mobileUser, true)
+      expect(screen.getByText('Dashboard Content')).toBeInTheDocument()
+    } finally {
+      refuse.mockRestore()
+    }
+  })
+
   it('ignores the device setting for a signed-in user', () => {
     localStorage.setItem('mygarage:quick-entry-first', '1')
     setup({ id: 42, mobile_quick_entry_enabled: false }, true)

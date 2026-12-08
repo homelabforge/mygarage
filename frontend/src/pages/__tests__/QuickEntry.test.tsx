@@ -493,4 +493,20 @@ describe('QuickEntry marks the session', () => {
 
     expect(sessionStorage.getItem('qe_redirected:device')).toBe('1')
   })
+
+  // A private window or blocked site data throws on any storage write.
+  it('still opens when the browser keeps nothing', () => {
+    h.user = null
+    h.vehicles = [vehicle({})]
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('SecurityError')
+    })
+    try {
+      renderAt()
+
+      expect(offered()).toEqual(CAR_OFFERS)
+    } finally {
+      refuse.mockRestore()
+    }
+  })
 })

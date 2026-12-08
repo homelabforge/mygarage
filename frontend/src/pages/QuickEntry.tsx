@@ -35,7 +35,7 @@ import { useQuickEntryVehicles } from '../hooks/queries/useQuickEntryVehicles'
 import { vehicleLabel } from '../utils/vehicleLabel'
 import { withBase } from '../utils/basePath'
 import { fillUpKind, vehicleLogKinds, type VehicleLogKinds } from '../utils/vehicleLogKinds'
-import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
+import { markQuickEntryVisited } from '../utils/quickEntryFirst'
 import { VehicleUnitScope } from '../contexts/VehicleUnitScope'
 
 export type EntryType =
@@ -120,7 +120,7 @@ export default function QuickEntry() {
   // Session flag so returning to "/" renders Dashboard, not another redirect.
   // With sign-in off it's this browser's.
   useEffect(() => {
-    sessionStorage.setItem(quickEntryRedirectKey(user?.id), '1')
+    markQuickEntryVisited(user?.id)
   }, [user?.id])
 
   // Deep links / PWA shortcuts: /quick-entry?action=add-fuel|tires|note|...&vin=...
