@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.constants.fuel import has_def_capacity, is_diesel_vehicle
+from app.constants.wheel_layouts import TRAILER_TYPES
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleCreate, VehicleUpdate
@@ -88,6 +89,15 @@ def _apply_identity_change(vehicle: Vehicle, update_data: dict[str, Any]) -> Non
         update_data["identifier"] = None
     elif not value:
         raise HTTPException(status_code=422, detail=f"An identifier is required for '{kind}'")
+
+
+def _type_change_moves_brakes(old: str | None, new: str | None) -> bool:
+    """Whether a type change can move the brakes: into or out of a trailer type.
+
+    A trailer's axles and brakes come from its trailer details and a motor
+    vehicle's don't, so only these changes can leave a brake reminder stale.
+    """
+    return old != new and (old in TRAILER_TYPES or new in TRAILER_TYPES)
 
 
 class VehicleService:
@@ -167,6 +177,25 @@ class VehicleService:
         from app.services.inspection_schedule_service import resync_vehicle
 
         await resync_vehicle(self.db, vin, force_reactivate=force_reactivate)
+
+    async def _resync_brakes(self, vehicle: Vehicle) -> None:
+        """Bring the brake reminders in step after a type change into or out of a trailer.
+
+        Runs after the vehicle's own commit, in its own transaction. A failure
+        only logs, since the type change is already saved.
+        """
+        from app.services.brake_service import BrakeService
+
+        vin = vehicle.vin
+        try:
+            await BrakeService(self.db).resync_after_type_change(vin)
+        except Exception as e:
+            await self.db.rollback()
+            logger.error(
+                "Brake reminder sync failed for %s: %s", sanitize_for_log(vin), sanitize_for_log(e)
+            )
+            # The rollback expired the saved vehicle, and the response still reads it.
+            await self.db.refresh(vehicle)
 
     async def create_vehicle(
         self, vehicle_data: VehicleCreate, current_user: User | None
@@ -300,6 +329,7 @@ class VehicleService:
             # OWNER-only (D-2): a write-share may add child records but must not
             # mutate the vehicle row itself.
             vehicle = await get_vehicle_for_owner_or_403(vin, current_user, self.db)
+            old_type = vehicle.vehicle_type
 
             # Update fields (only fields explicitly present in the payload)
             update_data = vehicle_data.model_dump(exclude_unset=True)
@@ -341,6 +371,8 @@ class VehicleService:
                 await self._resync_inspection(vehicle.vin, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
                 await self._resync_inspection(vehicle.vin, force_reactivate=False)
+            if _type_change_moves_brakes(old_type, vehicle.vehicle_type):
+                await self._resync_brakes(vehicle)
 
             return vehicle
 

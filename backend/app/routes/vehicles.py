@@ -70,18 +70,17 @@ async def _validate_tow_vehicle_vin(
     return tow_vin
 
 
-async def _flush_trailer(
+async def _sync_brakes_if_changed(
     db: AsyncSession,
     vin: str,
     trailer: TrailerDetails,
     before: tuple[int | None, str | None],
 ) -> None:
-    """Flush a trailer details write, then sync the brake reminders if the axles or brakes changed.
+    """Sync the brake reminders when a flushed trailer write changed the axle count or Brake Type.
 
     `before` is the axle count and Brake Type as read under the vehicle lock.
     The caller commits once after, so a failed sync takes the write with it.
     """
-    await db.flush()
     if (trailer.axle_count, trailer.brake_type) != before:
         await BrakeService(db).sync_trailer_brakes(vin)
 
@@ -442,8 +441,21 @@ async def create_trailer_details(
         )
         trailer = TrailerDetails(**payload)
         db.add(trailer)
+        try:
+            await db.flush()
+        except IntegrityError as e:
+            # Only the insert's own failure means the row is already there.
+            await db.rollback()
+            logger.error(
+                "Database constraint violation creating trailer details for %s: %s",
+                sanitize_for_log(vin),
+                sanitize_for_log(str(e)),
+            )
+            raise HTTPException(
+                status_code=409, detail=f"Trailer details already exist for VIN {vin}"
+            ) from e
         # No row yet, so the axle count and Brake Type were both unset.
-        await _flush_trailer(db, vin, trailer, (None, None))
+        await _sync_brakes_if_changed(db, vin, trailer, (None, None))
         await db.commit()
         await db.refresh(trailer)
 
@@ -453,14 +465,6 @@ async def create_trailer_details(
 
     except HTTPException:
         raise
-    except IntegrityError as e:
-        await db.rollback()
-        logger.error(
-            "Database constraint violation creating trailer details for %s: %s",
-            sanitize_for_log(vin),
-            sanitize_for_log(str(e)),
-        )
-        raise HTTPException(status_code=409, detail=f"Trailer details already exist for VIN {vin}")
     except OperationalError as e:
         await db.rollback()
         logger.error(
@@ -510,7 +514,8 @@ async def update_trailer_details(
         for field, value in update_data.items():
             setattr(trailer, field, value)
 
-        await _flush_trailer(db, vin, trailer, before)
+        await db.flush()
+        await _sync_brakes_if_changed(db, vin, trailer, before)
         await db.commit()
         await db.refresh(trailer)
 

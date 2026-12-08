@@ -678,7 +678,28 @@ class BrakeService:
         wheels = await vehicle_wheels(self.db, vin)
         if not wheels.is_trailer:
             return
-        vehicle = await self.db.get(Vehicle, vin)
+        await self._sync_without_news(vin, wheels)
+
+    async def resync_after_type_change(self, vin: str) -> None:
+        """Bring the axle reminders in step after the vehicle became, or stopped being, a trailer.
+
+        For the vehicle PUT, after its own commit: takes the vehicle lock,
+        syncs every axle for whatever the vehicle is now (no pad news, as in
+        `sync_trailer_brakes`, and a motor vehicle gets the motor rules), then
+        commits. Raises on failure; the caller logs it, since the type change
+        is already saved.
+        """
+        await lock_vehicle_for_write(self.db, vin)
+        await self._sync_without_news(vin, await vehicle_wheels(self.db, vin))
+        await self.db.commit()
+
+    async def _sync_without_news(self, vin: str, wheels: VehicleWheels) -> None:
+        """Every axle's reminder from what's stored now, with no pad news. No lock, no commit.
+
+        The vehicle row is read fresh, since a copy the session already holds
+        can predate the caller's lock.
+        """
+        vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
         assert vehicle is not None, "vehicle_wheels just found it"
         axes = VehicleAxes.for_vehicle(
             vehicle.usage_unit, vehicle.secondary_usage_enabled, vehicle_type=vehicle.vehicle_type
