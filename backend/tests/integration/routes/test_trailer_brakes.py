@@ -27,9 +27,11 @@ from app.constants.wheel_layouts import VehicleWheels
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.reminder import Reminder
 from app.models.vehicle import Vehicle
+from app.schemas.vehicle import VehicleUpdate
 from app.services.brake_service import BrakeService
 from app.services.usage_axis import NO_USAGE_ON_TRAILER, VehicleAxes
 from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_service import VehicleService
 from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -1426,5 +1428,34 @@ async def test_a_failed_type_change_sync_keeps_the_type_change(
             assert stored.scalar_one() == "FifthWheel"
         # The lock's transaction ended, so the next write can take its own.
         await _trailer(client, auth_headers, vin, brake_type="Electric")
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_the_type_change_sync_reads_the_old_type_fresh(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The certificate import loads the vehicle before a read of up to 90 s, so the
+    # type can change under the copy the session holds.
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        held = await db_session.get(Vehicle, vin)
+        assert held is not None and held.vehicle_type == "Car"
+        async with test_sessionmaker() as other:
+            await other.execute(
+                update(Vehicle).where(Vehicle.vin == vin).values(vehicle_type="FifthWheel")
+            )
+            await other.commit()
+
+        synced = _record_syncs(monkeypatch, method="resync_after_type_change")
+        await VehicleService(db_session).update_vehicle(
+            vin, VehicleUpdate(vehicle_type="Truck"), None
+        )
+        # FifthWheel to Truck is out of a trailer, whatever the held copy said.
+        assert synced == [vin]
     finally:
         await _drop(db_session, vin)

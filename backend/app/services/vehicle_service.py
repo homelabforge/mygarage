@@ -337,6 +337,9 @@ class VehicleService:
             # OWNER-only (D-2): a write-share may add child records but must not
             # mutate the vehicle row itself.
             vehicle = await get_vehicle_for_owner_or_403(vin, current_user, self.db)
+            # Off the row, not the copy the session holds: the certificate import
+            # loads it before a read of up to 90 s, and the type can change meanwhile.
+            await self.db.refresh(vehicle)
             old_type = vehicle.vehicle_type
 
             # Update fields (only fields explicitly present in the payload)
