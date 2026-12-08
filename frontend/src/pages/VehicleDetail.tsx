@@ -592,8 +592,9 @@ function VehicleDetailPage() {
 
   // A sub-tab that goes away while open (Tires after a none layout, Brakes after a
   // Brake Type change) falls back to the first one left. It waits for the vehicle,
-  // since vehicleLogKinds(null) hides both and ?tab=tires would bounce. LiveLink
-  // waits on its own fetch, so it's skipped.
+  // since vehicleLogKinds(null) hides both and ?tab=tires would bounce, and the page
+  // remounts per vin so that vehicle is always this one. LiveLink waits on its own
+  // fetch, so it's skipped.
   const activeSubTabHidden =
     vehicle != null &&
     activePrimaryTab !== 'livelink' &&

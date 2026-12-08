@@ -58,7 +58,7 @@ describe('VehicleFieldsDrawer wheel layout', () => {
     mockedUpdate.mockResolvedValue(motorcycle)
   })
 
-  it('names the automatic layout, then offers all six, for any vehicle type', () => {
+  it('names the automatic layout, then offers all six, for any motor vehicle type', () => {
     renderDrawer(motorcycle)
     const options = Array.from(layoutSelect().options).map((o) => [o.value, o.textContent])
     expect(options).toEqual([
@@ -153,7 +153,7 @@ describe('VehicleFieldsDrawer wheel layout on a trailer', () => {
     expect(options.filter(([value]) => value?.startsWith('trailer_'))).toEqual([])
   })
 
-  it('offers a vehicle whose type the app does not know the full list', () => {
+  it('offers the full list to a vehicle whose type the app does not know', () => {
     // Guard, passes at t=0: an unknown type reads as null, which counts as motorized.
     // Mutant: read a null type as a trailer.
     renderDrawer({ ...truck, vehicle_type: null })
