@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import { useSupplies } from '../../hooks/queries/useSupplies'
@@ -168,6 +168,8 @@ describe('ServiceVisitForm: supplies used', () => {
     const partsSuppliesRow = screen.getByText('service.suppliesTotal:').closest('div') as HTMLElement
     expect(within(partsSuppliesRow).getByText('common:supplies.estimated')).toBeInTheDocument()
     expect(screen.getByText('service.partsEstimated')).toBeInTheDocument()
+    // The vehicle fetch answers with no usage unit, so distance stays and nothing changes.
+    await act(async () => {})
   })
 
   it('removes a supply usage row and sends an empty supplies_used array', async () => {

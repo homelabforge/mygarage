@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { act, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { Recall } from '../../types/recall'
@@ -76,6 +76,10 @@ function renderList(): void {
 }
 
 const markActive = (): HTMLElement => screen.getByRole('button', { name: 'Mark as active' })
+// The list fetches the vehicle on mount. This one has no make or model, so no
+// CarComplaints link shows and nothing on screen changes. This lets the load
+// land inside act.
+const vehicleSettled = (): Promise<void> => act(async () => {})
 const HINT = 'Unlink it on the service visit to reopen.'
 
 beforeEach(() => {
@@ -86,7 +90,7 @@ beforeEach(() => {
 })
 
 describe('RecallList: a recall a service visit fixed', () => {
-  it('shows the visit date as a day, links to the item, and blocks Mark active with the hint', () => {
+  it('shows the visit date as a day, links to the item, and blocks Mark active with the hint', async () => {
     serve([{ ...base, is_resolved: true, resolved_at: '2026-11-03T18:00:00', resolved_via: 'service_visit', linked_visit: LINK } as unknown as Recall])
     renderList()
 
@@ -96,24 +100,27 @@ describe('RecallList: a recall a service visit fixed', () => {
     expect(markActive()).toHaveAttribute('title', HINT)
     expect(screen.getByText(HINT)).toBeInTheDocument()
     expect(markActive()).toHaveAccessibleDescription(HINT)
+    await vehicleSettled()
   })
 
-  it('without a vendor the sentence just ends at the date', () => {
+  it('without a vendor the sentence just ends at the date', async () => {
     serve([{ ...base, is_resolved: true, resolved_at: '2026-11-03T18:00:00', resolved_via: 'service_visit', linked_visit: { ...LINK, vendor_name: null } } as unknown as Recall])
     renderList()
 
     expect(screen.getByRole('link', { name: 'Resolved at the service visit on Nov 3, 2026' })).toBeInTheDocument()
+    await vehicleSettled()
   })
 
-  it('keys on the link, not resolved_via: a linked recall resolved by hand is still blocked', () => {
+  it('keys on the link, not resolved_via: a linked recall resolved by hand is still blocked', async () => {
     serve([{ ...base, is_resolved: true, resolved_at: '2026-11-03T18:00:00', resolved_via: 'manual', linked_visit: LINK } as unknown as Recall])
     renderList()
 
     expect(screen.getByRole('link', { name: /Resolved at the service visit on Nov 3, 2026/ })).toBeInTheDocument()
     expect(markActive()).toBeDisabled()
+    await vehicleSettled()
   })
 
-  it('beside it, an unlinked service_visit recall keeps its timestamp and can be reopened', () => {
+  it('beside it, an unlinked service_visit recall keeps its timestamp and can be reopened', async () => {
     serve([
       { ...base, is_resolved: true, resolved_at: '2026-11-03T18:00:00', resolved_via: 'service_visit', linked_visit: LINK } as unknown as Recall,
       { ...base, id: 2, component: 'Brakes', is_resolved: true, resolved_at: '2026-03-01T12:00:00', resolved_via: 'service_visit', linked_visit: null } as unknown as Recall,
@@ -126,6 +133,7 @@ describe('RecallList: a recall a service visit fixed', () => {
     expect(screen.getByText('Mar 1, 2026')).toBeInTheDocument()
     expect(screen.getAllByText(/Resolved at the service visit/)).toHaveLength(1)
     expect(screen.getAllByText(HINT)).toHaveLength(1)
+    await vehicleSettled()
   })
 
   it('following the link lands on the service tab with the visit and item', async () => {
@@ -140,7 +148,7 @@ describe('RecallList: a recall a service visit fixed', () => {
 })
 
 describe('RecallList: a recall with no component or summary', () => {
-  it('titles it "Unnamed recall" and drops its empty Summary block; a full one beside it keeps both', () => {
+  it('titles it "Unnamed recall" and drops its empty Summary block; a full one beside it keeps both', async () => {
     serve([{ ...base, id: 2, component: null, summary: null } as unknown as Recall, base])
     renderList()
 
@@ -149,5 +157,6 @@ describe('RecallList: a recall with no component or summary', () => {
     // One Summary label, the full recall's.
     expect(screen.getAllByText('Summary')).toHaveLength(1)
     expect(within(screen.getByText('Summary').parentElement as HTMLElement).getByText('Inflator may rupture')).toBeInTheDocument()
+    await vehicleSettled()
   })
 })

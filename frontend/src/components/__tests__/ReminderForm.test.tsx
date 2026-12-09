@@ -54,6 +54,11 @@ const reminder = {
  */
 const CURRENT_KM = 241363.99
 
+// Saving flips the submit button to "saving" and back once the mutation
+// settles. Waiting for it to come back lets the save's last updates land
+// inside the test.
+const saveSettled = (label: string): Promise<HTMLElement> => screen.findByRole('button', { name: label })
+
 beforeEach(() => vi.clearAllMocks())
 
 describe('ReminderForm — create vs update routing (SDQ-C)', () => {
@@ -64,6 +69,7 @@ describe('ReminderForm — create vs update routing (SDQ-C)', () => {
     await user.type(screen.getByLabelText('common:title *'), 'Oil change')  // type defaults to 'date' → due-date field shows
     fireEvent.change(screen.getByLabelText('reminder.dueDate *'), { target: { value: '2026-06-01' } })
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await saveSettled('common:create')
     await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     // strict payload — a date-type reminder leaves due_mileage_km/due_hours/notes undefined (never objectContaining, LD6)
     expect(createMock.mock.calls[0][0]).toStrictEqual({
@@ -77,6 +83,7 @@ describe('ReminderForm — create vs update routing (SDQ-C)', () => {
     const onSuccess = vi.fn()
     render(<ReminderForm vin="V1" reminder={reminder} currentMileage={null} onClose={vi.fn()} onSuccess={onSuccess} />)
     fireEvent.click(screen.getByRole('button', { name: 'common:update' }))
+    await saveSettled('common:update')
     await vi.waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
     // The unused targets and the empty notes post null, which on an update is
     // "none"; undefined would keep whatever was stored.
@@ -121,6 +128,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
     fillMinimal()
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await saveSettled('common:create')
 
     await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     const alert = await screen.findByRole('alert')
@@ -133,6 +141,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
     fillMinimal()
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await saveSettled('common:create')
 
     await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => expect(screen.getByText('Failed to reminder.saveAction. Network Error')).toBeInTheDocument())
@@ -162,6 +171,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
     fillMinimal()
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await saveSettled('common:create')
 
     await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     // The mapped field still gets its own message...
@@ -187,6 +197,7 @@ describe('ReminderForm — server-side error wiring (Task 10 addendum)', () => {
     render(<ReminderForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
     fillMinimal()
     fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await saveSettled('common:create')
 
     await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Failed to reminder.saveAction. Please check your input.')).toBeInTheDocument()
@@ -444,6 +455,7 @@ describe('ReminderForm: clearing on edit', () => {
     const group = screen.getByRole('group', { name: 'reminder.reminderType' })
     await user.click(within(group).getByRole('button', { name: /reminderForm\.typeDate\b/ }))
     fireEvent.click(screen.getByRole('button', { name: 'common:update' }))
+    await saveSettled('common:update')
     await vi.waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
     // Left out, the old target stayed on a date-only reminder, and a smart
     // reminder switched from mileage to hours kept both and got a 422.
@@ -457,6 +469,7 @@ describe('ReminderForm: clearing on edit', () => {
     const group = screen.getByRole('group', { name: 'reminder.reminderType' })
     await user.click(within(group).getByRole('button', { name: /reminderForm\.typeMileage\b/ }))
     fireEvent.click(screen.getByRole('button', { name: 'common:update' }))
+    await saveSettled('common:update')
     await vi.waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
     // The hidden date field keeps its value across the switch; posted, it left
     // a mileage reminder overdue on a date the user had removed.
@@ -469,6 +482,7 @@ describe('ReminderForm: clearing on edit', () => {
     render(<ReminderForm vin="V1" reminder={noted} currentMileage={null} onClose={vi.fn()} onSuccess={vi.fn()} />)
     await user.clear(document.getElementById('reminder-notes') as HTMLTextAreaElement)
     fireEvent.click(screen.getByRole('button', { name: 'common:update' }))
+    await saveSettled('common:update')
     await vi.waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
     expect(updateMock.mock.calls[0][0].notes).toBeNull()
   })

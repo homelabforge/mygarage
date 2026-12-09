@@ -10,23 +10,6 @@ const SRC = resolve(__dirname, '..')
 // Files that still print act() warnings, relative to src/. Each cleanup task
 // takes its files off; nothing new goes on.
 export const ACT_WARNING_ALLOWLIST: ReadonlySet<string> = new Set([
-  'components/__tests__/DocumentUpload.test.tsx',
-  'components/__tests__/FuelRecordList.test.tsx',
-  'components/__tests__/LineItemEditor.combobox.test.tsx',
-  'components/__tests__/PhotoUpload.test.tsx',
-  'components/__tests__/RecallList.linkedVisit.test.tsx',
-  'components/__tests__/RecallList.test.tsx',
-  'components/__tests__/ReminderForm.test.tsx',
-  'components/__tests__/ServiceVisitForm.lineItemValidation.test.tsx',
-  'components/__tests__/ServiceVisitForm.supplies.test.tsx',
-  'components/__tests__/ServiceVisitForm.typedNumbers.test.tsx',
-  'components/__tests__/ServiceVisitList.recallWarranty.test.tsx',
-  'components/__tests__/ServiceVisitList.test.tsx',
-  'components/__tests__/TaxRecordForm.country.test.tsx',
-  // Races: Drawer's rAF update sometimes lands inside the test's setTimeout(0).
-  'components/__tests__/TollTagForm.test.tsx',
-  'components/__tests__/VendorSearch.test.tsx',
-  'components/brakes/__tests__/BrakeList.test.tsx',
   'components/notifications/__tests__/TelegramConfig.test.tsx',
   'components/tabs/__tests__/SettingsSystemTab.test.tsx',
   'hooks/__tests__/useUnitPreference.precedence.test.tsx',

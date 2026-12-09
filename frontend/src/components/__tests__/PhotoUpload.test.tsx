@@ -169,6 +169,8 @@ describe('PhotoUpload mid-upload', () => {
     expect(onClose).not.toHaveBeenCalled()
 
     finish({ data: {} })
+    // The button goes back to Upload once the upload lands.
+    await screen.findByRole('button', { name: 'photoUpload.uploadBtn' })
     await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
     expect(onClose).toHaveBeenCalledTimes(1)
   })

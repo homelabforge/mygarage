@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import { useSupplies } from '../../hooks/queries/useSupplies'
@@ -136,7 +136,7 @@ describe('ServiceVisitForm — the line-item constraints that replaced native on
     } as unknown as ReturnType<typeof useSupplies>)
   })
 
-  it('the real nested inputs carry no native constraint either', () => {
+  it('the real nested inputs carry no native constraint either', async () => {
     // The structural sweep in ServiceVisitForm.validation.test.tsx runs with
     // LineItemEditor MOCKED, so it enumerates a tree these inputs are not in.
     // This one renders them for real. `required` is a bare JSX boolean with no
@@ -152,6 +152,8 @@ describe('ServiceVisitForm — the line-item constraints that replaced native on
       )
     )
     expect(offenders.map((el) => el.id || el.getAttribute('aria-label'))).toEqual([])
+    // The vehicle fetch answers with no usage unit, so distance stays and nothing changes.
+    await act(async () => {})
   })
 
   it('refuses a recurring reminder with both a distance and an hours interval (codex FE R1-F2)', async () => {

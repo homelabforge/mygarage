@@ -107,10 +107,12 @@ beforeEach(() => {
 afterEach(() => setActiveLocale('en'))
 
 describe('ServiceVisitForm: numbers read in the user language', () => {
-  it('finds the line-item description and cost by their labels', () => {
+  it('finds the line-item description and cost by their labels', async () => {
     render(<ServiceVisitForm vin="TEST123" onClose={vi.fn()} onSuccess={vi.fn()} />)
     expect(screen.getByLabelText(/lineItemEditor\.misc\.descriptionLabel/)).toBe(description())
     expect(screen.getByLabelText('lineItemEditor.costPartsLabor')).toHaveAttribute('inputmode', 'decimal')
+    // The vehicle tracks hours too, so its hours box shows once the vehicle fetch lands.
+    await screen.findByLabelText(/common:engineHours/)
   })
 
   it('de: a 12,50 line-item cost saves 12.5', async () => {

@@ -228,6 +228,9 @@ describe('TollTagForm: tags saved off the list', () => {
     expect(control<HTMLSelectElement>('toll_country').value).toBe('US')
     expect(control<HTMLSelectElement>('toll_system').value).toBe(OTHER)
     expect(control<HTMLInputElement>('toll_system_other').value).toBe('PikePass')
+    // The drawer slides in on the next frame. Let that land first, or it can
+    // land in the timeout below, outside act.
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveClass('translate-x-0'))
     // setFocus focuses on a setTimeout, so let one pass before checking it didn't.
     await new Promise((r) => setTimeout(r, 0))
     expect(nameInput()).not.toHaveFocus()

@@ -4,7 +4,7 @@
  * other code; without a profile, the plain list in the contract's order.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import { TAX_TYPE_VALUES } from '../../schemas/tax'
 
@@ -50,16 +50,22 @@ beforeEach(() => {
   state.profile = undefined
 })
 
+// The form fetches the vehicle's registration country on mount. The country
+// here comes from the stand-in above, so the answer changes nothing on screen.
+// This lets it land inside act.
+const vehicleCountrySettled = (): Promise<void> => act(async () => {})
+
 describe('TaxRecordForm — tax types by country (#211)', () => {
-  it('without a profile offers every code in the contract order', () => {
+  it('without a profile offers every code in the contract order', async () => {
     render(<TaxRecordForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
     const select = screen.getByLabelText('taxRecordForm.type') as HTMLSelectElement
     const values = Array.from(select.options).filter((o) => o.value !== '').map((o) => o.value)
     expect(values).toEqual([...TAX_TYPE_VALUES])
     expect(optionLabels()[0]).toBe('forms:taxTypes.registration')
+    await vehicleCountrySettled()
   })
 
-  it("with the French profile puts the country's types first, with their national names", () => {
+  it("with the French profile puts the country's types first, with their national names", async () => {
     state.country = 'FR'
     state.profile = FR_PROFILE
     render(<TaxRecordForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
@@ -74,5 +80,6 @@ describe('TaxRecordForm — tax types by country (#211)', () => {
     // The rest follow, once each: every code is offered.
     expect(labels).toHaveLength(TAX_TYPE_VALUES.length)
     expect(labels).toContain('forms:taxTypes.propertyTax')
+    await vehicleCountrySettled()
   })
 })
