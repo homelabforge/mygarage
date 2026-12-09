@@ -4287,6 +4287,14 @@
             ],
             "title": "Rolling Avg 6M"
           },
+          "service_category_breakdown": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ServiceCategoryCost"
+            },
+            "title": "Service Category Breakdown",
+            "type": "array"
+          },
           "service_count": {
             "default": 0,
             "title": "Service Count",
@@ -20396,6 +20404,32 @@
           "unreadable_keys"
         ],
         "title": "SecretsStatusResponse",
+        "type": "object"
+      },
+      "ServiceCategoryCost": {
+        "description": "One service category's share of a vehicle's service cost.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "Maintenance",
+              "Inspection",
+              "Collision",
+              "Upgrades",
+              "Detailing"
+            ],
+            "title": "Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "amount"
+        ],
+        "title": "ServiceCategoryCost",
         "type": "object"
       },
       "ServiceDescriptionsResponse": {

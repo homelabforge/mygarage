@@ -106,7 +106,7 @@ function analyticsWith(anomalies: AnomalyAlert[]): VehicleAnalytics {
       rolling_avg_3m: null, rolling_avg_6m: null, rolling_avg_12m: null,
       trend_direction: 'stable', total_service_cost: '0.00',
       total_fuel_cost: '0.00', total_def_cost: '0.00',
-      monthly_breakdown: [], service_type_breakdown: [], anomalies,
+      monthly_breakdown: [], service_type_breakdown: [], service_category_breakdown: [], anomalies,
     },
     cost_projection: {
       monthly_average: '0.00', six_month_projection: '0.00',

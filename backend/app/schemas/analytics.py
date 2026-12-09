@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.constants.service_vocab import ServiceCategory
 from app.schemas.tire import TireResponse
 from app.schemas.vehicle import LenientVehicleType
 from app.utils.unit_resolution import LenientDistanceUnit
@@ -40,6 +41,15 @@ class ServiceTypeCostBreakdown(BaseModel):
     count: int
     average_cost: Decimal
     last_service_date: date_type | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ServiceCategoryCost(BaseModel):
+    """One service category's share of a vehicle's service cost."""
+
+    category: ServiceCategory
+    amount: Decimal
 
     model_config = {"from_attributes": True}
 
@@ -218,6 +228,9 @@ class CostAnalysis(BaseModel):
 
     monthly_breakdown: list[MonthlyCostSummary] = []
     service_type_breakdown: list[ServiceTypeCostBreakdown] = []
+    # Each category with a non-zero amount, in the garage page's order. A mixed
+    # visit splits by its lines, and the amounts add up to total_service_cost.
+    service_category_breakdown: list[ServiceCategoryCost] = []
 
     # Anomaly detection
     anomalies: list[AnomalyAlert] = []

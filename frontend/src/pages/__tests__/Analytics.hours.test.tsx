@@ -125,6 +125,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       total_financing_cost: '0.00',
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {

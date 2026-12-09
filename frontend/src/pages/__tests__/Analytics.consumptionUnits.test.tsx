@@ -188,6 +188,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       // captured YAxis / Line / Tooltip below belongs to a chart under test.
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {

@@ -147,6 +147,7 @@ function analyticsWith(monthly: MonthlyCostSummary[], totalFinancing: string): V
       total_financing_cost: totalFinancing,
       monthly_breakdown: monthly,
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {

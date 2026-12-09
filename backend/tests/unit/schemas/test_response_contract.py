@@ -727,6 +727,10 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.routes.settings.get_secrets_status",
         "a ternary of two constants",
     ),
+    ("ServiceCategoryCost", "category"): (
+        "app.services.analytics_service.categories.split_visit_cost",
+        "a valid line category, else the visit's CHECK-backed one, else Maintenance",
+    ),
     ("SupplyLedgerEntry", "entry_type"): (
         "app.services.supply_service.SupplyService.get_supply_history",
         "a constant per kind of entry",

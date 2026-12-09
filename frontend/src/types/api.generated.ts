@@ -9983,6 +9983,11 @@ export interface components {
             /** Rolling Avg 6M */
             rolling_avg_6m?: string | null;
             /**
+             * Service Category Breakdown
+             * @default []
+             */
+            service_category_breakdown: components["schemas"]["ServiceCategoryCost"][];
+            /**
              * Service Count
              * @default 0
              */
@@ -16587,6 +16592,19 @@ export interface components {
              * @description Secret setting keys, sorted, whose stored value can't be decrypted with the current keyring. Each reads as unset until its key is restored or it is re-entered.
              */
             unreadable_keys: string[];
+        };
+        /**
+         * ServiceCategoryCost
+         * @description One service category's share of a vehicle's service cost.
+         */
+        ServiceCategoryCost: {
+            /** Amount */
+            amount: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "Maintenance" | "Inspection" | "Collision" | "Upgrades" | "Detailing";
         };
         /**
          * ServiceDescriptionsResponse
