@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { NOTIFICATION_INBOX_QUERY_KEY } from '@/hooks/useNotificationInbox'
 import type {
   BrakeAxleName,
   BrakeAxleUpdate,
@@ -24,14 +25,16 @@ export function useBrakes(vin: string) {
 
 /**
  * Everything a brake write moves: the brakes, the axle reminders it raises
- * or completes, and the hero's reminder counts. Brake writes never touch the
- * odometer or hour meter history, so the reading views stay as they are.
+ * or completes, the hero's reminder counts and the bell, which lists the same
+ * reminders. Brake writes never touch the odometer or hour meter history, so
+ * the reading views stay as they are.
  * A trailer's axle or Brake Type save moves the same things, so the tow panel uses it too.
  */
 export function invalidateBrakeViews(queryClient: ReturnType<typeof useQueryClient>, vin: string): void {
   for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
     void queryClient.invalidateQueries({ queryKey: [key, vin] })
   }
+  void queryClient.invalidateQueries({ queryKey: NOTIFICATION_INBOX_QUERY_KEY })
 }
 
 /** Save one axle's setup. */

@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
+- The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.
 - A crafted PDF can no longer freeze the whole app while it's read: PDFs are read in a separate process that's stopped when its time runs out.
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
 - The red Admin badge is hidden from 900px up, so English top links fit for admins on a 1280px screen.
