@@ -57,19 +57,18 @@ const ACT_WARNING =
 
 type Owner = 'test' | 'file'
 
-interface Entry {
-  text: string
-  testPath: string | undefined
+interface Source {
+  testPath?: string
   testName?: string
 }
 
-interface RunningTest {
-  testPath: string | undefined
-  testName: string | undefined
+// Each ledger keeps who its first warning belongs to; that's all an error names.
+interface Ledger extends Source {
+  warnings: string[]
 }
 
-const ledger: Record<Owner, Entry[]> = { test: [], file: [] }
-let runningTest: RunningTest | null = null
+const ledgers: Record<Owner, Ledger> = { test: { warnings: [] }, file: { warnings: [] } }
+let runningTest: Source | null = null
 let guard: ((...args: unknown[]) => void) | null = null
 
 export function isActWarning(args: unknown[]): boolean {
@@ -83,30 +82,34 @@ function describeWarning(args: unknown[]): string {
   return text.split('\n')[0]
 }
 
+function addTo(owner: Owner, warnings: string[], { testPath, testName }: Source): void {
+  const ledger = ledgers[owner]
+  if (ledger.warnings.length === 0) Object.assign(ledger, { testPath, testName })
+  ledger.warnings.push(...warnings)
+}
+
 /** Files an act() warning under the running test, or under the file when no test is running. */
 export function recordIfActWarning(args: unknown[]): void {
   if (!isActWarning(args)) return
   const text = describeWarning(args)
   if (runningTest) {
-    ledger.test.push({ text, ...runningTest })
+    addTo('test', [text], runningTest)
   } else {
-    ledger.file.push({ text, testPath: expect.getState().testPath })
+    addTo('file', [text], { testPath: expect.getState().testPath })
   }
-}
-
-function take(owner: Owner): Entry[] {
-  return ledger[owner].splice(0)
 }
 
 /** Returns the owner's act() warnings and clears them. */
 export function takeActWarnings(owner: Owner): string[] {
-  return take(owner).map((entry) => entry.text)
+  return ledgers[owner].warnings.splice(0)
 }
 
 // Anything still on the test ledger belongs to a test that's over. A test
 // file's afterEach that throws skips setup's check, so it lands here.
 function fileLeftovers(): void {
-  for (const entry of take('test')) ledger.file.push(entry)
+  const { testPath, testName } = ledgers.test
+  const leftovers = takeActWarnings('test')
+  if (leftovers.length > 0) addTo('file', leftovers, { testPath, testName })
 }
 
 /** setup.ts's beforeEach: warnings from here until the check belong to this test. */
@@ -125,29 +128,27 @@ export function isAllowlisted(testPath: string): boolean {
   return ACT_WARNING_ALLOWLIST.has(relative(SRC, testPath).split(sep).join('/'))
 }
 
-function fail(entries: Entry[], owner: string, first: string): never {
-  const count = `${entries.length} act() warning${entries.length === 1 ? '' : 's'}`
-  throw new Error(`${count} ${owner}. First: ${first}`)
+function fail(warnings: string[], owner: string): never {
+  const count = `${warnings.length} act() warning${warnings.length === 1 ? '' : 's'}`
+  throw new Error(`${count} ${owner}. First: ${warnings[0]}`)
 }
 
 export function checkTestActWarnings(): void {
-  const entries = take('test')
-  if (entries.length === 0) return
-  const { testPath, testName, text } = entries[0]
-  if (testPath && isAllowlisted(testPath)) return
-  fail(entries, `in "${testName}"`, text)
+  const { testPath, testName } = ledgers.test
+  const warnings = takeActWarnings('test')
+  if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
+  fail(warnings, `in "${testName}"`)
 }
 
 // Also picks up a test's leftovers, for when the last test's afterEach threw.
 export function checkFileActWarnings(): void {
   fileLeftovers()
   runningTest = null
-  const entries = take('file')
-  if (entries.length === 0) return
-  const { testPath = expect.getState().testPath, testName, text } = entries[0]
-  if (testPath && isAllowlisted(testPath)) return
+  const { testPath = expect.getState().testPath, testName } = ledgers.file
+  const warnings = takeActWarnings('file')
+  if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
   const file = testPath ? relative(SRC, testPath) : 'this file'
-  fail(entries, `with no test running in ${file}`, testName ? `${text} (left over from "${testName}")` : text)
+  fail(warnings, testName ? `left over from "${testName}", whose afterEach never checked` : `with no test running in ${file}`)
 }
 
 /**

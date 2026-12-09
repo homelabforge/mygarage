@@ -12,8 +12,9 @@ import {
   installActWarningGuard,
 } from './actWarningGuard'
 
-// First hook in the file so it runs last (vitest runs after-hooks in reverse).
-// It fails the file on act() warnings that landed with no test running.
+// Registered before the test file loads, so it runs after every hook the test
+// file registers (vitest runs after-hooks in reverse). It fails the file on
+// act() warnings that landed with no test running.
 afterAll(() => {
   checkFileActWarnings()
 })

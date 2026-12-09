@@ -6,7 +6,10 @@ import { join, relative, resolve } from 'node:path'
 import {
   ACT_WARNING_ALLOWLIST,
   assertActEnvironment,
+  beginActWarningTest,
+  checkFileActWarnings,
   checkTestActWarnings,
+  endActWarningTest,
   isActWarning,
   isActWarningGuardInstalled,
   isAllowlisted,
@@ -71,10 +74,11 @@ describe('isActWarning', () => {
 
 describe('the act-warning guard', () => {
   it('fails a test whose component updates after it stopped waiting', async () => {
-    silenceConsoleError()
+    const spy = silenceConsoleError()
     await updateOutsideAct()
 
-    expect(() => checkTestActWarnings()).toThrow(/1 act\(\) warning/)
+    expect(() => checkTestActWarnings()).toThrow(/^1 act\(\) warning in/)
+    spy.mockRestore()
   })
 
   it('keeps a warning a test silenced and then restored', async () => {
@@ -82,15 +86,43 @@ describe('the act-warning guard', () => {
     await updateOutsideAct()
     spy.mockRestore()
 
-    expect(() => checkTestActWarnings()).toThrow(/1 act\(\) warning/)
+    expect(() => checkTestActWarnings()).toThrow(/^1 act\(\) warning in/)
   })
 
   it('reports a warning once', async () => {
-    silenceConsoleError()
+    const spy = silenceConsoleError()
     await updateOutsideAct()
 
-    expect(() => checkTestActWarnings()).toThrow(/1 act\(\) warning/)
+    expect(() => checkTestActWarnings()).toThrow(/^1 act\(\) warning in/)
     expect(() => checkTestActWarnings()).not.toThrow()
+    spy.mockRestore()
+  })
+
+  // The two below stand in for setup's hooks, so each ends by handing the
+  // owner back (checkFileActWarnings clears it).
+  it('fails the file for a warning with no test running', async () => {
+    const spy = silenceConsoleError()
+    endActWarningTest()
+    await updateOutsideAct()
+    beginActWarningTest()
+
+    expect(() => checkTestActWarnings()).not.toThrow()
+    expect(() => checkFileActWarnings()).toThrow(/^1 act\(\) warning with no test running/)
+    expect(() => checkFileActWarnings()).not.toThrow()
+    beginActWarningTest()
+    spy.mockRestore()
+  })
+
+  it('charges a warning its test never checked to the file, not the next test', async () => {
+    const spy = silenceConsoleError()
+    await updateOutsideAct()
+    // Stand-in for the next test's beforeEach, as if this test's afterEach threw.
+    beginActWarningTest()
+
+    expect(() => checkTestActWarnings()).not.toThrow()
+    expect(() => checkFileActWarnings()).toThrow(/^1 act\(\) warning left over from ".+", whose afterEach never checked/)
+    beginActWarningTest()
+    spy.mockRestore()
   })
 
   it('lets a listed file through while the cleanup runs', () => {
@@ -133,7 +165,8 @@ describe('the act-warning guard', () => {
   it('allows no raw console.error spy', () => {
     // silenceConsoleError() is the only way to quiet console.error: a raw spy
     // swallows act() warnings before the guard sees them.
-    const RAW = /spyOn\(\s*console\s*,\s*['"`]error['"`]|console\.error\s*=(?!=)|stubGlobal\(\s*['"`]console['"`]/
+    const RAW =
+      /spyOn\(\s*(?:\w+\.)?console\s*,\s*['"`]error['"`]|defineProperty\(\s*(?:\w+\.)?console\b|console\.error\s*=(?!=)|stubGlobal\(\s*['"`]console['"`]/
     const exempt = new Set(['__tests__/actWarningGuard.ts', '__tests__/actWarningGuard.test.tsx'])
     const offenders: string[] = []
     for (const file of sourceFiles(SRC)) {
