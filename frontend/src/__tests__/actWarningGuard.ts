@@ -41,10 +41,12 @@ function describeWarning(args: unknown[]): string {
   return text.split('\n')[0]
 }
 
-function addTo(owner: Owner, warnings: string[], source: Source): void {
+function addTo(owner: Owner, warnings: string[], sources: Source[]): void {
   const ledger = ledgers[owner]
-  const known = ledger.owners.some((o) => o.testPath === source.testPath && o.testName === source.testName)
-  if (!known) ledger.owners.push(source)
+  for (const source of sources) {
+    const known = ledger.owners.some((o) => o.testPath === source.testPath && o.testName === source.testName)
+    if (!known) ledger.owners.push(source)
+  }
   ledger.warnings.push(...warnings)
 }
 
@@ -53,9 +55,9 @@ export function recordIfActWarning(args: unknown[]): void {
   if (!isActWarning(args)) return
   const text = describeWarning(args)
   if (runningTest) {
-    addTo('test', [text], runningTest)
+    addTo('test', [text], [runningTest])
   } else {
-    addTo('file', [text], { testPath: expect.getState().testPath })
+    addTo('file', [text], [{ testPath: expect.getState().testPath }])
   }
 }
 
@@ -69,7 +71,7 @@ export function takeActWarnings(owner: Owner): { warnings: string[]; owners: Sou
 // file's afterEach that throws skips setup's check, so it lands here.
 function fileLeftovers(): void {
   const { warnings, owners } = takeActWarnings('test')
-  if (warnings.length > 0) addTo('file', warnings, owners[0])
+  if (warnings.length > 0) addTo('file', warnings, owners)
 }
 
 /** setup.ts's beforeEach: warnings from here until the check belong to this test. */

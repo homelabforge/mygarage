@@ -32,7 +32,6 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { silenceSideFetchLogs } from '@/__tests__/analyticsSideFetches'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -449,7 +448,6 @@ describe('Analytics: period comparison problems', () => {
 
   it('says a failed comparison in a toast, not a native alert', async () => {
     const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 0)
-    const consoleError = silenceConsoleError()
     try {
       await mountWith(METRIC_UNITS)
       const answer = mockedApiGet.getMockImplementation()!
@@ -467,9 +465,10 @@ describe('Analytics: period comparison problems', () => {
       fireEvent.click(await screen.findByText('vehicle.runComparison'))
 
       await waitFor(() => expect(toastError).toHaveBeenCalledWith('vehicle.comparisonFailed'))
+      // The page logs the failure too, and that's the only line since mount.
+      await sideFetchesFailed({ other: 'Failed to fetch comparison data:' })
     } finally {
       toastError.mockRestore()
-      consoleError.mockRestore()
     }
   })
 })

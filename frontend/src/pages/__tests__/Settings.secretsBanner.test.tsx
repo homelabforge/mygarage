@@ -101,9 +101,11 @@ describe('Settings secrets banner', () => {
 
   it('shows nothing when the status request fails', async () => {
     h.get.mockRejectedValue(new Error('network down'))
-    renderWithQueryClient(<Settings />)
+    const { client } = renderWithQueryClient(<Settings />)
 
     await waitFor(() => expect(h.get).toHaveBeenCalledWith(STATUS_URL))
+    // Same as above: the failure has to land before "nothing shows" counts.
+    await waitFor(() => expect(client.getQueryState(SECRETS_STATUS_QUERY_KEY)?.status).toBe('error'))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
