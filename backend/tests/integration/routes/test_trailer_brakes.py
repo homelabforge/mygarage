@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, event, func, select, text, update
-from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 import app.routes.vehicles as vehicles_route
@@ -32,7 +32,7 @@ from app.models.vehicle import Vehicle
 from app.services import maintenance_service
 from app.services.brake_service import BrakeService
 from app.services.usage_axis import NO_USAGE_ON_TRAILER, VehicleAxes
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL, lock_vehicle_for_write
 from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -1530,6 +1530,118 @@ async def test_a_failed_type_change_sync_fails_the_save_and_a_retry_lands_it(
             assert stored.scalar_one() == "FifthWheel"
         assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_front", "done")]
         assert await _marks(db_session, vin) == []
+    finally:
+        await _drop(db_session, vin)
+
+
+class _AsyncpgError(Exception):
+    """What reaches `.orig` from asyncpg: the SQLSTATE on both `sqlstate` and `pgcode`."""
+
+    def __init__(self, message: str, sqlstate: str) -> None:
+        super().__init__(message)
+        self.sqlstate = self.pgcode = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "message"),
+    [("55P03", "canceling statement due to lock timeout"), ("40P01", "deadlock detected")],
+    ids=["lock-timeout", "deadlock"],
+)
+async def test_lock_contention_in_the_type_change_sync_is_a_503_and_a_retry_lands_it(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+    sqlstate: str,
+    message: str,
+) -> None:
+    # asyncpg hands a lock timeout or a deadlock over as a plain DBAPIError, not an
+    # OperationalError, so the save answered a bare 500 instead of "try again".
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        await _log(client, auth_headers, vin, FL={"inner_pad_mm": "4"})
+        await _trailer(client, auth_headers, vin, brake_type="None")
+        real = BrakeService._sync_axle_reminders
+        calls: list[str] = []
+
+        async def contends(self: BrakeService, synced_vin: str, *args: Any, **kwargs: Any) -> None:
+            calls.append(synced_vin)
+            if len(calls) == 1:
+                raise DBAPIError("UPDATE vehicle_reminders", {}, _AsyncpgError(message, sqlstate))
+            await real(self, synced_vin, *args, **kwargs)
+
+        with caplog_only("app.services.vehicle_service"), pytest.MonkeyPatch.context() as mp:
+            mp.setattr(BrakeService, "_sync_axle_reminders", contends)
+            busy = await client.put(
+                f"/api/vehicles/{vin}", headers=auth_headers, json={"vehicle_type": "FifthWheel"}
+            )
+            assert busy.status_code == 503, busy.text
+            assert busy.json()["detail"] == LOCK_BUSY_DETAIL
+            assert [
+                r.getMessage().split(":")[0]
+                for r in problems(caplog, "app.services.vehicle_service")
+            ] == [f"Lock contention updating vehicle {vin}"]
+
+            # Nothing committed: still a car, with its reminder where it was.
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+                assert stored.scalar_one() == "Car"
+            assert [r[:2] for r in await _reminders(db_session, vin)] == [
+                ("low_brakes_front", "pending")
+            ]
+
+            await _retype(client, auth_headers, vin, vehicle_type="FifthWheel")
+        assert calls == [vin, vin]
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+            assert stored.scalar_one() == "FifthWheel"
+        assert [r[:2] for r in await _reminders(db_session, vin)] == [("low_brakes_front", "done")]
+    finally:
+        await _drop(db_session, vin)
+
+
+@pytest.mark.parametrize(
+    "orig",
+    [
+        pytest.param(_AsyncpgError("connection is closed", "08006"), id="pg-08006"),
+        pytest.param(Exception("the connection was lost"), id="no-code"),
+    ],
+)
+async def test_any_other_driver_error_in_the_type_change_sync_stays_a_500(
+    client: AsyncClient,
+    auth_headers: Headers,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    caplog: pytest.LogCaptureFixture,
+    caplog_only: CaplogOnly,
+    orig: Exception,
+) -> None:
+    # Only contention gets "try again". A dropped connection would just fail the
+    # same way, so it goes to the global handler like before.
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        failure = DBAPIError("UPDATE vehicle_reminders", {}, orig)
+
+        async def fails(self: BrakeService, *_args: Any, **_kwargs: Any) -> None:
+            raise failure
+
+        with (
+            caplog_only("app.services.vehicle_service", "app.utils.error_handlers"),
+            pytest.MonkeyPatch.context() as mp,
+        ):
+            mp.setattr(BrakeService, "sync_after_type_change", fails)
+            response = await client.put(
+                f"/api/vehicles/{vin}", headers=auth_headers, json={"vehicle_type": "FifthWheel"}
+            )
+        assert response.status_code == 500, response.text
+        assert problems(caplog, "app.services.vehicle_service") == []
+        (logged,) = problems(caplog, "app.utils.error_handlers")
+        assert logged.exc_info is not None and logged.exc_info[1] is failure
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+            assert stored.scalar_one() == "Car"
     finally:
         await _drop(db_session, vin)
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -21,7 +21,7 @@ from app.services.attachment_cleanup import purge_vehicle_attachments, unlink_co
 from app.services.brake_service import BrakeService
 from app.services.brake_wear import Axle
 from app.services.hours_service import set_manual_current_hours
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL, is_lock_contention, lock_vehicle_for_write
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.vehicle_key import generate_vehicle_key, is_synthetic_key
 from app.utils.vin import validate_vin
@@ -396,6 +396,18 @@ class VehicleService:
                 sanitize_for_log(e),
             )
             raise HTTPException(status_code=503, detail="Database temporarily unavailable")
+        except DBAPIError as e:
+            # asyncpg's lock timeout and deadlock land here, not as an OperationalError.
+            # Anything else goes to the global handler.
+            if not is_lock_contention(e):
+                raise
+            await self.db.rollback()
+            logger.error(
+                "Lock contention updating vehicle %s: %s",
+                sanitize_for_log(vin),
+                sanitize_for_log(e),
+            )
+            raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from e
 
     async def delete_vehicle(self, vin: str, current_user: User | None) -> None:
         """
