@@ -19,7 +19,7 @@ import {
 const SRC = resolve(__dirname, '..')
 
 // Each cleanup task lowers this as its files come off the list.
-const FILES_STILL_TO_CLEAN = 33
+const FILES_STILL_TO_CLEAN = 31
 
 // Sets state when the test's promise resolves, so the test picks whether
 // that update lands inside act or not.

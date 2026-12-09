@@ -690,10 +690,12 @@ describe('VehicleWizard: make and model pickers', () => {
                                decode_quality: 'full', decoded_by: 'autoref' })  // prettier-ignore
   }
 
-  async function decode(): Promise<void> {
-    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
-    await waitFor(() => expect(decodeButton).not.toBeDisabled())
-    fireEvent.click(decodeButton)
+  // Hands back the Decode button once it's enabled. The click goes at the call
+  // site, right before the wait for the answer, or the answer lands outside act.
+  async function decodeButton(): Promise<HTMLElement> {
+    const button = await screen.findByRole('button', { name: 'vinInput.decode' })
+    await waitFor(() => expect(button).not.toBeDisabled())
+    return button
   }
 
   async function toStep2(): Promise<void> {
@@ -705,7 +707,7 @@ describe('VehicleWizard: make and model pickers', () => {
   it("a second decoder's model goes into the nickname the wizard wrote", async () => {
     mockPorscheAnswers()
     renderAndEnterVin()
-    await decode()
+    fireEvent.click(await decodeButton())
     fireEvent.click(await screen.findByRole('button', { name: 'vinInput.tryAutoRef' }))
     await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalledTimes(2))
     await toStep2()
@@ -716,11 +718,11 @@ describe('VehicleWizard: make and model pickers', () => {
   it('a nickname the person typed stays through a second decode', async () => {
     mockPorscheAnswers()
     renderAndEnterVin()
-    await decode()
+    fireEvent.click(await decodeButton())
     await toStep2()
     fireEvent.change(screen.getByLabelText(/^wizard\.nickname/), { target: { value: 'Red one' } })
     fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
-    await decode()
+    fireEvent.click(await decodeButton())
     await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalledTimes(2))
     await toStep2()
 

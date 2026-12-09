@@ -1,27 +1,33 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '../../__tests__/test-utils'
+import { render, screen, fireEvent, waitForElementToBeRemoved } from '../../__tests__/test-utils'
 import VINInput from '../VINInput'
 
 describe('VINInput', () => {
-  it('accepts 17 character VIN', () => {
+  // 17 characters start a validation. Its spinner going away means the answer landed.
+  const validationDone = (container: HTMLElement): Promise<void> =>
+    waitForElementToBeRemoved(() => container.querySelector('svg.lucide-loader-circle'))
+
+  it('accepts 17 character VIN', async () => {
     const onChangeMock = vi.fn()
-    render(<VINInput value="" onChange={onChangeMock} />)
+    const { container } = render(<VINInput value="" onChange={onChangeMock} />)
 
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: '1HGBH41JXMN109186' } })
 
     expect(onChangeMock).toHaveBeenCalled()
+    await validationDone(container)
   })
 
-  it('converts input to uppercase', () => {
+  it('converts input to uppercase', async () => {
     const onChangeMock = vi.fn()
-    render(<VINInput value="" onChange={onChangeMock} />)
+    const { container } = render(<VINInput value="" onChange={onChangeMock} />)
 
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: '1hgbh41jxmn109186' } })
 
     // Component should call onChange with uppercase value
     expect(onChangeMock).toHaveBeenCalledWith('1HGBH41JXMN109186')
+    await validationDone(container)
   })
 
   it('validates VIN length', () => {
@@ -33,9 +39,9 @@ describe('VINInput', () => {
     expect(screen.getByText('vinInput.characterCount')).toBeInTheDocument()
   })
 
-  it('rejects invalid characters I, O, Q', () => {
+  it('rejects invalid characters I, O, Q', async () => {
     const onChangeMock = vi.fn()
-    render(<VINInput value="" onChange={onChangeMock} />)
+    const { container } = render(<VINInput value="" onChange={onChangeMock} />)
 
     const input = screen.getByRole('textbox')
     // Try to enter invalid character 'I'
@@ -43,6 +49,7 @@ describe('VINInput', () => {
 
     // Should either reject or show error
     // Implementation-dependent behavior
+    await validationDone(container)
   })
 
   it('calls onDecode when VIN is complete', () => {

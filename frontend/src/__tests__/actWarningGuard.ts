@@ -26,9 +26,7 @@ export const ACT_WARNING_ALLOWLIST: ReadonlySet<string> = new Set([
   // Races: Drawer's rAF update sometimes lands inside the test's setTimeout(0).
   'components/__tests__/TollTagForm.test.tsx',
   'components/__tests__/VehicleStatisticsCard.test.tsx',
-  'components/__tests__/VehicleWizard.test.tsx',
   'components/__tests__/VendorSearch.test.tsx',
-  'components/__tests__/VINInput.test.tsx',
   'components/brakes/__tests__/BrakeList.test.tsx',
   'components/livelink/settings/__tests__/DeviceRow.test.tsx',
   'components/livelink/settings/__tests__/LiveLinkSettingsNames.test.tsx',
