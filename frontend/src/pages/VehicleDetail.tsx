@@ -6,7 +6,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { vehicleQueryKey } from '../hooks/queries/useVehicle'
 import { toast } from 'sonner'
 import {
@@ -107,6 +107,18 @@ export type ModalType =
   | null
 export type PrimaryTabType = 'overview' | 'media' | 'maintenance' | 'fuel' | 'tracking' | 'financial' | 'livelink'
 export type SubTabType = 'photos' | 'documents' | 'service' | 'fuel' | 'def' | 'propane' | 'odometer' | 'hours' | 'notes' | 'warranties' | 'insurance' | 'tax' | 'tolls' | 'financing' | 'spotrentals' | 'suppliesused' | 'recalls' | 'reports' | 'reminders' | 'live' | 'dtcs' | 'sessions' | 'charts' | 'trips' | 'tires' | 'brakes'
+
+/**
+ * Every view a vehicle write can move on the server. Tracking distance or hours
+ * changes the tire and brake dialogs and figures (#217, #202), and any write can close or
+ * re-date reminders (brakes on a trailer move, inspection on a date, country,
+ * type or fuel), which the hero counts and the compliance panel read too.
+ */
+function invalidateVehicleWriteViews(queryClient: QueryClient, vin: string): void {
+  void queryClient.invalidateQueries({ queryKey: ['tires', vin] })
+  invalidateBrakeViews(queryClient, vin)
+  void queryClient.invalidateQueries({ queryKey: ['vehicle-compliance', vin] })
+}
 
 /**
  * The route's element. Keyed by vin so switching vehicles mounts a fresh page:
@@ -213,13 +225,7 @@ function VehicleDetailPage() {
         rememberVehicle(vin, updated)
         // The forms that read the row through the query cache see the save (B9).
         queryClient.setQueryData(vehicleQueryKey(vin), updated)
-        // Tracking distance or hours changes the tire and brake dialogs and figures (#217, #202).
-        void queryClient.invalidateQueries({ queryKey: ['tires', vin] })
-        // Brakes, plus the reminders and the hero's counts: any save can close or re-date
-        // reminders (brakes on a trailer move, inspection on a date, country, type or fuel).
-        invalidateBrakeViews(queryClient, vin)
-        // The compliance panel reads that inspection reminder and the same fields.
-        void queryClient.invalidateQueries({ queryKey: ['vehicle-compliance', vin] })
+        invalidateVehicleWriteViews(queryClient, vin)
       }
       syncQuickEntryVehicle(updated)
     },
@@ -233,11 +239,13 @@ function VehicleDetailPage() {
    */
   const handleCertificateImported = useCallback(
     async (result: RegistrationImportResponse): Promise<void> => {
-      if (vin) void queryClient.invalidateQueries({ queryKey: ['documents', vin] })
+      if (!vin) return
+      void queryClient.invalidateQueries({ queryKey: ['documents', vin] })
       const fresh = await loadVehicle()
-      if (fresh && (result.applied.length > 0 || result.inspection_due_recorded)) {
-        handleVehicleUpdated(fresh)
-      }
+      if (result.applied.length === 0 && !result.inspection_due_recorded) return
+      // The write landed even if the reload didn't, so the views reload either way.
+      if (fresh) handleVehicleUpdated(fresh)
+      else invalidateVehicleWriteViews(queryClient, vin)
     },
     [vin, queryClient, loadVehicle, handleVehicleUpdated]
   )

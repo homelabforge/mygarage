@@ -462,10 +462,11 @@ describe('a registration certificate import is a vehicle save too', () => {
     before: Partial<Vehicle>,
     after: Partial<Vehicle>,
     outcome: Partial<RegistrationImportResponse>,
+    reloadFails = false,
   ): Promise<{ client: QueryClient; invalidate: MockInstance<QueryClient['invalidateQueries']> }> => {
-    vi.mocked(vehicleService.get)
-      .mockResolvedValueOnce({ ...vehicle, ...before })
-      .mockResolvedValue({ ...vehicle, ...before, ...after })
+    const get = vi.mocked(vehicleService.get).mockResolvedValueOnce({ ...vehicle, ...before })
+    if (reloadFails) get.mockRejectedValue(new Error('Service Unavailable'))
+    else get.mockResolvedValue({ ...vehicle, ...before, ...after })
     certificate.result = {
       document: { id: 1 },
       applied: [],
@@ -514,6 +515,18 @@ describe('a registration certificate import is a vehicle save too', () => {
     for (const key of ['vehicleDetailStats', 'vehicle-compliance']) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
+  })
+
+  it('a write whose reload fails still refreshes the views the write moved', async () => {
+    // The server has the new deadline either way; only the row didn't come back.
+    const { client, invalidate } = await importAndWatch({}, {}, { inspection_due_recorded: true }, true)
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    for (const key of ['tires', 'brakes', 'vehicleDetailStats', 'vehicle-compliance']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+    // No row came back, so none goes into the query cache.
+    expect(client.getQueryData(vehicleQueryKey(VIN))).toBeUndefined()
   })
 
   it('files the certificate under Documents, and one that wrote nothing on the vehicle stops there', async () => {
