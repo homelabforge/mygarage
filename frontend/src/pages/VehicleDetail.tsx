@@ -78,6 +78,7 @@ import VehicleKeyFacts from '../components/vehicle-detail/VehicleKeyFacts'
 import { livelinkService } from '../services/livelinkService'
 import WindowStickerUpload from '../components/WindowStickerUpload'
 import { RegistrationCertificateDrawer } from '../components/RegistrationCertificateImport'
+import type { RegistrationImportResponse } from '../services/registrationCertificateService'
 import VehicleRemoveModal from '../components/modals/VehicleRemoveModal'
 import VehicleTransferWizard from '../components/modals/VehicleTransferWizard'
 import VehicleSharingModal from '../components/modals/VehicleSharingModal'
@@ -157,8 +158,9 @@ function VehicleDetailPage() {
     tRef.current = t
   }, [t])
 
-  const loadVehicle = useCallback(async () => {
-    if (!vin) return
+  /** Resolves to the server's row, or null when the load fell back to the offline copy or failed. */
+  const loadVehicle = useCallback(async (): Promise<Vehicle | null> => {
+    if (!vin) return null
     setLoading(true)
     setError(null)
     setFromCache(false)
@@ -167,19 +169,21 @@ function VehicleDetailPage() {
       const data = await vehicleService.get(vin)
       setVehicle(data)
       rememberVehicle(vin, data)
+      return data
     } catch (error) {
       if (!navigator.onLine) {
         const cached = readCachedVehicle(vin)
         if (cached) {
           setVehicle(cached)
           setFromCache(true)
-          return
+          return null
         }
         // Absent or unreadable: an unreadable copy would fail the same way
         // next time, so it goes.
         forgetCachedVehicle(vin)
       }
       setError(getActionErrorMessage(error, tRef.current('detail.misc.loadAction')))
+      return null
     } finally {
       setLoading(false)
     }
@@ -218,6 +222,22 @@ function VehicleDetailPage() {
       syncQuickEntryVehicle(updated)
     },
     [vin, syncQuickEntryVehicle, queryClient]
+  )
+
+  /**
+   * A certificate import always files the document, and can write the vehicle
+   * like a drawer save: its fields, or the X.1 inspection deadline on its own.
+   * Then the reloaded row gets the same handling as one.
+   */
+  const handleCertificateImported = useCallback(
+    async (result: RegistrationImportResponse): Promise<void> => {
+      if (vin) void queryClient.invalidateQueries({ queryKey: ['documents', vin] })
+      const fresh = await loadVehicle()
+      if (fresh && (result.applied.length > 0 || result.inspection_due_recorded)) {
+        handleVehicleUpdated(fresh)
+      }
+    },
+    [vin, queryClient, loadVehicle, handleVehicleUpdated]
   )
 
   // What this vehicle's LiveLink sources can actually do. Gates both the
@@ -851,8 +871,8 @@ function VehicleDetailPage() {
         <RegistrationCertificateDrawer
           vin={vin}
           onClose={() => setOpenModal(null)}
-          onImported={() => {
-            loadVehicle()
+          onImported={(result) => {
+            void handleCertificateImported(result)
             toast.success(t('registrationImport.importedToast'))
           }}
         />

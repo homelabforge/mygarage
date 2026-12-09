@@ -28,6 +28,7 @@ type WriterProps = {
   onUpdated?: (v: unknown) => void
   onVehicleUpdated?: (v: unknown) => void
   onUploadWindowSticker?: () => void
+  onImportRegistrationCertificate?: () => void
 }
 
 // What the page handed the sticker upload last time it rendered.
@@ -54,7 +55,15 @@ vi.mock('../../components/vehicle-detail/VehicleEditDrawer', () => ({
     <>
       <button onClick={() => p.onUpdated?.({ ...p.vehicle, ...writer.next })}>save-edit</button>
       <button onClick={() => p.onUploadWindowSticker?.()}>open-sticker</button>
+      <button onClick={() => p.onImportRegistrationCertificate?.()}>open-certificate</button>
     </>
+  ),
+}))
+// The certificate drawer answers with whatever outcome the test sets here.
+const certificate = vi.hoisted(() => ({ result: null as unknown }))
+vi.mock('../../components/RegistrationCertificateImport', () => ({
+  RegistrationCertificateDrawer: (p: { onImported: (result: unknown) => void }) => (
+    <button onClick={() => p.onImported(certificate.result)}>import-certificate</button>
   ),
 }))
 vi.mock('../../components/vehicle-detail/VehicleOverviewTab', () => ({
@@ -155,6 +164,8 @@ import vehicleService from '../../services/vehicleService'
 import { livelinkService } from '../../services/livelinkService'
 import type { Vehicle, VehicleType } from '../../types/vehicle'
 import type { QuickEntryVehicle } from '../../hooks/queries/useQuickEntryVehicles'
+import type { RegistrationImportResponse } from '../../services/registrationCertificateService'
+import { vehicleQueryKey } from '../../hooks/queries/useVehicle'
 import { readCachedVehicle } from '../../utils/vehicleCache'
 import VehicleDetail from '../VehicleDetail'
 import { withConfirm } from '../../__tests__/confirmHelpers'
@@ -434,6 +445,75 @@ describe('every vehicle save refreshes the reminders and the hero', () => {
     const invalidate = await saveAndWatch('Car', { inspection_due_date: '2027-03-01' })
     for (const key of ['reminders', 'vehicleDetailStats']) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+})
+
+describe('a registration certificate import is a vehicle save too', () => {
+  // It can retype the vehicle or move its inspection deadline on the server, so the
+  // reloaded row goes through the same handling as a drawer save.
+  const importAndWatch = async (
+    before: Partial<Vehicle>,
+    after: Partial<Vehicle>,
+    outcome: Partial<RegistrationImportResponse>,
+  ): Promise<{ client: QueryClient; invalidate: MockInstance<QueryClient['invalidateQueries']> }> => {
+    vi.mocked(vehicleService.get)
+      .mockResolvedValueOnce({ ...vehicle, ...before })
+      .mockResolvedValue({ ...vehicle, ...before, ...after })
+    certificate.result = {
+      document: { id: 1 },
+      applied: [],
+      skipped: [],
+      inspection_due_recorded: false,
+      taxes_created: [],
+      parse: {},
+      ...outcome,
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [{ ...qeRow(VIN), ...before }])
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('open-certificate'))
+    fireEvent.click(await screen.findByText('import-certificate'))
+
+    await waitFor(() => expect(vehicleService.get).toHaveBeenCalledTimes(2))
+    return { client, invalidate }
+  }
+
+  it('a FifthWheel the certificate retypes into a Car', async () => {
+    const { client, invalidate } = await importAndWatch(
+      { vehicle_type: 'FifthWheel', effective_wheel_layout: 'trailer_tandem', default_wheel_layout: 'trailer_tandem' },
+      { vehicle_type: 'Car', effective_wheel_layout: 'four', default_wheel_layout: 'four' },
+      { applied: ['vehicle_type'] },
+    )
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    for (const key of ['tires', 'brakes', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+    // The Quick Entry row, the query cache and the offline copy all get the new row.
+    expect(client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0].effective_wheel_layout).toBe('four')
+    expect(client.getQueryData<Vehicle>(vehicleQueryKey(VIN))?.vehicle_type).toBe('Car')
+    expect(readCachedVehicle(VIN)?.vehicle_type).toBe('Car')
+  })
+
+  it('a Car whose inspection deadline the certificate moves', async () => {
+    // No type change, and nothing in `applied`: X.1 is recorded on its own.
+    const { invalidate } = await importAndWatch({}, { inspection_due_date: '2027-03-01' }, {
+      inspection_due_recorded: true,
+    })
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['vehicleDetailStats', VIN] })
+  })
+
+  it('files the certificate under Documents, and one that wrote nothing on the vehicle stops there', async () => {
+    const { invalidate } = await importAndWatch({}, {}, { skipped: ['make'] })
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['documents', VIN] }))
+    for (const key of ['reminders', 'vehicleDetailStats']) {
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
   })
 })
