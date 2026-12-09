@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, cleanup } from '@testing-library/react'
 
-import type { BrakeCorner, BrakeOverview } from '../../../types/brake'
+import type { BrakeAxle, BrakeCorner, BrakeOverview } from '../../../types/brake'
 
 const useBrakesMock = vi.fn()
 const logMock = vi.fn()
@@ -58,7 +58,7 @@ import { toast } from 'sonner'
 
 import BrakeList from '../BrakeList'
 import { formatDateForDisplay } from '../../../utils/dateUtils'
-import { brakeCorner, brakeOverview } from '../../../__tests__/factories'
+import { brakeAxle, brakeCorner, brakeOverview } from '../../../__tests__/factories'
 import { withConfirm } from '../../../__tests__/confirmHelpers'
 
 const VIN = '1HGCM82633A004352'
@@ -300,5 +300,165 @@ describe('BrakeList', () => {
     render(<BrakeList vin={VIN} logOnOpen onLogOpened={opened} />, { wrapper: withConfirm })
     expect(screen.getByText('brakes.logTitle')).toBeInTheDocument()
     expect(opened).toHaveBeenCalledTimes(1)
+  })
+})
+
+/*
+ * A trailer's axle setup (no_brakes_allowed): No brakes is offered, and an axle
+ * still on its starting guess is saved as shown, so Save keeps what it says.
+ * A car's setup works as it always has.
+ */
+function tandemTrailer(front: Partial<BrakeAxle> = {}, rear: Partial<BrakeAxle> = {}): BrakeOverview {
+  return brakeOverview({
+    wheel_layout: 'trailer_tandem',
+    no_brakes_allowed: true,
+    tracks_distance: false,
+    axles: [brakeAxle('front', front), brakeAxle('rear', rear)],
+    corners: (['FL', 'FR', 'RL', 'RR'] as const).map((p) => brakeCorner(p, { brake_type: 'drum' })),
+  })
+}
+const openSetup = (data: BrakeOverview): void => {
+  useBrakesMock.mockReturnValue({ data, isLoading: false, error: null })
+  render(<BrakeList vin={VIN} />, { wrapper: withConfirm })
+  fireEvent.click(screen.getByRole('button', { name: 'brakes.axleSetup' }))
+}
+const setupSection = (legend: string): HTMLElement => {
+  const el = within(screen.getByRole('dialog')).getByText(legend).closest('section')
+  if (!el) throw new Error(`no setup section for ${legend}`)
+  return el
+}
+
+describe('axle setup on a trailer', () => {
+  it('axle setup offers No brakes and saves the current figures', async () => {
+    axleMock.mockResolvedValue({})
+    openSetup(tandemTrailer({}, { min_thickness_mm: '2.00', new_thickness_mm: '6.50', drum_max_mm: '305.00' }))
+
+    // Typed, then thought better of: no brakes keeps the axle's own figures.
+    fireEvent.change(field('brake-setup-rear-min'), { target: { value: '1' } })
+    const rear = within(setupSection('brakes.rearAxle'))
+    fireEvent.click(rear.getByRole('button', { name: 'brakes.none' }))
+    expect(rear.getByRole('button', { name: 'brakes.none' })).toHaveAttribute('aria-pressed', 'true')
+    expect(rear.getByRole('button', { name: 'brakes.disc' })).toHaveAttribute('aria-pressed', 'false')
+    expect(rear.getByRole('button', { name: 'brakes.drum' })).toHaveAttribute('aria-pressed', 'false')
+    for (const name of ['new', 'min', 'limit']) expect(document.getElementById(`brake-setup-rear-${name}`)).toBeNull()
+    expect(document.getElementById('brake-setup-front-new')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+
+    await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
+    expect(axleMock.mock.calls[0][0]).toEqual({
+      axle: 'rear',
+      brake_type: 'none',
+      min_thickness_mm: 2,
+      new_thickness_mm: 6.5,
+      rotor_min_mm: null,
+      drum_max_mm: null,
+    })
+  })
+
+  it("axle setup says when a trailer axle isn't set up yet", () => {
+    openSetup(tandemTrailer({ configured: false }))
+    expect(within(setupSection('brakes.frontAxle')).getByText('brakes.notSetUpHint')).toBeInTheDocument()
+    expect(within(setupSection('brakes.rearAxle')).queryByText('brakes.notSetUpHint')).toBeNull()
+    cleanup()
+
+    // A car's front is on its defaults (configured false) too, and says nothing.
+    openSetup(overview())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByText('brakes.notSetUpHint')).toBeNull()
+  })
+
+  it("axle setup saves a trailer's untouched guess", async () => {
+    axleMock.mockResolvedValue({})
+    openSetup(tandemTrailer({ configured: false }))
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+
+    await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
+    expect(axleMock.mock.calls[0][0]).toEqual({
+      axle: 'front',
+      brake_type: 'drum',
+      min_thickness_mm: 1.5,
+      new_thickness_mm: 5,
+      rotor_min_mm: null,
+      drum_max_mm: null,
+    })
+  })
+
+  it("a car's axle setup offers no No brakes", () => {
+    // Guard, passes at t=0. Mutant: offer No brakes on every vehicle.
+    openSetup(overview())
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getAllByRole('button', { name: 'brakes.disc' })).toHaveLength(2)
+    expect(dialog.queryByRole('button', { name: 'brakes.none' })).toBeNull()
+  })
+
+  it('axle setup offers every axle on a triple, one by one', async () => {
+    axleMock.mockResolvedValue({})
+    openSetup(
+      brakeOverview({
+        wheel_layout: 'trailer_triple',
+        no_brakes_allowed: true,
+        axles: [brakeAxle('front'), brakeAxle('middle'), brakeAxle('rear')],
+        corners: [],
+      })
+    )
+    const legends = within(screen.getByRole('dialog'))
+      .getAllByRole('group')
+      .map((group) => group.querySelector('legend')?.textContent)
+    expect(legends).toEqual(['brakes.frontAxle', 'brakes.middleAxle', 'brakes.rearAxle'])
+
+    fireEvent.click(within(setupSection('brakes.middleAxle')).getByRole('button', { name: 'brakes.disc' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
+    expect(axleMock.mock.calls[0][0]).toEqual({
+      axle: 'middle',
+      brake_type: 'disc',
+      min_thickness_mm: 3,
+      new_thickness_mm: 10,
+      rotor_min_mm: null,
+      drum_max_mm: null,
+    })
+  })
+
+  it('the not-set-up hint goes once No brakes is picked', () => {
+    openSetup(tandemTrailer({ configured: false }))
+    const front = within(setupSection('brakes.frontAxle'))
+    expect(front.getByText('brakes.notSetUpHint')).toBeInTheDocument()
+
+    // No figures left to be the usual ones.
+    fireEvent.click(front.getByRole('button', { name: 'brakes.none' }))
+    expect(front.queryByText('brakes.notSetUpHint')).toBeNull()
+
+    // Back to drums, back to the usual figures.
+    fireEvent.click(front.getByRole('button', { name: 'brakes.drum' }))
+    expect(front.getByText('brakes.notSetUpHint')).toBeInTheDocument()
+  })
+
+  // "Both axles" only reads right with two of them to fill in.
+  it.each([
+    ['a single axle', 'single', 'brakes.limitsRequiredEach'],
+    ['a triple', 'middle', 'brakes.limitsRequiredEach'],
+    ['a tandem braked at one end', 'front', 'brakes.limitsRequiredEach'],
+    ['a tandem', 'front', 'brakes.limitsRequired'],
+    ['a car', 'front', 'brakes.limitsRequired'],
+  ] as const)('a blank new thickness on %s asks for the right axles', async (vehicle, axle, key) => {
+    const data: Record<typeof vehicle, BrakeOverview> = {
+      'a single axle': brakeOverview({ wheel_layout: 'trailer_single', no_brakes_allowed: true, axles: [brakeAxle('single')], corners: [] }),
+      'a triple': brakeOverview({
+        wheel_layout: 'trailer_triple',
+        no_brakes_allowed: true,
+        axles: [brakeAxle('front'), brakeAxle('middle'), brakeAxle('rear')],
+        corners: [],
+      }),
+      'a tandem braked at one end': tandemTrailer({}, { brake_type: 'none' }),
+      'a tandem': tandemTrailer(),
+      'a car': overview(),
+    }
+    openSetup(data[vehicle])
+    fireEvent.change(field(`brake-setup-${axle}-new`), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(key))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(axleMock).not.toHaveBeenCalled()
   })
 })

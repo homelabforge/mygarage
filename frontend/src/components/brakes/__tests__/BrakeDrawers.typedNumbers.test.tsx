@@ -6,15 +6,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
-import type { BrakeAxle, BrakeOverview } from '../../../types/brake'
+import type { BrakeAxle, BrakeCorner, BrakeOverview } from '../../../types/brake'
 import { setActiveLocale } from '@/constants/i18n'
 
 const logMock = vi.fn()
 const axleMock = vi.fn()
+const jobMock = vi.fn()
 vi.mock('../../../hooks/queries/useBrakes', () => ({
   useLogBrakeMeasurements: () => ({ mutate: logMock, isPending: false }),
   useUpdateBrakeAxle: () => ({ mutateAsync: axleMock, isPending: false }),
+  useCreateBrakeJob: () => ({ mutate: jobMock, isPending: false }),
 }))
+// Bare keys, like everywhere else, until a test flips on the shipped English to read a toast word for word.
+const lang = vi.hoisted(() => ({ english: false }))
+vi.mock('react-i18next', async () => {
+  const { reactI18nextEn } = await import('@/__tests__/i18nEn')
+  const en = reactI18nextEn({ strict: true }) as { useTranslation: (ns?: string) => unknown }
+  const keys = { t: (key: string) => key, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }
+  return {
+    ...en,
+    useTranslation: (ns?: string) => (lang.english ? en.useTranslation(ns) : keys),
+  }
+})
 vi.mock('../../../hooks/queries/useOdometerRecords', () => ({
   useNearestOdometer: () => ({ data: undefined, isSuccess: false }),
 }))
@@ -33,7 +46,8 @@ vi.mock('../../../hooks/useUnitPreference', async () => {
 
 import LogBrakeMeasurementsDrawer from '../LogBrakeMeasurementsDrawer'
 import AxleSetupDrawer from '../AxleSetupDrawer'
-import { brakeOverview } from '../../../__tests__/factories'
+import BrakeJobDrawer from '../BrakeJobDrawer'
+import { brakeAxle, brakeCorner, brakeOverview } from '../../../__tests__/factories'
 
 const VIN = '1HGCM82633A004352'
 const AXLES: BrakeAxle[] = [
@@ -49,6 +63,7 @@ const save = () => fireEvent.click(within(screen.getByRole('dialog')).getByText(
 beforeEach(() => {
   logMock.mockReset()
   axleMock.mockReset()
+  jobMock.mockReset()
   toastError.mockReset()
 })
 afterEach(() => setActiveLocale('en'))
@@ -118,5 +133,59 @@ describe('brake drawers: what the toast says for a 422', () => {
     expect(toastError).toHaveBeenCalledTimes(1)
     expect(toastError.mock.calls[0][0]).not.toContain('String should have')
     expect(toastError.mock.calls[0][0]).toContain('check your input')
+  })
+})
+
+// A trailer's labels name its own axles: middle, or a single axle's plain ones.
+describe('brake drawers: a trailer names its axle when a figure is not a number', () => {
+  beforeEach(() => {
+    lang.english = true
+  })
+  afterEach(() => {
+    lang.english = false
+  })
+  const saveEn = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
+  const trailer = (axles: BrakeAxle[], positions: BrakeCorner['position'][], wheel_layout: BrakeOverview['wheel_layout']) =>
+    brakeOverview({
+      wheel_layout,
+      no_brakes_allowed: true,
+      tracks_distance: false,
+      axles,
+      corners: positions.map((p) => brakeCorner(p, { brake_type: 'drum' })),
+    })
+
+  it('Axle setup names the middle axle', () => {
+    const axles = [brakeAxle('front'), brakeAxle('middle', { brake_type: 'disc' }), brakeAxle('rear')]
+    render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={vi.fn()} noBrakesAllowed />)
+    fireEvent.change(input('brake-setup-middle-new'), { target: { value: 'abc' } })
+    saveEn()
+
+    expect(axleMock).not.toHaveBeenCalled()
+    expect(toastError).toHaveBeenCalledWith('Middle axle · New pad: enter a valid number')
+  })
+
+  it("the job drawer names a single axle's lining", () => {
+    const overview = trailer([brakeAxle('single')], ['SL', 'SR'], 'trailer_single')
+    render(<BrakeJobDrawer vin={VIN} overview={overview} open onClose={vi.fn()} initialCorners={['SL', 'SR']} />)
+    fireEvent.change(input('brake-job-new-single'), { target: { value: 'abc' } })
+    saveEn()
+
+    expect(jobMock).not.toHaveBeenCalled()
+    expect(toastError).toHaveBeenCalledWith('New shoe lining: enter a valid number')
+  })
+
+  it('the log drawer names a middle corner', () => {
+    const overview = trailer(
+      [brakeAxle('front'), brakeAxle('middle'), brakeAxle('rear')],
+      ['FL', 'FR', 'ML', 'MR', 'RL', 'RR'],
+      'trailer_triple'
+    )
+    render(<LogBrakeMeasurementsDrawer vin={VIN} overview={overview} open onClose={vi.fn()} />)
+    fireEvent.change(input('brake-log-date'), { target: { value: '2026-10-01' } })
+    fireEvent.change(input('brake-log-ML-shoe_mm'), { target: { value: 'abc' } })
+    saveEn()
+
+    expect(logMock).not.toHaveBeenCalled()
+    expect(toastError).toHaveBeenCalledWith('Middle Left · Shoe lining: enter a valid number')
   })
 })

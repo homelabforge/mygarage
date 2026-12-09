@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.reminder import Reminder
 from app.models.vehicle_share import VehicleShare
+from app.services import wheel_layout_service
 from app.services.brake_service import BrakeService
 from tests.integration.routes._json_backup import V9, export_json, import_json
 
@@ -250,8 +251,8 @@ _CHECK = {"position": "FL", "recorded_at": "2026-01-01", "inner_pad_mm": 6}
 
 _REFUSED = [
     pytest.param(
-        {"brake_axles": [{**_AXLE, "axle": "middle"}]},
-        "Brake axle 0: axle must be one of front, rear",
+        {"brake_axles": [{**_AXLE, "axle": "back"}]},
+        "Brake axle 0: axle must be one of front, middle, rear, single",
         id="axle-word",
     ),
     pytest.param(
@@ -306,7 +307,7 @@ _REFUSED = [
     ),
     pytest.param(
         {"brake_measurements": [{**_CHECK, "position": "SPARE"}]},
-        "Brake measurement 0: position must be one of FL, FR, RL, RR, F, R",
+        "Brake measurement 0: position must be one of FL, FR, RL, RR, F, R, SL, SR, ML, MR",
         id="measurement-position-word",
     ),
     pytest.param(
@@ -481,3 +482,178 @@ async def test_json_import_by_a_write_share_keeps_tabs(
     data = await import_json(client, writer_headers, vin, {**V9, "brake_jobs": [_JOB]})
     assert data["brake_jobs"]["success_count"] == 1
     assert await _effective_layout(client, auth_headers, vin) == "four"
+
+
+# -- Trailers: no-brake axles, and rows that land on whatever axles it has --------
+
+
+async def _trailer(client: AsyncClient, headers: dict[str, str], vin: str, **details: Any) -> None:
+    response = await client.post(
+        f"/api/vehicles/{vin}/trailer", headers=headers, json={"vin": vin, **details}
+    )
+    assert response.status_code == 201, response.text
+
+
+async def _overview(client: AsyncClient, headers: dict[str, str], vin: str) -> dict[str, Any]:
+    response = await client.get(f"/api/vehicles/{vin}/brakes", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _shape(body: dict[str, Any]) -> dict[str, Any]:
+    """The overview without row ids, which differ between the two vehicles."""
+    return {
+        "axles": body["axles"],
+        "corners": [
+            (c["position"], c["on_layout"], c["axle"], c["brake_type"], c["wear_status"])
+            for c in body["corners"]
+        ],
+    }
+
+
+async def test_import_never_pins_a_trailers_layout(
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # A trailer's tabs follow its axle count, so an import leaves its layout alone,
+    # whatever its type's default says. Four axles shows no tabs; set to two, the
+    # imported rows are right there.
+    monkeypatch.setattr(wheel_layout_service, "default_wheel_layout", lambda *_args: "none")
+    vin = await new_vehicle(vehicle_type="FifthWheel")
+    await _trailer(client, auth_headers, vin, axle_count=4)
+    data = await import_json(client, auth_headers, vin, {**V9, "brake_measurements": [_CHECK]})
+    assert data["errors"] == []
+
+    vehicle = await client.get(f"/api/vehicles/{vin}", headers=auth_headers)
+    assert vehicle.status_code == 200, vehicle.text
+    assert (vehicle.json()["wheel_layout"], vehicle.json()["effective_wheel_layout"]) == (
+        None,
+        "none",
+    )
+    moved = await client.put(
+        f"/api/vehicles/{vin}/trailer", headers=auth_headers, json={"axle_count": 2}
+    )
+    assert moved.status_code == 200, moved.text
+    assert await _effective_layout(client, auth_headers, vin) == "trailer_tandem"
+    assert [c["position"] for c in (await _overview(client, auth_headers, vin))["corners"]] == [
+        "FL",
+        "FR",
+        "RL",
+        "RR",
+    ]
+
+
+async def test_import_takes_a_none_axle_and_refuses_a_none_job(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle(vehicle_type="FifthWheel")
+    none = {"axle": "middle", "brake_type": "none", "min_thickness_mm": 1.5, "new_thickness_mm": 5}
+    data = await import_json(client, auth_headers, vin, {**V9, "brake_axles": [none]})
+    assert data["errors"] == []
+    assert data["brake_axles"]["success_count"] == 1
+    [axle] = (await _brakes(db_session, vin))["axles"]
+    assert (axle["axle"], axle["brake_type"]) == ("middle", "none")
+
+    # A job is always on brakes, so none is just another word it doesn't know.
+    other = await new_vehicle(vehicle_type="FifthWheel")
+    data = await import_json(
+        client, auth_headers, other, {**V9, "brake_jobs": [{**_JOB, "brake_type": "none"}]}
+    )
+    assert data["errors"] == [
+        "Brake job 0: brake_type must be one of disc, drum, "
+        "so the file's brake records weren't imported"
+    ]
+    # And an axle with no brakes has no rotor or drum to limit, as on the API.
+    data = await import_json(
+        client, auth_headers, other, {**V9, "brake_axles": [{**none, "drum_max_mm": 230}]}
+    )
+    assert data["errors"] == [
+        "Brake axle 0: An axle with no brakes has no rotor or drum limit, "
+        "so the file's brake records weren't imported"
+    ]
+    assert await _brakes(db_session, other) == {"axles": [], "jobs": [], "measurements": []}
+
+
+async def test_a_tandem_trailer_round_trips(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    source = await new_vehicle(vehicle_type="FifthWheel")
+    target = await new_vehicle(vehicle_type="FifthWheel")
+    for vin in (source, target):
+        await _trailer(client, auth_headers, vin, axle_count=2)
+    drum = {"brake_type": "drum", "min_thickness_mm": "1.5", "new_thickness_mm": "5"}
+    front = await client.put(
+        f"/api/vehicles/{source}/brakes/axles/front",
+        headers=auth_headers,
+        json={**drum, "drum_max_mm": "230"},
+    )
+    assert front.status_code == 200, front.text
+    rear = await client.put(
+        f"/api/vehicles/{source}/brakes/axles/rear",
+        headers=auth_headers,
+        json={**drum, "brake_type": "none"},
+    )
+    assert rear.status_code == 200, rear.text
+    logged = await client.post(
+        f"/api/vehicles/{source}/brakes/measurements",
+        headers=auth_headers,
+        json={"recorded_at": "2026-06-01", "corners": [{"position": "FL", "shoe_mm": "4.0"}]},
+    )
+    assert logged.status_code == 201, logged.text
+
+    backup = await export_json(client, auth_headers, source)
+    assert [a["brake_type"] for a in backup["brake_axles"]] == ["drum", "none"]
+    data = await import_json(client, auth_headers, target, backup)
+
+    assert data["errors"] == []
+    assert await _brakes(db_session, target) == await _brakes(db_session, source)
+    restored = _shape(await _overview(client, auth_headers, target))
+    assert restored == _shape(await _overview(client, auth_headers, source))
+    assert [(a["axle"], a["brake_type"]) for a in restored["axles"]] == [
+        ("front", "drum"),
+        ("rear", "none"),
+    ]
+    # The rear has no brakes and no history, so only the front's corners show.
+    assert [c[0] for c in restored["corners"]] == ["FL", "FR"]
+
+
+async def test_a_triples_rows_land_off_layout_on_a_tandem(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    source = await new_vehicle(vehicle_type="FifthWheel")
+    await _trailer(client, auth_headers, source, axle_count=3)
+    logged = await client.post(
+        f"/api/vehicles/{source}/brakes/measurements",
+        headers=auth_headers,
+        json={"recorded_at": "2026-06-01", "corners": [{"position": "ML", "shoe_mm": "4.0"}]},
+    )
+    assert logged.status_code == 201, logged.text
+    backup = await export_json(client, auth_headers, source)
+
+    # No trailer details travel, so the target reads as the tandem it is.
+    target = await new_vehicle(vehicle_type="FifthWheel")
+    data = await import_json(client, auth_headers, target, backup)
+    assert data["errors"] == []
+    body = await _overview(client, auth_headers, target)
+    assert [a["axle"] for a in body["axles"]] == ["front", "rear", "middle"]
+    assert [(c["position"], c["on_layout"], c["axle"]) for c in body["corners"]][-1] == (
+        "ML",
+        False,
+        "middle",
+    )
+
+    # Given its third axle, the row is right where it belongs.
+    await _trailer(client, auth_headers, target, axle_count=3)
+    body = await _overview(client, auth_headers, target)
+    assert [a["axle"] for a in body["axles"]] == ["front", "middle", "rear"]
+    assert [(c["position"], c["on_layout"]) for c in body["corners"]] == [
+        ("FL", True),
+        ("FR", True),
+        ("ML", True),
+        ("MR", True),
+        ("RL", True),
+        ("RR", True),
+    ]

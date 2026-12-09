@@ -37,7 +37,9 @@ import {
   useUpdateBrakeAxle,
   useUpdateBrakeJob,
   useUpdateBrakeMeasurement,
+  invalidateBrakeViews,
 } from '../useBrakes'
+import { NOTIFICATION_INBOX_QUERY_KEY } from '../../useNotificationInbox'
 import {
   invalidateMaintenanceQueries,
   useApplyPack,
@@ -169,5 +171,46 @@ describe('invalidateMaintenanceQueries, which every reminder mutation calls', ()
     invalidateMaintenanceQueries(qc, VIN)
     expect(spy).toHaveBeenCalledWith(LIST)
     expect(spy).toHaveBeenCalledWith(HERO)
+  })
+})
+
+// The compliance panel's next inspection is the inspection rule's pending reminder,
+// so any reminder or service visit write can move it.
+describe.each([...REMINDER_CASES, ...CASES.filter(([name]) => name.startsWith('service visit'))])(
+  '%s',
+  (_name, useHook, arg) => {
+    it("refreshes the compliance panel's next inspection", async () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+      const spy = vi.spyOn(qc, 'invalidateQueries')
+      const Wrap = ({ children }: { children: React.ReactNode }): React.ReactElement =>
+        React.createElement(QueryClientProvider, { client: qc }, children)
+      const { result } = renderHook(() => useHook(VIN), { wrapper: Wrap })
+      await result.current.mutateAsync(arg)
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['vehicle-compliance', VIN] })
+    })
+  },
+)
+
+// The bell lists the same due reminders, and only polls once a minute. A brake
+// write that raised or closed one left it stale until it was opened again.
+describe.each([...CASES, ...REMINDER_CASES, ...BRAKE_CASES])('%s', (_name, useHook, arg) => {
+  it('refreshes the bell', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const Wrap = ({ children }: { children: React.ReactNode }): React.ReactElement =>
+      React.createElement(QueryClientProvider, { client: qc }, children)
+    const { result } = renderHook(() => useHook(VIN), { wrapper: Wrap })
+    await result.current.mutateAsync(arg)
+    expect(spy).toHaveBeenCalledWith({ queryKey: NOTIFICATION_INBOX_QUERY_KEY })
+  })
+})
+
+describe("invalidateBrakeViews, which a trailer's Brake Type or Axles save calls", () => {
+  it('refreshes the bell along with the brakes', () => {
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    invalidateBrakeViews(qc, VIN)
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['brakes', VIN] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: NOTIFICATION_INBOX_QUERY_KEY })
   })
 })

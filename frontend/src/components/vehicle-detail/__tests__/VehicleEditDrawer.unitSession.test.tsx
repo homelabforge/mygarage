@@ -58,6 +58,7 @@ const vehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
 }
 
 const drawer = (open: boolean): ReactElement => (

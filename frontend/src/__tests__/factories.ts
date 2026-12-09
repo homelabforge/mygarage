@@ -11,6 +11,7 @@
  */
 
 import type { components } from '@/types/api.generated'
+import { AXLE_OF } from '@/types/brake'
 
 export type User = components['schemas']['UserResponse']
 export type UnitSet = components['schemas']['UnitSet']
@@ -208,19 +209,32 @@ export type BrakeCorner = components['schemas']['BrakeCornerResponse']
 export type BrakeAxle = components['schemas']['BrakeAxleResponse']
 export type BrakeOverview = components['schemas']['BrakeOverviewResponse']
 
-/** A brake corner with nothing on it yet. Front is disc and rear is drum, as in BRAKE_AXLES. */
+/** A brake corner with nothing on it yet, on its own axle. Rear is drum and the rest disc, as in BRAKE_AXLES. */
 export function brakeCorner(position: BrakeCorner['position'], overrides: Partial<BrakeCorner> = {}): BrakeCorner {
-  const rear = position.startsWith('R')
+  const axle = AXLE_OF[position]
   return {
     position,
-    axle: rear ? 'rear' : 'front',
-    brake_type: rear ? 'drum' : 'disc',
+    axle,
+    brake_type: axle === 'rear' ? 'drum' : 'disc',
     condition: 'unknown',
     wear_status: 'no_measurements',
     surface_past_limit: false,
     on_layout: true,
     measurements: [],
     jobs: [],
+    ...overrides,
+  }
+}
+
+/** A drum axle that's been set up, no drum maximum. Override anything. */
+export function brakeAxle(axle: BrakeAxle['axle'], overrides: Partial<BrakeAxle> = {}): BrakeAxle {
+  return {
+    axle,
+    brake_type: 'drum',
+    min_thickness_mm: '1.50',
+    new_thickness_mm: '5.00',
+    configured: true,
+    due_soon_mm: '2.38',
     ...overrides,
   }
 }
@@ -240,6 +254,7 @@ export function brakeOverview(overrides: Partial<BrakeOverview> = {}): BrakeOver
     axles: BRAKE_AXLES,
     corners: (['FL', 'FR', 'RL', 'RR'] as const).map((position) => brakeCorner(position)),
     wheel_layout: 'four',
+    no_brakes_allowed: false,
     ...overrides,
   }
 }

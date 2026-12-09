@@ -6,7 +6,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { vehicleQueryKey } from '../hooks/queries/useVehicle'
 import { toast } from 'sonner'
 import {
@@ -78,6 +78,7 @@ import VehicleKeyFacts from '../components/vehicle-detail/VehicleKeyFacts'
 import { livelinkService } from '../services/livelinkService'
 import WindowStickerUpload from '../components/WindowStickerUpload'
 import { RegistrationCertificateDrawer } from '../components/RegistrationCertificateImport'
+import type { RegistrationImportResponse } from '../services/registrationCertificateService'
 import VehicleRemoveModal from '../components/modals/VehicleRemoveModal'
 import VehicleTransferWizard from '../components/modals/VehicleTransferWizard'
 import VehicleSharingModal from '../components/modals/VehicleSharingModal'
@@ -93,6 +94,7 @@ import { VehicleUnitScope } from '../contexts/VehicleUnitScope'
 import { forgetCachedVehicle, readCachedVehicle, rememberVehicle } from '../utils/vehicleCache'
 import { useSyncQuickEntryVehicle } from '../hooks/queries/useQuickEntryVehicles'
 import { useVehicleDetailStats } from '../hooks/queries/useVehicleDetailStats'
+import { invalidateBrakeViews } from '../hooks/queries/useBrakes'
 import { buildImportSummary, hasRowErrors, importToastDuration, type ImportJsonResult } from '../utils/importSummary'
 
 export type ModalType =
@@ -105,6 +107,18 @@ export type ModalType =
   | null
 export type PrimaryTabType = 'overview' | 'media' | 'maintenance' | 'fuel' | 'tracking' | 'financial' | 'livelink'
 export type SubTabType = 'photos' | 'documents' | 'service' | 'fuel' | 'def' | 'propane' | 'odometer' | 'hours' | 'notes' | 'warranties' | 'insurance' | 'tax' | 'tolls' | 'financing' | 'spotrentals' | 'suppliesused' | 'recalls' | 'reports' | 'reminders' | 'live' | 'dtcs' | 'sessions' | 'charts' | 'trips' | 'tires' | 'brakes'
+
+/**
+ * Every view a vehicle write can move on the server. Tracking distance or hours
+ * changes the tire and brake dialogs and figures (#217, #202), and any write can close or
+ * re-date reminders (brakes on a trailer move, inspection on a date, country,
+ * type or fuel), which the hero counts and the compliance panel read too.
+ */
+function invalidateVehicleWriteViews(queryClient: QueryClient, vin: string): void {
+  void queryClient.invalidateQueries({ queryKey: ['tires', vin] })
+  invalidateBrakeViews(queryClient, vin)
+  void queryClient.invalidateQueries({ queryKey: ['vehicle-compliance', vin] })
+}
 
 /**
  * The route's element. Keyed by vin so switching vehicles mounts a fresh page:
@@ -156,8 +170,9 @@ function VehicleDetailPage() {
     tRef.current = t
   }, [t])
 
-  const loadVehicle = useCallback(async () => {
-    if (!vin) return
+  /** Resolves to the server's row, or null when the load fell back to the offline copy or failed. */
+  const loadVehicle = useCallback(async (): Promise<Vehicle | null> => {
+    if (!vin) return null
     setLoading(true)
     setError(null)
     setFromCache(false)
@@ -166,19 +181,21 @@ function VehicleDetailPage() {
       const data = await vehicleService.get(vin)
       setVehicle(data)
       rememberVehicle(vin, data)
+      return data
     } catch (error) {
       if (!navigator.onLine) {
         const cached = readCachedVehicle(vin)
         if (cached) {
           setVehicle(cached)
           setFromCache(true)
-          return
+          return null
         }
         // Absent or unreadable: an unreadable copy would fail the same way
         // next time, so it goes.
         forgetCachedVehicle(vin)
       }
       setError(getActionErrorMessage(error, tRef.current('detail.misc.loadAction')))
+      return null
     } finally {
       setLoading(false)
     }
@@ -208,14 +225,29 @@ function VehicleDetailPage() {
         rememberVehicle(vin, updated)
         // The forms that read the row through the query cache see the save (B9).
         queryClient.setQueryData(vehicleQueryKey(vin), updated)
-        // Tracking distance or hours changes the tire and brake dialogs and figures (#217, #202).
-        for (const key of ['tires', 'brakes']) {
-          void queryClient.invalidateQueries({ queryKey: [key, vin] })
-        }
+        invalidateVehicleWriteViews(queryClient, vin)
       }
       syncQuickEntryVehicle(updated)
     },
     [vin, syncQuickEntryVehicle, queryClient]
+  )
+
+  /**
+   * A certificate import always files the document, and can write the vehicle
+   * like a drawer save: its fields, or the X.1 inspection deadline on its own.
+   * Then the reloaded row gets the same handling as one.
+   */
+  const handleCertificateImported = useCallback(
+    async (result: RegistrationImportResponse): Promise<void> => {
+      if (!vin) return
+      void queryClient.invalidateQueries({ queryKey: ['documents', vin] })
+      const fresh = await loadVehicle()
+      if (result.applied.length === 0 && !result.inspection_due_recorded) return
+      // The write landed even if the reload didn't, so the views reload either way.
+      if (fresh) handleVehicleUpdated(fresh)
+      else invalidateVehicleWriteViews(queryClient, vin)
+    },
+    [vin, queryClient, loadVehicle, handleVehicleUpdated]
   )
 
   // What this vehicle's LiveLink sources can actually do. Gates both the
@@ -590,10 +622,11 @@ function VehicleDetailPage() {
     ],
   }
 
-  // A sub-tab that went away while open (layout switched to none on Tires) falls
-  // back to the first one left. It waits for the vehicle (the page remounts per vin,
-  // so that's always this one): before it loads everything reads as non-motorized and
-  // ?tab=tires would bounce. LiveLink is skipped since its sub-tabs wait on their own fetch.
+  // A sub-tab that goes away while open (Tires after a none layout, Brakes after a
+  // Brake Type change) falls back to the first one left. It waits for the vehicle,
+  // since vehicleLogKinds(null) hides both and ?tab=tires would bounce, and the page
+  // remounts per vin so that vehicle is always this one. LiveLink waits on its own
+  // fetch, so it's skipped.
   const activeSubTabHidden =
     vehicle != null &&
     activePrimaryTab !== 'livelink' &&
@@ -721,7 +754,7 @@ function VehicleDetailPage() {
         {activePrimaryTab === 'maintenance' && activeSubTab === 'odometer' && vin && <OdometerTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'hours' && vin && <HoursTab vin={vin} />}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'tires' && vin && logKinds.tires && (
-          <TireList key={vin} vin={vin} onLogBrakes={isMotorized ? openBrakeLog : undefined} />
+          <TireList key={vin} vin={vin} onLogBrakes={logKinds.brakes ? openBrakeLog : undefined} />
         )}
         {activePrimaryTab === 'maintenance' && activeSubTab === 'brakes' && vin && logKinds.brakes && (
           <BrakeList key={vin} vin={vin} logOnOpen={brakeLogRequested} onLogOpened={clearBrakeLog} />
@@ -848,8 +881,8 @@ function VehicleDetailPage() {
         <RegistrationCertificateDrawer
           vin={vin}
           onClose={() => setOpenModal(null)}
-          onImported={() => {
-            loadVehicle()
+          onImported={(result) => {
+            void handleCertificateImported(result)
             toast.success(t('registrationImport.importedToast'))
           }}
         />

@@ -2495,7 +2495,9 @@
           "axle": {
             "enum": [
               "front",
-              "rear"
+              "middle",
+              "rear",
+              "single"
             ],
             "title": "Axle",
             "type": "string"
@@ -2503,7 +2505,8 @@
           "brake_type": {
             "enum": [
               "disc",
-              "drum"
+              "drum",
+              "none"
             ],
             "title": "Brake Type",
             "type": "string"
@@ -2560,12 +2563,13 @@
       },
       "BrakeAxleUpdate": {
         "additionalProperties": false,
-        "description": "An axle's whole setup. PUT replaces it.",
+        "description": "An axle's whole setup. PUT replaces it.\n\n`none` is a trailer axle with no brakes. It still carries the thickness\nfigures (both columns are NOT NULL), ready for when it gets brakes.",
         "properties": {
           "brake_type": {
             "enum": [
               "disc",
-              "drum"
+              "drum",
+              "none"
             ],
             "title": "Brake Type",
             "type": "string"
@@ -2643,7 +2647,9 @@
           "axle": {
             "enum": [
               "front",
-              "rear"
+              "middle",
+              "rear",
+              "single"
             ],
             "title": "Axle",
             "type": "string"
@@ -2651,7 +2657,8 @@
           "brake_type": {
             "enum": [
               "disc",
-              "drum"
+              "drum",
+              "none"
             ],
             "title": "Brake Type",
             "type": "string"
@@ -2781,7 +2788,11 @@
               "RL",
               "RR",
               "F",
-              "R"
+              "R",
+              "SL",
+              "SR",
+              "ML",
+              "MR"
             ],
             "title": "Position",
             "type": "string"
@@ -2880,7 +2891,9 @@
               "insufficient_measurements",
               "no_usage_figures",
               "no_usage_between",
-              "not_decreasing"
+              "not_decreasing",
+              "no_brakes",
+              "usage_not_tracked"
             ],
             "title": "Wear Status",
             "type": "string"
@@ -2936,7 +2949,11 @@
               "RL",
               "RR",
               "F",
-              "R"
+              "R",
+              "SL",
+              "SR",
+              "ML",
+              "MR"
             ],
             "title": "Position",
             "type": "string"
@@ -2950,13 +2967,13 @@
       },
       "BrakeJobCreate": {
         "additionalProperties": false,
-        "description": "Work done on one to four corners on one day.",
+        "description": "Work done on one to six corners on one day.",
         "properties": {
           "corners": {
             "items": {
               "$ref": "#/components/schemas/BrakeJobCorner"
             },
-            "maxItems": 4,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Corners",
             "type": "array"
@@ -3101,7 +3118,11 @@
               "RL",
               "RR",
               "F",
-              "R"
+              "R",
+              "SL",
+              "SR",
+              "ML",
+              "MR"
             ],
             "title": "Position",
             "type": "string"
@@ -3223,13 +3244,13 @@
       },
       "BrakeMeasurementBatchCreate": {
         "additionalProperties": false,
-        "description": "Measurements for one to four corners, taken on one day at one odometer.",
+        "description": "Measurements for one to six corners (a triple axle trailer has six), taken on one day.",
         "properties": {
           "corners": {
             "items": {
               "$ref": "#/components/schemas/BrakeMeasurementCorner"
             },
-            "maxItems": 4,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Corners",
             "type": "array"
@@ -3349,7 +3370,11 @@
               "RL",
               "RR",
               "F",
-              "R"
+              "R",
+              "SL",
+              "SR",
+              "ML",
+              "MR"
             ],
             "title": "Position",
             "type": "string"
@@ -3484,7 +3509,11 @@
               "RL",
               "RR",
               "F",
-              "R"
+              "R",
+              "SL",
+              "SR",
+              "ML",
+              "MR"
             ],
             "title": "Position",
             "type": "string"
@@ -3669,7 +3698,7 @@
         "type": "object"
       },
       "BrakeOverviewResponse": {
-        "description": "A vehicle's brakes: both axles and the corners.\n\nThe wheel layout's corners in its order, then any off-layout corner that\nstill has history (#272).",
+        "description": "A vehicle's brakes: its axles and the corners.\n\nThe wheel layout's axles and corners in its order, then any off-layout\ncorner that still has history, and its axle (#272). A corner on an axle\nwith no brakes shows only while it has history.",
         "properties": {
           "axles": {
             "items": {
@@ -3684,6 +3713,10 @@
             },
             "title": "Corners",
             "type": "array"
+          },
+          "no_brakes_allowed": {
+            "title": "No Brakes Allowed",
+            "type": "boolean"
           },
           "tracks_distance": {
             "default": true,
@@ -3711,7 +3744,10 @@
               "trike_2f1r",
               "trike_1f2r",
               "dually",
-              "none"
+              "none",
+              "trailer_single",
+              "trailer_tandem",
+              "trailer_triple"
             ],
             "title": "Wheel Layout",
             "type": "string"
@@ -3719,6 +3755,7 @@
         },
         "required": [
           "wheel_layout",
+          "no_brakes_allowed",
           "axles",
           "corners"
         ],
@@ -14896,6 +14933,10 @@
               "RLI",
               "RRI",
               "RRO",
+              "SL",
+              "SR",
+              "ML",
+              "MR",
               "SPARE"
             ],
             "title": "Position",
@@ -17921,6 +17962,12 @@
       "QuickEntryVehicle": {
         "description": "Lightweight vehicle summary for the Quick Entry selector.",
         "properties": {
+          "brakes_tracked": {
+            "description": "False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise.",
+            "readOnly": true,
+            "title": "Brakes Tracked",
+            "type": "boolean"
+          },
           "distance_unit": {
             "anyOf": [
               {
@@ -17937,14 +17984,17 @@
             "title": "Distance Unit"
           },
           "effective_wheel_layout": {
-            "description": "The layout in force: the stored override, else the vehicle type's default (#272).",
+            "description": "The layout in force: a known stored override, else the default for the type and axles.\n\nA trailer honours only a stored none (#272).",
             "enum": [
               "four",
               "two",
               "trike_2f1r",
               "trike_1f2r",
               "dually",
-              "none"
+              "none",
+              "trailer_single",
+              "trailer_tandem",
+              "trailer_triple"
             ],
             "readOnly": true,
             "title": "Effective Wheel Layout",
@@ -18108,7 +18158,8 @@
           "model",
           "vehicle_type",
           "thumbnail_url",
-          "effective_wheel_layout"
+          "effective_wheel_layout",
+          "brakes_tracked"
         ],
         "title": "QuickEntryVehicle",
         "type": "object"
@@ -25153,6 +25204,16 @@
             "title": "Tires",
             "type": "array"
           },
+          "tracks_distance": {
+            "default": true,
+            "title": "Tracks Distance",
+            "type": "boolean"
+          },
+          "tracks_hours": {
+            "default": false,
+            "title": "Tracks Hours",
+            "type": "boolean"
+          },
           "usage_axis": {
             "default": "distance",
             "enum": [
@@ -25427,6 +25488,10 @@
               "RLI",
               "RRI",
               "RRO",
+              "SL",
+              "SR",
+              "ML",
+              "MR",
               "SPARE"
             ],
             "title": "Position",
@@ -25591,6 +25656,10 @@
                 "RLI",
                 "RRI",
                 "RRO",
+                "SL",
+                "SR",
+                "ML",
+                "MR",
                 "SPARE"
               ],
               "type": "string"
@@ -25639,7 +25708,10 @@
               "trike_2f1r",
               "trike_1f2r",
               "dually",
-              "none"
+              "none",
+              "trailer_single",
+              "trailer_tandem",
+              "trailer_triple"
             ],
             "title": "Wheel Layout",
             "type": "string"
@@ -25725,6 +25797,10 @@
               "RLI",
               "RRI",
               "RRO",
+              "SL",
+              "SR",
+              "ML",
+              "MR",
               "SPARE"
             ],
             "title": "Position",
@@ -25828,7 +25904,7 @@
             "items": {
               "$ref": "#/components/schemas/TireReadingBatchEntry"
             },
-            "maxItems": 11,
+            "maxItems": 15,
             "minItems": 1,
             "title": "Readings",
             "type": "array"
@@ -25873,6 +25949,10 @@
               "RLI",
               "RRI",
               "RRO",
+              "SL",
+              "SR",
+              "ML",
+              "MR",
               "SPARE"
             ],
             "title": "Position",
@@ -26402,6 +26482,10 @@
                   "RLI",
                   "RRI",
                   "RRO",
+                  "SL",
+                  "SR",
+                  "ML",
+                  "MR",
                   "SPARE"
                 ],
                 "type": "string"
@@ -26592,6 +26676,10 @@
               "RLI",
               "RRI",
               "RRO",
+              "SL",
+              "SR",
+              "ML",
+              "MR",
               "SPARE"
             ],
             "title": "Position",
@@ -31963,6 +32051,12 @@
             "description": "Brake fluid type (e.g. DOT 4)",
             "title": "Brake Fluid Type"
           },
+          "brakes_tracked": {
+            "description": "False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise.",
+            "readOnly": true,
+            "title": "Brakes Tracked",
+            "type": "boolean"
+          },
           "co2_g_km": {
             "anyOf": [
               {
@@ -32041,14 +32135,17 @@
             "title": "Def Tank Capacity Liters"
           },
           "default_wheel_layout": {
-            "description": "The layout the vehicle type gets with no override, for the Automatic option (#272).",
+            "description": "The layout with no override, for the Automatic option; a trailer's follows its axles (#272).",
             "enum": [
               "four",
               "two",
               "trike_2f1r",
               "trike_1f2r",
               "dually",
-              "none"
+              "none",
+              "trailer_single",
+              "trailer_tandem",
+              "trailer_triple"
             ],
             "readOnly": true,
             "title": "Default Wheel Layout",
@@ -32118,14 +32215,17 @@
             "title": "Drive Type"
           },
           "effective_wheel_layout": {
-            "description": "The layout in force: the stored override, else the vehicle type's default (#272).",
+            "description": "The layout in force: a known stored override, else the default for the type and axles.\n\nA trailer honours only a stored none (#272).",
             "enum": [
               "four",
               "two",
               "trike_2f1r",
               "trike_1f2r",
               "dually",
-              "none"
+              "none",
+              "trailer_single",
+              "trailer_tandem",
+              "trailer_triple"
             ],
             "readOnly": true,
             "title": "Effective Wheel Layout",
@@ -32950,7 +33050,8 @@
           "created_at",
           "has_vin",
           "effective_wheel_layout",
-          "default_wheel_layout"
+          "default_wheel_layout",
+          "brakes_tracked"
         ],
         "title": "VehicleResponse",
         "type": "object"
@@ -49973,7 +50074,7 @@
     },
     "/api/vehicles/{vin}/brakes": {
       "get": {
-        "description": "A vehicle's brakes: both axles and the four corners, with wear estimates and history.",
+        "description": "A vehicle's brakes: its axles and corners, with wear estimates and history.",
         "operationId": "get_brakes_api_vehicles__vin__brakes_get",
         "parameters": [
           {
@@ -50028,7 +50129,7 @@
     },
     "/api/vehicles/{vin}/brakes/axles/{axle}": {
       "put": {
-        "description": "Save an axle's setup: disc or drum, its minimum and new thickness, and the rotor or drum limit.",
+        "description": "Save an axle's setup: disc, drum or (a trailer's) none, its thicknesses and the rotor or drum limit.\n\nOnly for an axle the vehicle has: its layout's, or one that still has history.",
         "operationId": "update_brake_axle_api_vehicles__vin__brakes_axles__axle__put",
         "parameters": [
           {
@@ -50047,7 +50148,9 @@
             "schema": {
               "enum": [
                 "front",
-                "rear"
+                "middle",
+                "rear",
+                "single"
               ],
               "title": "Axle",
               "type": "string"
@@ -50106,7 +50209,7 @@
     },
     "/api/vehicles/{vin}/brakes/jobs": {
       "post": {
-        "description": "Record a brake job on one to four corners.\n\nA pads or shoes job starts those corners' wear estimates over, from the\nnew thickness when one is given.",
+        "description": "Record a brake job on one to six corners.\n\nA pads or shoes job starts those corners' wear estimates over, from the\nnew thickness when one is given.",
         "operationId": "create_brake_job_api_vehicles__vin__brakes_jobs_post",
         "parameters": [
           {
@@ -50300,7 +50403,7 @@
     },
     "/api/vehicles/{vin}/brakes/measurements": {
       "post": {
-        "description": "Record one to four corners measured on one day.\n\nReturns the whole overview: a measurement can move a corner's condition\nand its axle's reminder.",
+        "description": "Record one to six corners measured on one day.\n\nReturns the whole overview: a measurement can move a corner's condition\nand its axle's reminder.",
         "operationId": "log_brake_measurements_api_vehicles__vin__brakes_measurements_post",
         "parameters": [
           {

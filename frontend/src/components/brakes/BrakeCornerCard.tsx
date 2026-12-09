@@ -18,6 +18,13 @@ interface BrakeCornerCardProps {
   onHistory: () => void
 }
 
+/* What the wear row says on a trailer when there's no estimate: that there's
+   none, or to measure for one. Neither helps without an odometer. */
+const NO_ESTIMATE_ON_A_TRAILER: ReadonlySet<BrakeCorner['wear_status']> = new Set([
+  'usage_not_tracked',
+  'replaced_not_measured',
+])
+
 /** A pad's tone: at or below the minimum, inside the due-soon band, or fine. */
 function meterTone(value: number, axle: BrakeAxle): ProgressMeterTone {
   if (value <= Number(axle.min_thickness_mm)) return 'danger'
@@ -42,7 +49,11 @@ export default function BrakeCornerCard({
   const text = useBrakeText()
   const chip = text.chip(corner)
   const drum = corner.brake_type === 'drum'
+  // A no-brake axle's corner is only listed for its history: no limits, rotor or drum, and nothing to log.
+  const braked = corner.brake_type !== 'none'
   const full = Number(axle.new_thickness_mm)
+  const showsWear =
+    overview.tracks_distance || overview.tracks_hours || !NO_ESTIMATE_ON_A_TRAILER.has(corner.wear_status)
 
   /* `on` is when that pad was last measured. A one-pad check keeps the other
      pad's last figure, which can be older than the corner's last measurement. */
@@ -80,17 +91,19 @@ export default function BrakeCornerCard({
           {!corner.on_layout && <Chip tone="muted">{t('tireList.offLayout')}</Chip>}
           <Chip tone={chip.tone}>{chip.label}</Chip>
         </div>
-        <div className="text-sm text-text-mute">
-          {drum
-            ? t('brakes.drumLimits', {
-                new: formatMm(axle.new_thickness_mm),
-                min: formatMm(axle.min_thickness_mm),
-              })
-            : t('brakes.discLimits', {
-                new: formatMm(axle.new_thickness_mm),
-                min: formatMm(axle.min_thickness_mm),
-              })}
-        </div>
+        {braked && (
+          <div className="text-sm text-text-mute">
+            {drum
+              ? t('brakes.drumLimits', {
+                  new: formatMm(axle.new_thickness_mm),
+                  min: formatMm(axle.min_thickness_mm),
+                })
+              : t('brakes.discLimits', {
+                  new: formatMm(axle.new_thickness_mm),
+                  min: formatMm(axle.min_thickness_mm),
+                })}
+          </div>
+        )}
       </div>
 
       {measuredPads.length > 0 && (
@@ -116,29 +129,41 @@ export default function BrakeCornerCard({
       )}
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-        <dt className="text-text-mute">{drum ? t('brakes.drum') : t('brakes.rotor')}</dt>
-        <dd className="flex items-center gap-1 font-mono text-xs">
-          {surface}
-          {corner.surface_past_limit && (
-            <span className="inline-flex items-center gap-1 font-sans text-danger">
-              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-              {t('brakes.pastLimit')}
-            </span>
-          )}
-        </dd>
-        <dt className="text-text-mute">{t('brakes.wearEstimate')}</dt>
-        <dd className="font-mono text-xs">{text.wearSummary(corner, overview)}</dd>
+        {braked && (
+          <>
+            <dt className="text-text-mute">{drum ? t('brakes.drum') : t('brakes.rotor')}</dt>
+            <dd className="flex items-center gap-1 font-mono text-xs">
+              {surface}
+              {corner.surface_past_limit && (
+                <span className="inline-flex items-center gap-1 font-sans text-danger">
+                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                  {t('brakes.pastLimit')}
+                </span>
+              )}
+            </dd>
+          </>
+        )}
+        {showsWear && (
+          <>
+            <dt className="text-text-mute">{t('brakes.wearEstimate')}</dt>
+            <dd className="font-mono text-xs">{text.wearSummary(corner, overview)}</dd>
+          </>
+        )}
         <dt className="text-text-mute">{t('brakes.lastMeasured')}</dt>
         <dd className="font-mono text-xs">{text.measuredLine(corner, overview)}</dd>
       </dl>
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" onClick={onLog}>
-          {t('brakes.logMeasurement')}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onJob}>
-          {t('brakes.brakeJob')}
-        </Button>
+        {braked && (
+          <>
+            <Button size="sm" variant="secondary" onClick={onLog}>
+              {t('brakes.logMeasurement')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onJob}>
+              {t('brakes.brakeJob')}
+            </Button>
+          </>
+        )}
         <Button size="sm" variant="ghost" onClick={onHistory}>
           {t('brakes.history')}
         </Button>

@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vehicle import Vehicle
@@ -330,3 +330,17 @@ class TestContextWheelLayout:
         await db_session.commit()
         context = await build_garage_context(db_session, own_vin)
         assert context["vehicle"]["wheel_layout"] == "dually"
+
+    @pytest.mark.asyncio
+    async def test_a_trailer_reads_its_axle_count(self, db_session, own_vin):
+        from app.models.vehicle import TrailerDetails
+        from app.services.garage_context_service import build_garage_context
+
+        await db_session.execute(
+            update(Vehicle).where(Vehicle.vin == own_vin).values(vehicle_type="FifthWheel")
+        )
+        db_session.add(TrailerDetails(vin=own_vin, axle_count=3))
+        await db_session.commit()
+        context = await build_garage_context(db_session, own_vin)
+        # A fifth wheel with no axle count reads as a tandem.
+        assert context["vehicle"]["wheel_layout"] == "trailer_triple"

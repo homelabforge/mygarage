@@ -33,6 +33,10 @@ export function useTirePositionLabels(): TirePositionLabels {
       RLI: t('tireList.positions.RLI'),
       RRI: t('tireList.positions.RRI'),
       RRO: t('tireList.positions.RRO'),
+      SL: t('tireList.positions.SL'),
+      SR: t('tireList.positions.SR'),
+      ML: t('tireList.positions.ML'),
+      MR: t('tireList.positions.MR'),
       SPARE: t('tireList.positions.SPARE'),
     }
 

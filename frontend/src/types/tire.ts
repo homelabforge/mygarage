@@ -53,22 +53,42 @@ export type TireSetCreate = components['schemas']['TireSetCreate']
 export type TireSetUpdate = components['schemas']['TireSetUpdate']
 export type TireSetMountRequest = components['schemas']['TireSetMountRequest']
 
+const DISTANCE_STATUSES = [
+  'complete',
+  'incomplete',
+  'nothing_bounded',
+  'no_periods',
+  'spare_only',
+  'odometer_rollback',
+  'usage_not_tracked',
+] as const
+
 /** Why `distance_km` is or is not available. Exhaustive; see the backend enum. */
-export type DistanceStatus =
-  | 'complete'
-  | 'incomplete'
-  | 'nothing_bounded'
-  | 'no_periods'
-  | 'spare_only'
-  | 'odometer_rollback'
+export type DistanceStatus = (typeof DISTANCE_STATUSES)[number]
+
+const WEAR_STATUSES = [
+  'projected',
+  'at_or_below_minimum',
+  'no_minimum_set',
+  'insufficient_readings',
+  'no_reading_odometers',
+  'tread_not_decreasing',
+  'no_distance_on_tire',
+  'unverified_mount_history',
+  'usage_not_tracked',
+] as const
 
 /** Why a wear projection is or is not available. Exhaustive. */
-export type WearStatus =
-  | 'projected'
-  | 'at_or_below_minimum'
-  | 'no_minimum_set'
-  | 'insufficient_readings'
-  | 'no_reading_odometers'
-  | 'tread_not_decreasing'
-  | 'no_distance_on_tire'
-  | 'unverified_mount_history'
+export type WearStatus = (typeof WEAR_STATUSES)[number]
+
+/* The wire sends both statuses as plain strings, so a switch on them can't be
+   exhaustive. These hand back the union instead, and null for a status this
+   build doesn't know or a response with none, which each switch reads as before. */
+const knownStatus = <T extends string>(statuses: readonly T[], value: string | null | undefined): T | null =>
+  statuses.find((status) => status === value) ?? null
+
+export const wearStatusOf = (tire: Pick<Tire, 'wear_status'>): WearStatus | null =>
+  knownStatus(WEAR_STATUSES, tire.wear_status)
+
+export const distanceStatusOf = (tire: Pick<Tire, 'distance_status'>): DistanceStatus | null =>
+  knownStatus(DISTANCE_STATUSES, tire.distance_status)

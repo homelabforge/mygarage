@@ -27,7 +27,7 @@ import { formatMm } from './useBrakeText'
 
 type Figure = 'inner_pad_mm' | 'outer_pad_mm' | 'rotor_mm' | 'shoe_mm' | 'drum_mm'
 
-const FIGURES: Record<BrakeType, Figure[]> = {
+const FIGURES: Record<Exclude<BrakeType, 'none'>, Figure[]> = {
   disc: ['inner_pad_mm', 'outer_pad_mm', 'rotor_mm'],
   drum: ['shoe_mm', 'drum_mm'],
 }
@@ -82,6 +82,10 @@ function MeasurementEditorForm({
     drum_mm: typed(measurement.drum_mm),
   })
   const [notes, setNotes] = useState(measurement.notes ?? '')
+  /* The server 409s any figure on a no-brake axle, and these rows still hold
+     their old ones, which would go right back. So it's date, reading and notes only. */
+  const editable: Figure[] = brakeType === 'none' ? [] : FIGURES[brakeType]
+  const otherType: Figure[] = brakeType === 'none' ? [] : FIGURES[brakeType === 'disc' ? 'drum' : 'disc']
 
   const labels: Record<Figure, string> = {
     inner_pad_mm: t('brakes.innerPad'),
@@ -101,12 +105,12 @@ function MeasurementEditorForm({
       refuseUnreadable([
         [odometerLabel, !linked && overview.tracks_distance && odometer.typed],
         [t('common:engineHours'), !linked && overview.tracks_hours && hours],
-        ...FIGURES[brakeType].map((name) => [labels[name], values[name]] as const),
+        ...editable.map((name) => [labels[name], values[name]] as const),
       ])
     )
       return
     const payload: BrakeMeasurementUpdate & { id: number } = { id: measurement.id, notes: notes.trim() || null }
-    for (const name of FIGURES[brakeType]) payload[name] = numberFromField(values[name])
+    for (const name of editable) payload[name] = numberFromField(values[name])
     if (!linked) {
       payload.recorded_at = date
       if (overview.tracks_distance) {
@@ -164,14 +168,14 @@ function MeasurementEditorForm({
         )}
         {/* Figures from before the axle's type changed are kept and shown, but
             the server refuses a figure of the other type, so they aren't fields. */}
-        {FIGURES[brakeType === 'disc' ? 'drum' : 'disc']
+        {otherType
           .filter((name) => measurement[name] != null)
           .map((name) => (
             <p key={name} className="text-sm text-text-mute">
               {t('brakes.otherTypeFigure', { figure: labels[name], value: formatMm(measurement[name] ?? 0) })}
             </p>
           ))}
-        {FIGURES[brakeType].map((name) => {
+        {editable.map((name) => {
           const id = `brake-measurement-edit-${name}`
           return (
             <Field key={name} id={id} label={labels[name]} unit="mm">

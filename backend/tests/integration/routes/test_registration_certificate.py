@@ -23,7 +23,9 @@ from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.document import Document
@@ -34,7 +36,9 @@ from app.models.service_visit import ServiceVisit
 from app.models.tax import TaxRecord
 from app.models.vehicle import Vehicle
 from app.services import read_budget
+from app.services.brake_service import BrakeService
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
+from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -929,6 +933,185 @@ class TestParseToken:
         assert r.status_code == 201, r.text
         assert r.json()["taxes_created"] == []
         assert (await db_session.execute(select(TaxRecord).where(TaxRecord.vin == vin))).all() == []
+
+
+class TestAFailedBrakeSync:
+    """A type change into a trailer syncs the brakes in the vehicle's own commit,
+    so a sync that fails takes the type change with it, like any failed vehicle
+    write here: the import fails, and the same import again lands it."""
+
+    async def test_the_import_fails_and_a_retry_lands_it(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ):
+        vin = await _create_vehicle(client, auth_headers)
+        text = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+        text = text.replace("J M1   J.1 VP", "J O1   J.1 REM")
+        real = BrakeService._sync_axle_reminders
+        calls: list[str] = []
+
+        async def times_out(self: BrakeService, synced_vin: str, *args: Any, **kwargs: Any) -> None:
+            calls.append(synced_vin)
+            if len(calls) == 1:
+                raise OperationalError(
+                    "UPDATE vehicle_reminders", {}, Exception("canceling statement: lock timeout")
+                )
+            await real(self, synced_vin, *args, **kwargs)
+
+        async def stored() -> tuple[str, int]:
+            async with test_sessionmaker() as fresh:
+                kind = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+                taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
+                return kind.scalar_one(), len(taxes.all())
+
+        monkeypatch.setattr(BrakeService, "_sync_axle_reminders", times_out)
+        with (
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_text_read(text))),
+            caplog_only("app.services.vehicle_service"),
+        ):
+            failed = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text)),
+                data={"tax_codes": ["Y.1"]},
+            )
+            assert failed.status_code == 503, failed.text
+            (logged,) = problems(caplog, "app.services.vehicle_service")
+            assert logged.getMessage().startswith(
+                f"Database connection error updating vehicle {vin}"
+            )
+            assert await stored() == ("Car", 0)
+
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text)),
+                data={"tax_codes": ["Y.1"]},
+            )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert "vehicle_type" in body["applied"]
+        assert body["taxes_created"] == ["Y.1"]
+        assert calls == [vin, vin]
+        assert await stored() == ("Trailer", 1)
+
+
+class TestTheVehicleChangesDuringTheRead:
+    """The import loads the vehicle before a read of up to 90 s, so the copy
+    the session holds can be out of date by the time the patch is built."""
+
+    async def test_the_patch_is_built_against_the_row(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        vin = await _create_vehicle(client, auth_headers)
+        text_ = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+
+        async def read_while_retyped(*_args: Any, **_kwargs: Any) -> DocumentReadResult:
+            # Someone makes it a fifth wheel while the certificate is being read.
+            async with test_sessionmaker() as other:
+                await other.execute(
+                    update(Vehicle).where(Vehicle.vin == vin).values(vehicle_type="FifthWheel")
+                )
+                await other.commit()
+            return _text_read(text_)
+
+        real_sync = BrakeService.sync_after_type_change
+        synced: list[str] = []
+
+        async def recorded(self: BrakeService, synced_vin: str, *args: Any) -> None:
+            synced.append(synced_vin)
+            await real_sync(self, synced_vin, *args)
+
+        monkeypatch.setattr(BrakeService, "sync_after_type_change", recorded)
+        with patch(READ_DOCUMENT, new=read_while_retyped):
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text_)),
+            )
+        assert r.status_code == 201, r.text
+        # The certificate says a car, and the row says a fifth wheel now.
+        assert "vehicle_type" in r.json()["applied"]
+        assert synced == [vin]
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+            assert stored.scalar_one() == "Car"
+
+
+class TestADeferredInspectionSync:
+    """The overwrite's inspection sync can't get the vehicle lock in time. On
+    PostgreSQL that aborts the transaction, and the import still has the
+    vehicle, the user and the taxes to read and write after it."""
+
+    async def test_the_ticked_taxes_are_still_created(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_engine: AsyncEngine,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ):
+        if test_engine.dialect.name == "sqlite":
+            pytest.skip("Only PostgreSQL leaves a dead transaction behind a lock that timed out")
+        from app.services import maintenance_service
+
+        vin = await _create_vehicle(client, auth_headers)
+        # Same type, so no brake sync: only the inspection fields move.
+        text_ = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
+        real_lock = maintenance_service.lock_vehicle_for_write
+        contended: list[str] = []
+
+        async def held_elsewhere(db: AsyncSession, locked_vin: str) -> None:
+            # Another writer holds the row for longer than the wait, for real. Once.
+            if contended:
+                await real_lock(db, locked_vin)
+                return
+            contended.append(locked_vin)
+            async with test_sessionmaker() as holder:
+                await real_lock(holder, locked_vin)
+                try:
+                    await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                    await real_lock(db, locked_vin)
+                finally:
+                    await holder.rollback()
+
+        monkeypatch.setattr(maintenance_service, "lock_vehicle_for_write", held_elsewhere)
+        with (
+            patch(READ_DOCUMENT, new=AsyncMock(return_value=_text_read(text_))),
+            caplog_only("app.services.vehicle_lock", "app.services.inspection_schedule_service"),
+        ):
+            r = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text_)),
+                data={"tax_codes": ["Y.1"]},
+            )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert "first_registration_date" in body["applied"]
+        assert body["taxes_created"] == ["Y.1"]
+        assert contended == [vin]
+        (deferred,) = problems(caplog, "app.services.inspection_schedule_service")
+        assert deferred.getMessage().startswith(f"Inspection schedule sync deferred for {vin}")
+
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.execute(
+                select(Vehicle.first_registration_date).where(Vehicle.vin == vin)
+            )
+            assert stored.scalar_one() == date(2023, 3, 12)
+            taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
+            assert len(taxes.all()) == 1
 
 
 class TestRecordInspectionDue:

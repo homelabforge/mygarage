@@ -1,7 +1,7 @@
 /**
- * Which records a vehicle can log, from its type, fuel, usage settings and
- * wheel layout: fuel, DEF, propane, odometer, hours, tires, brakes and spot
- * rentals.
+ * Which records a vehicle can log, from its type, fuel, usage settings, wheel
+ * layout and brakes: fuel, DEF, propane, odometer, hours, tires, brakes and
+ * spot rentals.
  *
  * ★ ONE RULE, TWO SURFACES. The vehicle page's tabs and Quick Entry's buttons
  * both read this. Quick Entry used to keep its own list, which offered every
@@ -24,10 +24,11 @@ interface VehicleLogSource {
   usage_unit?: string | null
   secondary_usage_enabled?: boolean | null
   effective_wheel_layout?: string | null
+  brakes_tracked?: boolean | null
 }
 
 export interface VehicleLogKinds {
-  /** Not a trailer: it has a drivetrain, tires and an odometer. */
+  /** Not a trailer: it has a drivetrain and an odometer. */
   motorized: boolean
   /** Fuel (or charge) fill-ups. */
   fuel: boolean
@@ -39,9 +40,9 @@ export interface VehicleLogKinds {
   defHistory: boolean
   odometer: boolean
   hours: boolean
-  /** Tire tracking: motorized with wheels (a `none` layout has none, #272). */
+  /** Tire tracking: anything with wheels, trailers too (a `none` layout has none, #272). */
   tires: boolean
-  /** Brake measurements: the same wheels rule as tires. */
+  /** Brake measurements: wheels, unless it's a trailer with no brakes. */
   brakes: boolean
   /** Spot rentals: the living-quarters types, like propane. */
   spotRentals: boolean
@@ -73,7 +74,7 @@ export function vehicleLogKinds(vehicle: VehicleLogSource | null | undefined): V
   const { tracksDistance, tracksHours } = getUsageTracking(vehicle)
   const def = isDieselFuelType(vehicle.fuel_type) || isDieselFuelType(vehicle.fuel_type_secondary)
   // A row without the layout field reads as having wheels, as the vehicle page always has.
-  const wheels = motorized && vehicle.effective_wheel_layout !== 'none'
+  const wheels = vehicle.effective_wheel_layout !== 'none'
   const livingQuarters = LIVING_QUARTERS_TYPES.includes(type)
   return {
     motorized,
@@ -85,7 +86,8 @@ export function vehicleLogKinds(vehicle: VehicleLogSource | null | undefined): V
     odometer: motorized && tracksDistance,
     hours: tracksHours,
     tires: wheels,
-    brakes: wheels,
+    // Only a false turns brakes off, so a row cached before brakes_tracked keeps them.
+    brakes: wheels && vehicle.brakes_tracked !== false,
     spotRentals: livingQuarters,
   }
 }

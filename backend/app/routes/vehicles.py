@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
+from app.database import get_db, refresh_if_expired
 from app.models import (
     DEFRecord,
     FuelRecord,
@@ -36,11 +36,13 @@ from app.services.auth import (
     get_vehicle_or_403,
     require_auth,
 )
+from app.services.brake_service import BrakeService
 from app.services.fuel_service import calculate_average_hours_economy
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.odometer_service import latest_odometer_km_and_date
 from app.services.reminder_service import count_pending_reminders
 from app.services.service_visit_service import service_visit_cost_load_options
+from app.services.vehicle_lock import lock_vehicle_for_write
 from app.services.vehicle_service import VehicleService
 from app.utils.datetime_utils import utc_now
 from app.utils.household_time import household_today
@@ -66,6 +68,21 @@ async def _validate_tow_vehicle_vin(
             detail="Tow vehicle must be a motorized vehicle (not a trailer)",
         )
     return tow_vin
+
+
+async def _sync_brakes_if_changed(
+    db: AsyncSession,
+    vin: str,
+    trailer: TrailerDetails,
+    before: tuple[int | None, str | None],
+) -> None:
+    """Sync the brake reminders when a flushed trailer write changed the axle count or Brake Type.
+
+    `before` is the axle count and Brake Type as read under the vehicle lock.
+    The caller commits once after, so a failed sync takes the write with it.
+    """
+    if (trailer.axle_count, trailer.brake_type) != before:
+        await BrakeService(db).sync_trailer_brakes(vin)
 
 
 @router.get("", response_model=VehicleListResponse)
@@ -404,6 +421,8 @@ async def create_trailer_details(
     try:
         # Child-record write -> write-share required (D-4).
         _ = await get_vehicle_or_403(vin, current_user, db, require_write=True)
+        # Lock before the read, so the brake sync below compares against the last save.
+        await lock_vehicle_for_write(db, vin)
 
         # Check if trailer details already exist
         result = await db.execute(select(TrailerDetails).where(TrailerDetails.vin == vin))
@@ -422,6 +441,21 @@ async def create_trailer_details(
         )
         trailer = TrailerDetails(**payload)
         db.add(trailer)
+        try:
+            await db.flush()
+        except IntegrityError as e:
+            # Only the insert's own failure means the row is already there.
+            await db.rollback()
+            logger.error(
+                "Database constraint violation creating trailer details for %s: %s",
+                sanitize_for_log(vin),
+                sanitize_for_log(str(e)),
+            )
+            raise HTTPException(
+                status_code=409, detail=f"Trailer details already exist for VIN {vin}"
+            ) from e
+        # No row yet, so the axle count and Brake Type were both unset.
+        await _sync_brakes_if_changed(db, vin, trailer, (None, None))
         await db.commit()
         await db.refresh(trailer)
 
@@ -431,14 +465,6 @@ async def create_trailer_details(
 
     except HTTPException:
         raise
-    except IntegrityError as e:
-        await db.rollback()
-        logger.error(
-            "Database constraint violation creating trailer details for %s: %s",
-            sanitize_for_log(vin),
-            sanitize_for_log(str(e)),
-        )
-        raise HTTPException(status_code=409, detail=f"Trailer details already exist for VIN {vin}")
     except OperationalError as e:
         await db.rollback()
         logger.error(
@@ -468,6 +494,8 @@ async def update_trailer_details(
     try:
         # Child-record write -> write-share required (D-4).
         await get_vehicle_or_403(vin, current_user, db, require_write=True)
+        # Lock before the read, so the brake sync below compares against the last save.
+        await lock_vehicle_for_write(db, vin)
 
         # Get existing trailer details
         result = await db.execute(select(TrailerDetails).where(TrailerDetails.vin == vin))
@@ -475,6 +503,7 @@ async def update_trailer_details(
 
         if not trailer:
             raise HTTPException(status_code=404, detail=f"Trailer details not found for VIN {vin}")
+        before = (trailer.axle_count, trailer.brake_type)
 
         # Update fields
         update_data = trailer_data.model_dump(exclude_unset=True)
@@ -485,6 +514,8 @@ async def update_trailer_details(
         for field, value in update_data.items():
             setattr(trailer, field, value)
 
+        await db.flush()
+        await _sync_brakes_if_changed(db, vin, trailer, before)
         await db.commit()
         await db.refresh(trailer)
 
@@ -565,9 +596,13 @@ async def bulk_archive_vehicles(
         len(archived),
         sanitize_for_log(payload.reason),
     )
-    # #211 — an archived vehicle has no inspection to schedule.
+    # #211 — an archived vehicle has no inspection to schedule. A failed pause
+    # rolls back, which expires every vehicle here, the ones already paused too,
+    # so the VINs are read up front and the vehicles reloaded after the last one.
+    for vin in [vehicle.vin for vehicle in archived]:
+        await inspection_schedule_service.pause_vehicle_locked(db, vin)
     for vehicle in archived:
-        await inspection_schedule_service.pause_vehicle_locked(db, vehicle.vin)
+        await refresh_if_expired(db, vehicle)
     return VehicleListResponse(
         vehicles=[VehicleResponse.model_validate(v) for v in archived],
         total=len(archived),
@@ -621,6 +656,8 @@ async def archive_vehicle(
     )
     # #211 — an archived vehicle has no inspection to schedule.
     await inspection_schedule_service.pause_vehicle_locked(db, vin)
+    # A failed pause rolls back, which expires the vehicle the response reads.
+    await refresh_if_expired(db, vehicle)
     return VehicleResponse.model_validate(vehicle)
 
 
@@ -669,6 +706,8 @@ async def unarchive_vehicle(
     logger.info("Unarchived vehicle %s", sanitize_for_log(vin))
     # #211 — back in service: the inspection engine takes the vehicle back.
     await inspection_schedule_service.resync_vehicle(db, vin, force_reactivate=True)
+    # A failed or deferred sync rolls back, which expires the vehicle the response reads.
+    await refresh_if_expired(db, vehicle)
     return VehicleResponse.model_validate(vehicle)
 
 

@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.fuel import CARTE_GRISE_ENERGY_CODES
+from app.database import refresh_if_expired
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.tax import TaxRecordCreate
@@ -406,6 +407,9 @@ async def apply_to_vehicle(
     (it is never empty). The VIN is never written: a certificate whose VIN
     differs from the vehicle's gets a warning on the result instead.
     """
+    # Off the row, not the copy loaded before a read of up to 90 s: the vehicle
+    # can change meanwhile, and the patch and the type change are judged against it.
+    await db.refresh(vehicle)
     outcome = ApplyOutcome()
     update: dict[str, Any] = {}
     # Named by what people see: a vehicle without a VIN (#226) shows its
@@ -441,7 +445,11 @@ async def apply_to_vehicle(
 
     if update:
         await VehicleService(db).update_vehicle(vehicle.vin, VehicleUpdate(**update), current_user)
-        await db.refresh(vehicle)
+        # A sync after the save that fails or gets deferred rolls back and expires
+        # everything. update_vehicle reloads the vehicle but not the user, and the
+        # tax records get written as them next.
+        if current_user is not None:
+            await refresh_if_expired(db, current_user)
 
     if result.inspection_due_date is not None:
         outcome.inspection_due_recorded = await record_inspection_due(

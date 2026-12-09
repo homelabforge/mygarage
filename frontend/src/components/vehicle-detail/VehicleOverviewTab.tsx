@@ -20,7 +20,7 @@ import VehicleCompliancePanel from './VehicleCompliancePanel'
 import VehicleSpecsPanel from './VehicleSpecsPanel'
 import GarageAssistantPanel from './GarageAssistantPanel'
 import { identifierLabel, identifierValue } from '../../utils/vehicleIdentifier'
-import { useWheelLayoutText } from '../tires/useWheelLayoutText'
+import { chosenWheelLayout, useWheelLayoutText } from '../tires/useWheelLayoutText'
 
 // Lazy-load map component — keeps Leaflet's ~150KB out of the main bundle
 const LastLocationMap = lazy(() => import('../maps/LastLocationMap'))
@@ -34,7 +34,7 @@ interface VehicleOverviewTabProps {
   /** Opens the shared field editor sidecar for an info card (basic / details /
    *  powertrain / warranty). Omitted → those cards are read-only. */
   onEditCard?: (card: VehicleCardKey) => void
-  /** Receives the server's updated vehicle after Specs save. */
+  /** Receives the server's updated vehicle after a Specs or trailer panel save. */
   onVehicleUpdated?: (vehicle: Vehicle) => void
 }
 
@@ -61,13 +61,17 @@ export default function VehicleOverviewTab({
     vehicle.vehicle_type == null ||
     !(NON_MOTORIZED_TYPES as readonly string[]).includes(vehicle.vehicle_type)
 
+  // Only a layout the type is offered, so a trailer's `dually` from its Car days
+  // doesn't sit beside a Tandem tab. The row and hasDetails both read this.
+  const chosenLayout = chosenWheelLayout(vehicle)
+
   // "Has anything" flags for the three VIN-decode-populated cards. When false,
   // the card still renders (so it stays clickable via the edit overlay below)
   // but shows a one-line empty state instead of the field grid.
   const hasDetails = Boolean(
     vehicle.trim || vehicle.body_class || vehicle.drive_type || vehicle.doors ||
     vehicle.gvwr_class || vehicle.wheel_specs || vehicle.tire_specs ||
-    vehicle.wheel_layout || (!isMotorized && vehicle.fuel_type),
+    chosenLayout || (!isMotorized && vehicle.fuel_type),
   )
   const hasPowertrain = Boolean(
     vehicle.displacement_l || vehicle.cylinders || vehicle.fuel_type ||
@@ -128,7 +132,7 @@ export default function VehicleOverviewTab({
             {vehicle.wheel_specs && (<div><p className="text-sm text-text-mute">{t('detail.misc.wheels')}</p><Mono size="sm" className="block">{vehicle.wheel_specs}</Mono></div>)}
             {vehicle.tire_specs && (<div><p className="text-sm text-text-mute">{t('detail.misc.tires')}</p><Mono size="sm" className="block">{vehicle.tire_specs}</Mono></div>)}
             {/* Only a chosen layout (#272); automatic just follows the type. */}
-            {vehicle.wheel_layout && (<div><p className="text-sm text-text-mute">{t('wheelLayout.label')}</p><p className="font-medium text-text">{layoutLabel(vehicle.wheel_layout)}</p></div>)}
+            {chosenLayout && (<div><p className="text-sm text-text-mute">{t('wheelLayout.label')}</p><p className="font-medium text-text">{layoutLabel(chosenLayout)}</p></div>)}
             {!isMotorized && vehicle.fuel_type && (<div><p className="text-sm text-text-mute">{t('edit.fuelType')}</p><p className="font-medium text-text">{t(`forms:fuel.fuelTypes.${vehicle.fuel_type}`, { defaultValue: vehicle.fuel_type })}</p></div>)}
           </div>
         ) : (
@@ -240,7 +244,7 @@ export default function VehicleOverviewTab({
       {/* #211 — what the vehicle's country asks of it; renders nothing without a profile. */}
       <VehicleCompliancePanel vin={vin} vehicle={vehicle} />
 
-      <TrailerTowPanel vehicle={vehicle} />
+      <TrailerTowPanel vehicle={vehicle} onVehicleUpdated={onVehicleUpdated} />
 
       {onVehicleUpdated && (
         <VehicleSpecsPanel

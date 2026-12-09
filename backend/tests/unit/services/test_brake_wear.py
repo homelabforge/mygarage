@@ -13,9 +13,13 @@ from app.services.brake_wear import (
     after_job,
     axle_setup,
     brake_condition,
+    estimate_reads,
+    history_type,
+    pad_checks,
     pad_thickness,
     project_brake_wear,
     reminder_due,
+    surface_figure,
     surface_reading,
 )
 from app.services.usage_axis import DISTANCE, HOURS
@@ -703,3 +707,221 @@ class TestReminderDue:
         result = wear([m("2026-05-01", inner="8.0")])
         assert reminder_due(result, cond(result), DISC) is None
         assert reminder_due(wear([]), BrakeCondition.UNKNOWN, DISC) is None
+
+
+def _shoe_checks(
+    first: str, last: str, *, km: tuple[str, str] | None = None
+) -> list[BrakeMeasurement]:
+    """Two drum checks, January and March, with no odometer unless given."""
+    first_km, last_km = km if km is not None else (None, None)
+    return [m("2026-01-01", first_km, shoe=first), m("2026-03-01", last_km, shoe=last)]
+
+
+def untracked(ms: list[BrakeMeasurement], jobs: list[BrakeJob] | None = None) -> BrakeWear:
+    """A drum corner on a trailer: no odometer, no hour meter."""
+    return project_brake_wear(ms, jobs or [], DRUM, DISTANCE, usage_tracked=False)
+
+
+class TestStartingType:
+    def test_an_axle_with_no_row_starts_as_its_default_type(self):
+        setup = axle_setup("rear", None, "drum")
+        assert (setup.brake_type, setup.min_thickness_mm, setup.new_thickness_mm) == (
+            "drum",
+            Decimal("1.50"),
+            Decimal("5.00"),
+        )
+        assert setup.configured is False
+
+    def test_a_none_axle_with_no_row(self):
+        setup = axle_setup("single", None, "none")
+        assert setup.brake_type == "none"
+        # Nothing to wear, but a drum's figures are ready if it gets brakes.
+        assert (setup.min_thickness_mm, setup.new_thickness_mm) == (
+            Decimal("1.50"),
+            Decimal("5.00"),
+        )
+        assert setup.configured is False
+
+    def test_a_saved_none_axle_reads_none(self):
+        row = BrakeAxle(
+            vin=_VIN,
+            axle="rear",
+            brake_type="none",
+            min_thickness_mm=Decimal("1.50"),
+            new_thickness_mm=Decimal("5.00"),
+        )
+        setup = axle_setup("rear", row)
+        assert (setup.brake_type, setup.configured) == ("none", True)
+
+    def test_a_stored_word_it_does_not_know_reads_disc(self):
+        row = BrakeAxle(
+            vin=_VIN,
+            axle="front",
+            brake_type="ceramic",
+            min_thickness_mm=Decimal("3.00"),
+            new_thickness_mm=Decimal("10.00"),
+        )
+        assert axle_setup("front", row).brake_type == "disc"
+
+    def test_a_saved_row_beats_the_guess_and_the_history(self):
+        row = BrakeAxle(
+            vin=_VIN,
+            axle="rear",
+            brake_type="drum",
+            min_thickness_mm=Decimal("2.00"),
+            new_thickness_mm=Decimal("6.00"),
+        )
+        setup = axle_setup("rear", row, "none", history_type="disc")
+        assert (setup.brake_type, setup.min_thickness_mm, setup.configured) == (
+            "drum",
+            Decimal("2.00"),
+            True,
+        )
+
+    def test_history_type_wins_over_the_guess(self):
+        setup = axle_setup("rear", None, "disc", history_type="drum")
+        assert (setup.brake_type, setup.min_thickness_mm, setup.new_thickness_mm) == (
+            "drum",
+            Decimal("1.50"),
+            Decimal("5.00"),
+        )
+        assert setup.configured is False
+        # The newest check with a pad or shoe figure says which, whatever order they come in.
+        shoe = m("2026-02-01", shoe="4.0")
+        assert history_type([m("2026-01-01", inner="8.0"), shoe]) == "drum"
+        assert history_type([shoe, m("2026-01-01", inner="8.0")]) == "drum"
+        assert history_type([shoe, m("2026-03-01", outer="8.0")]) == "disc"
+        # Same day: the later entry.
+        assert history_type([m("2026-04-01", shoe="4.0"), m("2026-04-01", inner="8.0")]) == "disc"
+        assert history_type([m("2026-01-01", rotor="28.0"), m("2026-02-01", drum="229.0")]) is None
+        assert history_type([]) is None
+
+    def test_a_check_with_a_shoe_and_a_pad_reads_as_drum(self):
+        # Odd, but an import can hold one. The shoe is looked at first.
+        both = m("2026-02-01", inner="8.0", shoe="4.0")
+        assert history_type([both]) == "drum"
+        assert history_type([m("2026-01-01", outer="8.0"), both]) == "drum"
+        # Still the newest check that decides, not the shoe anywhere in history.
+        assert history_type([both, m("2026-03-01", outer="7.5")]) == "disc"
+
+
+class TestNoBrakes:
+    def test_a_none_corner_has_no_estimate(self):
+        setup = axle_setup("rear", None, "none")
+        j = job("2026-02-01", brake_type="drum")
+        ms = [
+            m(
+                "2026-01-01",
+                "1000",
+                inner="9.0",
+                outer="9.0",
+                shoe="4.0",
+                rotor="28.0",
+                drum="229.0",
+            ),
+            m("2026-02-01", "2000", inner="8.0", outer="8.5", shoe="3.5", rotor="27.9", job=j),
+            m("2026-03-01", "3000", inner="2.0", shoe="1.0", rotor="20.0", drum="240.0"),
+        ]
+        result = project_brake_wear(ms, [j], setup, DISTANCE)
+        # Nothing on it at all: no figures, no dates.
+        assert result == BrakeWear(BrakeWearStatus.NO_BRAKES)
+        assert brake_condition(result, setup, TODAY) is BrakeCondition.UNKNOWN
+        assert pad_checks(ms, [j], setup) == []
+        assert surface_reading(ms, [j], setup) is None
+        assert all(estimate_reads(row, ms, [j], setup, DISTANCE) == frozenset() for row in [*ms, j])
+        assert pad_thickness(ms[0], "none") is None
+        assert surface_figure(ms[0], "none") is None
+
+
+class TestUntracked:
+    def test_an_untracked_corner_says_so(self):
+        result = untracked(_shoe_checks("4.5", "4.0"))
+        assert result.status is BrakeWearStatus.USAGE_NOT_TRACKED
+        assert result.reading_needed_on is None
+        # The thickness still counts.
+        assert (result.thinnest_mm, result.shoe_mm, result.thinnest_measured_on) == (
+            Decimal("4.0"),
+            Decimal("4.0"),
+            dt.date(2026, 3, 1),
+        )
+        assert result.latest is not None and result.latest.recorded_at == dt.date(2026, 3, 1)
+        assert cond(result, DRUM) is BrakeCondition.OK
+        inside = untracked(_shoe_checks("3.0", "2.3"))
+        assert inside.status is BrakeWearStatus.USAGE_NOT_TRACKED
+        assert cond(inside, DRUM) is BrakeCondition.DUE_SOON
+        # One check is no different: there's no rate either way.
+        assert untracked(_shoe_checks("4.5", "4.0")[:1]).status is BrakeWearStatus.USAGE_NOT_TRACKED
+
+    def test_old_odometers_do_not_project_on_an_untracked_corner(self):
+        # Logged back when it was a Car, so those odometers aren't this trailer's.
+        ms = _shoe_checks("5.0", "4.0", km=("1000", "2000"))
+        result = untracked(ms)
+        assert result.status is BrakeWearStatus.USAGE_NOT_TRACKED
+        assert (
+            result.usage_remaining,
+            result.wear_date,
+            result.worn_by,
+            result.reading_needed_on,
+        ) == (None, None, None, None)
+        assert result.thinnest_mm == Decimal("4.0")
+        assert wear(ms, setup=DRUM).status is BrakeWearStatus.PROJECTED
+
+    def test_an_untracked_corner_at_the_minimum_is_replace_now(self):
+        result = untracked(_shoe_checks("3.0", "1.5"))
+        assert result.status is BrakeWearStatus.AT_OR_BELOW_MINIMUM
+        assert cond(result, DRUM) is BrakeCondition.REPLACE_NOW
+        assert (result.thinnest_mm, result.thinnest_measured_on) == (
+            Decimal("1.5"),
+            dt.date(2026, 3, 1),
+        )
+        assert reminder_due(result, BrakeCondition.REPLACE_NOW, DRUM) == dt.date(2026, 3, 1)
+        # No "0 km left" on a trailer: it has no usage figures at all.
+        assert (
+            result.usage_remaining,
+            result.wear_date,
+            result.worn_by,
+            result.reading_needed_on,
+        ) == (None, None, None, None)
+        # Guard: a vehicle with an odometer still reads nothing left, as of that check.
+        tracked = wear(_shoe_checks("3.0", "1.5"), setup=DRUM)
+        assert tracked.status is BrakeWearStatus.AT_OR_BELOW_MINIMUM
+        assert (tracked.usage_remaining, tracked.wear_date) == (
+            Decimal("0.00"),
+            dt.date(2026, 3, 1),
+        )
+
+    def test_an_untracked_disc_corner_keeps_both_pads(self):
+        # A Hydraulic trailer's discs: each pad's own figure and date, still no rate.
+        ms = [
+            m("2026-01-01", "1000", inner="9.0", outer="8.0"),
+            m("2026-03-01", "2000", outer="7.5"),
+        ]
+        result = project_brake_wear(ms, [], DISC, DISTANCE, usage_tracked=False)
+        assert result.status is BrakeWearStatus.USAGE_NOT_TRACKED
+        assert (result.inner_pad_mm, result.inner_measured_on) == (
+            Decimal("9.0"),
+            dt.date(2026, 1, 1),
+        )
+        assert (result.outer_pad_mm, result.outer_measured_on) == (
+            Decimal("7.5"),
+            dt.date(2026, 3, 1),
+        )
+        assert (result.thinnest_mm, result.shoe_mm) == (Decimal("7.5"), None)
+        assert (
+            result.usage_remaining,
+            result.wear_date,
+            result.worn_by,
+            result.reading_needed_on,
+        ) == (None, None, None, None)
+        assert cond(result, DISC) is BrakeCondition.OK
+
+    def test_an_untracked_corner_keeps_the_statuses_that_need_no_rate(self):
+        assert untracked([]).status is BrakeWearStatus.NO_MEASUREMENTS
+        replaced = untracked(_shoe_checks("3.0", "2.5"), [job("2026-04-01", brake_type="drum")])
+        assert replaced.status is BrakeWearStatus.REPLACED_NOT_MEASURED
+
+    def test_a_tracked_corner_still_asks_for_a_reading(self):
+        # Guard: a vehicle with an odometer still gets asked for the reading.
+        result = wear(_shoe_checks("4.5", "4.0"), setup=DRUM)
+        assert result.status is BrakeWearStatus.NO_USAGE_FIGURES
+        assert result.reading_needed_on == dt.date(2026, 3, 1)

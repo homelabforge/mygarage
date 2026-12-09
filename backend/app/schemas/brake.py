@@ -14,13 +14,18 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.constants.wheel_layouts import Axle, BrakePosition, WheelLayoutId
+from app.constants.wheel_layouts import (
+    Axle,
+    AxleBrakeType,
+    BrakePosition,
+    BrakeType,
+    WheelLayoutId,
+)
 from app.schemas._figures import to_stored_hundredth
 from app.schemas._nullability import reject_null
 from app.schemas.tire import HoursFigure, UsageAxisName
 from app.utils.household_time import household_today
 
-BrakeType = Literal["disc", "drum"]
 Surface = Literal["replaced", "resurfaced"]
 BrakeConditionName = Literal["ok", "due_soon", "replace_now", "unknown"]
 BrakeWearStatusName = Literal[
@@ -32,6 +37,8 @@ BrakeWearStatusName = Literal[
     "no_usage_figures",
     "no_usage_between",
     "not_decreasing",
+    "no_brakes",
+    "usage_not_tracked",
 ]
 
 
@@ -65,11 +72,15 @@ MEASURES = DISC_MEASURES + DRUM_MEASURES
 
 
 class BrakeAxleUpdate(BaseModel):
-    """An axle's whole setup. PUT replaces it."""
+    """An axle's whole setup. PUT replaces it.
+
+    `none` is a trailer axle with no brakes. It still carries the thickness
+    figures (both columns are NOT NULL), ready for when it gets brakes.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    brake_type: BrakeType
+    brake_type: AxleBrakeType
     min_thickness_mm: Thickness
     new_thickness_mm: Thickness
     rotor_min_mm: RotorFigure | None = None
@@ -84,6 +95,10 @@ class BrakeAxleUpdate(BaseModel):
             raise ValueError("A disc axle has no drum maximum")
         if self.brake_type == "drum" and self.rotor_min_mm is not None:
             raise ValueError("A drum axle has no rotor minimum")
+        if self.brake_type == "none" and (
+            self.rotor_min_mm is not None or self.drum_max_mm is not None
+        ):
+            raise ValueError("An axle with no brakes has no rotor or drum limit")
         return self
 
 
@@ -109,14 +124,14 @@ class BrakeMeasurementCorner(BaseModel):
 
 
 class BrakeMeasurementBatchCreate(BaseModel):
-    """Measurements for one to four corners, taken on one day at one odometer."""
+    """Measurements for one to six corners (a triple axle trailer has six), taken on one day."""
 
     model_config = ConfigDict(extra="forbid")
 
     recorded_at: date_type
     odometer_km: OdometerFigure | None = None
     engine_hours: HoursFigure | None = None
-    corners: list[BrakeMeasurementCorner] = Field(min_length=1, max_length=4)
+    corners: list[BrakeMeasurementCorner] = Field(min_length=1, max_length=6)
 
     _past = field_validator("recorded_at")(_not_in_the_future)
 
@@ -164,7 +179,7 @@ class BrakeJobCorner(BaseModel):
 
 
 class BrakeJobCreate(BaseModel):
-    """Work done on one to four corners on one day."""
+    """Work done on one to six corners on one day."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -176,7 +191,7 @@ class BrakeJobCreate(BaseModel):
     #: The rotor or the drum: replaced, resurfaced, or left alone (null).
     surface: Surface | None = None
     notes: str | None = None
-    corners: list[BrakeJobCorner] = Field(min_length=1, max_length=4)
+    corners: list[BrakeJobCorner] = Field(min_length=1, max_length=6)
 
     _past = field_validator("performed_on")(_not_in_the_future)
 
@@ -216,7 +231,7 @@ class BrakeAxleResponse(BaseModel):
     """An axle's setup, saved or the defaults."""
 
     axle: Axle
-    brake_type: BrakeType
+    brake_type: AxleBrakeType
     min_thickness_mm: Decimal
     new_thickness_mm: Decimal
     rotor_min_mm: Decimal | None = None
@@ -271,7 +286,7 @@ class BrakeCornerResponse(BaseModel):
     #: It lists and edits as usual, but takes no new measurement or job.
     on_layout: bool
     axle: Axle
-    brake_type: BrakeType
+    brake_type: AxleBrakeType
     condition: BrakeConditionName
     wear_status: BrakeWearStatusName
     #: The thinner of the two pads' last figures (or the shoe) since the pads went on.
@@ -304,20 +319,25 @@ class BrakeCornerResponse(BaseModel):
     #: The newest job of any type, for history: not where the estimate starts.
     last_job: BrakeJobResponse | None = None
     #: Newest first.
-    measurements: list[BrakeMeasurementResponse] = Field(default_factory=list)
-    jobs: list[BrakeJobResponse] = Field(default_factory=list)
+    measurements: list[BrakeMeasurementResponse] = Field(
+        default_factory=list[BrakeMeasurementResponse]
+    )
+    jobs: list[BrakeJobResponse] = Field(default_factory=list[BrakeJobResponse])
 
 
 class BrakeOverviewResponse(BaseModel):
-    """A vehicle's brakes: both axles and the corners.
+    """A vehicle's brakes: its axles and the corners.
 
-    The wheel layout's corners in its order, then any off-layout corner that
-    still has history (#272).
+    The wheel layout's axles and corners in its order, then any off-layout
+    corner that still has history, and its axle (#272). A corner on an axle
+    with no brakes shows only while it has history.
     """
 
     wheel_layout: WheelLayoutId
     usage_axis: UsageAxisName = "distance"
     tracks_distance: bool = True
     tracks_hours: bool = False
+    #: True on a trailer: only a trailer axle can be set to no brakes.
+    no_brakes_allowed: bool
     axles: list[BrakeAxleResponse]
     corners: list[BrakeCornerResponse]

@@ -240,7 +240,10 @@ async def build_garage_context(
             "wheel_specs": vehicle.wheel_specs,
             # So the assistant knows a bike has two wheels and a boat none (#272).
             "wheel_layout": resolve_wheel_layout(
-                vehicle.wheel_layout, vehicle.vehicle_type, vin=vehicle.vin
+                vehicle.wheel_layout,
+                vehicle.vehicle_type,
+                axle_count=vehicle.trailer_axle_count,
+                vin=vehicle.vin,
             ).id,
             "def_tank_capacity": _measure(vehicle.def_tank_capacity_liters, ctx, "volume"),
         },

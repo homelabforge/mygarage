@@ -159,6 +159,18 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             await session.close()
 
 
+async def refresh_if_expired(db: AsyncSession, instance: Base) -> None:
+    """Reload a row a rollback expired, and only then.
+
+    A sync that runs after a save logs its failure and rolls back, which
+    expires every row the session holds, and the response or the next step
+    still reads them. Nothing to reload otherwise. Not `expired_attributes`:
+    relationships that were never loaded sit in it for good.
+    """
+    if inspect(instance).expired:
+        await db.refresh(instance)
+
+
 def get_db_context():
     """
     Context manager for database sessions outside of request context.
@@ -213,6 +225,8 @@ async def init_db():
     await require_supply_usage_flag()
     # Nor without the owner backfill: unstamped, every synced reading looks manual.
     await require_reading_owners()
+    # Nor without the trailer brake widen: unstamped, every trailer brake write is a 500.
+    await require_trailer_brake_axles()
 
 
 async def require_timestamp_repair() -> None:
@@ -310,6 +324,40 @@ async def require_reading_owners() -> None:
     if found is None:
         raise RuntimeError(
             f"The reading owner backfill ({stem}) hasn't run, so startup stops. The runner "
+            "stops at the first failed migration: fix the migration error logged above "
+            "and restart."
+        )
+
+
+async def require_trailer_brake_axles() -> None:
+    """Refuse to start unless the trailer brake widen (169) is stamped.
+
+    The API takes middle and single axles, no brakes and SL/SR/ML/MR now, so a
+    database still on the narrow CHECKs (and a VARCHAR(5) axle on PG) would
+    answer every trailer brake write with a 500. 169 is FATAL, but a non-FATAL
+    failure before it (168) stops the run and startup goes on, so this checks
+    the stamp itself. Checked on both dialects.
+
+    Raises:
+        RuntimeError: the stem isn't in ``schema_migrations``, or it can't be read.
+    """
+    from app.migrations import runner
+
+    stem = runner.TRAILER_BRAKE_AXLES_STEM
+    try:
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT 1 FROM schema_migrations WHERE migration_name = :stem"),
+                {"stem": stem},
+            )
+            found = result.first()
+    except Exception as e:
+        raise RuntimeError(
+            f"Couldn't check that the trailer brake widen ({stem}) ran, so startup stops: {e}"
+        ) from e
+    if found is None:
+        raise RuntimeError(
+            f"The trailer brake widen ({stem}) hasn't run, so startup stops. The runner "
             "stops at the first failed migration: fix the migration error logged above "
             "and restart."
         )

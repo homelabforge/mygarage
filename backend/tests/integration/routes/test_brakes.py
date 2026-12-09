@@ -207,6 +207,7 @@ class TestAxleSetup:
             json={"brake_type": "disc", "min_thickness_mm": "3", "new_thickness_mm": "10"},
         )
         assert response.status_code == 422
+        assert response.json()["detail"] == "This vehicle has no middle axle"
 
 
 @pytest.mark.integration

@@ -4,14 +4,15 @@ import { Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useUpdateBrakeAxle } from '../../hooks/queries/useBrakes'
-import type { BrakeAxle, BrakeAxleName, BrakeType } from '../../types/brake'
+import type { BrakeAxle, BrakeType } from '../../types/brake'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip, Drawer, Field, NumberInput } from '../ui'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
 import { numberFromField } from '../../utils/decimalInput'
+import { useBrakeText } from './useBrakeText'
 
-/** What a fresh axle of each type starts from: the server's defaults. */
-const DEFAULTS: Record<BrakeType, { min: string; new: string }> = {
+/** What a fresh axle of each type starts from: the server's defaults. No brakes has no figures to set. */
+const DEFAULTS: Record<Exclude<BrakeType, 'none'>, { min: string; new: string }> = {
   disc: { min: '3', new: '10' },
   drum: { min: '1.5', new: '5' },
 }
@@ -39,7 +40,7 @@ const seed = (axle: BrakeAxle): AxleForm => ({
 })
 
 /* The server's bounds (backend/app/schemas/brake.py), in mm. Each axle is its
-   own request, so these are checked for every axle before either is sent. */
+   own request, so these are checked for every axle before any is sent. */
 const MAX_MM = { thickness: 50, rotor: 100, drum: 1000 } as const
 
 /* The server rounds each figure half-up to the hundredth it stores before it
@@ -53,39 +54,52 @@ const mm = numberFromField
 interface AxleSetupDrawerProps {
   vin: string
   axles: BrakeAxle[]
+  /**
+   * A trailer (the overview's no_brakes_allowed): No brakes is offered, and an
+   * axle still on its starting guess gets saved as shown. A motor vehicle leaves it off.
+   */
+  noBrakesAllowed?: boolean
   open: boolean
   onClose: () => void
 }
 
-/** Disc or drum per axle, and the limits the cards and the reminder judge against. */
-export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetupDrawerProps): ReactElement {
+/** Disc, drum or (on a trailer) no brakes per axle, and the limits the cards and the reminder judge against. */
+export default function AxleSetupDrawer({
+  vin,
+  axles,
+  noBrakesAllowed = false,
+  open,
+  onClose,
+}: AxleSetupDrawerProps): ReactElement {
   const { t } = useTranslation('vehicles')
+  const text = useBrakeText()
   const update = useUpdateBrakeAxle(vin)
   const refuseUnreadable = useRefuseUnreadableNumbers()
-  /* What each axle opened with, so Save writes only an axle that changed: an
-     untouched axle keeps having no setup of its own (`configured: false`). */
-  const [seeded] = useState<Record<BrakeAxleName, AxleForm>>(() => {
-    const byAxle = Object.fromEntries(axles.map((axle) => [axle.axle, seed(axle)]))
-    return {
-      front: byAxle.front ?? { brake_type: 'disc', ...DEFAULTS.disc, limit: '' },
-      rear: byAxle.rear ?? { brake_type: 'disc', ...DEFAULTS.disc, limit: '' },
-    }
-  })
-  const [forms, setForms] = useState<Record<BrakeAxleName, AxleForm>>(seeded)
+  /* The axles it opened with, in the server's order, and what each form started
+     from, so Save writes only an axle that changed: an untouched axle keeps
+     having no setup of its own (`configured: false`). */
+  const [opened] = useState(() => axles.map((axle) => ({ axle, seeded: seed(axle) })))
+  const [forms, setForms] = useState<AxleForm[]>(() => opened.map((entry) => entry.seeded))
 
-  const set = (axle: BrakeAxleName, next: Partial<AxleForm>): void =>
-    setForms((prev) => ({ ...prev, [axle]: { ...prev[axle], ...next } }))
+  const set = (index: number, next: Partial<AxleForm>): void =>
+    setForms((prev) => prev.map((form, i) => (i === index ? { ...form, ...next } : form)))
 
   /* A type change starts that axle's limits from the new type's defaults: a
-     3 mm pad minimum makes no sense for a 4.5 mm shoe. */
-  const changeType = (axle: BrakeAxleName, type: BrakeType): void => {
-    if (forms[axle].brake_type === type) return
-    set(axle, { brake_type: type, ...DEFAULTS[type], limit: '' })
+     3 mm pad minimum makes no sense for a 4.5 mm shoe. No brakes keeps the
+     axle's own figures, which the server still stores, and drops its limit. */
+  const changeType = (index: number, type: BrakeType): void => {
+    if (forms[index].brake_type === type) return
+    if (type === 'none') {
+      const { min, new: fresh } = opened[index].seeded
+      set(index, { brake_type: 'none', min, new: fresh, limit: '' })
+      return
+    }
+    set(index, { brake_type: type, ...DEFAULTS[type], limit: '' })
   }
 
-  const changed = (axle: BrakeAxleName): boolean => {
-    const a = forms[axle]
-    const b = seeded[axle]
+  const changed = (index: number): boolean => {
+    const a = forms[index]
+    const b = opened[index].seeded
     return (
       a.brake_type !== b.brake_type ||
       mm(a.min) !== mm(b.min) ||
@@ -94,9 +108,14 @@ export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetup
     )
   }
 
-  const labels = (axle: BrakeAxleName) => {
-    const drum = forms[axle].brake_type === 'drum'
-    const side = axle === 'front' ? t('brakes.frontAxle') : t('brakes.rearAxle')
+  /* A trailer's guess is saved even untouched, so Save keeps what the drawer
+     showed. A car keeps writing only what changed. */
+  const toSave = (index: number): boolean =>
+    changed(index) || (noBrakesAllowed && !opened[index].axle.configured)
+
+  const labels = (index: number) => {
+    const drum = forms[index].brake_type === 'drum'
+    const side = text.axleLabel(opened[index].axle.axle)
     return {
       new: `${side} · ${drum ? t('brakes.newShoe') : t('brakes.newPad')}`,
       min: `${side} · ${drum ? t('brakes.minShoe') : t('brakes.minPad')}`,
@@ -107,9 +126,8 @@ export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetup
   const handleSave = async (): Promise<void> => {
     if (
       refuseUnreadable(
-        (['front', 'rear'] as const).flatMap((axle) => {
-          const label = labels(axle)
-          const form = forms[axle]
+        forms.flatMap((form, index) => {
+          const label = labels(index)
           return [
             [label.new, form.new],
             [label.min, form.min],
@@ -119,18 +137,20 @@ export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetup
       )
     )
       return
-    const toSave = (['front', 'rear'] as const).filter(changed)
-    if (toSave.length === 0) {
+    const saving = opened.map((_, index) => index).filter(toSave)
+    if (saving.length === 0) {
       onClose()
       return
     }
-    // Both checked before either is written, so a refusal can't leave one saved.
-    for (const axle of toSave) {
-      const form = forms[axle]
+    // All checked before any is written, so a refusal can't leave one saved.
+    for (const index of saving) {
+      const form = forms[index]
       const min = mm(form.min)
       const fresh = mm(form.new)
       if (min === null || fresh === null) {
-        toast.error(t('brakes.limitsRequired'))
+        // "Both axles" only fits a car or a tandem with brakes on each.
+        const braked = forms.filter((f) => f.brake_type !== 'none').length
+        toast.error(t(braked === 2 ? 'brakes.limitsRequired' : 'brakes.limitsRequiredEach'))
         return
       }
       if (hundredths(fresh) <= hundredths(min)) {
@@ -152,11 +172,11 @@ export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetup
       }
     }
     try {
-      for (const axle of toSave) {
-        const form = forms[axle]
+      for (const index of saving) {
+        const form = forms[index]
         const limit = mm(form.limit)
         await update.mutateAsync({
-          axle,
+          axle: opened[index].axle.axle,
           brake_type: form.brake_type,
           min_thickness_mm: mm(form.min) ?? 0,
           new_thickness_mm: mm(form.new) ?? 0,
@@ -191,60 +211,71 @@ export default function AxleSetupDrawer({ vin, axles, open, onClose }: AxleSetup
       }
     >
       <div className="space-y-5">
-        {(['front', 'rear'] as const).map((axle) => {
-          const form = forms[axle]
+        {opened.map(({ axle }, index) => {
+          const form = forms[index]
+          const name = axle.axle
           const drum = form.brake_type === 'drum'
           return (
-            <section key={axle} className="space-y-3">
+            <section key={name} className="space-y-3">
               <fieldset className="space-y-2">
-                <legend className="text-sm font-semibold">
-                  {axle === 'front' ? t('brakes.frontAxle') : t('brakes.rearAxle')}
-                </legend>
+                <legend className="text-sm font-semibold">{text.axleLabel(name)}</legend>
                 <div className="flex gap-2">
-                  <Chip selected={!drum} onClick={() => changeType(axle, 'disc')}>
+                  <Chip selected={form.brake_type === 'disc'} onClick={() => changeType(index, 'disc')}>
                     {t('brakes.disc')}
                   </Chip>
-                  <Chip selected={drum} onClick={() => changeType(axle, 'drum')}>
+                  <Chip selected={drum} onClick={() => changeType(index, 'drum')}>
                     {t('brakes.drum')}
                   </Chip>
+                  {noBrakesAllowed && (
+                    <Chip selected={form.brake_type === 'none'} onClick={() => changeType(index, 'none')}>
+                      {t('brakes.none')}
+                    </Chip>
+                  )}
                 </div>
               </fieldset>
-              <div className="grid grid-cols-2 gap-3">
-                <Field
-                  id={`brake-setup-${axle}-new`}
-                  label={drum ? t('brakes.newShoe') : t('brakes.newPad')}
-                  unit="mm"
-                >
-                  <NumberInput
-                    id={`brake-setup-${axle}-new`}
-                    value={form.new}
-                    onChange={(e) => set(axle, { new: e.target.value })}
-                  />
-                </Field>
-                <Field
-                  id={`brake-setup-${axle}-min`}
-                  label={drum ? t('brakes.minShoe') : t('brakes.minPad')}
-                  unit="mm"
-                >
-                  <NumberInput
-                    id={`brake-setup-${axle}-min`}
-                    value={form.min}
-                    onChange={(e) => set(axle, { min: e.target.value })}
-                  />
-                </Field>
-              </div>
-              <Field
-                id={`brake-setup-${axle}-limit`}
-                label={drum ? t('brakes.drumMax') : t('brakes.rotorMin')}
-                unit="mm"
-                hint={drum ? t('brakes.drumMaxHint') : t('brakes.rotorMinHint')}
-              >
-                <NumberInput
-                  id={`brake-setup-${axle}-limit`}
-                  value={form.limit}
-                  onChange={(e) => set(axle, { limit: e.target.value })}
-                />
-              </Field>
+              {noBrakesAllowed && !axle.configured && form.brake_type !== 'none' && (
+                <p className="text-sm text-text-mute">{t('brakes.notSetUpHint')}</p>
+              )}
+              {form.brake_type !== 'none' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field
+                      id={`brake-setup-${name}-new`}
+                      label={drum ? t('brakes.newShoe') : t('brakes.newPad')}
+                      unit="mm"
+                    >
+                      <NumberInput
+                        id={`brake-setup-${name}-new`}
+                        value={form.new}
+                        onChange={(e) => set(index, { new: e.target.value })}
+                      />
+                    </Field>
+                    <Field
+                      id={`brake-setup-${name}-min`}
+                      label={drum ? t('brakes.minShoe') : t('brakes.minPad')}
+                      unit="mm"
+                    >
+                      <NumberInput
+                        id={`brake-setup-${name}-min`}
+                        value={form.min}
+                        onChange={(e) => set(index, { min: e.target.value })}
+                      />
+                    </Field>
+                  </div>
+                  <Field
+                    id={`brake-setup-${name}-limit`}
+                    label={drum ? t('brakes.drumMax') : t('brakes.rotorMin')}
+                    unit="mm"
+                    hint={drum ? t('brakes.drumMaxHint') : t('brakes.rotorMinHint')}
+                  >
+                    <NumberInput
+                      id={`brake-setup-${name}-limit`}
+                      value={form.limit}
+                      onChange={(e) => set(index, { limit: e.target.value })}
+                    />
+                  </Field>
+                </>
+              )}
             </section>
           )
         })}

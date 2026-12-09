@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.models.vehicle import Vehicle
+from app.models.vehicle import TrailerDetails, Vehicle
 from app.models.vehicle_share import VehicleShare
 
 
@@ -361,6 +361,33 @@ class TestQuickEntryVehicles:
             None,
             "four",
         )
+
+    async def test_quick_entry_row_carries_trailer_layout_and_brakes(
+        self, client: AsyncClient, auth_headers, db_session
+    ):
+        """A trailer's row reads its axles and Brake Type off its trailer
+        details, so the picker offers the right corners and no brake log
+        for an unbraked one. The details themselves stay home."""
+        from app.main import app
+
+        vin = "QEWHEELTRAVEL0001"
+        await self._add_vehicle(db_session, vin, None, vehicle_type="TravelTrailer")
+        db_session.add(TrailerDetails(vin=vin, axle_count=1, brake_type="None"))
+        await db_session.commit()
+        try:
+            response = await client.get("/api/quick-entry/vehicles", headers=auth_headers)
+        finally:
+            await self._cleanup(db_session, [vin])
+
+        assert response.status_code == 200
+        row = next(v for v in response.json()["vehicles"] if v["vin"] == vin)
+        assert (row["effective_wheel_layout"], row["brakes_tracked"]) == ("trailer_single", False)
+        assert "trailer_axle_count" not in row
+        assert "trailer_brake_type" not in row
+        properties = app.openapi()["components"]["schemas"]["QuickEntryVehicle"]["properties"]
+        assert "trailer_axle_count" not in properties
+        assert "trailer_brake_type" not in properties
+        assert "brakes_tracked" in properties
 
     async def test_auth_disabled_returns_all_vehicles(
         self, client: AsyncClient, test_vehicle, db_session

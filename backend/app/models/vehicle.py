@@ -16,8 +16,9 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    select,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -198,6 +199,12 @@ class Vehicle(Base):
         uselist=False,
         foreign_keys="[TrailerDetails.vin]",
     )
+    if TYPE_CHECKING:
+        # Read-only copies of the trailer_details row, so the layout and brakes
+        # resolve with no extra query. Mapped below TrailerDetails; declared here
+        # for pyright only, so declarative never makes them real columns.
+        trailer_axle_count: Mapped[int | None]  # pyright: ignore[reportUninitializedInstanceVariable]  # mapped below TrailerDetails
+        trailer_brake_type: Mapped[str | None]  # pyright: ignore[reportUninitializedInstanceVariable]  # mapped below TrailerDetails
     spot_rentals: Mapped[list[SpotRental]] = relationship(
         "SpotRental", back_populates="vehicle", cascade="all, delete-orphan"
     )
@@ -306,3 +313,25 @@ class TrailerDetails(Base):
         ),
         CheckConstraint("brake_type IN ('None', 'Electric', 'Hydraulic')", name="check_brake_type"),
     )
+
+
+# Correlated subqueries, so they ride in every Vehicle SELECT. correlate_except
+# because the towed-trailers list joins trailer_details itself. Saving the
+# vehicle can't change its trailer details, so a flush keeps the loaded copy;
+# expiring it would make the next read a lazy load, and that raises in async.
+# A trailer_details write doesn't touch a Vehicle the session already holds, so
+# after one read `vehicle_wheels` or refresh the vehicle.
+Vehicle.trailer_axle_count = column_property(
+    select(TrailerDetails.axle_count)
+    .where(TrailerDetails.vin == Vehicle.vin)
+    .correlate_except(TrailerDetails)
+    .scalar_subquery(),
+    expire_on_flush=False,
+)
+Vehicle.trailer_brake_type = column_property(
+    select(TrailerDetails.brake_type)
+    .where(TrailerDetails.vin == Vehicle.vin)
+    .correlate_except(TrailerDetails)
+    .scalar_subquery(),
+    expire_on_flush=False,
+)

@@ -1768,11 +1768,17 @@ async def get_tire_analytics(
     engine_hours, _ = await latest_engine_hours_and_date(db, normalized)
     current = engine_hours if listed.usage_axis == "hours" else odometer_km
     return TireAnalyticsSummary(
-        readiness=tire_readiness(listed.tires, listed.usage_axis),
+        readiness=tire_readiness(
+            listed.tires,
+            listed.usage_axis,
+            usage_tracked=listed.tracks_distance or listed.tracks_hours,
+        ),
         tires=listed.tires,
         has_odometer_record=odometer_km is not None,
         usage_axis=listed.usage_axis,
         has_usage_record=current is not None,
+        tracks_distance=listed.tracks_distance,
+        tracks_hours=listed.tracks_hours,
     )
 
 

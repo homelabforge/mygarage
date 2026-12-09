@@ -255,7 +255,7 @@ def _shape(engine, table: str) -> tuple:
 
 
 def test_131_model_create_all_matches_migration_shape(engine_for_migration):
-    """The ORM tables match the migration DDL: columns, foreign keys and CHECKs."""
+    """The ORM tables match what the brake migrations build: columns, foreign keys and CHECKs."""
     from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 
     _dialect, engine, _url = engine_for_migration
@@ -272,5 +272,8 @@ def test_131_model_create_all_matches_migration_shape(engine_for_migration):
             conn.execute(text(f"DROP TABLE {table}"))
 
     _upgrade(engine)
+    # The model follows the last migration to reshape these tables, not 131.
+    for later in ("154_widen_brake_position_check", "169_trailer_brake_axles"):
+        load_migration(later).upgrade(engine)
     for table in _TABLES:
         assert _shape(engine, table) == by_orm[table], table

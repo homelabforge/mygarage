@@ -5,7 +5,7 @@ import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import { formatHours } from '../../utils/hoursFormat'
 import { num } from '../../utils/wireNumber'
-import type { BrakeCorner, BrakeOverview, BrakePosition, BrakeType } from '../../types/brake'
+import type { BrakeAxleName, BrakeCorner, BrakeOverview, BrakePosition, BrakeType } from '../../types/brake'
 import type { Tone } from '../ui'
 
 /**
@@ -23,8 +23,10 @@ export function formatMm(value: number | string): string {
 interface BrakeText {
   /** "Front Left" and so on, from the tire screen's own corner names. */
   labelFor: (position: BrakePosition) => string
-  /** "Disc" / "Drum". */
+  /** "Disc" / "Drum" / "No brakes". */
   typeLabel: (type: BrakeType) => string
+  /** "Front axle" and so on; a trailer's lone axle is just "Axle". */
+  axleLabel: (axle: BrakeAxleName) => string
   /** The chip a corner shows, with its tone. */
   chip: (corner: BrakeCorner) => { label: string; tone: Tone }
   /** What the wear estimate line says, for every status. */
@@ -50,6 +52,23 @@ export function useBrakeText(): BrakeText {
     RR: t('tireList.positions.RR'),
     F: t('tireList.positions.F'),
     R: t('tireList.positions.R'),
+    SL: t('tireList.positions.SL'),
+    SR: t('tireList.positions.SR'),
+    ML: t('tireList.positions.ML'),
+    MR: t('tireList.positions.MR'),
+  }
+
+  const typeLabels: Record<BrakeType, string> = {
+    disc: t('brakes.disc'),
+    drum: t('brakes.drum'),
+    none: t('brakes.none'),
+  }
+
+  const axleLabels: Record<BrakeAxleName, string> = {
+    front: t('brakes.frontAxle'),
+    middle: t('brakes.middleAxle'),
+    rear: t('brakes.rearAxle'),
+    single: t('brakes.singleAxle'),
   }
 
   const usageText = (overview: BrakeOverview, value: number | string): string =>
@@ -88,6 +107,10 @@ export function useBrakeText(): BrakeText {
         return hours ? t('brakes.wear.needsLaterHours') : t('brakes.wear.needsLaterOdometer')
       case 'not_decreasing':
         return t('brakes.wear.notDecreasing')
+      case 'no_brakes':
+        return t('brakes.wear.noBrakes')
+      case 'usage_not_tracked':
+        return t('brakes.wear.usageNotTracked')
       default:
         return t('brakes.wear.notMeasured')
     }
@@ -95,8 +118,11 @@ export function useBrakeText(): BrakeText {
 
   return {
     labelFor: (position) => positionLabels[position],
-    typeLabel: (type) => (type === 'drum' ? t('brakes.drum') : t('brakes.disc')),
+    typeLabel: (type) => typeLabels[type],
+    axleLabel: (axle) => axleLabels[axle],
     chip: (corner) => {
+      // Nothing on it to measure, so not "Not measured" either.
+      if (corner.wear_status === 'no_brakes') return { label: t('brakes.none'), tone: 'muted' }
       switch (corner.condition) {
         case 'replace_now':
           return { label: t('brakes.condition.replaceNow'), tone: 'danger' }
@@ -123,6 +149,8 @@ export function useBrakeText(): BrakeText {
     measuredLine: (corner, overview) => {
       if (!corner.measured_on) return '—'
       const date = formatDateForDisplay(corner.measured_on)
+      // A trailer that used to be a car keeps its old odometer, but it means nothing now.
+      if (!overview.tracks_distance && !overview.tracks_hours) return date
       const reading =
         overview.usage_axis === 'hours' ? corner.measured_hours : corner.measured_odometer_km
       return reading != null ? `${date} @ ${usageText(overview, reading)}` : date

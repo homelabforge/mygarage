@@ -19,7 +19,7 @@ from app.constants import wheel_layouts
 from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
 from app.constants.fuel import UNKNOWN_FUEL_TYPE, normalize_fuel_type
 from app.constants.units import DistanceUnit
-from app.constants.wheel_layouts import WheelLayoutId
+from app.constants.wheel_layouts import TRAILER_TYPES, StoredWheelLayoutId, WheelLayoutId
 from app.schemas._figures import to_stored_tenth
 from app.schemas._money import OptionalMoney
 from app.schemas._nullability import reject_null
@@ -127,7 +127,8 @@ VehicleType = Literal[
 ]
 
 # Trailer-like types: no engine, no odometer, towed by something else.
-NON_MOTORIZED_VEHICLE_TYPES: frozenset[str] = frozenset({"Trailer", "FifthWheel", "TravelTrailer"})
+# The wheel layouts own the set, so the two can't drift.
+NON_MOTORIZED_VEHICLE_TYPES: frozenset[str] = TRAILER_TYPES
 
 UsageUnit = Literal["distance", "hours"]
 
@@ -142,9 +143,12 @@ LenientUsageUnit = Annotated[
 LenientIdentifierType = Annotated[
     IdentifierType | None, BeforeValidator(lenient_reader(IdentifierType)), LenientVocab(None)
 ]
-# A layout this build doesn't know reads as null, so it falls back to the type's default.
+# A layout this build doesn't know reads as null, so it falls back to the type's
+# default. So does a trailer id, which only a hand edit can store.
 LenientWheelLayout = Annotated[
-    WheelLayoutId | None, BeforeValidator(lenient_reader(WheelLayoutId)), LenientVocab(None)
+    StoredWheelLayoutId | None,
+    BeforeValidator(lenient_reader(StoredWheelLayoutId)),
+    LenientVocab(None),
 ]
 
 _WHEEL_LAYOUT_DESCRIPTION = (
@@ -300,7 +304,10 @@ class VehicleBase(BaseModel):
         default=None, description="Freeform notes for other fluid/torque specs", max_length=500
     )
     # Not in reject_null on the update: an explicit null is how you go back to automatic.
-    wheel_layout: WheelLayoutId | None = Field(default=None, description=_WHEEL_LAYOUT_DESCRIPTION)
+    # No trailer ids: a trailer's axle count picks its layout.
+    wheel_layout: StoredWheelLayoutId | None = Field(
+        default=None, description=_WHEEL_LAYOUT_DESCRIPTION
+    )
 
 
 class VehicleCreate(VehicleBase):
@@ -653,20 +660,33 @@ class VehicleResponse(VehicleBase):
         return self.identifier_type == "vin"
 
     wheel_layout: LenientWheelLayout = Field(default=None, description=_WHEEL_LAYOUT_DESCRIPTION)
+    # Read off the vehicle's trailer_details copies to work out the three
+    # below, never served: the trailer endpoint owns them.
+    trailer_axle_count: int | None = Field(default=None, exclude=True)
+    trailer_brake_type: str | None = Field(default=None, exclude=True)
 
     @computed_field
     @property
     def effective_wheel_layout(self) -> WheelLayoutId:
-        """The layout in force: the stored override, else the vehicle type's default (#272)."""
+        """The layout in force: a known stored override, else the default for the type and axles.
+
+        A trailer honours only a stored none (#272).
+        """
         return wheel_layouts.resolve_wheel_layout(
-            self.wheel_layout, self.vehicle_type, vin=self.vin
+            self.wheel_layout, self.vehicle_type, axle_count=self.trailer_axle_count, vin=self.vin
         ).id
 
     @computed_field
     @property
     def default_wheel_layout(self) -> WheelLayoutId:
-        """The layout the vehicle type gets with no override, for the Automatic option (#272)."""
-        return wheel_layouts.default_wheel_layout(self.vehicle_type)
+        """The layout with no override, for the Automatic option; a trailer's follows its axles (#272)."""
+        return wheel_layouts.default_wheel_layout(self.vehicle_type, self.trailer_axle_count)
+
+    @computed_field
+    @property
+    def brakes_tracked(self) -> bool:
+        """False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise."""
+        return wheel_layouts.brakes_tracked(self.vehicle_type, self.trailer_brake_type)
 
     # Served, never refused: the column has no CHECK, and a strict Literal here
     # would turn one hand-edited row into a 500 for every response carrying it.

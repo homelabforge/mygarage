@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.wheel_layouts import BrakePosition, WheelLayout, resolve_wheel_layout
+from app.constants.wheel_layouts import BrakePosition, VehicleWheels, layout_axles, wheels_for
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.reminder import Reminder
 from app.models.user import User
@@ -43,6 +43,7 @@ from app.services.brake_wear import (
     axle_setup,
     brake_condition,
     estimate_reads,
+    history_type,
     latest_job,
     pad_checks,
     project_brake_wear,
@@ -51,9 +52,9 @@ from app.services.brake_wear import (
 )
 from app.services.reminder_service import start_readings
 from app.services.tire_service import TireService
-from app.services.usage_axis import UsageAxis, VehicleAxes
+from app.services.usage_axis import NO_USAGE_ON_TRAILER, UsageAxis, VehicleAxes
 from app.services.vehicle_lock import lock_vehicle_for_write
-from app.services.wheel_layout_service import refuse_off_layout, vehicle_wheel_layout
+from app.services.wheel_layout_service import refuse_off_layout, vehicle_wheels
 from app.utils.household_time import household_today
 from app.utils.logging_utils import sanitize_for_log
 
@@ -61,13 +62,28 @@ logger = logging.getLogger(__name__)
 
 #: `vehicle_reminders.source` for each axle's "brake pads low" reminder. The
 #: sync finds its reminder by this and never adopts a row a person wrote.
-REMINDER_SOURCE: dict[Axle, str] = {"front": "low_brakes_front", "rear": "low_brakes_rear"}
+REMINDER_SOURCE: dict[Axle, str] = {
+    "front": "low_brakes_front",
+    "middle": "low_brakes_middle",
+    "rear": "low_brakes_rear",
+    "single": "low_brakes_single",
+}
+
+#: The 409 for a new brake row, or a new figure, on an axle with no brakes.
+NO_BRAKES_ON_AXLE = "This axle has no brakes"
+#: The 422 for No brakes on a motor vehicle's axle.
+NO_BRAKES_ON_MOTOR_VEHICLE = "Only a trailer axle can be set to no brakes"
+#: The 409 for a disc or drum setup on a trailer with no brakes. Every read
+#: says none there, so the saved row would never show.
+NO_BRAKES_ON_TRAILER = "This trailer has no brakes. Set its Brake Type first."
 
 _LOW = (BrakeCondition.DUE_SOON, BrakeCondition.REPLACE_NOW)
 #: What the corners are judged on. The rotor and drum limits only flag a figure.
 _JUDGED_SETUP = ("brake_type", "min_thickness_mm", "new_thickness_mm")
 #: What a job writes into its corners' measurements, and moves when it moves.
 _JOB_CONTEXT = ("performed_on", "odometer_km", "engine_hours")
+#: The axles a motor vehicle's setup always took, whatever its layout (a boat on none, say).
+_MOTOR_AXLES: frozenset[Axle] = frozenset({"front", "rear"})
 
 
 @dataclass(frozen=True)
@@ -104,8 +120,8 @@ def _news(marks: dict[str, BrakeReminderMark], low: Sequence[_Corner]) -> bool:
     return False
 
 
-def _newest_first(rows: Iterable[BrakeMeasurement | BrakeJob]) -> list:
-    def key(row: BrakeMeasurement | BrakeJob) -> tuple[dt.date, int]:
+def _newest_first[R: BrakeMeasurement | BrakeJob](rows: Iterable[R]) -> list[R]:
+    def key(row: R) -> tuple[dt.date, int]:
         day = row.recorded_at if isinstance(row, BrakeMeasurement) else row.performed_on
         return (day, row.id or 0)
 
@@ -113,8 +129,14 @@ def _newest_first(rows: Iterable[BrakeMeasurement | BrakeJob]) -> list:
 
 
 def _reminder_title(setup: AxleSetup) -> str:
-    """Title of an axle's low-brakes reminder, read in the calendar and the notification."""
+    """Title of an axle's low-brakes reminder, read in the calendar and the notification.
+
+    A one-axle trailer's has no axle word. Never asked for an axle with no
+    brakes: the sync closes that one's reminder instead.
+    """
     part = "shoes" if setup.brake_type == "drum" else "pads"
+    if setup.axle == "single":
+        return f"Brake {part} low"
     return f"{setup.axle.capitalize()} brake {part} low"
 
 
@@ -131,10 +153,22 @@ def _refuse_untracked(
     axes: VehicleAxes, odometer_km: object | None, engine_hours: object | None
 ) -> None:
     """422 a brake write carrying a figure for an axis the vehicle doesn't track. A null is fine."""
+    # A trailer takes neither, so it gets its own message, not "use the other one".
+    if axes.untracked and (odometer_km is not None or engine_hours is not None):
+        raise HTTPException(status_code=422, detail=NO_USAGE_ON_TRAILER)
     if odometer_km is not None and not axes.tracks("distance"):
         raise HTTPException(status_code=422, detail=UNTRACKED_DISTANCE)
     if engine_hours is not None and not axes.tracks("hours"):
         raise HTTPException(status_code=422, detail=UNTRACKED_HOURS)
+
+
+def _refuse_no_brakes(setups: dict[Axle, AxleSetup], positions: Iterable[BrakePosition]) -> None:
+    """409 a new brake row on an axle with no brakes, before anything is written.
+
+    Goes ahead of `_refuse_other_type`, which reads anything but disc as drum.
+    """
+    if any(setups[AXLE_OF[position]].brake_type == "none" for position in positions):
+        raise HTTPException(status_code=409, detail=NO_BRAKES_ON_AXLE)
 
 
 def _refuse_other_type(position: str, setup: AxleSetup, figures: dict[str, object]) -> None:
@@ -206,20 +240,9 @@ class BrakeService:
         await lock_vehicle_for_write(self.db, vin)
         return await TireService(self.db).request_axes(current_user, vin)
 
-    async def _load(
-        self, vin: str
-    ) -> tuple[dict[str, BrakeAxle], list[BrakeMeasurement], list[BrakeJob]]:
-        """Every brake row of the vehicle, read fresh from the database."""
+    async def _load(self, vin: str) -> tuple[list[BrakeMeasurement], list[BrakeJob]]:
+        """Every measurement and job of the vehicle, read fresh from the database."""
         fresh = {"populate_existing": True}
-        axles = (
-            (
-                await self.db.execute(
-                    select(BrakeAxle).where(BrakeAxle.vin == vin).execution_options(**fresh)
-                )
-            )
-            .scalars()
-            .all()
-        )
         measurements = (
             (
                 await self.db.execute(
@@ -240,30 +263,96 @@ class BrakeService:
             .scalars()
             .all()
         )
-        return {row.axle: row for row in axles}, list(measurements), list(jobs)
+        return list(measurements), list(jobs)
+
+    async def _axle_setups(
+        self,
+        vin: str,
+        wheels: VehicleWheels,
+        measurements: Sequence[BrakeMeasurement] | None = None,
+    ) -> dict[Axle, AxleSetup]:
+        """Every axle's setup. The one rule the corners, the reminders and Axle setup read.
+
+        A saved row wins, else the vehicle's starting type. Only on a trailer
+        does an unsaved axle go by its own pad history first, and a trailer
+        with no brakes reads none on every axle whatever is saved (the rows
+        stay). A motor vehicle reads a saved none, left from when it was a
+        trailer, as not set up. `measurements` are the vehicle's, read here
+        when not given.
+        """
+        rows = {
+            row.axle: row
+            for row in (
+                await self.db.execute(
+                    select(BrakeAxle)
+                    .where(BrakeAxle.vin == vin)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars()
+        }
+        if not wheels.is_trailer:
+            braked = {axle: row for axle, row in rows.items() if row.brake_type != "none"}
+            return {
+                axle: axle_setup(axle, braked.get(axle), wheels.default_brake_type)
+                for axle in AXLES
+            }
+        if not wheels.brakes_tracked:
+            return {axle: axle_setup(axle, None, "none") for axle in AXLES}
+        if measurements is None:
+            measurements = (
+                (await self.db.execute(select(BrakeMeasurement).where(BrakeMeasurement.vin == vin)))
+                .scalars()
+                .all()
+            )
+        return {
+            axle: axle_setup(
+                axle,
+                rows.get(axle),
+                wheels.default_brake_type,
+                history_type=history_type(m for m in measurements if AXLE_OF[m.position] == axle),
+            )
+            for axle in AXLES
+        }
 
     async def _corners(
-        self, vin: str, axes: VehicleAxes, layout: WheelLayout
-    ) -> tuple[dict[Axle, AxleSetup], list[_Corner]]:
-        """Each axle's setup and each corner worked out, from what is stored now.
+        self, vin: str, axes: VehicleAxes, wheels: VehicleWheels
+    ) -> tuple[dict[Axle, AxleSetup], tuple[Axle, ...], list[_Corner]]:
+        """Every axle's setup, the axles listed, and each corner worked out, from what is stored now.
 
-        The layout's corners first, then any other corner that still has rows
-        (the type or layout changed under it), in vocabulary order. The
-        reminder sync reads all of them, so old low pads keep their reminder.
+        The layout's axles and corners first, then any other corner that still
+        has rows (the type, layout or axle count changed under it) and its
+        axle, in vocabulary order. A corner on an axle with no brakes shows
+        only while it has rows. The reminder sync reads all of them, so old
+        low pads keep their reminder.
         """
-        rows, measurements, jobs = await self._load(vin)
-        setups: dict[Axle, AxleSetup] = {axle: axle_setup(axle, rows.get(axle)) for axle in AXLES}
+        measurements, jobs = await self._load(vin)
+        setups = await self._axle_setups(vin, wheels, measurements)
+        layout = wheels.layout
         today = household_today()
         used = {row.position for row in (*measurements, *jobs)}
         off_layout = [
             p for p in get_args(BrakePosition) if p in used and p not in layout.brake_positions
         ]
+        own_axles = layout_axles(layout)
+        stranded = {AXLE_OF[p] for p in off_layout}
+        listed: tuple[Axle, ...] = (
+            *own_axles,
+            *(a for a in AXLES if a in stranded and a not in own_axles),
+        )
         corners: list[_Corner] = []
         for position in (*layout.brake_positions, *off_layout):
             setup = setups[AXLE_OF[position]]
             own_measurements = [m for m in measurements if m.position == position]
             own_jobs = [j for j in jobs if j.position == position]
-            wear = project_brake_wear(own_measurements, own_jobs, setup, axes.primary)
+            if setup.brake_type == "none" and not own_measurements and not own_jobs:
+                continue
+            wear = project_brake_wear(
+                own_measurements,
+                own_jobs,
+                setup,
+                axes.primary,
+                usage_tracked=not axes.untracked,
+            )
             corners.append(
                 _Corner(
                     position=position,
@@ -276,7 +365,7 @@ class BrakeService:
                     checks=pad_checks(own_measurements, own_jobs, setup),
                 )
             )
-        return setups, corners
+        return setups, listed, corners
 
     @staticmethod
     def _corner_response(corner: _Corner) -> BrakeCornerResponse:
@@ -320,14 +409,15 @@ class BrakeService:
         )
 
     async def _respond(
-        self, vin: str, axes: VehicleAxes, layout: WheelLayout
+        self, vin: str, axes: VehicleAxes, wheels: VehicleWheels
     ) -> BrakeOverviewResponse:
-        setups, corners = await self._corners(vin, axes, layout)
+        setups, listed, corners = await self._corners(vin, axes, wheels)
         return BrakeOverviewResponse(
-            wheel_layout=layout.id,
+            wheel_layout=wheels.layout.id,
             usage_axis=axes.primary.kind,
             tracks_distance=axes.tracks("distance"),
             tracks_hours=axes.tracks("hours"),
+            no_brakes_allowed=wheels.is_trailer,
             axles=[
                 BrakeAxleResponse(
                     axle=setup.axle,
@@ -339,7 +429,7 @@ class BrakeService:
                     configured=setup.configured,
                     due_soon_mm=setup.due_soon_mm,
                 )
-                for setup in setups.values()
+                for setup in (setups[axle] for axle in listed)
             ],
             corners=[self._corner_response(c) for c in corners],
         )
@@ -351,28 +441,30 @@ class BrakeService:
         *,
         evidence: Collection[Axle] = (),
         written: Iterable[_Written] = (),
-        layout: WheelLayout | None = None,
+        wheels: VehicleWheels | None = None,
     ) -> BrakeOverviewResponse:
-        """Sync both axle reminders from what this write left, commit once, and answer.
+        """Sync the axle reminders from what this write left, commit once, and answer.
 
         The axles the write brings pad news about are the ones it can complete
         (see `_sync_axle_reminders`): `evidence`, and each axle whose estimate
         reads what the write gave a row in `written` (`_pad_news`). A delete
-        passes neither. `layout` is for a write that already read it.
+        passes neither. `wheels` is for a write that already read them.
         """
         await self.db.flush()
-        if layout is None:
-            layout = await vehicle_wheel_layout(self.db, vin)
-        setups, corners = await self._corners(vin, axes, layout)
+        if wheels is None:
+            wheels = await vehicle_wheels(self.db, vin)
+        setups, listed, corners = await self._corners(vin, axes, wheels)
         news: set[Axle] = {*evidence, *_pad_news(written, corners, axes.primary)}
-        await self._sync_axle_reminders(vin, setups, corners, evidence=news)
+        await self._sync_axle_reminders(vin, wheels, setups, listed, corners, evidence=news)
         await self.db.commit()
-        return await self._respond(vin, axes, layout)
+        return await self._respond(vin, axes, wheels)
 
     async def _sync_axle_reminders(
         self,
         vin: str,
+        wheels: VehicleWheels,
         setups: dict[Axle, AxleSetup],
+        listed: Sequence[Axle],
         corners: Sequence[_Corner],
         *,
         evidence: Collection[Axle],
@@ -408,6 +500,13 @@ class BrakeService:
         axle that went OK and then LOW again raises, whoever closed it. The
         daily pass only raises (`raise_only`): a pending reminder is left as
         the user may have edited it.
+
+        It visits the axles listed, plus any other with a pending reminder or
+        marks. An axle with no brakes never raises, and nor does one on a
+        trailer that has gone (off the layout, its history deleted): no brake
+        write can reach that one again. Outside the daily pass either gets its
+        pending reminder completed and its marks deleted, news or not. A motor
+        vehicle's gone axle keeps today's rule, since its pads were real.
         """
         all_marks: dict[BrakePosition, BrakeReminderMark] = {
             row.position: row
@@ -415,7 +514,25 @@ class BrakeService:
                 await self.db.execute(select(BrakeReminderMark).where(BrakeReminderMark.vin == vin))
             ).scalars()
         }
-        for axle in AXLES:
+        pending_sources = set(
+            (
+                await self.db.execute(
+                    select(Reminder.source).where(
+                        Reminder.vin == vin,
+                        Reminder.source.in_(REMINDER_SOURCE.values()),
+                        Reminder.status == "pending",
+                    )
+                )
+            ).scalars()
+        )
+        marked = {AXLE_OF[position] for position in all_marks}
+        visit = list(listed)
+        visit.extend(
+            axle
+            for axle in AXLES
+            if axle not in listed and (REMINDER_SOURCE[axle] in pending_sources or axle in marked)
+        )
+        for axle in visit:
             source = REMINDER_SOURCE[axle]
             setup = setups[axle]
             on_axle = [c for c in corners if AXLE_OF[c.position] == axle]
@@ -443,6 +560,15 @@ class BrakeService:
                 for duplicate in owned[1:]:
                     duplicate.status = "done"
 
+            if setup.brake_type == "none" or (wheels.is_trailer and axle not in listed):
+                # Nothing left that could ever be LOW or OK here, so a write
+                # closes it. The daily pass leaves it: a day passing is no news.
+                if not raise_only:
+                    if existing is not None:
+                        existing.status = "done"
+                    for mark in marks.values():
+                        await self.db.delete(mark)
+                continue
             if low:
                 # Every LOW corner has a thinnest figure and its date, so each
                 # has a due date; none falls back to today (that would slide).
@@ -507,13 +633,13 @@ class BrakeService:
                 existing.title = _reminder_title(setup)
 
     async def overview(self, vin: str, current_user: User | None) -> BrakeOverviewResponse:
-        """Both axles and the layout's corners (plus any old off-layout ones), with history."""
+        """The vehicle's axles and corners (plus any old off-layout ones), with history."""
         from app.services.auth import get_vehicle_or_403
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db)
         axes = await TireService(self.db).request_axes(current_user, vin)
-        return await self._respond(vin, axes, await vehicle_wheel_layout(self.db, vin))
+        return await self._respond(vin, axes, await vehicle_wheels(self.db, vin))
 
     async def raise_reminders_for(self, vin: str) -> None:
         """The daily pass for one vehicle: raise only, no lock, no commit.
@@ -524,10 +650,87 @@ class BrakeService:
         vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
         if vehicle is None or vehicle.archived_at is not None:
             return
-        axes = VehicleAxes.for_vehicle(vehicle.usage_unit, vehicle.secondary_usage_enabled)
-        layout = resolve_wheel_layout(vehicle.wheel_layout, vehicle.vehicle_type, vin=vin)
-        setups, corners = await self._corners(vin, axes, layout)
-        await self._sync_axle_reminders(vin, setups, corners, evidence=(), raise_only=True)
+        axes = VehicleAxes.for_vehicle(
+            vehicle.usage_unit, vehicle.secondary_usage_enabled, vehicle_type=vehicle.vehicle_type
+        )
+        # The row was just read fresh, its trailer copies included.
+        wheels = wheels_for(
+            vehicle_type=vehicle.vehicle_type,
+            wheel_layout=vehicle.wheel_layout,
+            axle_count=vehicle.trailer_axle_count,
+            trailer_brake_type=vehicle.trailer_brake_type,
+            vin=vin,
+        )
+        setups, listed, corners = await self._corners(vin, axes, wheels)
+        await self._sync_axle_reminders(
+            vin, wheels, setups, listed, corners, evidence=(), raise_only=True
+        )
+
+    async def sync_trailer_brakes(self, vin: str) -> None:
+        """Bring the axle reminders in step with a saved axle count or Brake Type. No lock, no commit.
+
+        The trailer panel's save calls it holding the vehicle lock, with its
+        write flushed. A trailer details write leaves the old copies on any
+        Vehicle the session holds, so the wheels come from `vehicle_wheels`.
+        It's no pad news: nothing completes on an OK axle, but an axle with no
+        brakes (every axle, once the brakes are off) closes its reminder, and
+        a LOW one keeps its title and due date current. A motor vehicle's
+        brakes never read trailer details, so it's left alone.
+        """
+        wheels = await vehicle_wheels(self.db, vin)
+        if not wheels.is_trailer:
+            return
+        await self._sync_stored(vin, wheels)
+
+    async def low_axles(self, vin: str) -> frozenset[Axle]:
+        """The axles with a LOW corner, as stored now. No lock, no commit.
+
+        The vehicle PUT reads it under the vehicle lock before a type change
+        lands, for `sync_after_type_change`.
+        """
+        wheels = await vehicle_wheels(self.db, vin)
+        _, _, corners = await self._corners(vin, await self._stored_axes(vin), wheels)
+        return frozenset(AXLE_OF[c.position] for c in corners if c.condition in _LOW)
+
+    async def sync_after_type_change(self, vin: str, low_before: Collection[Axle]) -> None:
+        """Bring the axle reminders in step with a flushed change into or out of a trailer.
+
+        No lock, no commit: the vehicle PUT holds the vehicle lock and commits
+        the type with this, so a sync that fails fails the save and the same
+        PUT can just go again. Every axle is synced for whatever the vehicle is
+        now, and a motor vehicle gets the motor rules.
+
+        The type change judges every corner again (a trailer has no odometer,
+        so no projection), so an axle it took out of LOW has news, and its
+        reminder closes once a corner reads OK. That's `low_before`, read
+        before the change landed. An axle that wasn't LOW has none: its
+        reminder is pending for something the type didn't touch, like a low
+        figure that was deleted.
+        """
+        await self._sync_stored(vin, await vehicle_wheels(self.db, vin), evidence=low_before)
+
+    async def _stored_axes(self, vin: str) -> VehicleAxes:
+        """The vehicle's axes off its row, read fresh: a copy the session holds can predate the lock.
+
+        Refreshes the session's Vehicle too, so the caller flushes first.
+        """
+        vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
+        assert vehicle is not None, "vehicle_wheels just found it"
+        return VehicleAxes.for_vehicle(
+            vehicle.usage_unit, vehicle.secondary_usage_enabled, vehicle_type=vehicle.vehicle_type
+        )
+
+    async def _sync_stored(
+        self, vin: str, wheels: VehicleWheels, *, evidence: Collection[Axle] = ()
+    ) -> None:
+        """Every axle's reminder from what's stored now. No lock, no commit.
+
+        No pad news unless the caller brings some (`evidence`).
+        """
+        setups, listed, corners = await self._corners(vin, await self._stored_axes(vin), wheels)
+        await self._sync_axle_reminders(
+            vin, wheels, setups, listed, corners, evidence=evidence, raise_only=False
+        )
 
     async def refresh_reminders(self) -> None:
         """Raise the axle reminders that time alone has made due. The daily job, at 08:00.
@@ -571,20 +774,34 @@ class BrakeService:
     async def update_axle(
         self, vin: str, axle: Axle, data: BrakeAxleUpdate, current_user: User | None
     ) -> BrakeOverviewResponse:
-        """Save an axle's setup. Measurements of the other brake type stay in history."""
+        """Save an axle's setup. Measurements of the other brake type stay in history.
+
+        Only an axle the vehicle lists: its layout's, or one that still has
+        history. A motor vehicle also takes front and rear whatever its layout,
+        as it always has. Only a trailer's can be set to no brakes, and a
+        trailer with no brakes takes nothing else.
+        """
         from app.services.auth import get_vehicle_or_403
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
         axes = await self._lock(vin, current_user)
+        wheels = await vehicle_wheels(self.db, vin)
+        setups, listed, _ = await self._corners(vin, axes, wheels)
+        if axle not in listed and (wheels.is_trailer or axle not in _MOTOR_AXLES):
+            raise HTTPException(status_code=422, detail=f"This vehicle has no {axle} axle")
+        if data.brake_type == "none" and not wheels.is_trailer:
+            raise HTTPException(status_code=422, detail=NO_BRAKES_ON_MOTOR_VEHICLE)
+        if data.brake_type != "none" and not wheels.brakes_tracked:
+            raise HTTPException(status_code=409, detail=NO_BRAKES_ON_TRAILER)
         row = (
             await self.db.execute(
                 select(BrakeAxle).where(BrakeAxle.vin == vin, BrakeAxle.axle == axle)
             )
         ).scalar_one_or_none()
-        # Saved as it already reads (the defaults, say), or only a rotor or drum
-        # limit changed, it's no news about the pads.
-        before = axle_setup(axle, row)
+        # Saved as it already reads (the guess shown, say), or only a rotor or
+        # drum limit changed, it's no news about the pads.
+        before = setups[axle]
         values = data.model_dump()
         changed = any(getattr(before, name) != values[name] for name in _JUDGED_SETUP)
         if row is None:
@@ -592,21 +809,23 @@ class BrakeService:
             self.db.add(row)
         for name, value in values.items():
             setattr(row, name, value)
-        return await self._finish(vin, axes, evidence={axle} if changed else ())
+        return await self._finish(vin, axes, evidence={axle} if changed else (), wheels=wheels)
 
     async def log_measurements(
         self, vin: str, data: BrakeMeasurementBatchCreate, current_user: User | None
     ) -> BrakeOverviewResponse:
-        """Record one to four corners measured on one day, all on the layout."""
+        """Record one to six corners measured on one day, all on the layout and braked."""
         from app.services.auth import get_vehicle_or_403
 
         vin = vin.upper().strip()
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
         axes = await self._lock(vin, current_user)
         _refuse_untracked(axes, data.odometer_km, data.engine_hours)
-        layout = await vehicle_wheel_layout(self.db, vin)
-        refuse_off_layout(layout, [c.position for c in data.corners], "brake")
-        setups = await self._setups(vin)
+        wheels = await vehicle_wheels(self.db, vin)
+        positions: list[BrakePosition] = [c.position for c in data.corners]
+        refuse_off_layout(wheels.layout, positions, "brake")
+        setups = await self._axle_setups(vin, wheels)
+        _refuse_no_brakes(setups, positions)
         written: list[_Written] = []
         for corner in data.corners:
             figures = corner.model_dump(include=set(MEASURES))
@@ -622,7 +841,7 @@ class BrakeService:
             )
             self.db.add(row)
             written.append((row, None))
-        return await self._finish(vin, axes, written=written, layout=layout)
+        return await self._finish(vin, axes, written=written, wheels=wheels)
 
     async def update_measurement(
         self,
@@ -652,14 +871,18 @@ class BrakeService:
                         f"date, odometer or hours instead ({', '.join(moved)})"
                     ),
                 )
-        setups = await self._setups(vin)
-        _refuse_other_type(row.position, setups[AXLE_OF[row.position]], changes)
+        wheels = await vehicle_wheels(self.db, vin)
+        setup = (await self._axle_setups(vin, wheels))[AXLE_OF[row.position]]
+        # Its date, notes and reading stay editable, but no brakes take no figure.
+        if setup.brake_type == "none" and any(changes.get(name) is not None for name in MEASURES):
+            raise HTTPException(status_code=409, detail=NO_BRAKES_ON_AXLE)
+        _refuse_other_type(row.position, setup, changes)
         if all(changes.get(name, getattr(row, name)) is None for name in MEASURES):
             raise HTTPException(status_code=422, detail="A measurement needs at least one figure")
         given = _given(row, changes)
         for name, value in changes.items():
             setattr(row, name, value)
-        return await self._finish(vin, axes, written=[(row, given)])
+        return await self._finish(vin, axes, written=[(row, given)], wheels=wheels)
 
     async def delete_measurement(
         self, vin: str, measurement_id: int, current_user: User | None
@@ -678,9 +901,10 @@ class BrakeService:
     async def create_job(
         self, vin: str, data: BrakeJobCreate, current_user: User | None
     ) -> BrakeOverviewResponse:
-        """Record a brake job on one to four corners, with the new pads' figures.
+        """Record a brake job on one to six corners, with the new pads' figures.
 
-        Only on the layout's corners. Editing or deleting an old job stays
+        Only on the layout's corners, and only braked ones: a job always
+        copies its axle's disc or drum. Editing or deleting an old job stays
         open, since that never moves it.
         """
         from app.services.auth import get_vehicle_or_403
@@ -689,9 +913,12 @@ class BrakeService:
         await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
         axes = await self._lock(vin, current_user)
         _refuse_untracked(axes, data.odometer_km, data.engine_hours)
-        layout = await vehicle_wheel_layout(self.db, vin)
-        refuse_off_layout(layout, [c.position for c in data.corners], "brake")
-        setups = await self._setups(vin)
+        wheels = await vehicle_wheels(self.db, vin)
+        positions: list[BrakePosition] = [c.position for c in data.corners]
+        refuse_off_layout(wheels.layout, positions, "brake")
+        setups = await self._axle_setups(vin, wheels)
+        # Before the first job is flushed, and before one could carry `none`.
+        _refuse_no_brakes(setups, positions)
         written: list[_Written] = []
         for corner in data.corners:
             setup = setups[AXLE_OF[corner.position]]
@@ -729,7 +956,7 @@ class BrakeService:
                 )
             )
         # The jobs alone: the new-pads figure is news only as part of its job.
-        return await self._finish(vin, axes, written=written, layout=layout)
+        return await self._finish(vin, axes, written=written, wheels=wheels)
 
     async def update_job(
         self, vin: str, job_id: int, data: BrakeJobUpdate, current_user: User | None
@@ -799,13 +1026,6 @@ class BrakeService:
         await self.db.delete(job)
         # No news, like a measurement deleted.
         await self._finish(vin, axes)
-
-    async def _setups(self, vin: str) -> dict[Axle, AxleSetup]:
-        rows = (
-            (await self.db.execute(select(BrakeAxle).where(BrakeAxle.vin == vin))).scalars().all()
-        )
-        by_axle = {row.axle: row for row in rows}
-        return {axle: axle_setup(axle, by_axle.get(axle)) for axle in AXLES}
 
     async def _measurement(self, vin: str, measurement_id: int) -> BrakeMeasurement:
         row = (

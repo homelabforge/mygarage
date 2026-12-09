@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.reminder import Reminder
 from app.models.tire import Tire, TireMountPeriod, TireReading, TireSet
+from app.models.vehicle import TrailerDetails
 from app.models.vehicle_share import VehicleShare
 from app.routes.import_data import json_tires, vehicle_json
 from tests.integration.routes._json_backup import V9, export_json, import_json
@@ -564,7 +565,7 @@ _REFUSED = [
     ),
     pytest.param(
         [_mounted("FL", mount_periods=[{"position": "XX", "mounted_on": "2026-01-01"}])],
-        "Tire 0, mount period 0: position must be one of FL, FR, RL, RR, F, R, RLO, RLI, RRI, RRO, SPARE",
+        "Tire 0, mount period 0: position must be one of FL, FR, RL, RR, F, R, RLO, RLI, RRI, RRO, SL, SR, ML, MR, SPARE",
         _ONE_SET,
         id="period-position-word",
     ),
@@ -745,3 +746,19 @@ async def test_json_import_leaves_a_wheeled_type_automatic(
     response = await client.get(f"/api/vehicles/{vin}", headers=auth_headers)
     assert response.json()["wheel_layout"] is None
     assert response.json()["effective_wheel_layout"] == "two"
+
+
+async def test_a_tire_at_ml_imports_onto_a_triple(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle(vehicle_type="FifthWheel")
+    db_session.add(TrailerDetails(vin=vin, axle_count=3))
+    await db_session.commit()
+
+    data = await import_json(client, auth_headers, vin, {**V9, "tires": [_mounted("ML")]})
+    assert data["errors"] == []
+    assert data["tires"]["success_count"] == 1
+    [tire] = await _tires(db_session, vin)
+    assert tire["position"] == "ML"
+    # main: trailer_tandem, the axle count never reached the layout.
+    assert await _effective_layout(client, auth_headers, vin) == "trailer_triple"

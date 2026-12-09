@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quick Entry logs brakes, notes and spot rentals, opens any of its forms from a `?action=` link and shows when you're offline.
 - The home-screen shortcuts are Fuel, Tire Check, Odometer and Service. Engine Hours left them: Quick Entry offers it to vehicles with an hour meter.
 - With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
+- Trailers, fifth wheels and travel trailers get tire tracking, plus brake tracking when they have brakes, on single, tandem or triple axles set from the trailer's Axles and Brake Type.
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
@@ -53,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
+- The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.
 - A crafted PDF can no longer freeze the whole app while it's read: PDFs are read in a separate process that's stopped when its time runs out.
 - The top navigation folds into the menu button when its links don't fit, instead of scrolling the page sideways.
 - The red Admin badge is hidden from 900px up, so English top links fit for admins on a 1280px screen.

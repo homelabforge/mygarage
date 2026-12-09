@@ -1,8 +1,8 @@
 """Brake tracking models (#202): axle setup, measurements, brake jobs and reminder marks.
 
-Everything here belongs to a corner of the vehicle (FL/FR/RL/RR, or F/R on an
-axle with one wheel), never to a tire. A tire rotation moves tires between
-corners; it can't move brake data.
+Everything here belongs to a corner of the vehicle (FL/FR/RL/RR, F/R on an
+axle with one wheel, SL/SR and ML/MR on a trailer), never to a tire. A tire
+rotation moves tires between corners; it can't move brake data.
 """
 
 from __future__ import annotations
@@ -31,12 +31,14 @@ from app.constants.wheel_layouts import Axle, BrakePosition
 from app.database import Base
 from app.models._types import ScaledNumeric
 
-_POSITION_CHECK = "position IN ('FL', 'FR', 'RL', 'RR', 'F', 'R')"
+_POSITION_CHECK = "position IN ('FL', 'FR', 'RL', 'RR', 'F', 'R', 'SL', 'SR', 'ML', 'MR')"
 _TYPE_CHECK = "brake_type IN ('disc', 'drum')"
+# Only an axle can have no brakes (a trailer's). A brake job is always on braked corners.
+_AXLE_TYPE_CHECK = "brake_type IN ('disc', 'drum', 'none')"
 
 
 class BrakeAxle(Base):
-    """How one axle is braked, set once: disc or drum, and its limits.
+    """How one axle is braked, set once: disc, drum or none (a trailer's), and its limits.
 
     A vehicle with no row for an axle gets the defaults (disc, 3.0 mm minimum,
     10.0 mm new). The row exists only once someone saves Axle setup.
@@ -48,7 +50,7 @@ class BrakeAxle(Base):
     vin: Mapped[str] = mapped_column(
         String(17), ForeignKey("vehicles.vin", ondelete="CASCADE"), nullable=False
     )
-    axle: Mapped[Axle] = mapped_column(String(5), nullable=False)
+    axle: Mapped[Axle] = mapped_column(String(6), nullable=False)
     brake_type: Mapped[str] = mapped_column(String(4), nullable=False)
     # Pad (disc) or shoe lining (drum) thickness, in millimetres.
     min_thickness_mm: Mapped[Decimal] = mapped_column(ScaledNumeric(4, 2), nullable=False)
@@ -61,8 +63,10 @@ class BrakeAxle(Base):
 
     __table_args__ = (
         UniqueConstraint("vin", "axle", name="uq_brake_axles_vin_axle"),
-        CheckConstraint("axle IN ('front', 'rear')", name="check_brake_axles_axle"),
-        CheckConstraint(_TYPE_CHECK, name="check_brake_axles_brake_type"),
+        CheckConstraint(
+            "axle IN ('front', 'middle', 'rear', 'single')", name="check_brake_axles_axle"
+        ),
+        CheckConstraint(_AXLE_TYPE_CHECK, name="check_brake_axles_brake_type"),
     )
 
 

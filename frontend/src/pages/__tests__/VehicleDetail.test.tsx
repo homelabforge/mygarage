@@ -178,6 +178,16 @@ const mockVehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
+}
+
+// A plain trailer with no Brake Type set, as the API sends it.
+const plainTrailer: Vehicle = {
+  ...mockVehicle,
+  vehicle_type: 'Trailer',
+  effective_wheel_layout: 'trailer_single',
+  default_wheel_layout: 'trailer_single',
+  brakes_tracked: false,
 }
 
 // The hero's detail-stats live on the query cache (#192), so every render needs
@@ -513,13 +523,41 @@ describe('VehicleDetail', () => {
     expect(await screen.findByText('BrakeList logOnOpen=false')).toBeInTheDocument()
   })
 
-  it('has no Brakes tab for a trailer', async () => {
-    mockedVehicleService.get.mockResolvedValue({ ...mockVehicle, vehicle_type: 'Trailer' })
+  it('has no Brakes tab for a trailer whose brakes are not tracked', async () => {
+    mockedVehicleService.get.mockResolvedValue(plainTrailer)
     renderVehicleDetail()
     await waitFor(() => expect(screen.getByText('Test Car')).toBeInTheDocument())
 
     fireEvent.click(screen.getAllByText('detail.tabs.maintenance')[0])
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'detail.misc.brakes' })).toBeNull())
+    expect(await screen.findByRole('tab', { name: 'detail.misc.tires' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'detail.misc.brakes' })).toBeNull()
+    expect(screen.queryByText(/BrakeList/)).toBeNull()
+  })
+
+  it("a braked trailer's Tires page opens Brakes with Log measurements", async () => {
+    mockedVehicleService.get.mockResolvedValue({
+      ...mockVehicle,
+      vehicle_type: 'FifthWheel',
+      effective_wheel_layout: 'trailer_tandem',
+      default_wheel_layout: 'trailer_tandem',
+    })
+    renderVehicleDetail('/vehicles/TEST12345678901234?tab=tires')
+
+    fireEvent.click(await screen.findByText('TireList log brakes'))
+    expect(await screen.findByText('BrakeList logOnOpen=true')).toBeInTheDocument()
+  })
+
+  it('gives a trailer without brakes no brake prompt on its Tires page', async () => {
+    // No onLogBrakes, so the stub's button does nothing and Tires stays put.
+    mockedVehicleService.get.mockResolvedValue(plainTrailer)
+    renderVehicleDetail('/vehicles/TEST12345678901234?tab=tires')
+
+    fireEvent.click(await screen.findByText('TireList log brakes'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('tab', { name: 'detail.misc.tires' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('ServiceTab')).toBeNull()
     expect(screen.queryByText(/BrakeList/)).toBeNull()
   })
 

@@ -7,17 +7,21 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.constants.fuel import has_def_capacity, is_diesel_vehicle
+from app.constants.wheel_layouts import TRAILER_TYPES
+from app.database import refresh_if_expired
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleCreate, VehicleUpdate
 from app.services.attachment_cleanup import purge_vehicle_attachments, unlink_contained
+from app.services.brake_service import BrakeService
+from app.services.brake_wear import Axle
 from app.services.hours_service import set_manual_current_hours
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import LOCK_BUSY_DETAIL, is_lock_contention, lock_vehicle_for_write
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.vehicle_key import generate_vehicle_key, is_synthetic_key
 from app.utils.vin import validate_vin
@@ -88,6 +92,15 @@ def _apply_identity_change(vehicle: Vehicle, update_data: dict[str, Any]) -> Non
         update_data["identifier"] = None
     elif not value:
         raise HTTPException(status_code=422, detail=f"An identifier is required for '{kind}'")
+
+
+def _type_change_moves_brakes(old: str | None, new: str | None) -> bool:
+    """Whether a type change can move the brakes: into or out of a trailer type.
+
+    A trailer's axles and brakes come from its trailer details and a motor
+    vehicle's don't, so only these changes can leave a brake reminder stale.
+    """
+    return old != new and (old in TRAILER_TYPES or new in TRAILER_TYPES)
 
 
 class VehicleService:
@@ -162,11 +175,16 @@ class VehicleService:
         vehicle = await get_vehicle_or_403(vin, current_user, self.db)
         return vehicle
 
-    async def _resync_inspection(self, vin: str, *, force_reactivate: bool) -> None:
-        """Hand the vehicle to the inspection engine after its own commit (#211)."""
+    async def _resync_inspection(self, vehicle: Vehicle, *, force_reactivate: bool) -> None:
+        """Hand the vehicle to the inspection engine after its own commit (#211).
+
+        A failed or deferred sync logs and rolls back, which expires the saved
+        vehicle, and the response still reads it, so it's reloaded then.
+        """
         from app.services.inspection_schedule_service import resync_vehicle
 
-        await resync_vehicle(self.db, vin, force_reactivate=force_reactivate)
+        await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
+        await refresh_if_expired(self.db, vehicle)
 
     async def create_vehicle(
         self, vehicle_data: VehicleCreate, current_user: User | None
@@ -240,7 +258,7 @@ class VehicleService:
             # #211 — a first registration date is what the inspection engine
             # schedules from; without one it has nothing to do yet.
             if vehicle.first_registration_date is not None:
-                await self._resync_inspection(vehicle.vin, force_reactivate=True)
+                await self._resync_inspection(vehicle, force_reactivate=True)
 
             return vehicle
 
@@ -303,6 +321,19 @@ class VehicleService:
 
             # Update fields (only fields explicitly present in the payload)
             update_data = vehicle_data.model_dump(exclude_unset=True)
+            # Into or out of a trailer moves the brakes, so the reminders land in
+            # the same commit as the type. A failed sync fails the save, and the
+            # same PUT can just go again. A motor-only change never gets here.
+            brakes: BrakeService | None = None
+            low_before: frozenset[Axle] = frozenset()
+            if _type_change_moves_brakes(
+                vehicle.vehicle_type, update_data.get("vehicle_type", vehicle.vehicle_type)
+            ):
+                await lock_vehicle_for_write(self.db, vin)
+                brakes = BrakeService(self.db)
+                # Reads the row fresh, so the old type below is the one under the lock.
+                low_before = await brakes.low_axles(vin)
+            old_type = vehicle.vehicle_type
             # R2-H1: current_hours is retired as a source-of-truth column write —
             # pop it out of the setattr dict (exclude_unset means an omitted
             # current_hours does nothing) and route a submitted value into the
@@ -328,6 +359,9 @@ class VehicleService:
                 await set_manual_current_hours(
                     self.db, vehicle.vin, submitted_current_hours, commit=False
                 )
+            if brakes is not None and _type_change_moves_brakes(old_type, vehicle.vehicle_type):
+                await self.db.flush()
+                await brakes.sync_after_type_change(vehicle.vin, low_before)
 
             await self.db.commit()
             await self.db.refresh(vehicle)
@@ -338,9 +372,9 @@ class VehicleService:
             # date or a sale may turn it on or off, so those reactivate a
             # paused rule; a type or fuel change only recomputes the cadence.
             if update_data.keys() & _INSPECTION_REACTIVATING_FIELDS:
-                await self._resync_inspection(vehicle.vin, force_reactivate=True)
+                await self._resync_inspection(vehicle, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
-                await self._resync_inspection(vehicle.vin, force_reactivate=False)
+                await self._resync_inspection(vehicle, force_reactivate=False)
 
             return vehicle
 
@@ -362,6 +396,18 @@ class VehicleService:
                 sanitize_for_log(e),
             )
             raise HTTPException(status_code=503, detail="Database temporarily unavailable")
+        except DBAPIError as e:
+            # asyncpg's lock timeout and deadlock land here, not as an OperationalError.
+            # Anything else goes to the global handler.
+            if not is_lock_contention(e):
+                raise
+            await self.db.rollback()
+            logger.error(
+                "Lock contention updating vehicle %s: %s",
+                sanitize_for_log(vin),
+                sanitize_for_log(e),
+            )
+            raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from e
 
     async def delete_vehicle(self, vin: str, current_user: User | None) -> None:
         """

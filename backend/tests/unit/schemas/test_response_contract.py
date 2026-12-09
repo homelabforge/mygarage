@@ -616,19 +616,21 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeAxleResponse", "axle"): (
         "app.services.brake_service.BrakeService._respond",
-        "the setup's axle, one of AXLES",
+        "a listed axle's setup: layout_axles or AXLE_OF of a stored position, one of AXLES",
     ),
     ("BrakeAxleResponse", "brake_type"): (
         "app.services.brake_wear.axle_setup",
-        "a ternary of two constants",
+        "the stored word only if it's an AxleBrakeType, else disc; with no row the history "
+        "type or the vehicle's default, both AxleBrakeType constants",
     ),
     ("BrakeCornerResponse", "axle"): (
         "app.services.brake_service.BrakeService._corner_response",
-        "the corner's axle from AXLE_OF, one of two constants",
+        "the corner's axle from AXLE_OF, one of four constants",
     ),
     ("BrakeCornerResponse", "brake_type"): (
         "app.services.brake_wear.axle_setup",
-        "a ternary of two constants",
+        "the stored word only if it's an AxleBrakeType, else disc; with no row the history "
+        "type or the vehicle's default, both AxleBrakeType constants",
     ),
     ("BrakeCornerResponse", "condition"): (
         "app.services.brake_wear.brake_condition",
@@ -636,15 +638,16 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("BrakeCornerResponse", "position"): (
         "app.services.brake_service.BrakeService._corners",
-        "the layout's brake_positions, then off-layout BrakePosition codes with rows",
+        "the layout's brake_positions (less unbraked ones with no rows), then off-layout "
+        "BrakePosition codes with rows",
     ),
     ("BrakeCornerResponse", "wear_status"): (
         "app.services.brake_wear.project_brake_wear",
         "every branch returns a BrakeWearStatus member",
     ),
     ("BrakeOverviewResponse", "wheel_layout"): (
-        "app.services.wheel_layout_service.vehicle_wheel_layout",
-        "a WHEEL_LAYOUTS entry's id, via resolve_wheel_layout",
+        "app.services.wheel_layout_service.vehicle_wheels",
+        "a WHEEL_LAYOUTS entry's id, via wheels_for and resolve_wheel_layout",
     ),
     ("BrakeOverviewResponse", "usage_axis"): (
         "app.services.brake_service.BrakeService._respond",
@@ -702,7 +705,8 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.services.insurance_service.InsuranceService.history",
         "copies the computed InsurancePolicyResponse.status",
     ),
-    # Worked out like VehicleResponse's: the stored override, once checked, else the type's default.
+    # Worked out like VehicleResponse's: the stored override, once checked, else
+    # the default for the type and a trailer's axle count.
     ("QuickEntryVehicle", "effective_wheel_layout"): (
         "app.constants.wheel_layouts.resolve_wheel_layout",
         "a WHEEL_LAYOUTS entry's id, the stored one only once it's checked",
@@ -764,15 +768,17 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.routes.livelink_vehicle.get_vehicle_livelink_status",
         "follows `online` (R7): a ternary of two constants, never the stored column",
     ),
-    # The stored override reads leniently; these two are worked out from it
-    # and the type, and an unknown stored id falls back to the type's default.
+    # The stored override reads leniently; these two are worked out from it,
+    # the type and a trailer's axle count (its trailer_details copy), and an
+    # unknown stored id falls back to that default.
     ("VehicleResponse", "effective_wheel_layout"): (
         "app.constants.wheel_layouts.resolve_wheel_layout",
         "a WHEEL_LAYOUTS entry's id, the stored one only once it's checked",
     ),
     ("VehicleResponse", "default_wheel_layout"): (
         "app.constants.wheel_layouts.default_wheel_layout",
-        "a constant per branch",
+        "a constant per branch, or the trailer axle count's _TRAILER_LAYOUT_BY_AXLES value "
+        "with a constant fallback",
     ),
     **{
         ("UnitSet", quantity): (

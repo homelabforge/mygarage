@@ -13,7 +13,7 @@
  * The REAL `useUnitPreference` runs (only `AuthContext` is mocked), so both
  * read the true scope.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -28,6 +28,7 @@ type WriterProps = {
   onUpdated?: (v: unknown) => void
   onVehicleUpdated?: (v: unknown) => void
   onUploadWindowSticker?: () => void
+  onImportRegistrationCertificate?: () => void
 }
 
 // What the page handed the sticker upload last time it rendered.
@@ -54,7 +55,15 @@ vi.mock('../../components/vehicle-detail/VehicleEditDrawer', () => ({
     <>
       <button onClick={() => p.onUpdated?.({ ...p.vehicle, ...writer.next })}>save-edit</button>
       <button onClick={() => p.onUploadWindowSticker?.()}>open-sticker</button>
+      <button onClick={() => p.onImportRegistrationCertificate?.()}>open-certificate</button>
     </>
+  ),
+}))
+// The certificate drawer answers with whatever outcome the test sets here.
+const certificate = vi.hoisted(() => ({ result: null as unknown }))
+vi.mock('../../components/RegistrationCertificateImport', () => ({
+  RegistrationCertificateDrawer: (p: { onImported: (result: unknown) => void }) => (
+    <button onClick={() => p.onImported(certificate.result)}>import-certificate</button>
   ),
 }))
 vi.mock('../../components/vehicle-detail/VehicleOverviewTab', () => ({
@@ -155,6 +164,8 @@ import vehicleService from '../../services/vehicleService'
 import { livelinkService } from '../../services/livelinkService'
 import type { Vehicle, VehicleType } from '../../types/vehicle'
 import type { QuickEntryVehicle } from '../../hooks/queries/useQuickEntryVehicles'
+import type { RegistrationImportResponse } from '../../services/registrationCertificateService'
+import { vehicleQueryKey } from '../../hooks/queries/useVehicle'
 import { readCachedVehicle } from '../../utils/vehicleCache'
 import VehicleDetail from '../VehicleDetail'
 import { withConfirm } from '../../__tests__/confirmHelpers'
@@ -175,6 +186,7 @@ const vehicle: Vehicle = {
   wheel_layout: null,
   effective_wheel_layout: 'four',
   default_wheel_layout: 'four',
+  brakes_tracked: true,
 }
 
 const qeRow = (vin: string): QuickEntryVehicle => ({
@@ -190,6 +202,7 @@ const qeRow = (vin: string): QuickEntryVehicle => ({
   distance_unit: null,
   wheel_layout: null,
   effective_wheel_layout: 'four',
+  brakes_tracked: true,
 })
 
 function renderPage(client: QueryClient, path = `/vehicles/${VIN}`) {
@@ -253,6 +266,29 @@ describe('one save handler for every vehicle writer', () => {
     await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
     const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
     expect([row.wheel_layout, row.effective_wheel_layout]).toEqual(['none', 'none'])
+  })
+
+  it('a brakes change reaches the Quick Entry row before its refetch', async () => {
+    // Same deal for brakes: a trailer switched to Brake Type None must not
+    // offer them from the cached row.
+    vi.mocked(vehicleService.get).mockResolvedValue({
+      ...vehicle,
+      vehicle_type: 'Trailer',
+      effective_wheel_layout: 'trailer_single',
+      default_wheel_layout: 'trailer_single',
+    })
+    writer.next = { distance_unit: 'mi', brakes_tracked: false }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [
+      { ...qeRow(VIN), vehicle_type: 'Trailer', effective_wheel_layout: 'trailer_single' },
+    ])
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
+    expect(row.brakes_tracked).toBe(false)
   })
 
   it('never creates a Quick Entry list that was not cached', async () => {
@@ -362,4 +398,143 @@ describe('a vehicle save refreshes the tire and brake lists (#217, #202)', () =>
       await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] }))
     }
   )
+})
+
+describe('every vehicle save refreshes the reminders and the hero', () => {
+  // The server can close, raise or re-date reminders in any save: the brake ones
+  // on a move into or out of a trailer, the inspection one on a date, country,
+  // type or fuel. Which keys the drawer sent decides that, so the page doesn't guess.
+  const saveAndWatch = async (
+    from: string,
+    next: Partial<Vehicle>,
+  ): Promise<MockInstance<QueryClient['invalidateQueries']>> => {
+    vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, vehicle_type: from as VehicleType })
+    writer.next = next
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(readCachedVehicle(VIN)).toMatchObject(next))
+    return invalidate
+  }
+
+  it.each([
+    ['FifthWheel', 'Car'],
+    ['Car', 'Trailer'],
+  ])('%s to %s, which moves the brakes', async (from, to) => {
+    const invalidate = await saveAndWatch(from, { vehicle_type: to as VehicleType })
+    for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+
+  it.each([
+    ['Car', 'Truck'],
+    ['FifthWheel', 'FifthWheel'],
+  ])('%s to %s too, which moves no brakes', async (from, to) => {
+    const invalidate = await saveAndWatch(from, { vehicle_type: to as VehicleType, nickname: 'Renamed' })
+    for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+
+  it('a Car save that only moves the inspection due date', async () => {
+    // The server re-dates the inspection reminder in that save, and the type never moved.
+    const invalidate = await saveAndWatch('Car', { inspection_due_date: '2027-03-01' })
+    for (const key of ['reminders', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+
+  it('a Car save that only moves the inspection due date refreshes the compliance panel too', async () => {
+    // Its next inspection is that reminder, and its zone class reads the same fields.
+    const invalidate = await saveAndWatch('Car', { inspection_due_date: '2027-03-01' })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['vehicle-compliance', VIN] })
+  })
+})
+
+describe('a registration certificate import is a vehicle save too', () => {
+  // It can retype the vehicle or move its inspection deadline on the server, so the
+  // reloaded row goes through the same handling as a drawer save.
+  const importAndWatch = async (
+    before: Partial<Vehicle>,
+    after: Partial<Vehicle>,
+    outcome: Partial<RegistrationImportResponse>,
+    reloadFails = false,
+  ): Promise<{ client: QueryClient; invalidate: MockInstance<QueryClient['invalidateQueries']> }> => {
+    const get = vi.mocked(vehicleService.get).mockResolvedValueOnce({ ...vehicle, ...before })
+    if (reloadFails) get.mockRejectedValue(new Error('Service Unavailable'))
+    else get.mockResolvedValue({ ...vehicle, ...before, ...after })
+    certificate.result = {
+      document: { id: 1 },
+      applied: [],
+      skipped: [],
+      inspection_due_recorded: false,
+      taxes_created: [],
+      parse: {},
+      ...outcome,
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [{ ...qeRow(VIN), ...before }])
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('open-certificate'))
+    fireEvent.click(await screen.findByText('import-certificate'))
+
+    await waitFor(() => expect(vehicleService.get).toHaveBeenCalledTimes(2))
+    return { client, invalidate }
+  }
+
+  it('a FifthWheel the certificate retypes into a Car', async () => {
+    const { client, invalidate } = await importAndWatch(
+      { vehicle_type: 'FifthWheel', effective_wheel_layout: 'trailer_tandem', default_wheel_layout: 'trailer_tandem' },
+      { vehicle_type: 'Car', effective_wheel_layout: 'four', default_wheel_layout: 'four' },
+      { applied: ['vehicle_type'] },
+    )
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    for (const key of ['tires', 'brakes', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+    // The Quick Entry row, the query cache and the offline copy all get the new row.
+    expect(client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0].effective_wheel_layout).toBe('four')
+    expect(client.getQueryData<Vehicle>(vehicleQueryKey(VIN))?.vehicle_type).toBe('Car')
+    expect(readCachedVehicle(VIN)?.vehicle_type).toBe('Car')
+  })
+
+  it('a Car whose inspection deadline the certificate moves', async () => {
+    // No type change, and nothing in `applied`: X.1 is recorded on its own.
+    const { invalidate } = await importAndWatch({}, { inspection_due_date: '2027-03-01' }, {
+      inspection_due_recorded: true,
+    })
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    for (const key of ['vehicleDetailStats', 'vehicle-compliance']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+
+  it('a write whose reload fails still refreshes the views the write moved', async () => {
+    // The server has the new deadline either way; only the row didn't come back.
+    const { client, invalidate } = await importAndWatch({}, {}, { inspection_due_recorded: true }, true)
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
+    for (const key of ['tires', 'brakes', 'vehicleDetailStats', 'vehicle-compliance']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+    // No row came back, so none goes into the query cache.
+    expect(client.getQueryData(vehicleQueryKey(VIN))).toBeUndefined()
+  })
+
+  it('files the certificate under Documents, and one that wrote nothing on the vehicle stops there', async () => {
+    const { invalidate } = await importAndWatch({}, {}, { skipped: ['make'] })
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['documents', VIN] }))
+    for (const key of ['reminders', 'vehicleDetailStats']) {
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
 })

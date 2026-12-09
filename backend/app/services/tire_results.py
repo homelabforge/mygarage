@@ -19,6 +19,12 @@ import datetime as dt
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
+from typing import Final
+
+#: Both statuses on the wire for a vehicle with no odometer and no hour meter,
+#: like a trailer. Not an enum member: neither calculation ever produces it,
+#: `TireService._to_response` swaps it in.
+USAGE_NOT_TRACKED: Final = "usage_not_tracked"
 
 
 class DistanceStatus(StrEnum):

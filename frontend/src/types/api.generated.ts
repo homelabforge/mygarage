@@ -4834,7 +4834,7 @@ export interface paths {
         };
         /**
          * Get Brakes
-         * @description A vehicle's brakes: both axles and the four corners, with wear estimates and history.
+         * @description A vehicle's brakes: its axles and corners, with wear estimates and history.
          */
         get: operations["get_brakes_api_vehicles__vin__brakes_get"];
         put?: never;
@@ -4855,7 +4855,9 @@ export interface paths {
         get?: never;
         /**
          * Update Brake Axle
-         * @description Save an axle's setup: disc or drum, its minimum and new thickness, and the rotor or drum limit.
+         * @description Save an axle's setup: disc, drum or (a trailer's) none, its thicknesses and the rotor or drum limit.
+         *
+         *     Only for an axle the vehicle has: its layout's, or one that still has history.
          */
         put: operations["update_brake_axle_api_vehicles__vin__brakes_axles__axle__put"];
         post?: never;
@@ -4876,7 +4878,7 @@ export interface paths {
         put?: never;
         /**
          * Create Brake Job
-         * @description Record a brake job on one to four corners.
+         * @description Record a brake job on one to six corners.
          *
          *     A pads or shoes job starts those corners' wear estimates over, from the
          *     new thickness when one is given.
@@ -4923,7 +4925,7 @@ export interface paths {
         put?: never;
         /**
          * Log Brake Measurements
-         * @description Record one to four corners measured on one day.
+         * @description Record one to six corners measured on one day.
          *
          *     Returns the whole overview: a measurement can move a corner's condition
          *     and its axle's reminder.
@@ -9369,12 +9371,12 @@ export interface components {
              * Axle
              * @enum {string}
              */
-            axle: "front" | "rear";
+            axle: "front" | "middle" | "rear" | "single";
             /**
              * Brake Type
              * @enum {string}
              */
-            brake_type: "disc" | "drum";
+            brake_type: "disc" | "drum" | "none";
             /** Configured */
             configured: boolean;
             /** Drum Max Mm */
@@ -9391,13 +9393,16 @@ export interface components {
         /**
          * BrakeAxleUpdate
          * @description An axle's whole setup. PUT replaces it.
+         *
+         *     `none` is a trailer axle with no brakes. It still carries the thickness
+         *     figures (both columns are NOT NULL), ready for when it gets brakes.
          */
         BrakeAxleUpdate: {
             /**
              * Brake Type
              * @enum {string}
              */
-            brake_type: "disc" | "drum";
+            brake_type: "disc" | "drum" | "none";
             /** Drum Max Mm */
             drum_max_mm?: number | string | null;
             /** Min Thickness Mm */
@@ -9416,12 +9421,12 @@ export interface components {
              * Axle
              * @enum {string}
              */
-            axle: "front" | "rear";
+            axle: "front" | "middle" | "rear" | "single";
             /**
              * Brake Type
              * @enum {string}
              */
-            brake_type: "disc" | "drum";
+            brake_type: "disc" | "drum" | "none";
             /**
              * Condition
              * @enum {string}
@@ -9452,7 +9457,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "SL" | "SR" | "ML" | "MR";
             /** Projected Usage Remaining */
             projected_usage_remaining?: string | null;
             /** Projected Wear Date */
@@ -9476,7 +9481,7 @@ export interface components {
              * Wear Status
              * @enum {string}
              */
-            wear_status: "projected" | "at_or_below_minimum" | "no_measurements" | "replaced_not_measured" | "insufficient_measurements" | "no_usage_figures" | "no_usage_between" | "not_decreasing";
+            wear_status: "projected" | "at_or_below_minimum" | "no_measurements" | "replaced_not_measured" | "insufficient_measurements" | "no_usage_figures" | "no_usage_between" | "not_decreasing" | "no_brakes" | "usage_not_tracked";
             /** Worn By */
             worn_by?: string | null;
         };
@@ -9491,11 +9496,11 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "SL" | "SR" | "ML" | "MR";
         };
         /**
          * BrakeJobCreate
-         * @description Work done on one to four corners on one day.
+         * @description Work done on one to six corners on one day.
          */
         BrakeJobCreate: {
             /** Corners */
@@ -9548,7 +9553,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "SL" | "SR" | "ML" | "MR";
             /** Surface */
             surface?: ("replaced" | "resurfaced") | null;
         };
@@ -9575,7 +9580,7 @@ export interface components {
         };
         /**
          * BrakeMeasurementBatchCreate
-         * @description Measurements for one to four corners, taken on one day at one odometer.
+         * @description Measurements for one to six corners (a triple axle trailer has six), taken on one day.
          */
         BrakeMeasurementBatchCreate: {
             /** Corners */
@@ -9607,7 +9612,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "SL" | "SR" | "ML" | "MR";
             /** Rotor Mm */
             rotor_mm?: number | string | null;
             /** Shoe Mm */
@@ -9638,7 +9643,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "SL" | "SR" | "ML" | "MR";
             /**
              * Recorded At
              * Format: date
@@ -9680,16 +9685,19 @@ export interface components {
         };
         /**
          * BrakeOverviewResponse
-         * @description A vehicle's brakes: both axles and the corners.
+         * @description A vehicle's brakes: its axles and the corners.
          *
-         *     The wheel layout's corners in its order, then any off-layout corner that
-         *     still has history (#272).
+         *     The wheel layout's axles and corners in its order, then any off-layout
+         *     corner that still has history, and its axle (#272). A corner on an axle
+         *     with no brakes shows only while it has history.
          */
         BrakeOverviewResponse: {
             /** Axles */
             axles: components["schemas"]["BrakeAxleResponse"][];
             /** Corners */
             corners: components["schemas"]["BrakeCornerResponse"][];
+            /** No Brakes Allowed */
+            no_brakes_allowed: boolean;
             /**
              * Tracks Distance
              * @default true
@@ -9710,7 +9718,7 @@ export interface components {
              * Wheel Layout
              * @enum {string}
              */
-            wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
+            wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none" | "trailer_single" | "trailer_tandem" | "trailer_triple";
         };
         /**
          * CalendarEvent
@@ -14421,7 +14429,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE";
         };
         /**
          * MountPeriodResponse
@@ -15670,14 +15678,21 @@ export interface components {
          * @description Lightweight vehicle summary for the Quick Entry selector.
          */
         QuickEntryVehicle: {
+            /**
+             * Brakes Tracked
+             * @description False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise.
+             */
+            readonly brakes_tracked: boolean;
             /** Distance Unit */
             distance_unit?: ("km" | "mi") | null;
             /**
              * Effective Wheel Layout
-             * @description The layout in force: the stored override, else the vehicle type's default (#272).
+             * @description The layout in force: a known stored override, else the default for the type and axles.
+             *
+             *     A trailer honours only a stored none (#272).
              * @enum {string}
              */
-            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
+            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none" | "trailer_single" | "trailer_tandem" | "trailer_triple";
             /** Fuel Type */
             fuel_type?: string | null;
             /** Fuel Type Secondary */
@@ -18457,6 +18472,16 @@ export interface components {
             /** Tires */
             tires?: components["schemas"]["TireResponse"][];
             /**
+             * Tracks Distance
+             * @default true
+             */
+            tracks_distance: boolean;
+            /**
+             * Tracks Hours
+             * @default false
+             */
+            tracks_hours: boolean;
+            /**
              * Usage Axis
              * @default distance
              * @enum {string}
@@ -18528,7 +18553,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE";
             /** Pressure Kpa */
             pressure_kpa?: number | string | null;
             /** Size */
@@ -18562,7 +18587,7 @@ export interface components {
          */
         TireListResponse: {
             /** Positions */
-            positions: ("FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE")[];
+            positions: ("FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE")[];
             /** Rotates */
             rotates: boolean;
             /** Tires */
@@ -18589,7 +18614,7 @@ export interface components {
              * Wheel Layout
              * @enum {string}
              */
-            wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
+            wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none" | "trailer_single" | "trailer_tandem" | "trailer_triple";
         };
         /**
          * TireMountRequest
@@ -18608,7 +18633,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE";
         };
         /**
          * TireReadiness
@@ -18703,7 +18728,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE";
             /** Pressure Kpa */
             pressure_kpa?: number | string | null;
             /** Tire Id */
@@ -18859,7 +18884,7 @@ export interface components {
             /** Notes */
             notes?: string | null;
             /** Position */
-            position?: ("FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE") | null;
+            position?: ("FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE") | null;
             /** Pressure Kpa */
             pressure_kpa?: string | null;
             /** Projected Km Remaining */
@@ -18904,7 +18929,7 @@ export interface components {
              * Position
              * @enum {string}
              */
-            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SPARE";
+            position: "FL" | "FR" | "RL" | "RR" | "F" | "R" | "RLO" | "RLI" | "RRI" | "RRO" | "SL" | "SR" | "ML" | "MR" | "SPARE";
             /** Tire Id */
             tire_id: number;
         };
@@ -21169,6 +21194,11 @@ export interface components {
              */
             brake_fluid_type?: string | null;
             /**
+             * Brakes Tracked
+             * @description False for a trailer with Brake Type None, or a plain Trailer with none set. True otherwise.
+             */
+            readonly brakes_tracked: boolean;
+            /**
              * Co2 G Km
              * @description CO₂ emissions in g/km, field V.7
              */
@@ -21205,10 +21235,10 @@ export interface components {
             def_tank_capacity_liters?: string | null;
             /**
              * Default Wheel Layout
-             * @description The layout the vehicle type gets with no override, for the Automatic option (#272).
+             * @description The layout with no override, for the Automatic option; a trailer's follows its axles (#272).
              * @enum {string}
              */
-            readonly default_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
+            readonly default_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none" | "trailer_single" | "trailer_tandem" | "trailer_triple";
             /** Destination Charge */
             destination_charge?: string | null;
             /**
@@ -21233,10 +21263,12 @@ export interface components {
             drive_type?: string | null;
             /**
              * Effective Wheel Layout
-             * @description The layout in force: the stored override, else the vehicle type's default (#272).
+             * @description The layout in force: a known stored override, else the default for the type and axles.
+             *
+             *     A trailer honours only a stored none (#272).
              * @enum {string}
              */
-            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none";
+            readonly effective_wheel_layout: "four" | "two" | "trike_2f1r" | "trike_1f2r" | "dually" | "none" | "trailer_single" | "trailer_tandem" | "trailer_triple";
             /** Environmental Rating Ghg */
             environmental_rating_ghg?: string | null;
             /** Environmental Rating Smog */
@@ -30183,7 +30215,7 @@ export interface operations {
             header?: never;
             path: {
                 vin: string;
-                axle: "front" | "rear";
+                axle: "front" | "middle" | "rear" | "single";
             };
             cookie?: never;
         };

@@ -211,6 +211,8 @@ SECTIONS = [
                 "def_low_notified_at",  # notification marker
                 "created_at",
                 "updated_at",
+                "trailer_axle_count",  # read-only copy of trailer_details, not a vehicles column
+                "trailer_brake_type",  # as above
             }
         ),
     ),

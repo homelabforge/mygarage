@@ -419,3 +419,29 @@ async def test_set_mount_leaves_a_member_already_on_its_corner(
         assert await _positions_by_id(client, auth_headers, vin) == {tire["id"]: "FL"}
     finally:
         await _drop(db_session, vin)
+
+
+async def test_a_triple_axle_trailer_takes_middle_tires(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    triple = await _vehicle(client, auth_headers, "FifthWheel")
+    car = await _vehicle(client, auth_headers, "Car")
+    try:
+        details = await client.post(
+            f"/api/vehicles/{triple}/trailer",
+            headers=auth_headers,
+            json={"vin": triple, "axle_count": 3},
+        )
+        assert details.status_code == 201, details.text
+        assert (await _mounted(client, auth_headers, triple, "ML"))["position"] == "ML"
+
+        refused = await client.post(
+            f"/api/vehicles/{car}/tires/create-and-mount",
+            headers=auth_headers,
+            json={"vin": car, "position": "ML", "tread_depth_mm": "8.0"},
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == _off_layout("ML", "four")
+    finally:
+        await _drop(db_session, triple)
+        await _drop(db_session, car)

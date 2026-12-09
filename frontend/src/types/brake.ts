@@ -29,4 +29,8 @@ export const AXLE_OF: Record<BrakePosition, BrakeAxleName> = {
   RR: 'rear',
   F: 'front',
   R: 'rear',
+  ML: 'middle',
+  MR: 'middle',
+  SL: 'single',
+  SR: 'single',
 }
