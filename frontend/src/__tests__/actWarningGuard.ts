@@ -25,14 +25,9 @@ export const ACT_WARNING_ALLOWLIST: ReadonlySet<string> = new Set([
   'components/__tests__/TaxRecordForm.country.test.tsx',
   // Races: Drawer's rAF update sometimes lands inside the test's setTimeout(0).
   'components/__tests__/TollTagForm.test.tsx',
-  'components/__tests__/VehicleStatisticsCard.test.tsx',
   'components/__tests__/VendorSearch.test.tsx',
   'components/brakes/__tests__/BrakeList.test.tsx',
-  'components/livelink/settings/__tests__/DeviceRow.test.tsx',
-  'components/livelink/settings/__tests__/LiveLinkSettingsNames.test.tsx',
   'components/notifications/__tests__/TelegramConfig.test.tsx',
-  'components/tabs/__tests__/LiveLinkLiveTab.test.tsx',
-  'components/tabs/__tests__/LiveLinkSessionsTab.test.tsx',
   'components/tabs/__tests__/SettingsSystemTab.test.tsx',
   'hooks/__tests__/useUnitPreference.precedence.test.tsx',
   // Races: TireAnalyticsSection's load can land after the test's last wait. Only seen under full-suite load.

@@ -144,6 +144,9 @@ describe('LiveLinkSessionsTab', () => {
     render(<LiveLinkSessionsTab vin="V1" />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'livelink.sessions.showStationary' }))
+    // The refetch comes back empty too, and with nothing hidden any more that's
+    // the plain empty state.
+    await screen.findByText('livelink.sessions.noRecords')
 
     await vi.waitFor(() =>
       expect(getSessions).toHaveBeenLastCalledWith('V1', { limit: 50, include_stationary: true })

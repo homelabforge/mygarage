@@ -5,7 +5,7 @@
  * actually differ here, where the global key-only mock would make them equal.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type { IntegrationTab, LiveLinkDevice } from '@/types/livelink'
 import { toast } from 'sonner'
 import { Drawer } from '@/components/ui'
@@ -35,6 +35,11 @@ vi.mock('@/services/vehicleService', () => ({
   vehicleService: { list: () => Promise.resolve({ vehicles: [VEHICLE], total: 1 }) },
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+// Once a sensor's readings land, the reading list reads units and the 12h/24h
+// choice off the signed-in user. Nobody's signed in here.
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: null, isAuthenticated: false, defaultUnitPrefs: null }),
+}))
 
 import DeviceTable from '../DeviceTable'
 import SensorBlock from '../SensorBlock'
@@ -258,6 +263,9 @@ describe('SensorBlock names', () => {
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('combobox', { name: 'Vehicle for Front tank' })).toBeInTheDocument()
+    // Its readings and mappings both come back empty, which shows nothing new
+    // for an unlinked sensor. Let them land inside act.
+    await act(async () => {})
   })
 })
 

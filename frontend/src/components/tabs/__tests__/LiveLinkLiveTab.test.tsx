@@ -24,7 +24,8 @@ import { setActiveLocale } from '../../../constants/i18n'
 //    and again synchronously each time the interval callback runs — so we never
 //    need the resolved commit. Fake timers drive the 5s interval deterministically
 //    and the advance is wrapped in a synchronous `act()` (never awaited), which
-//    cannot hang.
+//    cannot hang. Their answer never arrives, so no poll's update lands after
+//    the test.
 //  • Content tests (SDQ-C) assert the committed DOM (status label + dot tone,
 //    the warning marker, the error state). They never touch the interval, so
 //    they run on REAL timers and settle the mount with `findBy*` — the interval
@@ -60,6 +61,8 @@ vi.mock('@/utils/parseAPITimestamp', () => ({ formatTime: () => '12:00:00' }))
 import LiveLinkLiveTab from '../LiveLinkLiveTab'
 
 let visState: DocumentVisibilityState = 'visible'
+// For the poll tests, which only count requests: an answer that never comes.
+const noAnswer = (): Promise<VehicleLiveLinkStatus> => new Promise(() => {})
 // Contract-valid typed builder (M1): `satisfies VehicleLiveLinkStatus` fails at type-check if a
 // required field drifts (`vin`/`device_status`/`ecu_status`) — no `as unknown as` schema suppression.
 const okStatus = (overrides: Partial<VehicleLiveLinkStatus> = {}) =>
@@ -98,7 +101,7 @@ afterEach(() => {
 describe('LiveLinkLiveTab — polling loop (LD3)', () => {
   it('fetches on mount and polls again every 5s while visible (fails if the 5s setInterval poll is removed or its period changes)', () => {
     vi.useFakeTimers()
-    getVehicleStatus.mockResolvedValue(okStatus())
+    getVehicleStatus.mockImplementation(noAnswer)
     render(<LiveLinkLiveTab vin="V1" />)
     // The mount effect calls getVehicleStatus synchronously (before its own await).
     expect(getVehicleStatus).toHaveBeenCalledTimes(1)
@@ -111,7 +114,7 @@ describe('LiveLinkLiveTab — polling loop (LD3)', () => {
 
   it('pauses polling while hidden and resumes (with an immediate fetch) on visible (fails if the visibilitychange pause/resume wiring is disturbed)', () => {
     vi.useFakeTimers()
-    getVehicleStatus.mockResolvedValue(okStatus())
+    getVehicleStatus.mockImplementation(noAnswer)
     render(<LiveLinkLiveTab vin="V1" />)
     expect(getVehicleStatus).toHaveBeenCalledTimes(1)
     visState = 'hidden'

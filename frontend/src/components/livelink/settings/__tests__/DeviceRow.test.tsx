@@ -7,7 +7,7 @@
  * declared capabilities, plus three WiCAN wire features by kind.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import type { DeviceFirmwareStatus, LiveLinkDevice } from '@/types/livelink'
 import type { SourceInfo } from '@/types/livelinkTopicMap'
@@ -115,6 +115,10 @@ beforeEach(() => {
   getDeviceParamKeys.mockResolvedValue([])
 })
 
+// A Torque row asks for its device's parameter keys on mount. The empty answer
+// changes nothing on screen, so this lets it land inside act.
+const paramKeysSettled = (): Promise<void> => act(async () => {})
+
 describe('DeviceRow firmware cell', () => {
   it('an available update shows the badge and the skip action passes the version the client saw', () => {
     renderRow(firmware({}))
@@ -159,7 +163,7 @@ describe('DeviceRow controls by source', () => {
     expect(screen.getByText('modal.livelink.odometerUnit')).toBeInTheDocument()
   })
 
-  it('shows a Torque source none of the WiCAN wire controls', () => {
+  it('shows a Torque source none of the WiCAN wire controls', async () => {
     renderRow(undefined, {
       device: { ...device, kind: 'torque', device_status: 'unknown' },
       source: TORQUE,
@@ -175,6 +179,7 @@ describe('DeviceRow controls by source', () => {
     fireEvent.click(screen.getByTitle('modal.livelink.deviceSettings'))
     expect(screen.getByText('modal.livelink.odometerUnit')).toBeInTheDocument()
     expect(screen.queryByText('modal.livelink.deviceAddress')).not.toBeInTheDocument()
+    await paramKeysSettled()
   })
 
   it('offers a generic MQTT device no device-settings panel at all', () => {
@@ -217,7 +222,7 @@ describe('DeviceRow status line', () => {
   // ink fail contrast as small text on white.
   const statusIcon = (line: HTMLElement): Element => line.querySelector('svg') as Element
 
-  it('reads an uploading Torque phone as online, though it never reports a status', () => {
+  it('reads an uploading Torque phone as online, though it never reports a status', async () => {
     renderRow(undefined, {
       device: { ...device, kind: 'torque', device_status: 'unknown', online: true },
       source: TORQUE,
@@ -228,6 +233,7 @@ describe('DeviceRow status line', () => {
     expect(statusLine()).not.toHaveClass('text-success')
     expect(statusIcon(statusLine())).toHaveClass('text-success')
     expect(screen.queryByText('unknown')).not.toBeInTheDocument()
+    await paramKeysSettled()
   })
 
   it('reads a disabled device as offline, whatever status it froze at', () => {
@@ -321,15 +327,16 @@ describe('DeviceRow Torque odometer unit', () => {
     fireEvent.click(screen.getByTitle('modal.livelink.deviceSettings'))
   }
 
-  it('locks the unit and says why when the odometer is TORQUE_ODOMETER', () => {
+  it('locks the unit and says why when the odometer is TORQUE_ODOMETER', async () => {
     torqueRow({ odometer_unit: null })
     expect(screen.getByDisplayValue('modal.livelink.odometerUnitAuto')).toBeDisabled()
     expect(screen.getByText('modal.livelink.odometerUnitTorqueKm')).toBeInTheDocument()
     // Nothing was stored as miles, so there's nothing to repair.
     expect(screen.queryByText('modal.livelink.odometerUnitTorqueMiRepair')).not.toBeInTheDocument()
+    await paramKeysSettled()
   })
 
-  it('points a device already on miles at the repair', () => {
+  it('points a device already on miles at the repair', async () => {
     torqueRow({ odometer_unit: 'mi' })
     expect(screen.getByDisplayValue('modal.livelink.odometerUnitMi')).toBeDisabled()
     expect(screen.getByText('modal.livelink.odometerUnitTorqueKm')).toBeInTheDocument()
@@ -338,12 +345,14 @@ describe('DeviceRow Torque odometer unit', () => {
     expect(i18n.t).toHaveBeenCalledWith('modal.livelink.odometerUnitTorqueMiRepair', {
       deviceId: device.device_id,
     })
+    await paramKeysSettled()
   })
 
-  it('leaves the unit open for any other Torque key, a custom PID can be miles', () => {
+  it('leaves the unit open for any other Torque key, a custom PID can be miles', async () => {
     torqueRow({ odometer_param_key: 'ODO', odometer_unit: 'mi' })
     expect(screen.getByDisplayValue('modal.livelink.odometerUnitMi')).toBeEnabled()
     expect(screen.queryByText('modal.livelink.odometerUnitTorqueKm')).not.toBeInTheDocument()
+    await paramKeysSettled()
   })
 
   it('leaves the unit open for a WiCAN, whatever key it names', () => {
