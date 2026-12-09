@@ -210,8 +210,7 @@ async def cost_summary_pdf(
     }
 
     # Split each visit by line category, so a mixed visit lands in every row it
-    # paid into. A visit counts in a row only if it put money there; a $0 visit
-    # still counts once, under its own category, like it always has.
+    # paid into. A visit counts in a row only if it put money there.
     visits = (
         (
             await db.execute(
@@ -224,12 +223,17 @@ async def cost_summary_pdf(
     counts: dict[_SummaryRow, int] = {"service": 0, "collision": 0, "upgrade": 0}
     totals: dict[_SummaryRow, Decimal] = dict.fromkeys(counts, Decimal("0.00"))
     for visit in visits:
+        shares = split_visit_cost(visit)
         paid: dict[_SummaryRow, Decimal] = dict.fromkeys(counts, Decimal("0.00"))
-        for share in split_visit_cost(visit):
+        for share in shares:
             paid[_summary_row(share.category)] += share.amount
         rows: list[_SummaryRow] = [row for row, amount in paid.items() if amount != 0]
         if not rows:
-            rows.append(_summary_row(visit_category(visit)))
+            # A $0 visit still counts once: where its lines are if they agree,
+            # else under the visit's own category.
+            categories: set[ServiceCategory] = {share.category for share in shares}
+            only = categories.pop() if len(categories) == 1 else visit_category(visit)
+            rows.append(_summary_row(only))
         for row in rows:
             counts[row] += 1
         for row, amount in paid.items():

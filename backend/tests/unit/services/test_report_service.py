@@ -749,6 +749,97 @@ class TestCostSummaryPdf:
         assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (2, Decimal("600.00"))
         assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("50.00"))
 
+    async def test_a_zero_visit_counts_where_its_lines_are(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 visit whose only line is Upgrades counts as an upgrade, even with
+        a stale Maintenance left on the visit. Lines win."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(_SPLIT_VIN, "Maintenance", "0.00", [("Upgrades", "0.00")]),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (0, 0)
+
+    async def test_a_zero_visit_with_mixed_lines_counts_under_its_own_category(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """$0 lines that disagree can't pick a row, so the visit's own category does."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Collision",
+                "0.00",
+                [("Maintenance", "0.00"), ("Upgrades", "0.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["upgrade_count"]) == (0, 0)
+
+    async def test_a_zero_lineless_visit_counts_in_its_own_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 Collision visit with no lines still counts once, as a collision."""
+        await _add_car(db_session, _SPLIT_VIN, "Split", _visit(_SPLIT_VIN, "Collision", "0.00", []))
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (0, 0)
+
+    async def test_a_negative_line_still_counts_in_its_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """The schemas refuse a negative cost but an old import can hold one, so it
+        goes straight in here. Non-zero counts, whatever the sign."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "40.00",
+                [("Maintenance", "50.00"), ("Upgrades", "-10.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("50.00"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("-10.00"))
+
 
 class TestTaxDeductionPdf:
     async def test_zero_and_none_costs_drop(
