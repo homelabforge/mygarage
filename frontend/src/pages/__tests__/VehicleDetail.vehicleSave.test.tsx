@@ -13,7 +13,7 @@
  * The REAL `useUnitPreference` runs (only `AuthContext` is mocked), so both
  * read the true scope.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -389,23 +389,32 @@ describe('a vehicle save refreshes the tire and brake lists (#217, #202)', () =>
   )
 })
 
-describe('a save into or out of a trailer refreshes the reminders and the hero', () => {
-  // The server closes or retitles the brake reminders in that save, as the
-  // trailer panel's does, so the same views reload.
-  it.each([
-    ['FifthWheel', 'Car'],
-    ['Car', 'Trailer'],
-  ])('%s to %s', async (from, to) => {
+describe('every vehicle save refreshes the reminders and the hero', () => {
+  // The server can close, raise or re-date reminders in any save: the brake ones
+  // on a move into or out of a trailer, the inspection one on a date, country,
+  // type or fuel. Which keys the drawer sent decides that, so the page doesn't guess.
+  const saveAndWatch = async (
+    from: string,
+    next: Partial<Vehicle>,
+  ): Promise<MockInstance<QueryClient['invalidateQueries']>> => {
     vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, vehicle_type: from as VehicleType })
-    writer.next = { vehicle_type: to as VehicleType }
+    writer.next = next
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     renderPage(client)
 
     fireEvent.click(await screen.findByText('save-fields'))
 
-    await waitFor(() => expect(readCachedVehicle(VIN)?.vehicle_type).toBe(to))
-    for (const key of ['reminders', 'vehicleDetailStats']) {
+    await waitFor(() => expect(readCachedVehicle(VIN)).toMatchObject(next))
+    return invalidate
+  }
+
+  it.each([
+    ['FifthWheel', 'Car'],
+    ['Car', 'Trailer'],
+  ])('%s to %s, which moves the brakes', async (from, to) => {
+    const invalidate = await saveAndWatch(from, { vehicle_type: to as VehicleType })
+    for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
   })
@@ -413,18 +422,18 @@ describe('a save into or out of a trailer refreshes the reminders and the hero',
   it.each([
     ['Car', 'Truck'],
     ['FifthWheel', 'FifthWheel'],
-  ])('but not %s to %s, which moves no brakes', async (from, to) => {
-    vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, vehicle_type: from as VehicleType })
-    writer.next = { vehicle_type: to as VehicleType, nickname: 'Renamed' }
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const invalidate = vi.spyOn(client, 'invalidateQueries')
-    renderPage(client)
+  ])('%s to %s too, which moves no brakes', async (from, to) => {
+    const invalidate = await saveAndWatch(from, { vehicle_type: to as VehicleType, nickname: 'Renamed' })
+    for (const key of ['brakes', 'reminders', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
 
-    fireEvent.click(await screen.findByText('save-fields'))
-
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['brakes', VIN] }))
+  it('a Car save that only moves the inspection due date', async () => {
+    // The server re-dates the inspection reminder in that save, and the type never moved.
+    const invalidate = await saveAndWatch('Car', { inspection_due_date: '2027-03-01' })
     for (const key of ['reminders', 'vehicleDetailStats']) {
-      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: [key, VIN] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
   })
 })

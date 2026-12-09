@@ -94,7 +94,6 @@ import { forgetCachedVehicle, readCachedVehicle, rememberVehicle } from '../util
 import { useSyncQuickEntryVehicle } from '../hooks/queries/useQuickEntryVehicles'
 import { useVehicleDetailStats } from '../hooks/queries/useVehicleDetailStats'
 import { invalidateBrakeViews } from '../hooks/queries/useBrakes'
-import { NON_MOTORIZED_TYPES } from '../schemas/vehicle'
 import { buildImportSummary, hasRowErrors, importToastDuration, type ImportJsonResult } from '../utils/importSummary'
 
 export type ModalType =
@@ -107,16 +106,6 @@ export type ModalType =
   | null
 export type PrimaryTabType = 'overview' | 'media' | 'maintenance' | 'fuel' | 'tracking' | 'financial' | 'livelink'
 export type SubTabType = 'photos' | 'documents' | 'service' | 'fuel' | 'def' | 'propane' | 'odometer' | 'hours' | 'notes' | 'warranties' | 'insurance' | 'tax' | 'tolls' | 'financing' | 'spotrentals' | 'suppliesused' | 'recalls' | 'reports' | 'reminders' | 'live' | 'dtcs' | 'sessions' | 'charts' | 'trips' | 'tires' | 'brakes'
-
-/**
- * Whether a save from one type to another moves the brakes on the server: into
- * or out of a trailer (`_type_change_moves_brakes` in vehicle_service.py).
- */
-function typeChangeMovesBrakes(from: string | null | undefined, to: string | null | undefined): boolean {
-  const trailer = (type: string | null | undefined): boolean =>
-    (NON_MOTORIZED_TYPES as readonly string[]).includes(type ?? '')
-  return from !== to && (trailer(from) || trailer(to))
-}
 
 /**
  * The route's element. Keyed by vin so switching vehicles mounts a fresh page:
@@ -208,7 +197,6 @@ function VehicleDetailPage() {
 
   const syncQuickEntryVehicle = useSyncQuickEntryVehicle()
   const queryClient = useQueryClient()
-  const savedType = vehicle?.vehicle_type
   /**
    * Every sidecar save lands here, not in `setVehicle` (#172). Each one gets
    * the server's fresh row, which can carry an odometer unit changed on
@@ -223,17 +211,13 @@ function VehicleDetailPage() {
         queryClient.setQueryData(vehicleQueryKey(vin), updated)
         // Tracking distance or hours changes the tire and brake dialogs and figures (#217, #202).
         void queryClient.invalidateQueries({ queryKey: ['tires', vin] })
-        if (typeChangeMovesBrakes(savedType, updated.vehicle_type)) {
-          // Into or out of a trailer, the save closes or retitles brake reminders
-          // too, so those and the hero's counts reload, as after a trailer panel save.
-          invalidateBrakeViews(queryClient, vin)
-        } else {
-          void queryClient.invalidateQueries({ queryKey: ['brakes', vin] })
-        }
+        // Brakes, plus the reminders and the hero's counts: any save can close or re-date
+        // reminders (brakes on a trailer move, inspection on a date, country, type or fuel).
+        invalidateBrakeViews(queryClient, vin)
       }
       syncQuickEntryVehicle(updated)
     },
-    [vin, syncQuickEntryVehicle, queryClient, savedType]
+    [vin, syncQuickEntryVehicle, queryClient]
   )
 
   // What this vehicle's LiveLink sources can actually do. Gates both the
