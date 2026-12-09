@@ -32,6 +32,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode, ReactElement } from 'react'
@@ -439,7 +440,7 @@ describe('Analytics: period comparison problems', () => {
 
   it('says a failed comparison in a toast, not a native alert', async () => {
     const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 0)
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = silenceConsoleError()
     try {
       await mountWith(METRIC_UNITS)
       const answer = mockedApiGet.getMockImplementation()!

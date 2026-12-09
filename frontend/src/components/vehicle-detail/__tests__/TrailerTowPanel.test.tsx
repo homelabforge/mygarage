@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
@@ -188,7 +189,7 @@ describe('TrailerTowPanel', () => {
 
     it('a failed refetch still reads as saved', async () => {
       getMock.mockRejectedValue(new Error('offline'))
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const logged = silenceConsoleError()
       const onVehicleUpdated = vi.fn()
       try {
         renderPanel(TRAILER, onVehicleUpdated)
@@ -226,7 +227,7 @@ describe('TrailerTowPanel', () => {
 
     it('a failed save neither refetches nor hands anything up', async () => {
       vi.mocked(vehicleService.updateTrailerDetails).mockRejectedValueOnce(new Error('nope'))
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const logged = silenceConsoleError()
       const client = createTestQueryClient()
       const invalidate = vi.spyOn(client, 'invalidateQueries')
       const onVehicleUpdated = vi.fn()

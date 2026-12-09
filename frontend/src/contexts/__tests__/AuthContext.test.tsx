@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { useState, type ReactElement } from 'react'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { onlineManager } from '@tanstack/react-query'
@@ -83,7 +84,7 @@ describe('AuthContext', () => {
   })
 
   it('useAuth throws when used outside AuthProvider', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    silenceConsoleError()
 
     expect(() => render(<AuthConsumer />)).toThrow(
       'useAuth must be used within an AuthProvider'
@@ -338,7 +339,7 @@ describe('AuthContext', () => {
     )
     await waitFor(() => expect(screen.getByTestId('authenticated')).toHaveTextContent('true'))
 
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logged = silenceConsoleError()
     mockedApi.post.mockRejectedValueOnce(new Error('Network Error'))
     localStorage.setItem('vehicle-cache-V1', '{}')
     client.setQueryData(['vehicles'], [{ vin: 'V1' }])

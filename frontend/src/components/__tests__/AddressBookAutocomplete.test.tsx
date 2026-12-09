@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AddressBookAutocomplete from '../AddressBookAutocomplete'
@@ -220,7 +221,7 @@ describe('AddressBookAutocomplete after a pick (#194)', () => {
   it('a late failure after a close leaves the picker idle', async () => {
     // A dropped search skips its own finally, so closing has to stop the spinner itself. Old
     // matches hide while a search is out (G-3), so this closes with Escape, not a pick.
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const errors = silenceConsoleError()
     const late = deferred<SearchResponse>()
     const { container } = render(<Picker withClear />)
     type('Sh')

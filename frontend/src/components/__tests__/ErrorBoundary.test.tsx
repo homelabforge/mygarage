@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { ErrorBoundary } from '../ErrorBoundary'
 
@@ -13,7 +14,7 @@ function ThrowingComponent({ shouldThrow }: { shouldThrow: boolean }) {
 describe('ErrorBoundary', () => {
   // Suppress console.error for expected errors during testing
   beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    silenceConsoleError()
   })
 
   it('renders children when no error occurs', () => {
