@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -1010,17 +1011,17 @@ def _mixed_visits(vin: str) -> list[ServiceVisit]:
     ]
 
 
-async def _cost_analysis(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict:
+async def _cost_analysis(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict[str, Any]:
     response = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()["cost_analysis"]
 
 
-def _breakdown(cost: dict) -> list[tuple[str, Decimal]]:
+def _breakdown(cost: dict[str, Any]) -> list[tuple[str, Decimal]]:
     return [(r["category"], Decimal(str(r["amount"]))) for r in cost["service_category_breakdown"]]
 
 
-async def _garage_row(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict:
+async def _garage_row(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict[str, Any]:
     response = await client.get("/api/analytics/garage", headers=headers)
     assert response.status_code == 200, response.text
     return next(r for r in response.json()["cost_by_vehicle"] if r["vin"] == vin)
@@ -1088,7 +1089,9 @@ class TestServiceCategorySplit:
             == Decimal(str(cost["total_service_cost"]))
             == Decimal("5.00")
         )
+        assert Decimal(str(row["total_maintenance"])) == Decimal("15.00")
         assert Decimal(str(row["total_upgrades"])) == Decimal("-10.00")
+        assert Decimal(str(row["total_cost"])) == Decimal("5.00")
 
     async def test_a_single_category_vehicle_is_unchanged(
         self, client: AsyncClient, test_sessionmaker, isolated_owner
