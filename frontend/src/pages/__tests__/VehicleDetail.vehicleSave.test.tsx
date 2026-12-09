@@ -388,3 +388,43 @@ describe('a vehicle save refreshes the tire and brake lists (#217, #202)', () =>
     }
   )
 })
+
+describe('a save into or out of a trailer refreshes the reminders and the hero', () => {
+  // The server closes or retitles the brake reminders in that save, as the
+  // trailer panel's does, so the same views reload.
+  it.each([
+    ['FifthWheel', 'Car'],
+    ['Car', 'Trailer'],
+  ])('%s to %s', async (from, to) => {
+    vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, vehicle_type: from as VehicleType })
+    writer.next = { vehicle_type: to as VehicleType }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(readCachedVehicle(VIN)?.vehicle_type).toBe(to))
+    for (const key of ['reminders', 'vehicleDetailStats']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+
+  it.each([
+    ['Car', 'Truck'],
+    ['FifthWheel', 'FifthWheel'],
+  ])('but not %s to %s, which moves no brakes', async (from, to) => {
+    vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, vehicle_type: from as VehicleType })
+    writer.next = { vehicle_type: to as VehicleType, nickname: 'Renamed' }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-fields'))
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['brakes', VIN] }))
+    for (const key of ['reminders', 'vehicleDetailStats']) {
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
+  })
+})
