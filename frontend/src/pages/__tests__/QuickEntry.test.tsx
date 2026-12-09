@@ -319,7 +319,8 @@ describe('QuickEntry deep links follow the vehicle', () => {
   })
 
   it('opens the brake log for brakes on a braked fifth wheel', () => {
-    // Guard, passes at t=0. Mutant: a trailer keeps its Brakes button but its brakes link drops.
+    // Fails on main, where a trailer gets no brakes at all. It also kills a mutant
+    // that keeps a trailer's Brakes button but drops its brakes link.
     h.vehicles = [fifthWheel()]
     renderAt('/quick-entry?action=brakes')
 
