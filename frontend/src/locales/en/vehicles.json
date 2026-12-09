@@ -1711,6 +1711,7 @@
   "wheelLayout": {
     "label": "Wheel layout",
     "current": "Wheel layout: {{layout}}. Change it under Vehicle Details.",
+    "currentTrailer": "Wheel layout: {{layout}}. Change {{axles}} under {{panel}}.",
     "autoNamed": "Automatic: {{layout}}",
     "four": "Four wheels",
     "two": "Two wheels (front and rear)",

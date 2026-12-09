@@ -1719,6 +1719,7 @@
   "wheelLayout": {
     "label": "Configurazione ruote",
     "current": "Configurazione ruote: {{layout}}. Puoi cambiarla in Dettagli veicolo.",
+    "currentTrailer": "Configurazione ruote: {{layout}}. Puoi cambiarla da {{axles}} in {{panel}}.",
     "autoNamed": "Automatica: {{layout}}",
     "four": "Quattro ruote",
     "two": "Due ruote (anteriore e posteriore)",

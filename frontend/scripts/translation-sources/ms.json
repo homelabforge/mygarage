@@ -1560,6 +1560,7 @@
   "vehicles:tireCheck.staleTires": "08b9777b:ef7cd3bf:d",
   "vehicles:wheelLayout.label": "c3c644ed:eea086d3:d",
   "vehicles:wheelLayout.current": "612991b6:1dab343d:d",
+  "vehicles:wheelLayout.currentTrailer": "cf05c353:84771679:d",
   "vehicles:wheelLayout.autoNamed": "6bcbe256:8b581fd1:d",
   "vehicles:wheelLayout.four": "5d1b6c5a:c3dea636:d",
   "vehicles:wheelLayout.two": "6d20abfc:8cad7e29:d",

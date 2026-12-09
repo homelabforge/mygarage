@@ -238,4 +238,13 @@ describe('TireList follows the wheel layout', () => {
       screen.getByText('Wheel layout: Two wheels (front and rear). Change it under Vehicle Details.'),
     ).toBeInTheDocument()
   })
+
+  it("points a trailer at its Axles field, since Vehicle Details can't change its layout", () => {
+    setList({ positions: ['FL', 'FR', 'RL', 'RR', 'SPARE'], rotates: false, wheel_layout: 'trailer_tandem' }, [])
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    expect(
+      screen.getByText('Wheel layout: Tandem axle. Change Axles under Trailer & Tow Vehicle.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Change it under Vehicle Details/)).not.toBeInTheDocument()
+  })
 })

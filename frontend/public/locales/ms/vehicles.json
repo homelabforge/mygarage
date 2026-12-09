@@ -1703,6 +1703,7 @@
   "wheelLayout": {
     "label": "Susun atur roda",
     "current": "Susun atur roda: {{layout}}. Tukar di Butiran Kenderaan.",
+    "currentTrailer": "Susun atur roda: {{layout}}. Tukar {{axles}} di {{panel}}.",
     "autoNamed": "Automatik: {{layout}}",
     "four": "Empat roda",
     "two": "Dua roda (hadapan dan belakang)",

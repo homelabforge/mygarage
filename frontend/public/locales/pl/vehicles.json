@@ -1727,6 +1727,7 @@
   "wheelLayout": {
     "label": "Układ kół",
     "current": "Układ kół: {{layout}}. Zmienisz go w sekcji Szczegóły pojazdu.",
+    "currentTrailer": "Układ kół: {{layout}}. Zmień pole {{axles}} w sekcji {{panel}}.",
     "autoNamed": "Automatycznie: {{layout}}",
     "four": "Cztery koła",
     "two": "Dwa koła (przód i tył)",

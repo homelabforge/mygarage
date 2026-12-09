@@ -41,6 +41,11 @@ export function chosenWheelLayout(
   return stored != null && offeredWheelLayouts(vehicle.vehicle_type).includes(stored) ? stored : null
 }
 
+/** The single, tandem and triple layouts. A trailer gets one from its Axles field, not the picker. */
+export function isTrailerLayout(id: WheelLayoutId): boolean {
+  return id.startsWith('trailer_')
+}
+
 interface WheelLayoutText {
   /** "Four wheels", "Two wheels (front and rear)" and so on. */
   layoutLabel: (id: WheelLayoutId) => string

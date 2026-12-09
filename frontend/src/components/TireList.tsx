@@ -70,7 +70,7 @@ import TireCheckDrawer, { mountedInLayoutOrder } from './tires/TireCheckDrawer'
 import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
 import { useTirePositionLabels } from './tires/useTirePositionLabels'
-import { useWheelLayoutText } from './tires/useWheelLayoutText'
+import { isTrailerLayout, useWheelLayoutText } from './tires/useWheelLayoutText'
 
 /**
  * The corners a rotation moves.
@@ -1129,9 +1129,16 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
           </Button>
         </div>
       </div>
-      {/* The layout lives on the vehicle, so just say which one and where to change it. */}
+      {/* The layout lives on the vehicle, so just say which one and where to change it.
+          A trailer's comes from Axles on its tow card, so point there instead. */}
       <p className="text-sm text-text-mute">
-        {t('wheelLayout.current', { layout: layoutLabel(data.wheel_layout) })}
+        {isTrailerLayout(data.wheel_layout)
+          ? t('wheelLayout.currentTrailer', {
+              layout: layoutLabel(data.wheel_layout),
+              axles: t('detail.tow.axles'),
+              panel: t('detail.tow.title'),
+            })
+          : t('wheelLayout.current', { layout: layoutLabel(data.wheel_layout) })}
       </p>
 
       {brakesPrompt && onLogBrakes && (

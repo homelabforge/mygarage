@@ -1711,6 +1711,7 @@
   "wheelLayout": {
     "label": "Radanordnung",
     "current": "Radanordnung: {{layout}}. Ändern kannst du sie unter Fahrzeugdetails.",
+    "currentTrailer": "Radanordnung: {{layout}}. Ändern kannst du sie über {{axles}} unter {{panel}}.",
     "autoNamed": "Automatisch: {{layout}}",
     "four": "Vier Räder",
     "two": "Zwei Räder (vorne und hinten)",
