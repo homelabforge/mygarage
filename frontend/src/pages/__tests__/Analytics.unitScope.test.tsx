@@ -14,6 +14,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
+import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 
 vi.mock('recharts', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>
@@ -153,7 +154,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
   } satisfies VehicleAnalytics
 }
 
-/** Answers the analytics request; vendors and seasonal fail, which the page shrugs off. */
+/** Answers the analytics request; vendors, seasonal and tires fail, which the page shrugs off. */
 function respondWith(analytics: VehicleAnalytics): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url === `/analytics/vehicles/${analytics.vin}`) return Promise.resolve({ data: analytics })
@@ -181,6 +182,9 @@ function setOnline(value: boolean): void {
   Object.defineProperty(navigator, 'onLine', { value, configurable: true })
 }
 
+// Each test checks the page logged the side fetches its fixture failed.
+const sideFetchesFailed = silenceSideFetchLogs()
+
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
@@ -206,6 +210,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     const paths = requestedPaths()
     expect(paths.filter((p) => p === '/analytics/vehicles/V1')).toHaveLength(1)
     expect(paths.filter((p) => p === '/vehicles/V1')).toHaveLength(0)
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('a vehicle with no unit follows the account', async () => {
@@ -214,6 +220,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('offline, the cached copy scopes the page from its own distance_unit', async () => {
@@ -228,6 +236,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(await screen.findByText(MI_LINE)).toBeInTheDocument()
     expect(screen.getByText('vehicle.offlineCached')).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('offline, a cached copy from before the field existed reads in account units', async () => {
@@ -241,6 +251,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it("A's late response never sets B's unit", async () => {
@@ -276,6 +288,9 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(screen.getByText(MI_LINE)).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
     expect(screen.queryByText(/vehicle\.distanceDriven \(1,000 km\)/)).not.toBeInTheDocument()
+
+    // A's page asked for its vendors and seasonal before the switch, and never got to tires.
+    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire')
   })
 })
 
@@ -294,6 +309,8 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(await screen.findByText(MI_LINE)).toBeInTheDocument()
     expect(localStorage.getItem('analytics-cache-1-V1')).not.toBeNull()
     expect(localStorage.getItem('analytics-cache-V1')).toBeNull()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it("another account on the same browser doesn't get it", async () => {
@@ -311,6 +328,9 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(await screen.findByText(new RegExp(ERROR_PANEL))).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
+
+    // Two pages, and the offline one stops at the error panel before any tires.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal')
   })
 
   it('an old copy keyed by VIN alone is never read', async () => {
@@ -323,6 +343,9 @@ describe('Analytics: the offline copy belongs to one account', () => {
 
     expect(await screen.findByText(new RegExp(ERROR_PANEL))).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
+
+    // The error panel, so no tire section to load.
+    await sideFetchesFailed('vendor', 'seasonal')
   })
 
   it('a corrupt copy shows the error panel and throws nothing', async () => {
@@ -340,6 +363,8 @@ describe('Analytics: the offline copy belongs to one account', () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(unhandled).not.toHaveBeenCalled()
+
+      await sideFetchesFailed('vendor', 'seasonal')
     } finally {
       window.removeEventListener('unhandledrejection', unhandled)
     }
@@ -357,5 +382,8 @@ describe('Analytics: the offline copy belongs to one account', () => {
       await screen.findByText('vehicle.offlineCachedRange (vehicle.anomalyRange12m)'),
     ).toBeInTheDocument()
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
+
+    // The range change reloads the page, so the tire section loads twice.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'tire')
   })
 })

@@ -118,6 +118,10 @@ beforeEach(() => {
   })
   addPurchaseMock.mockResolvedValue({ id: 99 })
   addAdjustmentMock.mockResolvedValue({ id: 98 })
+  // The purchase form's supplier picker reads the address book. The global
+  // mock's `{}` has no `entries`, and react-query logs that as undefined data.
+  vi.mocked(api.get).mockImplementation(((url: string) =>
+    Promise.resolve({ data: url === '/address-book' ? { entries: [], total: 0 } : {} })) as typeof api.get)
 })
 
 // A rejection a failed test queued but never used mustn't reach the next one.

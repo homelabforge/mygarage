@@ -33,6 +33,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
+import { silenceSideFetchLogs } from '@/__tests__/analyticsSideFetches'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode, ReactElement } from 'react'
@@ -259,6 +260,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
+    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
     if (url.includes('/compare?')) return Promise.resolve({ data: COMPARISON })
     return Promise.resolve({ data: analytics })
   })
@@ -318,7 +320,10 @@ function tooltipTexts(): string[] {
   })
 }
 
-/** Mount the page for one resolved set and wait for the alert card. */
+/**
+ * Mount the page for one resolved set and wait for the alert card, then for the
+ * side fetches. The tire one only starts once the page renders, so it's last.
+ */
 async function mountWith(units: UnitSet): Promise<void> {
   unitPreferenceMock.mockReturnValue({
     system: binarySystemFor(units.volume),
@@ -328,7 +333,11 @@ async function mountWith(units: UnitSet): Promise<void> {
   mockAnalyticsResponse(baseAnalytics())
   renderAnalytics()
   await waitFor(() => expect(screen.getByText('Economy dropped')).toBeInTheDocument())
+  await sideFetchesFailed('vendor', 'seasonal', 'tire')
 }
+
+// The fixture fails all three side fetches, and mountWith checks the page logged them.
+const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {
   vi.clearAllMocks()

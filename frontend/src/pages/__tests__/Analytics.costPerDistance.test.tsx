@@ -36,6 +36,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { stubDownloads, type DownloadRecord } from '../../__tests__/downloadStubs'
+import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
@@ -204,6 +205,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
+    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
     return Promise.resolve({ data: analytics })
   })
 }
@@ -217,6 +219,9 @@ function renderAnalytics(): ReturnType<typeof render> {
     </MemoryRouter>
   )
 }
+
+// The fixture fails all three side fetches, and each test checks the page logged them.
+const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -250,6 +255,8 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.queryByText('$2.00')).not.toBeInTheDocument()
     // And the collapse really does disagree, so the case is not a coincidence.
     expect(binarySystemFor(LITRES_MILES.volume)).toBe('metric')
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('★ a mi VEHICLE on a km ACCOUNT keeps the rate on the account (#172)', async () => {
@@ -267,6 +274,8 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.getByText('$2.00')).toBeInTheDocument()
     expect(screen.queryByText('vehicle.costPerDistance (1,000 mi)')).not.toBeInTheDocument()
     expect(screen.queryByText('$32.19')).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('★ the MIRROR, gallons with kilometres, reads its cost per 100 KILOMETRES', async () => {
@@ -283,6 +292,8 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.getByText('$2.00')).toBeInTheDocument()
     expect(screen.queryByText('$32.19')).not.toBeInTheDocument()
     expect(binarySystemFor(GALLONS_KM.volume)).toBe('imperial')
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('leaves both uniform accounts exactly where they were', async () => {
@@ -302,6 +313,9 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     renderAnalytics()
     expect(await screen.findByText('vehicle.costPerDistance (1,000 mi)')).toBeInTheDocument()
     expect(screen.getByText('$32.19')).toBeInTheDocument()
+
+    // Two pages, so each side fetch failed twice.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
   })
 })
 
@@ -345,6 +359,9 @@ describe('Analytics — the DEF-analysis avg-cost caption names the reader\'s vo
     renderAnalytics()
     expect(await screen.findByText('vehicle.avgCostPerVolume (L)')).toBeInTheDocument()
     expect(screen.getByText('$1.00')).toBeInTheDocument()
+
+    // Two pages, so each side fetch failed twice.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
   })
 })
 
@@ -386,6 +403,8 @@ describe('Analytics — the CSV export carries the same denominator the card doe
     expect(csv).toContain('"vehicle.costPerDistance (1,000 mi)","$32.19"')
     expect(csv).not.toContain('vehicle.costPerDistance (100 km)')
     expect(csv).not.toContain('$2.00')
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('the MIRROR exports per 100 km, so the row is not a fixed string', async () => {
@@ -400,5 +419,7 @@ describe('Analytics — the CSV export carries the same denominator the card doe
     const csv = await exportedCsv()
     expect(csv).toContain('"vehicle.costPerDistance (100 km)","$2.00"')
     expect(csv).not.toContain('$32.19')
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 })

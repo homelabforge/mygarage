@@ -3,6 +3,7 @@ import { render, screen, act, cleanup } from '../../../__tests__/test-utils'
 import type { VehicleLiveLinkStatus } from '../../../types/livelink'
 import { presetUnitsFor } from '../../../types/units'
 import { setActiveLocale } from '../../../constants/i18n'
+import { silenceConsoleError } from '../../../__tests__/actWarningGuard'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Timer strategy (harness note — deviates from the brief's single fake-timer
@@ -224,9 +225,15 @@ describe('LiveLinkLiveTab — status mapping + gauge warning (SDQ-C)', () => {
   })
 
   it('shows the error EmptyState when the fetch fails (fails if the error branch is dropped)', async () => {
-    getVehicleStatus.mockRejectedValue(new Error('boom'))
-    render(<LiveLinkLiveTab vin="V1" />)
-    expect(await screen.findByText('livelink.fetchStatusError')).toBeInTheDocument()
-    expect(screen.getByText('livelink.ensureSourceLinked')).toBeInTheDocument()
+    const consoleError = silenceConsoleError()
+    try {
+      getVehicleStatus.mockRejectedValue(new Error('boom'))
+      render(<LiveLinkLiveTab vin="V1" />)
+      expect(await screen.findByText('livelink.fetchStatusError')).toBeInTheDocument()
+      expect(screen.getByText('livelink.ensureSourceLinked')).toBeInTheDocument()
+      expect(consoleError).toHaveBeenCalledWith('Failed to fetch LiveLink status:', expect.any(Error))
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 })
