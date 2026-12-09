@@ -63,7 +63,6 @@ describe('LineItemEditor description suggestions (G-4)', () => {
     renderEditor()
     // Real focus runs the box's onFocus, so it goes inside act like fireEvent's events do.
     act(() => description().focus())
-    fireEvent.focus(description())
     const box = screen.getByRole('combobox', { name: /lineItemEditor\.misc\.descriptionLabel/ })
     expect(box).toBe(description())
     expect(box).toHaveAttribute('aria-expanded', 'true')

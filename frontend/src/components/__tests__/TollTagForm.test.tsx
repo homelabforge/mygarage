@@ -371,10 +371,22 @@ describe('TollTagForm: the country the settings resolve (#211)', () => {
     const api = (await import('../../services/api')).default
     vi.mocked(api.get).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
     const user = userEvent.setup()
-    render(<TollTagForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    // Its own client, so the test can tell when the vehicle query has landed.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    rtlRender(
+      <QueryClientProvider client={client}>
+        <TollTagForm vin="V1" onClose={vi.fn()} onSuccess={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    // The drawer slides in on the next frame. Let that land first, so it can't
+    // land later outside act.
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveClass('translate-x-0'))
     await user.selectOptions(countrySelect(), 'US')
     release({ data: { registration_country: 'ES' } })
-    await new Promise((r) => setTimeout(r, 0))
+    // The query hands its result to the form on a timer of its own, and this
+    // wait's last tick lets that timer through. So the form has the vehicle's
+    // country by the check below.
+    await waitFor(() => expect(client.getQueryState(['vehicle', 'V1'])?.status).toBe('success'))
     expect(control<HTMLSelectElement>('toll_country').value).toBe('US')
   })
 })
