@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterAll, describe, it, expect, vi } from 'vitest'
 import { useEffect, useState, type ReactElement } from 'react'
 import { render } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -57,6 +57,46 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out
 }
 
+const anyOf = (...forms: RegExp[]): RegExp => new RegExp(forms.map((f) => f.source).join('|'), 'g')
+
+// Ways to swap console.error out from under the guard. An alias (const c = console)
+// is beyond any regex, so this only catches the plain forms.
+const RAW_CONSOLE = anyOf(
+  /spyOn\(\s*(?:[\w.]+\.)?console\s*,\s*['"`]error['"`]/,
+  /defineProperty\(\s*(?:[\w.]+\.)?console\b/,
+  /defineProperty\(\s*[\w.]+\s*,\s*['"`]console['"`]/,
+  /console\s*(?:\.\s*error|\[\s*['"`]error['"`]\s*\])\s*=(?!=)/,
+  /Object\.assign\(\s*(?:[\w.]+\.)?console\b/,
+  /\bconsole\s*=(?!=)/,
+  /\[\s*['"`]console['"`]\s*\]\s*=(?!=)/,
+  /stubGlobal\(\s*['"`]console['"`]/,
+)
+
+// Ways to turn the act environment off, which leaves React nothing to warn about.
+const ACT_ENV_WRITE = anyOf(
+  /IS_REACT_ACT_ENVIRONMENT['"`]?\s*\]?\s*=(?!=)/,
+  /stubGlobal\(\s*['"`]IS_REACT_ACT_ENVIRONMENT['"`]/,
+  /defineProperty\(\s*[\w.]+\s*,\s*['"`]IS_REACT_ACT_ENVIRONMENT['"`]/,
+  /Object\.assign\([^)]*\bIS_REACT_ACT_ENVIRONMENT\s*:/,
+)
+
+// Each match as file:line. It runs over the whole file, so a call split over lines still counts.
+function hits(pattern: RegExp, rel: string, text: string): string[] {
+  return [...text.matchAll(pattern)].map((m) => `${rel}:${text.slice(0, m.index).split('\n').length}`)
+}
+
+// The guard's own check of assertActEnvironment is the one test allowed to flip it.
+// Blanked rather than cut, so other hits keep their line numbers. Renamed, it stops
+// matching and its writes get flagged, which is the safe way round. The leading
+// newline keeps this line itself from matching.
+const ACT_ENV_SELF_TEST = "\n  it('refuses to run without the act environment', () => {\n"
+function withoutActEnvSelfTest(rel: string, text: string): string {
+  const start = rel === '__tests__/actWarningGuard.test.tsx' ? text.indexOf(ACT_ENV_SELF_TEST) : -1
+  if (start < 0) return text
+  const end = text.indexOf('\n  })\n', start)
+  return text.slice(0, start) + text.slice(start, end).replace(/[^\n]/g, ' ') + text.slice(end)
+}
+
 describe('isActWarning', () => {
   it('knows every act() warning React prints', () => {
     // The format strings in the installed React 19.3 and React DOM builds.
@@ -74,6 +114,25 @@ describe('isActWarning', () => {
   it('leaves other console errors alone', () => {
     expect(isActWarning(['Warning: Each child in a list should have a unique "key" prop.'])).toBe(false)
     expect(isActWarning([new Error('An update to Late inside a test was not wrapped in act(...).')])).toBe(false)
+  })
+})
+
+// it.fails turns any failure into a pass, the guard's included, so its warnings
+// go to the file check. The afterAll here runs just ahead of setup's and takes them.
+describe('an it.fails test', () => {
+  afterAll(() => {
+    expect(() => checkFileActWarnings()).toThrow(
+      /^1 act\(\) warning in it\.fails test ".*fails the file on an act\(\) warning", where a failure counts as a pass\. First: An update to Late /,
+    )
+    // Once: setup's own file check finds nothing left.
+    expect(() => checkFileActWarnings()).not.toThrow()
+  })
+
+  it.fails('fails the file on an act() warning', async () => {
+    const spy = silenceConsoleError()
+    await updateOutsideAct()
+    spy.mockRestore()
+    throw new Error('the failure this test is meant to have')
   })
 })
 
@@ -223,19 +282,55 @@ describe('the act-warning guard', () => {
   it('allows no raw console.error spy', () => {
     // silenceConsoleError() is the only way to quiet console.error: a raw spy
     // swallows act() warnings before the guard sees them.
-    const RAW =
-      /spyOn\(\s*(?:\w+\.)?console\s*,\s*['"`]error['"`]|defineProperty\(\s*(?:\w+\.)?console\b|console\.error\s*=(?!=)|stubGlobal\(\s*['"`]console['"`]/
     const exempt = new Set(['__tests__/actWarningGuard.ts', '__tests__/actWarningGuard.test.tsx'])
-    const offenders: string[] = []
-    for (const file of sourceFiles(SRC)) {
+    const offenders = sourceFiles(SRC).flatMap((file) => {
       const rel = relative(SRC, file)
-      if (exempt.has(rel)) continue
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .forEach((line, i) => {
-          if (RAW.test(line)) offenders.push(`${rel}:${i + 1}`)
-        })
-    }
+      return exempt.has(rel) ? [] : hits(RAW_CONSOLE, rel, readFileSync(file, 'utf8'))
+    })
     expect(offenders).toEqual([])
+  })
+
+  it('allows no write to the act environment', () => {
+    // Flip it off for a moment and an update can land outside act with nothing
+    // printed, and setup only checks it before each test.
+    const offenders = sourceFiles(SRC).flatMap((file) => {
+      const rel = relative(SRC, file)
+      return hits(ACT_ENV_WRITE, rel, withoutActEnvSelfTest(rel, readFileSync(file, 'utf8')))
+    })
+    expect(offenders).toEqual([])
+  })
+
+  it('catches every form those two scans look for', () => {
+    // Spelled through ENV so this file's own text has no write for the scan to find.
+    const ENV = 'IS_REACT_ACT_ENVIRONMENT'
+    const consoleForms = [
+      "vi.spyOn(\n  console,\n  'error',\n)",
+      "vi.spyOn(globalThis.console, 'error')",
+      "console['error'] = vi.fn()",
+      'console["error"] = vi.fn()',
+      'console.error = vi.fn()',
+      "Object.defineProperty(console, 'error', { value: vi.fn() })",
+      "Object.defineProperty(globalThis, 'console', { value: quiet })",
+      'Object.assign(console, { error: vi.fn() })',
+      'globalThis.console = quiet',
+      'window.console = quiet',
+      "globalThis['console'] = quiet",
+      "vi.stubGlobal('console', quiet)",
+    ]
+    const envForms = [
+      `globalThis.${ENV} = false`,
+      `globalThis['${ENV}'] = false`,
+      `vi.stubGlobal('${ENV}', false)`,
+      `Object.defineProperty(globalThis, '${ENV}', { value: false })`,
+      `Object.assign(globalThis, { ${ENV}: false })`,
+    ]
+    const missed = [
+      ...consoleForms.filter((form) => hits(RAW_CONSOLE, 'form', form).length === 0),
+      ...envForms.filter((form) => hits(ACT_ENV_WRITE, 'form', form).length === 0),
+    ]
+    expect(missed).toEqual([])
+    // Reading or comparing them is fine.
+    expect(hits(RAW_CONSOLE, 'form', 'if (console.error !== guard) print(console.error)')).toEqual([])
+    expect(hits(ACT_ENV_WRITE, 'form', `if (globalThis.${ENV} === true) run()`)).toEqual([])
   })
 })

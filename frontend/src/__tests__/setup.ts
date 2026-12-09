@@ -100,10 +100,10 @@ beforeEach(() => {
 
 // Unmount first so the check sees everything the test left behind. RTL's own
 // cleanup hook runs after this one and finds nothing left to do.
-afterEach(() => {
+afterEach(({ task }) => {
   try {
     cleanup()
-    checkTestActWarnings()
+    checkTestActWarnings(task.fails === true)
   } finally {
     endActWarningTest()
   }

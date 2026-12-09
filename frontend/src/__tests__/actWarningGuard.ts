@@ -3,7 +3,8 @@ import { relative, resolve } from 'node:path'
 
 // Fails a test on any React act() warning. setup.ts installs it and runs the
 // checks; a warning printed while a test runs fails that test, and one printed
-// with no test running fails the file.
+// with no test running fails the file. So does one from an it.fails test, which
+// would count a failure of its own as a pass.
 
 const SRC = resolve(__dirname, '..')
 
@@ -17,6 +18,8 @@ type Owner = 'test' | 'file'
 interface Source {
   testPath?: string
   testName?: string
+  // An it.fails test, whose warnings the file check reports instead.
+  fails?: boolean
 }
 
 // Each ledger keeps everyone its warnings belong to, so an error can name them all.
@@ -44,7 +47,9 @@ function describeWarning(args: unknown[]): string {
 function addTo(owner: Owner, warnings: string[], sources: Source[]): void {
   const ledger = ledgers[owner]
   for (const source of sources) {
-    const known = ledger.owners.some((o) => o.testPath === source.testPath && o.testName === source.testName)
+    const known = ledger.owners.some(
+      (o) => o.testPath === source.testPath && o.testName === source.testName && o.fails === source.fails,
+    )
     if (!known) ledger.owners.push(source)
   }
   ledger.warnings.push(...warnings)
@@ -91,9 +96,15 @@ function fail(warnings: string[], owner: string): never {
   throw new Error(`${count} ${owner}. First: ${warnings[0]}`)
 }
 
-export function checkTestActWarnings(): void {
+/** setup.ts's afterEach. `inFailsTest` is the running test's `it.fails` flag. */
+export function checkTestActWarnings(inFailsTest = false): void {
   const { warnings, owners } = takeActWarnings('test')
   if (warnings.length === 0) return
+  // it.fails would flip this throw into a pass, so hand them to the file check.
+  if (inFailsTest) {
+    addTo('file', warnings, owners.map((o) => ({ ...o, fails: true })))
+    return
+  }
   fail(warnings, `in "${owners[0]?.testName}"`)
 }
 
@@ -105,10 +116,17 @@ export function checkFileActWarnings(): void {
   if (warnings.length === 0) return
   const testPath = owners[0]?.testPath ?? expect.getState().testPath
   const file = testPath ? relative(SRC, testPath) : 'this file'
-  const leftFrom = owners.filter((o) => o.testName).map((o) => `"${o.testName}"`)
+  const names = (pick: (o: Source) => boolean): string =>
+    owners
+      .filter((o) => o.testName && pick(o))
+      .map((o) => `"${o.testName}"`)
+      .join(' and ')
+  const inFails = names((o) => o.fails === true)
+  const leftFrom = names((o) => !o.fails)
   const where: string[] = []
   if (owners.some((o) => !o.testName)) where.push(`with no test running in ${file}`)
-  if (leftFrom.length > 0) where.push(`left over from ${leftFrom.join(' and ')}, whose afterEach never checked`)
+  if (inFails) where.push(`in it.fails test ${inFails}, where a failure counts as a pass`)
+  if (leftFrom) where.push(`left over from ${leftFrom}, whose afterEach never checked`)
   fail(warnings, where.join(' and '))
 }
 
@@ -132,11 +150,13 @@ export function isActWarningGuardInstalled(): boolean {
 
 /**
  * The only way to quiet console.error in a test. It still hands act() warnings
- * to the guard, so a test can't hide one by silencing and restoring.
+ * to the guard, so a test can't hide one by silencing and restoring. `keep`
+ * sees every line as it's printed, for a helper that checks them itself.
  */
-export function silenceConsoleError(): MockInstance<typeof console.error> {
+export function silenceConsoleError(keep?: (args: unknown[]) => void): MockInstance<typeof console.error> {
   return vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     recordIfActWarning(args)
+    keep?.(args)
   })
 }
 

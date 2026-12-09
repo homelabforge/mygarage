@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, type MockInstance } from 'vitest'
-import { waitFor } from '@testing-library/react'
+import { cleanup, waitFor } from '@testing-library/react'
 import { silenceConsoleError } from './actWarningGuard'
 
 /** The analytics page's side fetches, by the word its failure log uses. */
@@ -17,25 +17,34 @@ export interface OtherLine {
  * the ones listed. List a fetch twice when the test loads it twice.
  *
  * It fails closed: a test that never waits, or logs anything after its last
- * check, fails in its own afterEach.
+ * check (unmount included), fails in its own afterEach.
  */
 export function silenceSideFetchLogs(): (...expected: Array<SideFetch | OtherLine>) => Promise<void> {
   let consoleError: MockInstance<typeof console.error>
+  let silence: unknown
+  // Kept as they're printed, not read off the spy, so vi.clearAllMocks() can't drop any.
+  let logged: string[] = []
   let checked = 0
   let waited = false
-  const lines = (): string[] => consoleError.mock.calls.map(([line]) => String(line))
 
   beforeEach(() => {
-    consoleError = silenceConsoleError()
+    logged = []
     checked = 0
     waited = false
+    consoleError = silenceConsoleError((args) => logged.push(String(args[0])))
+    silence = consoleError.getMockImplementation()
   })
   afterEach(() => {
     try {
+      // Unmount here, so what the page logs on its way out gets checked whatever
+      // order the file registered its own cleanup in.
+      cleanup()
       // Restored mid-test, the spy stops collecting, so nothing after it got checked.
       // The spy is the method it replaced, hence the identity check.
       if ((console.error as unknown) !== consoleError) throw new Error('console.error was restored mid-test, so its lines went unchecked')
-      const unchecked = JSON.stringify(lines().slice(checked))
+      // Reset, it prints again instead of collecting.
+      if (consoleError.getMockImplementation() !== silence) throw new Error("console.error's silence was reset mid-test, so its lines went unchecked")
+      const unchecked = JSON.stringify(logged.slice(checked))
       if (!waited) throw new Error(`never waited for its logs, so nothing checked what console.error swallowed: ${unchecked}`)
       if (unchecked !== '[]') throw new Error(`console.error swallowed lines after the last check: ${unchecked}`)
     } finally {
@@ -50,7 +59,7 @@ export function silenceSideFetchLogs(): (...expected: Array<SideFetch | OtherLin
     // Counted inside the check, so a line logged while waitFor settles stays unchecked.
     let upTo = checked
     await waitFor(() => {
-      const fresh = lines().slice(checked)
+      const fresh = logged.slice(checked)
       expect([...fresh].sort()).toEqual(want)
       upTo = checked + fresh.length
     })
