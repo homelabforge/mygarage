@@ -23,6 +23,10 @@ TIMESTAMP_REPAIR_STEM = "134_pg_timestamp_repair_utc"
 #: owned rows by, so ``init_db`` won't start without it. Renumber with it too.
 READING_OWNERS_STEM = "167_backfill_reading_owners"
 
+#: The trailer brake widen. The API takes middle and single axles, no brakes
+#: and SL/SR/ML/MR, so ``init_db`` won't start on the narrow CHECKs. Renumber with it too.
+TRAILER_BRAKE_AXLES_STEM = "169_trailer_brake_axles"
+
 
 def pins_sessions(dialect_name: str, applied: Container[str]) -> bool:
     """Whether sync sessions on this database should be pinned to UTC.
