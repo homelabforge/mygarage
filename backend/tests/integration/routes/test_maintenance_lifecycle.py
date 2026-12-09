@@ -427,6 +427,42 @@ class TestECompleteRecurringReminder:
         assert third["anchor_kind"] == "completion"
         assert _km(third["due_mileage_km"]) == _km(SERVICE_KM + 10 + PACK_KM)
 
+    async def test_completing_into_a_visit_sets_its_category(self, client, auth_headers):
+        """The Maintenance line a link_visit completion adds sets the category of a
+        visit that had none."""
+        vin = await _vehicle(client, auth_headers)
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        oil = await _oil(client, auth_headers, vin)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=date.today().isoformat(),
+            odometer_km=SERVICE_KM,
+            items=[{"description": "Labor"}],
+        )
+        assert visit["service_category"] is None
+
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            oil["id"],
+            {
+                "completed_date": date.today().isoformat(),
+                "mode": "link_visit",
+                "service_visit_id": visit["id"],
+            },
+        )
+        assert r.status_code == 200, r.text
+        linked = (
+            await client.get(
+                f"/api/vehicles/{vin}/service-visits/{visit['id']}", headers=auth_headers
+            )
+        ).json()
+        assert any(li["category"] == "Maintenance" for li in linked["line_items"])
+        assert linked["service_category"] == "Maintenance"
+
     async def test_a_visit_logged_by_completion_reconciles_the_other_rule_of_its_type(
         self, client, auth_headers
     ):

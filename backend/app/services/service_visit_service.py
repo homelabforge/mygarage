@@ -467,6 +467,24 @@ class ServiceVisitService:
         await self.price_unsettled_on_visit(visit_id)
         return await self._recompute_visit_total(visit_id)
 
+    @staticmethod
+    def rederive_service_category(visit: ServiceVisit) -> None:
+        """Bring the stored category back in line with the lines after an add or delete.
+
+        It stays while any line still carries it, so an add or delete never
+        undoes the pick a full update made from its request's order. Otherwise
+        it's the first line's, in id order, that the visit's CHECK takes, and
+        with none it's left alone. Needs ``line_items`` loaded, as
+        ``price_and_recompute_visit_total`` returns it. No flush, no commit.
+        """
+        held = visit.service_category
+        if held is not None and any(item.category == held for item in visit.line_items):
+            return
+        for item in visit.line_items:
+            if is_service_category(item.category):
+                visit.service_category = item.category
+                return
+
     async def update_service_visit(
         self,
         vin: str,
@@ -917,7 +935,8 @@ class ServiceVisitService:
                 )
 
             # Recompute total_cost (denormalized cache)
-            await self.price_and_recompute_visit_total(visit.id)
+            visit = await self.price_and_recompute_visit_total(visit.id)
+            self.rederive_service_category(visit)
 
             # Same commit as the item (G5a-07).
             await maintenance_service.reconcile_vehicle_unlocked(self.db, vin)
@@ -1007,7 +1026,8 @@ class ServiceVisitService:
             await self.db.flush()
 
             # Recompute total_cost (denormalized cache)
-            await self.price_and_recompute_visit_total(visit_id)
+            visit = await self.price_and_recompute_visit_total(visit_id)
+            self.rederive_service_category(visit)
 
             # Same commit as the delete (G5a-07).
             await maintenance_service.reconcile_vehicle_unlocked(self.db, vin)
