@@ -52,6 +52,9 @@ const wait = async (ms: number): Promise<void> => {
   })
 }
 const noResults = (): HTMLElement | null => screen.queryByText('vendorSearch.noResults')
+// Real focus runs the box's onFocus, which opens the list, so it goes inside
+// act like fireEvent's events do.
+const focusBox = (): void => act(() => box().focus())
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -69,7 +72,7 @@ describe('VendorSearch as a combobox (G-4)', () => {
     // No roles and no keys at all: the list was mouse-only.
     const onSelect = vi.fn()
     render(<VendorSearch id="vendor" onSelect={onSelect} />)
-    box().focus()
+    focusBox()
     type('Ma')
     await wait(300)
     const combo = screen.getByRole('combobox')
@@ -115,7 +118,7 @@ describe('VendorSearch as a combobox (G-4)', () => {
   it('a keyboard pick leaves focus on the clear button, not the page', async () => {
     // The pick unmounted the focused search box and nothing caught focus, so it fell to <body>.
     render(<VendorSearch id="vendor" onSelect={vi.fn()} />)
-    box().focus()
+    focusBox()
     type('Ma')
     await wait(300)
     fireEvent.keyDown(box(), { key: 'ArrowDown' })
@@ -191,7 +194,7 @@ describe('VendorSearch: keyboard create and clear', () => {
   it('clearing a picked vendor from the keyboard leaves focus in the search box', async () => {
     // The search box wasn't back yet when clear focused it, so focus fell to the page.
     render(<VendorSearch id="vendor" onSelect={vi.fn()} />)
-    box().focus()
+    focusBox()
     type('Ma')
     await wait(300)
     fireEvent.keyDown(box(), { key: 'ArrowDown' })

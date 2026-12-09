@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ServiceVisit } from '../../types/serviceVisit'
 import { METRIC_UNITS } from '../../__tests__/factories'
@@ -36,6 +36,11 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import ServiceVisitList from '../ServiceVisitList'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
+
+// The list asks for the vehicle's usage unit on mount, and expanding a visit
+// asks for its attachments. Both empty answers change nothing on screen, so
+// this lets them land inside act.
+const listLoadsSettled = (): Promise<void> => act(async () => {})
 
 // NOTE: formatCurrency is imported from utils/formatUtils (NOT the currency hook),
 // so the REAL formatter runs — formatCurrency(40) → "$40.00".
@@ -153,7 +158,7 @@ describe('ServiceVisitList: the visit row keeps its text selectable (#179)', () 
     expect(readings.filter((el) => el.closest('button') !== null)).toEqual([])
   })
 
-  it("clicking the row still toggles it; ending a selection doesn't", () => {
+  it("clicking the row still toggles it; ending a selection doesn't", async () => {
     // RED today on the selection half: the button toggles on every click.
     // Found by its state, not its name, so the RED is the toggle and not the
     // query (the name changed with the restructure; the B7 test pins it).
@@ -172,6 +177,7 @@ describe('ServiceVisitList: the visit row keeps its text selectable (#179)', () 
     expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(screen.getByText(formatDateForDisplay('2026-03-01')))
     expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await listLoadsSettled()
   })
 
   it('two visits with the same title get different names', () => {
@@ -208,11 +214,12 @@ describe('ServiceVisitList: the visit row keeps its text selectable (#179)', () 
 })
 
 describe('ServiceVisitList — search filters, empty state CTA', () => {
-  it('a non-matching search shows the no-match empty state and hides the visit (fails if search filtering breaks)', () => {
+  it('a non-matching search shows the no-match empty state and hides the visit (fails if search filtering breaks)', async () => {
     render(<ServiceVisitList {...PROPS} />)
     fireEvent.change(screen.getByRole('searchbox', { name: 'serviceList.searchPlaceholder' }), { target: { value: 'zzz-no-match' } })
     expect(screen.getByText('serviceList.noMatchingVisits')).toBeInTheDocument()
     expect(screen.queryByText('Maintenance')).not.toBeInTheDocument()
+    await listLoadsSettled()
   })
 
   it('with zero visits, the empty-state CTA fires onAddClick (fails if the CTA is unwired or the title text changes)', () => {
@@ -327,7 +334,7 @@ describe('ServiceVisitList: a service line shows what it cost and opens its deta
   }
   const detailOpen = (): boolean => document.querySelector('[data-testid="drawer-backdrop"]') !== null
 
-  it('the line total is the line cost plus supplies, with the split underneath', () => {
+  it('the line total is the line cost plus supplies, with the split underneath', async () => {
     openVisit()
 
     expect(screen.getAllByText('$49.52')).toHaveLength(2)
@@ -337,9 +344,10 @@ describe('ServiceVisitList: a service line shows what it cost and opens its deta
     // ...and the supply side says Supplies, so "Parts" doesn't read twice.
     expect(screen.getByText(/serviceList\.suppliesCost/)).toBeInTheDocument()
     expect(screen.queryByText(/serviceList\.partsCost/)).not.toBeInTheDocument()
+    await listLoadsSettled()
   })
 
-  it("clicking the line opens its detail; ending a selection in it doesn't (#179)", () => {
+  it("clicking the line opens its detail; ending a selection in it doesn't (#179)", async () => {
     openVisit()
     vi.spyOn(window, 'getSelection').mockReturnValue({
       isCollapsed: false,
@@ -352,9 +360,10 @@ describe('ServiceVisitList: a service line shows what it cost and opens its deta
     vi.mocked(window.getSelection).mockRestore()
     fireEvent.click(screen.getByText('copy me please'))
     expect(detailOpen()).toBe(true)
+    await listLoadsSettled()
   })
 
-  it('the cost breakdown lists the supplies, so its rows add up to the total', () => {
+  it('the cost breakdown lists the supplies, so its rows add up to the total', async () => {
     // The subtotal is the line costs (parts + labor) without supplies. Without
     // a supplies row, $40 + $3 tax reads as $52.52.
     useServiceVisitsMock.mockReturnValue({
@@ -366,6 +375,7 @@ describe('ServiceVisitList: a service line shows what it cost and opens its deta
 
     const partsRow = screen.getByText('serviceList.detail.suppliesCost:').parentElement
     expect(partsRow).toHaveTextContent('$9.52')
+    await listLoadsSettled()
   })
 
   it('the line keeps a named button for keyboard users', async () => {

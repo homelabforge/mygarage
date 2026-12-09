@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, fireEvent, within, waitFor, act } from '../../__tests__/test-utils'
 import type { Supply } from '../../types/supplies'
 import { presetUnitsFor, type UnitSet } from '../../types/units'
@@ -385,7 +386,7 @@ describe('Supplies page: review findings stay fixed', () => {
   })
 
   it('a category literally named __trailing__ does not collide with the no-category bucket', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const errSpy = silenceConsoleError()
     useSuppliesMock.mockReturnValue({
       data: {
         supplies: [

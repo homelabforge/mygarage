@@ -33,6 +33,10 @@ import { toast } from 'sonner'
 import RecallList from '../RecallList'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
 
+// The list fetches the vehicle on mount for its CarComplaints link. Waiting
+// for the link lets that load land inside the test.
+const vehicleLoaded = (): Promise<HTMLElement> => screen.findByText('recallList.viewOnCarComplaints')
+
 const VEHICLE = { vin: 'V1', year: 2020, make: 'Honda', model: 'Civic', vehicle_type: 'Car' }
 
 /** Serves `public` as /settings/public (or fails it), the vehicle, and a 403 from /settings. */
@@ -65,16 +69,18 @@ beforeEach(() => {
 })
 
 describe('RecallList — rendering + row actions', () => {
-  it('renders the component title and the NHTSA campaign identifier (fails if the title or the Mono campaign chip is dropped)', () => {
+  it('renders the component title and the NHTSA campaign identifier (fails if the title or the Mono campaign chip is dropped)', async () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     expect(screen.getByText('Airbag Inflator')).toBeInTheDocument()
     expect(screen.getByText('23V123000')).toBeInTheDocument()
+    await vehicleLoaded()
   })
 
-  it('clicking Edit calls onEditClick with THE WHOLE recall (fails if edit is unwired or passes a truncated object)', () => {
+  it('clicking Edit calls onEditClick with THE WHOLE recall (fails if edit is unwired or passes a truncated object)', async () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: 'common:edit' }))
     expect(onEditClick).toHaveBeenCalledWith(active)
+    await vehicleLoaded()
   })
 
   it('clicking Delete (confirm accepted) calls the delete mutation with the recall id (fails if delete is unwired or the confirm gate is dropped)', async () => {
@@ -86,33 +92,37 @@ describe('RecallList — rendering + row actions', () => {
 })
 
 describe('RecallList — mark-resolved toggles BOTH directions (status true AND false)', () => {
-  it('an ACTIVE recall offers markResolved → toggles to isResolved:true (fails if the toggle target is inverted)', () => {
+  it('an ACTIVE recall offers markResolved → toggles to isResolved:true (fails if the toggle target is inverted)', async () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: 'recallList.markResolved' }))
     expect(toggleMutate).toHaveBeenCalledWith({ recallId: 1, isResolved: true }, expect.anything())
+    await vehicleLoaded()
   })
 
-  it('a RESOLVED recall offers markActive → toggles to isResolved:false (fails if the false branch is missing or swapped)', () => {
+  it('a RESOLVED recall offers markActive → toggles to isResolved:false (fails if the false branch is missing or swapped)', async () => {
     useRecallRecordsMock.mockReturnValue({ data: { recalls: [{ ...active, is_resolved: true, resolved_at: '2026-03-01' }], total: 1, active_count: 0, resolved_count: 1 }, isLoading: false, error: null })
     renderWithQueryClient(<RecallList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: 'recallList.markActive' }))
     expect(toggleMutate).toHaveBeenCalledWith({ recallId: 1, isResolved: false }, expect.anything())
+    await vehicleLoaded()
   })
 })
 
 describe('RecallList — status filter + empty state + refresh wiring', () => {
-  it('changing the status filter re-queries with the selected filter (fails if the select is unwired)', () => {
+  it('changing the status filter re-queries with the selected filter (fails if the select is unwired)', async () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'active' } })
     expect(useRecallRecordsMock).toHaveBeenLastCalledWith('V1', 'active')
+    await vehicleLoaded()
   })
 
-  it('with zero recalls, the "add manual entry" CTA fires onAddClick (fails if the two-CTA empty state is unwired)', () => {
+  it('with zero recalls, the "add manual entry" CTA fires onAddClick (fails if the two-CTA empty state is unwired)', async () => {
     useRecallRecordsMock.mockReturnValue({ data: { recalls: [], total: 0, active_count: 0, resolved_count: 0 }, isLoading: false, error: null })
     renderWithQueryClient(<RecallList {...PROPS} />)
     expect(screen.getByText('recallList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'recallList.addManualEntry' }))
     expect(onAddClick).toHaveBeenCalled()
+    await vehicleLoaded()
   })
 
   it('a recalls-refresh window event invalidates the recalls query (fails if the restyle disturbs the event subscription)', async () => {
@@ -123,12 +133,13 @@ describe('RecallList — status filter + empty state + refresh wiring', () => {
 })
 
 describe('RecallList — resolved timestamp', () => {
-  it('renders the resolved date from the wire-shaped datetime (fails with "Invalid Date" if it is fed to the date-only formatter)', () => {
+  it('renders the resolved date from the wire-shaped datetime (fails with "Invalid Date" if it is fed to the date-only formatter)', async () => {
     // resolved_at is a backend datetime, serialised naive: no Z, no offset.
     useRecallRecordsMock.mockReturnValue({ data: { recalls: [{ ...active, is_resolved: true, resolved_at: '2026-03-01T12:00:00' }], total: 1, active_count: 0, resolved_count: 1 }, isLoading: false, error: null })
     renderWithQueryClient(<RecallList {...PROPS} />)
     expect(screen.getByText('Mar 1, 2026')).toBeInTheDocument()
     expect(screen.queryByText(/Invalid Date/)).toBeNull()
+    await vehicleLoaded()
   })
 })
 
@@ -215,7 +226,7 @@ describe('RecallList — the NHTSA and CarComplaints switches come from /setting
 })
 
 describe('RecallList — recall sources (#211)', () => {
-  it('shows the source, the match confidence and a link to the notice for a RappelConso recall', () => {
+  it('shows the source, the match confidence and a link to the notice for a RappelConso recall', async () => {
     useRecallRecordsMock.mockReturnValue({
       data: {
         recalls: [
@@ -244,9 +255,10 @@ describe('RecallList — recall sources (#211)', () => {
       'href',
       'https://rappel.conso.gouv.fr/fiche-rappel/12345/Interne',
     )
+    await vehicleLoaded()
   })
 
-  it('an NHTSA recall shows its source and no confidence chip', () => {
+  it('an NHTSA recall shows its source and no confidence chip', async () => {
     useRecallRecordsMock.mockReturnValue({
       data: {
         recalls: [{ ...active, source: 'nhtsa', external_id: '23V123000', external_url: null, match_confidence: 100 }],
@@ -261,6 +273,7 @@ describe('RecallList — recall sources (#211)', () => {
     expect(screen.getByTestId('recall-source')).toHaveTextContent('recallList.source.nhtsa')
     expect(screen.queryByTestId('recall-confidence')).not.toBeInTheDocument()
     expect(screen.queryByText('recallList.matchedByModel')).not.toBeInTheDocument()
+    await vehicleLoaded()
   })
 
   it('« Check recalls » asks every source and reports what came back', async () => {
@@ -273,6 +286,7 @@ describe('RecallList — recall sources (#211)', () => {
     expect(nhtsaMutate).toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith('recallList.checkAllSuccess')
     expect(toast.warning).toHaveBeenCalledWith('recallList.checkAllWarning')
+    await vehicleLoaded()
   })
 
   it('says so when no source covers the country', async () => {
@@ -283,6 +297,7 @@ describe('RecallList — recall sources (#211)', () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     fireEvent.click(screen.getByRole('button', { name: /recallList.checkAll/ }))
     expect(toast.info).toHaveBeenCalledWith('recallList.noProviderForCountry')
+    await vehicleLoaded()
   })
 })
 

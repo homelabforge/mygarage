@@ -6,9 +6,9 @@ import TorqueSourceModal from '../TorqueSourceModal'
 import VehicleSharingModal from '../VehicleSharingModal'
 import api from '../../../services/api'
 
-// The two panels load their lists on open; keep the fetch benign so only the
-// Drawer chrome (asserted below) matters. Shape to the component if a run
-// surfaces a destructure error.
+// The two panels load their lists on open. The fetch answers empty lists, and
+// each test waits for the empty state so the load lands inside it. Shape to the
+// component if a run surfaces a destructure error.
 vi.mock('../../../services/api', () => ({
   default: {
     get: vi.fn().mockResolvedValue({ data: { sources: [], shares: [], users: [], items: [] } }),
@@ -29,16 +29,18 @@ describe('key/management modals — Drawer conversion', () => {
     expect(screen.getByRole('button', { name: 'widgetKeys.submit' })).toBeInTheDocument()
   })
 
-  it('TorqueSourceModal renders a labelled dialog with the footer Done', () => {
+  it('TorqueSourceModal renders a labelled dialog with the footer Done', async () => {
     render(<TorqueSourceModal vin="TEST12345678901234" isOpen onClose={vi.fn()} />)
     expect(screen.getByRole('dialog', { name: 'modal.torque.title' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'modal.torque.done' })).toBeInTheDocument()
+    expect(await screen.findByText('modal.torque.noSources')).toBeInTheDocument()
   })
 
-  it('VehicleSharingModal renders a labelled dialog with the footer Done', () => {
+  it('VehicleSharingModal renders a labelled dialog with the footer Done', async () => {
     render(<VehicleSharingModal isOpen vin="TEST12345678901234" vehicleNickname="Test Car" onClose={vi.fn()} />)
     expect(screen.getByRole('dialog', { name: 'modal.shareVehicle' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'vehicleSharingModal.done' })).toBeInTheDocument()
+    expect(await screen.findByText('modal.notSharedYet')).toBeInTheDocument()
   })
 })
 

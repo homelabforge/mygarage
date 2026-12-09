@@ -2,6 +2,7 @@
  * The "recently used" shortlist loads on mount and again after a save.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { fireEvent, render, screen, waitFor } from '../../__tests__/test-utils'
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -53,7 +54,7 @@ describe('POIFinder recommendations', () => {
   })
 
   it('shows no shortlist when the load fails', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const errorSpy = silenceConsoleError()
     get.mockImplementationOnce(() => Promise.reject(new Error('down')))
     render(<POIFinder />)
 

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics, AnomalyAlert } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
+import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Issue #131 regression: the vehicle Analytics page rendered `alert.message`,
@@ -19,15 +20,18 @@ import { METRIC_UNITS } from '../../__tests__/factories'
 // what was interpolated. vi.mock is file-scoped, so this does not disturb
 // Analytics.hours.test.tsx.
 // ─────────────────────────────────────────────────────────────────────────────
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) =>
-      opts ? `${key}|${JSON.stringify(opts)}` : key,
-    i18n: { language: 'pl', changeLanguage: () => Promise.resolve() },
-  }),
-  Trans: ({ children }: { children: ReactNode }) => children,
-  initReactI18next: { type: '3rdParty', init: () => {} },
-}))
+// t and i18n keep one identity, like the real hook's: the page lists t in its
+// fetch's deps, and a fresh t every render re-fetched the analytics forever.
+vi.mock('react-i18next', () => {
+  const t = (key: string, opts?: Record<string, unknown>) =>
+    opts ? `${key}|${JSON.stringify(opts)}` : key
+  const i18n = { language: 'pl', changeLanguage: () => Promise.resolve() }
+  return {
+    useTranslation: () => ({ t, i18n }),
+    Trans: ({ children }: { children: ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
 
 vi.mock('recharts', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>
@@ -126,6 +130,7 @@ function renderWith(anomalies: AnomalyAlert[]): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
+    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
     return Promise.resolve({ data: analyticsWith(anomalies) })
   })
   render(
@@ -136,6 +141,9 @@ function renderWith(anomalies: AnomalyAlert[]): void {
     </MemoryRouter>,
   )
 }
+
+// The fixture fails all three side fetches, and each test checks the page logged them.
+const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => vi.clearAllMocks())
 afterEach(() => cleanup())
@@ -148,6 +156,8 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     // The literal defect: this sentence must not reach the DOM.
     expect(screen.queryByText(/Spending in August 2025 was/)).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('$')
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('formats the anomaly figures in the configured currency', async () => {
@@ -161,6 +171,8 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     // Both figures come through, not just the total.
     expect(sentence.textContent).toMatch(/3400/)
     expect(sentence.textContent).toMatch(/1028/)
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('picks the above/below variant from the sign and interpolates an absolute deviation', async () => {
@@ -175,6 +187,8 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     const below = screen.getByText(/vehicle\.anomalyBelow/)
     expect(below.textContent).toMatch(/"deviation":"88\.3"/)
     expect(below.textContent).not.toMatch(/-88/)
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
   it('localises the month heading and translates the severity chip', async () => {
@@ -189,5 +203,7 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     // node reads `vehicle.severity.critical|{"defaultValue":"critical"}`.
     expect(screen.getByText(/^vehicle\.severity\.critical/)).toBeInTheDocument()
     expect(screen.queryByText('critical')).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 })

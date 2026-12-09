@@ -32,6 +32,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceSideFetchLogs } from '@/__tests__/analyticsSideFetches'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode, ReactElement } from 'react'
@@ -258,6 +259,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
+    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
     if (url.includes('/compare?')) return Promise.resolve({ data: COMPARISON })
     return Promise.resolve({ data: analytics })
   })
@@ -317,7 +319,10 @@ function tooltipTexts(): string[] {
   })
 }
 
-/** Mount the page for one resolved set and wait for the alert card. */
+/**
+ * Mount the page for one resolved set and wait for the alert card, then for the
+ * side fetches. The tire one only starts once the page renders, so it's last.
+ */
 async function mountWith(units: UnitSet): Promise<void> {
   unitPreferenceMock.mockReturnValue({
     system: binarySystemFor(units.volume),
@@ -327,7 +332,11 @@ async function mountWith(units: UnitSet): Promise<void> {
   mockAnalyticsResponse(baseAnalytics())
   renderAnalytics()
   await waitFor(() => expect(screen.getByText('Economy dropped')).toBeInTheDocument())
+  await sideFetchesFailed('vendor', 'seasonal', 'tire')
 }
+
+// The fixture fails all three side fetches, and mountWith checks the page logged them.
+const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -384,12 +393,10 @@ describe('Analytics — every consumption rendering reads units.consumption', ()
     await mountWith(GALLONS_L100KM)
 
     fireEvent.click(screen.getByText('vehicle.comparePeriods'))
-    // The toggle re-renders the page, and the vendor/seasonal fetches this
-    // fixture rejects put it briefly back through its loading branch, so the
-    // four inputs have to be WAITED for rather than read on the next line.
-    await waitFor(() =>
-      expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
-    )
+    // The toggle only flips local state, so the four inputs are there on the next
+    // line. The side fetches re-fire on a vin change alone, and only fetchAnalytics
+    // drives the loading branch.
+    expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
     document.querySelectorAll('input[type="date"]').forEach((input, i) => {
       fireEvent.change(input, { target: { value: `2026-0${i + 1}-01` } })
     })
@@ -439,7 +446,6 @@ describe('Analytics: period comparison problems', () => {
 
   it('says a failed comparison in a toast, not a native alert', async () => {
     const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 0)
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       await mountWith(METRIC_UNITS)
       const answer = mockedApiGet.getMockImplementation()!
@@ -448,18 +454,17 @@ describe('Analytics: period comparison problems', () => {
       )
 
       fireEvent.click(screen.getByText('vehicle.comparePeriods'))
-      await waitFor(() =>
-        expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
-      )
+      expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
       document.querySelectorAll('input[type="date"]').forEach((input, i) => {
         fireEvent.change(input, { target: { value: `2026-0${i + 1}-01` } })
       })
       fireEvent.click(await screen.findByText('vehicle.runComparison'))
 
       await waitFor(() => expect(toastError).toHaveBeenCalledWith('vehicle.comparisonFailed'))
+      // The page logs the failure too, and that's the only line since mount.
+      await sideFetchesFailed({ other: 'Failed to fetch comparison data:' })
     } finally {
       toastError.mockRestore()
-      consoleError.mockRestore()
     }
   })
 })

@@ -19,7 +19,16 @@ describe('Mono', () => {
   })
 
   it('renders as a different element when asked', () => {
-    const { container } = render(<Mono as="td">9</Mono>)
+    // A real table around it, or React complains about a <td> in a <div>.
+    const { container } = render(
+      <table>
+        <tbody>
+          <tr>
+            <Mono as="td">9</Mono>
+          </tr>
+        </tbody>
+      </table>,
+    )
     expect(container.querySelector('td')).toBeInTheDocument()
   })
 

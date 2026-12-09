@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
@@ -45,12 +46,14 @@ const renderPanel = (
     </QueryClientProvider>
   )
 
-// Opens the editor, lets the test fill the drawer, then hits Save.
-const saveFromDrawer = async (fill: (drawer: HTMLElement) => void = () => {}) => {
+// Opens the editor and lets the test fill the drawer, then hands back Save.
+// The test clicks it right before its waitFor: a helper awaited after the click
+// let the save's first updates land outside act.
+const openEditor = async (fill: (drawer: HTMLElement) => void = () => {}): Promise<HTMLElement> => {
   fireEvent.click(await screen.findByRole('button', { name: 'detail.tow.editTitle' }))
   const drawer = await screen.findByRole('dialog')
   fill(drawer)
-  fireEvent.click(within(drawer).getByRole('button', { name: 'common:save' }))
+  return within(drawer).getByRole('button', { name: 'common:save' })
 }
 
 beforeEach(() => {
@@ -149,9 +152,9 @@ describe('TrailerTowPanel', () => {
       const onVehicleUpdated = vi.fn()
       renderPanel(TRAILER, onVehicleUpdated)
 
-      await saveFromDrawer((drawer) => {
+      fireEvent.click(await openEditor((drawer) => {
         fireEvent.change(within(drawer).getByLabelText('detail.tow.axles'), { target: { value: '3' } })
-      })
+      }))
 
       await waitFor(() => expect(onVehicleUpdated).toHaveBeenCalledTimes(1))
       expect(onVehicleUpdated).toHaveBeenCalledWith(refetched)
@@ -172,9 +175,9 @@ describe('TrailerTowPanel', () => {
       const onVehicleUpdated = vi.fn()
       renderPanel(TRAILER, onVehicleUpdated, client)
 
-      await saveFromDrawer((drawer) => {
+      fireEvent.click(await openEditor((drawer) => {
         fireEvent.change(within(drawer).getByLabelText('detail.tow.axles'), { target: { value: '1' } })
-      })
+      }))
 
       await waitFor(() => expect(onVehicleUpdated).toHaveBeenCalledTimes(1))
       expect(onVehicleUpdated).toHaveBeenCalledWith(refetched)
@@ -188,11 +191,11 @@ describe('TrailerTowPanel', () => {
 
     it('a failed refetch still reads as saved', async () => {
       getMock.mockRejectedValue(new Error('offline'))
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const logged = silenceConsoleError()
       const onVehicleUpdated = vi.fn()
       try {
         renderPanel(TRAILER, onVehicleUpdated)
-        await saveFromDrawer()
+        fireEvent.click(await openEditor())
 
         // Wait for the refetch to fail and get logged, so the toast checks
         // below can't pass just because nothing has settled yet.
@@ -214,7 +217,7 @@ describe('TrailerTowPanel', () => {
       const invalidate = vi.spyOn(client, 'invalidateQueries')
       renderPanel(TRAILER, undefined, client)
 
-      await saveFromDrawer()
+      fireEvent.click(await openEditor())
 
       await waitFor(() =>
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', TRAILER.vin] }),
@@ -226,13 +229,13 @@ describe('TrailerTowPanel', () => {
 
     it('a failed save neither refetches nor hands anything up', async () => {
       vi.mocked(vehicleService.updateTrailerDetails).mockRejectedValueOnce(new Error('nope'))
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const logged = silenceConsoleError()
       const client = createTestQueryClient()
       const invalidate = vi.spyOn(client, 'invalidateQueries')
       const onVehicleUpdated = vi.fn()
       try {
         renderPanel(TRAILER, onVehicleUpdated, client)
-        await saveFromDrawer()
+        fireEvent.click(await openEditor())
 
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith('detail.tow.saveError'))
         expect(getMock).not.toHaveBeenCalled()
@@ -274,9 +277,9 @@ describe('TrailerTowPanel', () => {
         </QueryClientProvider>
       )
 
-      await saveFromDrawer((drawer) => {
+      fireEvent.click(await openEditor((drawer) => {
         fireEvent.change(within(drawer).getByLabelText('detail.tow.brakes'), { target: { value: 'None' } })
-      })
+      }))
 
       await waitFor(() => expect(handedUp).toHaveBeenCalledTimes(1))
       expect(vehicleService.updateTrailerDetails).toHaveBeenCalledWith(

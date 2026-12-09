@@ -8,7 +8,7 @@
  * metric user searching 10 km was drawn a 16.1 km circle.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '../../__tests__/test-utils'
+import { render, screen, waitFor, fireEvent } from '../../__tests__/test-utils'
 import { binarySystemFor, presetUnitsFor, type UnitSet } from '../../types/units'
 
 const apiGet = vi.fn()
@@ -114,7 +114,9 @@ describe('POIFinder radius options', () => {
 describe('POIFinder search radius in metres', () => {
   it('sends the default mile radius as metres (5 x 1.609344 km = 8046.72 m)', async () => {
     render(<POIFinder />)
-    ;(await screen.findByText('poiFinder.useMyLocation')).click()
+    fireEvent.click(await screen.findByText('poiFinder.useMyLocation'))
+    // The results header only shows once the search answers.
+    await screen.findByText('poiFinder.foundCount')
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
     expect(apiPost.mock.calls[0][1]).toStrictEqual({
       latitude: 10,
@@ -127,7 +129,9 @@ describe('POIFinder search radius in metres', () => {
   it('searches MILES for a custom set the binary system calls metric', async () => {
     units = { ...presetUnitsFor('metric', 'us'), distance: 'mi' }
     render(<POIFinder />)
-    ;(await screen.findByText('poiFinder.useMyLocation')).click()
+    fireEvent.click(await screen.findByText('poiFinder.useMyLocation'))
+    // The results header only shows once the search answers.
+    await screen.findByText('poiFinder.foundCount')
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
     expect(apiPost.mock.calls[0][1]).toStrictEqual({
       latitude: 10,
@@ -142,7 +146,9 @@ describe('POIFinder map radius', () => {
   it('hands the map the SAME metres it searched, never the raw number', async () => {
     units = presetUnitsFor('metric', 'us')
     render(<POIFinder />)
-    ;(await screen.findByText('poiFinder.useMyLocation')).click()
+    fireEvent.click(await screen.findByText('poiFinder.useMyLocation'))
+    // The results header only shows once the search answers.
+    await screen.findByText('poiFinder.foundCount')
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
     // 10 km searched, so 10,000 m drawn. It used to draw 10 x 1609.34 = 16,093 m.
     expect(await screen.findByTestId('map')).toHaveAttribute('data-radius', '10000')

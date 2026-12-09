@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installDownloadStubs } from '../../__tests__/downloadStubs'
 import type { ReactNode } from 'react'
@@ -494,7 +495,7 @@ describe('GarageAnalytics PDF export', () => {
     mockedGet.mockImplementation((url: string) =>
       url === '/analytics/garage/export' ? Promise.reject(new Error('boom')) : Promise.resolve({ data: GARAGE }),
     )
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = silenceConsoleError()
     try {
       render(<GarageAnalytics />)
 

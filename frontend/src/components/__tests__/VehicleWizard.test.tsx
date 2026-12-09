@@ -586,12 +586,18 @@ describe('VehicleWizard: make and model pickers', () => {
     mockedVinService.exists.mockResolvedValue(false)
   })
 
+  // Hands back the Decode button once it's enabled. The click goes at the call
+  // site, right before the wait for the answer, or the answer lands outside act.
+  async function findEnabledDecodeButton(): Promise<HTMLElement> {
+    const button = await screen.findByRole('button', { name: 'vinInput.decode' })
+    await waitFor(() => expect(button).not.toBeDisabled())
+    return button
+  }
+
   it('shows a decoded make with its logo and offers its models', async () => {
     mockedVinService.decode.mockResolvedValue({ vin: TEST_VIN, make: 'Mitsubishi', model: null })
     renderAndEnterVin()
-    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
-    await waitFor(() => expect(decodeButton).not.toBeDisabled())
-    fireEvent.click(decodeButton)
+    fireEvent.click(await findEnabledDecodeButton())
     await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalled())
     fireEvent.click(await screen.findByRole('button', { name: 'wizard.next' }))
     await screen.findByLabelText('wizard.fuelType')
@@ -625,12 +631,11 @@ describe('VehicleWizard: make and model pickers', () => {
         decoded_by: 'autoref',
       })
     renderAndEnterVin()
-    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
-    await waitFor(() => expect(decodeButton).not.toBeDisabled())
-    fireEvent.click(decodeButton)
+    fireEvent.click(await findEnabledDecodeButton())
     fireEvent.click(await screen.findByRole('button', { name: 'vinInput.tryAutoRef' }))
-    await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalledTimes(2))
-    await screen.findByText('vinInput.decodedBy')
+    // Only the second answer has Clio. The decodedBy line is up since the first.
+    await screen.findByText('Clio')
+    expect(mockedVinService.decode).toHaveBeenCalledTimes(2)
     fireEvent.click(await screen.findByRole('button', { name: 'wizard.next' }))
     await screen.findByLabelText('wizard.fuelType')
 
@@ -663,9 +668,7 @@ describe('VehicleWizard: make and model pickers', () => {
       decoded_by: 'autoref',
     })
     renderAndEnterVin()
-    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
-    await waitFor(() => expect(decodeButton).not.toBeDisabled())
-    fireEvent.click(decodeButton)
+    fireEvent.click(await findEnabledDecodeButton())
     const picker = await screen.findByRole('combobox', { name: 'vinInput.version' })
     fireEvent.change(picker, { target: { value: 'TG:311017' } })
     await waitFor(() => expect(mockedVinService.decodeVersion).toHaveBeenCalledWith(TEST_VIN, gte))
@@ -690,12 +693,6 @@ describe('VehicleWizard: make and model pickers', () => {
                                decode_quality: 'full', decoded_by: 'autoref' })  // prettier-ignore
   }
 
-  async function decode(): Promise<void> {
-    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
-    await waitFor(() => expect(decodeButton).not.toBeDisabled())
-    fireEvent.click(decodeButton)
-  }
-
   async function toStep2(): Promise<void> {
     await screen.findByText('vinInput.decodedBy')
     fireEvent.click(await screen.findByRole('button', { name: 'wizard.next' }))
@@ -705,9 +702,11 @@ describe('VehicleWizard: make and model pickers', () => {
   it("a second decoder's model goes into the nickname the wizard wrote", async () => {
     mockPorscheAnswers()
     renderAndEnterVin()
-    await decode()
+    fireEvent.click(await findEnabledDecodeButton())
     fireEvent.click(await screen.findByRole('button', { name: 'vinInput.tryAutoRef' }))
-    await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalledTimes(2))
+    // Same as above: Macan is only in the second answer.
+    await screen.findByText('Macan')
+    expect(mockedVinService.decode).toHaveBeenCalledTimes(2)
     await toStep2()
 
     expect(screen.getByLabelText(/^wizard\.nickname/)).toHaveValue('2019 Porsche Macan')
@@ -716,11 +715,11 @@ describe('VehicleWizard: make and model pickers', () => {
   it('a nickname the person typed stays through a second decode', async () => {
     mockPorscheAnswers()
     renderAndEnterVin()
-    await decode()
+    fireEvent.click(await findEnabledDecodeButton())
     await toStep2()
     fireEvent.change(screen.getByLabelText(/^wizard\.nickname/), { target: { value: 'Red one' } })
     fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
-    await decode()
+    fireEvent.click(await findEnabledDecodeButton())
     await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalledTimes(2))
     await toStep2()
 

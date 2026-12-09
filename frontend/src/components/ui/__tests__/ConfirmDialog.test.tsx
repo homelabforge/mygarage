@@ -1,5 +1,6 @@
 import { useEffect, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate, useParams, type NavigateFunction } from 'react-router-dom'
 import { ConfirmProvider, useConfirm, type ConfirmOptions } from '../ConfirmDialog'
@@ -401,7 +402,7 @@ describe('ConfirmDialog', () => {
   })
 
   it('throws outside a provider', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const error = silenceConsoleError()
     expect(() => render(<Caller onConfirm={() => {}} />, { container: root })).toThrow(
       'useConfirm needs a ConfirmProvider',
     )

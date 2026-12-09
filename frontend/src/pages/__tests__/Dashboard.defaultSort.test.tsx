@@ -112,7 +112,8 @@ describe('the dashboard opens on your default order', () => {
 
     // What useSavePersonalPreference does for a browser-only save.
     localStorage.setItem('dashboard_sort', 'maintenance')
-    window.dispatchEvent(new StorageEvent('storage', { key: 'dashboard_sort' }))
+    // fireEvent, so the re-read it sets off lands inside act.
+    fireEvent(window, new StorageEvent('storage', { key: 'dashboard_sort' }))
 
     await waitFor(() => expect(order()).toEqual(MAINTENANCE))
   })

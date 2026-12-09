@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import type { ServiceVisit } from '../../types/serviceVisit'
@@ -113,6 +113,10 @@ function renderAt(url: string, onEditClick: (visit: ServiceVisit) => void = vi.f
 const expand = (): void => {
   fireEvent.click(screen.getByRole('button', { expanded: false }))
 }
+// The list asks for the vehicle's usage unit on mount, and expanding a visit
+// asks for its attachments. Both empty answers change nothing on screen, so
+// this lets them land inside act.
+const listLoadsSettled = (): Promise<void> => act(async () => {})
 const openButton = (description: string): HTMLElement =>
   screen.getByRole('button', { name: `View details for ${description}` })
 // The card around that hidden button, where the chips sit.
@@ -126,7 +130,7 @@ beforeEach(() => {
 })
 
 describe('ServiceVisitList: recall and warranty items', () => {
-  it('chips a linked recall by campaign, an unlinked one plainly, and a warranty item', () => {
+  it('chips a linked recall by campaign, an unlinked one plainly, and a warranty item', async () => {
     renderAt('/vehicles/V1?tab=service')
     expand()
 
@@ -135,16 +139,18 @@ describe('ServiceVisitList: recall and warranty items', () => {
     expect(within(row('Seat belt retractor')).getByText('Recall')).toBeInTheDocument()
     expect(within(row('Seat belt retractor')).queryByText('Warranty')).not.toBeInTheDocument()
     expect(within(row('Wipers')).queryByText(/Recall|Warranty/)).not.toBeInTheDocument()
+    await listLoadsSettled()
   })
 
-  it('labels the claim "Insurance Claim #" like the other refs', () => {
+  it('labels the claim "Insurance Claim #" like the other refs', async () => {
     renderAt('/vehicles/V1?tab=service')
     expand()
 
     expect(screen.getByText('CLM-9').parentElement).toHaveTextContent('Insurance Claim #: CLM-9')
+    await listLoadsSettled()
   })
 
-  it('the service detail shows the same chips', () => {
+  it('the service detail shows the same chips', async () => {
     renderAt('/vehicles/V1?tab=service')
     expand()
     fireEvent.click(openButton('Air bag inflator'))
@@ -152,6 +158,7 @@ describe('ServiceVisitList: recall and warranty items', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('Recall 26V059000')).toBeInTheDocument()
     expect(within(dialog).getByText('Warranty')).toBeInTheDocument()
+    await listLoadsSettled()
   })
 })
 

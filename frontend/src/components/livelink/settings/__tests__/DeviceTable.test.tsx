@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { LiveLinkDevice } from '@/types/livelink'
+import { silenceConsoleError } from '../../../../__tests__/actWarningGuard'
 
 const listSources = vi.fn()
 const deleteDevice = vi.fn()
@@ -116,6 +117,7 @@ describe('DeviceTable', () => {
 
   it('puts a refused odometer unit back and says why', async () => {
     // The server refuses a unit change once readings depend on it.
+    const consoleError = silenceConsoleError()
     updateDevice.mockRejectedValue(httpError(409, 'Odometer history depends on this unit'))
     const onChanged = vi.fn()
     render(<DeviceTable devices={[make('d1')]} vehicles={[]} onChanged={onChanged} />, { wrapper: withConfirm })
@@ -127,10 +129,12 @@ describe('DeviceTable', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Odometer history depends on this unit'))
     await waitFor(() => expect(unit).toHaveValue('auto'))
     expect(onChanged).not.toHaveBeenCalled()
+    expect(consoleError).toHaveBeenCalledWith('Failed to update device:', expect.any(Error))
   })
 
   it("shows the server's reason when a device update is refused", async () => {
     // A 403, not a conflict: getErrorMessage would swap it for a generic line.
+    const consoleError = silenceConsoleError()
     updateDevice.mockRejectedValue(httpError(403, 'Only an admin can manage an unlinked device'))
     const vehicle = { vin: '1HGBH41JXMN109186', nickname: 'Durango', year: 2023, make: 'KZ', model: 'RV' }
     render(<DeviceTable devices={[make('d1')]} vehicles={[vehicle as never]} onChanged={vi.fn()} />, { wrapper: withConfirm })
@@ -140,9 +144,11 @@ describe('DeviceTable', () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith('Only an admin can manage an unlinked device'),
     )
+    expect(consoleError).toHaveBeenCalledWith('Failed to update device:', expect.any(Error))
   })
 
   it("shows the server's reason when SD settings are refused", async () => {
+    const consoleError = silenceConsoleError()
     setSdConfig.mockRejectedValue(httpError(422, 'A torque device has no SD card'))
     render(<DeviceTable devices={[make('d1')]} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
     fireEvent.click(await screen.findByTitle('modal.livelink.deviceSettings'))
@@ -151,9 +157,11 @@ describe('DeviceTable', () => {
     fireEvent.click(screen.getByRole('button', { name: 'modal.livelink.save' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A torque device has no SD card'))
+    expect(consoleError).toHaveBeenCalledWith('Failed to save SD config:', expect.any(Error))
   })
 
   it("shows the server's reason when an SD pull is refused", async () => {
+    const consoleError = silenceConsoleError()
     triggerSdBackfill.mockRejectedValue(httpError(422, 'A torque device has no SD card to pull'))
     render(<DeviceTable devices={[make('d1')]} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
     fireEvent.click(await screen.findByTitle('modal.livelink.deviceSettings'))
@@ -161,10 +169,12 @@ describe('DeviceTable', () => {
     fireEvent.click(screen.getByRole('button', { name: 'modal.livelink.pullSdLogsNow' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A torque device has no SD card to pull'))
+    expect(consoleError).toHaveBeenCalledWith('Failed to trigger SD backfill:', expect.any(Error))
   })
 
   // Regression guard (carry 6): a 409 shows its detail too, not a generic line.
   it('says LiveLink is switched off when an SD pull is refused for that', async () => {
+    const consoleError = silenceConsoleError()
     triggerSdBackfill.mockRejectedValue(httpError(409, 'LiveLink is switched off'))
     render(<DeviceTable devices={[make('d1')]} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
     fireEvent.click(await screen.findByTitle('modal.livelink.deviceSettings'))
@@ -172,11 +182,13 @@ describe('DeviceTable', () => {
     fireEvent.click(screen.getByRole('button', { name: 'modal.livelink.pullSdLogsNow' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('LiveLink is switched off'))
+    expect(consoleError).toHaveBeenCalledWith('Failed to trigger SD backfill:', expect.any(Error))
   })
 
   // Regression guard (FB-9): a device that's gone answers 404 now, not an
   // all-zero summary, and the toast already shows a 404's detail.
   it('names the missing device when an SD pull finds none', async () => {
+    const consoleError = silenceConsoleError()
     triggerSdBackfill.mockRejectedValue(httpError(404, 'Device d1 not found'))
     render(<DeviceTable devices={[make('d1')]} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
     fireEvent.click(await screen.findByTitle('modal.livelink.deviceSettings'))
@@ -185,5 +197,6 @@ describe('DeviceTable', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Device d1 not found'))
     expect(toast.success).not.toHaveBeenCalled()
+    expect(consoleError).toHaveBeenCalledWith('Failed to trigger SD backfill:', expect.any(Error))
   })
 })

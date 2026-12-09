@@ -437,11 +437,15 @@ describe('the resolved unit set', () => {
     ]
 
     for (const { rung, arrange } of cases) {
-      localStorage.clear()
-      h.user = null
-      h.defaultUnitPrefs = null
-      reloadBrowserPrefs()
-      arrange()
+      // The earlier rungs' hooks are still mounted and hear the storage event,
+      // so their re-render goes in act like the store write further down.
+      act(() => {
+        localStorage.clear()
+        h.user = null
+        h.defaultUnitPrefs = null
+        reloadBrowserPrefs()
+        arrange()
+      })
 
       const { result } = renderHook(() => useUnitPreference())
 

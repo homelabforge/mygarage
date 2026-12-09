@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, within, cleanup, waitForElementToBeRemoved } from '@testing-library/react'
 
 import type { BrakeAxle, BrakeCorner, BrakeOverview } from '../../../types/brake'
 
@@ -76,6 +76,10 @@ const field = (id: string): HTMLInputElement => {
 beforeEach(() => {
   vi.clearAllMocks()
 })
+
+// A save that goes through closes setup, and the drawer slides out and goes.
+// Waiting for that lets the close land inside the test.
+const setupClosed = (): Promise<void> => waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
 
 describe('BrakeList', () => {
   it('groups the four corners by axle and shows each condition', () => {
@@ -188,6 +192,7 @@ describe('BrakeList', () => {
     expect(field('brake-setup-front-min').value).toBe('1.5')
     expect(field('brake-setup-front-new').value).toBe('5')
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await setupClosed()
 
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
     expect(axleMock.mock.calls[0][0]).toEqual({
@@ -343,6 +348,7 @@ describe('axle setup on a trailer', () => {
     for (const name of ['new', 'min', 'limit']) expect(document.getElementById(`brake-setup-rear-${name}`)).toBeNull()
     expect(document.getElementById('brake-setup-front-new')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await setupClosed()
 
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
     expect(axleMock.mock.calls[0][0]).toEqual({
@@ -371,6 +377,7 @@ describe('axle setup on a trailer', () => {
     axleMock.mockResolvedValue({})
     openSetup(tandemTrailer({ configured: false }))
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await setupClosed()
 
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
     expect(axleMock.mock.calls[0][0]).toEqual({
@@ -408,6 +415,7 @@ describe('axle setup on a trailer', () => {
 
     fireEvent.click(within(setupSection('brakes.middleAxle')).getByRole('button', { name: 'brakes.disc' }))
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await setupClosed()
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
     expect(axleMock.mock.calls[0][0]).toEqual({
       axle: 'middle',

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { render, screen, act } from '@testing-library/react'
 import { ThemeProvider, useTheme } from '../ThemeContext'
 
@@ -41,7 +42,7 @@ describe('ThemeContext', () => {
   })
 
   it('useTheme throws when used outside ThemeProvider', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    silenceConsoleError()
     expect(() => render(<ThemeConsumer />)).toThrow('useTheme must be used within a ThemeProvider')
   })
 

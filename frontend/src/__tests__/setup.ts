@@ -1,8 +1,25 @@
-import { afterEach, beforeAll, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import i18next from 'i18next'
 import { EN_RESOURCES, NAMESPACES } from '../locales/enResources'
+import {
+  assertActEnvironment,
+  beginActWarningTest,
+  checkFileActWarnings,
+  checkTestActWarnings,
+  endActWarningTest,
+  installActWarningGuard,
+} from './actWarningGuard'
+
+// Registered before the test file loads, so it runs after every hook the test
+// file registers (vitest runs after-hooks in reverse). It fails the file on
+// act() warnings that landed with no test running.
+afterAll(() => {
+  checkFileActWarnings()
+})
+
+installActWarningGuard()
 
 // Real i18next singleton, en only. Code outside React (httpErrorHandler,
 // ErrorBoundary) calls it directly, and uninitialised it hands back the raw
@@ -73,9 +90,23 @@ vi.mock('axios', () => {
   return { default: mockAxios }
 })
 
-// Cleanup after each test
-afterEach(() => {
-  cleanup()
+// RTL turns the act environment on in a beforeAll it registers when first
+// imported, so a shared module cache can skip it. Then React stays quiet and
+// the guard would pass blind.
+beforeEach(() => {
+  assertActEnvironment()
+  beginActWarningTest()
+})
+
+// Unmount first so the check sees everything the test left behind. RTL's own
+// cleanup hook runs after this one and finds nothing left to do.
+afterEach(({ task }) => {
+  try {
+    cleanup()
+    checkTestActWarnings(task.fails === true)
+  } finally {
+    endActWarningTest()
+  }
 })
 
 // Mock window.matchMedia (for responsive components)

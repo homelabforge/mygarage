@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import axios, { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
 import api, { setApiAuthMode, setAuthStaleHandler, setCSRFToken, shouldRedirectToLogin } from '../api'
 
@@ -110,7 +111,7 @@ describe('a refused write tells a stale tab that auth is off', () => {
 
   it('still rejects with the original error when no handler is set', async () => {
     setApiAuthMode('local')
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logged = silenceConsoleError()
     try {
       await expect(api.post('/x', {}, { adapter: answer(400, SIGN_IN) })).rejects.toMatchObject({
         response: { status: 400, data: SIGN_IN },
@@ -128,7 +129,7 @@ describe('a refused write tells a stale tab that auth is off', () => {
     })
     setAuthStaleHandler(handler)
     setApiAuthMode('local')
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logged = silenceConsoleError()
     try {
       await expect(api.post('/x', {}, { adapter: answer(400, SIGN_IN) })).rejects.toMatchObject({
         response: { status: 400, data: SIGN_IN },
@@ -164,7 +165,7 @@ describe('a stalled CSRF fetch never outlasts the write waiting on it', () => {
       })
     const bareAdapter = axios.defaults.adapter
     axios.defaults.adapter = stall
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logged = silenceConsoleError()
     const noise = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
       let outcome: unknown = 'pending'

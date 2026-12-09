@@ -139,11 +139,14 @@ describe('LiveLinkSessionsTab', () => {
     expect(screen.queryByRole('button', { name: 'livelink.sessions.showStationary' })).toBeNull()
   })
 
-  it('refetches with the old drives included when asked, and can put them back', async () => {
+  it('refetches with the old drives included when asked, and settles on the plain empty state', async () => {
     getSessions.mockResolvedValue(list({ sessions: [], total: 0, stationary_total: 2921 }))
     render(<LiveLinkSessionsTab vin="V1" />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'livelink.sessions.showStationary' }))
+    // The refetch comes back empty too, and with nothing hidden any more that's
+    // the plain empty state.
+    await screen.findByText('livelink.sessions.noRecords')
 
     await vi.waitFor(() =>
       expect(getSessions).toHaveBeenLastCalledWith('V1', { limit: 50, include_stationary: true })

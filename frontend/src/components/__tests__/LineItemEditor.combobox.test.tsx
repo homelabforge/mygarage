@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, within } from '@testing-library/react'
+import { act, screen, fireEvent, within } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import type { ServiceVisitFormLineItem } from '../../types/serviceVisit'
 
@@ -61,8 +61,8 @@ describe('LineItemEditor description suggestions (G-4)', () => {
   it('ArrowDown moves aria-activedescendant and Enter picks the suggestion', () => {
     // The suggestions were mouse-only buttons with no roles.
     renderEditor()
-    description().focus()
-    fireEvent.focus(description())
+    // Real focus runs the box's onFocus, so it goes inside act like fireEvent's events do.
+    act(() => description().focus())
     const box = screen.getByRole('combobox', { name: /lineItemEditor\.misc\.descriptionLabel/ })
     expect(box).toBe(description())
     expect(box).toHaveAttribute('aria-expanded', 'true')

@@ -77,7 +77,7 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the PDFs print dates in the order the page shows (#278)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }) })
+    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }), headers: {} })
     setActiveDateFormat('dmy')
     try {
       render(<ReportsPanel vin="V1" />)
@@ -97,7 +97,7 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the cost-summary PDF button GETs the exact PDF URL (year = current year + currency/locale) as a blob (fails if cost-summary is routed to the wrong endpoint/handler or drops the year/currency params)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }) })
+    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }), headers: {} })
     render(<ReportsPanel vin="V1" />)
     const year = new Date().getFullYear()
     fireEvent.click(screen.getByRole('button', { name: COST_PDF }))
@@ -109,7 +109,7 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the tax-deduction PDF button GETs the exact PDF URL (year = current year + currency/locale) as a blob (fails if tax-deduction is routed to the wrong endpoint/handler or drops the year/currency params)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }) })
+    apiGet.mockResolvedValue({ data: new Blob(['x'], { type: 'application/pdf' }), headers: {} })
     render(<ReportsPanel vin="V1" />)
     const year = new Date().getFullYear()
     fireEvent.click(screen.getByRole('button', { name: TAX_PDF }))
@@ -121,7 +121,7 @@ describe('ReportsPanel — report generation URLs (SDQ-C, five-action matrix)', 
   })
 
   it('the service-history CSV button GETs the exact CSV URL (typed start date, trailing &, no year/currency) as a blob (fails if the CSV endpoint is wrong or the date is dropped)', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']) })
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: {} })
     render(<ReportsPanel vin="V1" />)
     fireEvent.change(screen.getByLabelText(en.startDate), { target: { value: '2026-01-01' } })
     fireEvent.click(screen.getByRole('button', { name: SERVICE_CSV }))
@@ -177,7 +177,7 @@ describe('ReportsPanel: one year control for the yearly reports (D4)', () => {
     [TAX_PDF, `/vehicles/V1/reports/tax-deduction-pdf?year=${lastYear}&currency_code=USD&locale=en-US&date_format=mdy`],
     [ALL_CSV, `/vehicles/V1/reports/all-records-csv?year=${lastYear}`],
   ])('the picked year drives %s', async (name, url) => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']) })
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: {} })
     render(<ReportsPanel vin="V1" />)
     fireEvent.change(screen.getByRole('combobox', { name: en.selectYear }), { target: { value: lastYear } })
     fireEvent.click(screen.getByRole('button', { name }))
@@ -186,7 +186,7 @@ describe('ReportsPanel: one year control for the yearly reports (D4)', () => {
   })
 
   it('All Years exports every year to the CSV, with no year=0', async () => {
-    apiGet.mockResolvedValue({ data: new Blob(['x']) })
+    apiGet.mockResolvedValue({ data: new Blob(['x']), headers: {} })
     render(<ReportsPanel vin="V1" />)
     fireEvent.change(screen.getByRole('combobox', { name: en.selectYear }), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: ALL_CSV }))

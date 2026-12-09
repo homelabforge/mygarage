@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor, fireEvent } from '@testing-library/react'
+import { act, render, screen, within, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { FuelRecord } from '../../types/fuel'
@@ -554,12 +554,14 @@ describe('FuelRecordList: CSV export', () => {
 })
 
 describe('FuelRecordList — empty state CTA is wired', () => {
-  it('shows the "no records" empty state and its add-first CTA fires onAddClick (fails if the CTA is unwired or the title text changes)', () => {
+  it('shows the "no records" empty state and its add-first CTA fires onAddClick (fails if the CTA is unwired or the title text changes)', async () => {
     useFuelRecordsMock.mockReturnValue({ data: { records: [], total: 0, average_l_per_100km: null }, isLoading: false, error: null })
     render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
     expect(screen.getByText('fuelList.noRecords')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'fuelList.addFirstFillUp' }))
     expect(onAddClick).toHaveBeenCalled()
+    // The vehicle fetch only sets a gasoline fuel type, which the empty list never shows.
+    await act(async () => {})
   })
 })
 
