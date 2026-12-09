@@ -35,12 +35,14 @@ interface Source {
   testName?: string
 }
 
-// Each ledger keeps who its first warning belongs to; that's all an error names.
-interface Ledger extends Source {
+// Each ledger keeps everyone its warnings belong to, so an error can name them all.
+// The test ledger only ever has the running test; the file ledger can collect several.
+interface Ledger {
   warnings: string[]
+  owners: Source[]
 }
 
-const ledgers: Record<Owner, Ledger> = { test: { warnings: [] }, file: { warnings: [] } }
+const ledgers: Record<Owner, Ledger> = { test: { warnings: [], owners: [] }, file: { warnings: [], owners: [] } }
 let runningTest: Source | null = null
 let guard: ((...args: unknown[]) => void) | null = null
 
@@ -55,9 +57,10 @@ function describeWarning(args: unknown[]): string {
   return text.split('\n')[0]
 }
 
-function addTo(owner: Owner, warnings: string[], { testPath, testName }: Source): void {
+function addTo(owner: Owner, warnings: string[], source: Source): void {
   const ledger = ledgers[owner]
-  if (ledger.warnings.length === 0) Object.assign(ledger, { testPath, testName })
+  const known = ledger.owners.some((o) => o.testPath === source.testPath && o.testName === source.testName)
+  if (!known) ledger.owners.push(source)
   ledger.warnings.push(...warnings)
 }
 
@@ -72,17 +75,17 @@ export function recordIfActWarning(args: unknown[]): void {
   }
 }
 
-/** Returns the owner's act() warnings and clears them. */
-export function takeActWarnings(owner: Owner): string[] {
-  return ledgers[owner].warnings.splice(0)
+/** Returns the owner's act() warnings and who they belong to, and clears both. */
+export function takeActWarnings(owner: Owner): { warnings: string[]; owners: Source[] } {
+  const ledger = ledgers[owner]
+  return { warnings: ledger.warnings.splice(0), owners: ledger.owners.splice(0) }
 }
 
 // Anything still on the test ledger belongs to a test that's over. A test
 // file's afterEach that throws skips setup's check, so it lands here.
 function fileLeftovers(): void {
-  const { testPath, testName } = ledgers.test
-  const leftovers = takeActWarnings('test')
-  if (leftovers.length > 0) addTo('file', leftovers, { testPath, testName })
+  const { warnings, owners } = takeActWarnings('test')
+  if (warnings.length > 0) addTo('file', warnings, owners[0])
 }
 
 /** setup.ts's beforeEach: warnings from here until the check belong to this test. */
@@ -107,8 +110,8 @@ function fail(warnings: string[], owner: string): never {
 }
 
 export function checkTestActWarnings(): void {
-  const { testPath, testName } = ledgers.test
-  const warnings = takeActWarnings('test')
+  const { warnings, owners } = takeActWarnings('test')
+  const { testPath, testName } = owners[0] ?? {}
   if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
   fail(warnings, `in "${testName}"`)
 }
@@ -117,11 +120,15 @@ export function checkTestActWarnings(): void {
 export function checkFileActWarnings(): void {
   fileLeftovers()
   runningTest = null
-  const { testPath = expect.getState().testPath, testName } = ledgers.file
-  const warnings = takeActWarnings('file')
+  const { warnings, owners } = takeActWarnings('file')
+  const testPath = owners[0]?.testPath ?? expect.getState().testPath
   if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
   const file = testPath ? relative(SRC, testPath) : 'this file'
-  fail(warnings, testName ? `left over from "${testName}", whose afterEach never checked` : `with no test running in ${file}`)
+  const leftFrom = owners.filter((o) => o.testName).map((o) => `"${o.testName}"`)
+  const where: string[] = []
+  if (owners.some((o) => !o.testName)) where.push(`with no test running in ${file}`)
+  if (leftFrom.length > 0) where.push(`left over from ${leftFrom.join(' and ')}, whose afterEach never checked`)
+  fail(warnings, where.join(' and '))
 }
 
 /**

@@ -98,7 +98,7 @@ describe('the act-warning guard', () => {
     spy.mockRestore()
   })
 
-  // The two below stand in for setup's hooks, so each ends by handing the
+  // The ones below stand in for setup's hooks, so each ends by handing the
   // owner back (checkFileActWarnings clears it).
   it('fails the file for a warning with no test running', async () => {
     const spy = silenceConsoleError()
@@ -121,6 +121,51 @@ describe('the act-warning guard', () => {
 
     expect(() => checkTestActWarnings()).not.toThrow()
     expect(() => checkFileActWarnings()).toThrow(/^1 act\(\) warning left over from ".+", whose afterEach never checked/)
+    beginActWarningTest()
+    spy.mockRestore()
+  })
+
+  it("charges the last test's unchecked warning to the file", async () => {
+    const spy = silenceConsoleError()
+    await updateOutsideAct()
+
+    // No next test comes along to pick it up, so the file check has to.
+    expect(() => checkFileActWarnings()).toThrow(/^1 act\(\) warning left over from/)
+    beginActWarningTest()
+    spy.mockRestore()
+  })
+
+  it('names every test that left warnings behind', async () => {
+    const spy = silenceConsoleError()
+    const thisTest = expect.getState().currentTestName
+    try {
+      await updateOutsideAct()
+      // Stand-in for a second test starting after this one's afterEach threw,
+      // and then its own afterEach throwing too.
+      expect.setState({ currentTestName: 'the next test' })
+      beginActWarningTest()
+      await updateOutsideAct()
+
+      expect(() => checkFileActWarnings()).toThrow(
+        `2 act() warnings left over from "${thisTest}" and "the next test", whose afterEach never checked. First: `,
+      )
+    } finally {
+      expect.setState({ currentTestName: thisTest })
+      beginActWarningTest()
+      spy.mockRestore()
+    }
+  })
+
+  it('names a leftover next to a warning with no test running', async () => {
+    const spy = silenceConsoleError()
+    endActWarningTest()
+    await updateOutsideAct()
+    beginActWarningTest()
+    await updateOutsideAct()
+
+    expect(() => checkFileActWarnings()).toThrow(
+      /^2 act\(\) warnings with no test running in __tests__\/actWarningGuard\.test\.tsx and left over from ".+", whose afterEach never checked\. First: /,
+    )
     beginActWarningTest()
     spy.mockRestore()
   })
