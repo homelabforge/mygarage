@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, cleanup } from '@testing-library/react'
+import { screen, fireEvent, cleanup, waitForElementToBeRemoved } from '@testing-library/react'
 import { render } from '../../../__tests__/test-utils'
 import type { Vehicle } from '../../../types/vehicle'
 import { makeUser, makeUnitSet, IMPERIAL_UNITS, type User } from '../../../__tests__/factories'
@@ -21,11 +21,28 @@ vi.mock('../../../contexts/AuthContext', () => ({
   }),
 }))
 
+// The tow panel loads on mount and nothing here looks at it. Its load is
+// covered unmocked in TrailerTowPanel.test.tsx.
+vi.mock('../TrailerTowPanel', () => ({ default: () => null }))
+
 beforeEach(() => {
   auth.user = null
+  // Transfer history in its real shape. The global mock's `{}` has no
+  // `transfers`, so the section would crash once its load lands.
+  vi.mocked(api.get).mockImplementation(((url: string) =>
+    Promise.resolve({
+      data: url.endsWith('/transfer-history') ? { total: 0, transfers: [] } : {},
+    })) as typeof api.get)
 })
 
 import VehicleOverviewTab from '../VehicleOverviewTab'
+import api from '../../../services/api'
+
+// Every other test mocks TransferHistorySection, so this file is its only real
+// render. Its header shows while it loads and goes once the empty history lands.
+async function waitForTransferHistory(): Promise<void> {
+  await waitForElementToBeRemoved(() => screen.queryByText('transferHistory.title'))
+}
 
 // A vehicle whose VIN never decoded: no trim/engine/warranty data at all.
 // This is the case the old conditional rendering hid entirely.
@@ -56,21 +73,23 @@ function renderTab(vehicle: Vehicle, onEditCard = vi.fn()) {
 }
 
 describe('VehicleOverviewTab — cards stay addable when the vehicle has no decoded data', () => {
-  it('renders Vehicle Details and Powertrain for a vehicle with none of their fields', () => {
+  it('renders Vehicle Details and Powertrain for a vehicle with none of their fields', async () => {
     renderTab(bareVehicle)
     expect(screen.getByRole('heading', { name: 'detail.vehicleDetails' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'detail.powertrain' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'detail.warranty' })).toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('keeps Powertrain for a vehicle whose type the app does not know', () => {
+  it('keeps Powertrain for a vehicle whose type the app does not know', async () => {
     // The API reads an unknown stored type as null, and null counts as motorized.
     renderTab({ ...bareVehicle, vehicle_type: null })
 
     expect(screen.getByRole('heading', { name: 'detail.powertrain' })).toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('offers an edit affordance on each empty card, so the fields can be ADDED', () => {
+  it('offers an edit affordance on each empty card, so the fields can be ADDED', async () => {
     const { onEditCard } = renderTab(bareVehicle)
     // All four onEditCard cards (basic, details, powertrain, warranty) are
     // EditableCards, and each has a hidden edit button. Its accessible name is
@@ -83,6 +102,7 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     // a dead end, which is the failure this whole task exists to prevent.
     fireEvent.click(editButtons[1])
     expect(onEditCard).toHaveBeenCalledWith('details')
+    await waitForTransferHistory()
   })
 
   describe('text stays selectable (#179)', () => {
@@ -95,7 +115,7 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     // selection directly. They pin the two properties that caused it and the
     // behaviour that had to survive the fix.
 
-    it('does not cover the card with the edit control', () => {
+    it('does not cover the card with the edit control', async () => {
       renderTab(bareVehicle)
       const edits = screen.getAllByRole('button', { name: 'detail.cardEdit.title' })
       // The structural cause. An element stretched over the card is above the
@@ -104,17 +124,19 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
       for (const edit of edits) {
         expect(edit.className).not.toMatch(/inset-0/)
       }
+      await waitForTransferHistory()
     })
 
-    it('still opens the editor when the card is clicked', () => {
+    it('still opens the editor when the card is clicked', async () => {
       const { onEditCard } = renderTab(bareVehicle)
       // Click-anywhere-to-edit is the behaviour the overlay existed to provide,
       // and it has to survive the overlay being removed.
       fireEvent.click(screen.getByRole('heading', { name: 'detail.vehicleDetails' }))
       expect(onEditCard).toHaveBeenCalledWith('details')
+      await waitForTransferHistory()
     })
 
-    it('does not open the editor on the click that ends a text selection', () => {
+    it('does not open the editor on the click that ends a text selection', async () => {
       const { onEditCard } = renderTab(bareVehicle)
       const selection = { isCollapsed: false, toString: () => '1HGBH41JXMN109186' }
       const spy = vi
@@ -128,9 +150,10 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
       // you finish selecting, which is worse.
       expect(onEditCard).not.toHaveBeenCalled()
       spy.mockRestore()
+      await waitForTransferHistory()
     })
 
-    it('keeps a keyboard and screen-reader route to the editor', () => {
+    it('keeps a keyboard and screen-reader route to the editor', async () => {
       const { onEditCard } = renderTab(bareVehicle)
       // A click handler on a container is invisible to keyboard and AT users.
       // The named button is what keeps the action reachable without a pointer.
@@ -139,38 +162,43 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
       fireEvent.click(edits[1])
       expect(onEditCard).toHaveBeenCalledWith('details')
       expect(onEditCard).toHaveBeenCalledTimes(1)
+      await waitForTransferHistory()
     })
   })
 
-  it('shows the empty-state line instead of a blank card body', () => {
+  it('shows the empty-state line instead of a blank card body', async () => {
     renderTab(bareVehicle)
     // One line per empty card: Details, Powertrain, Warranty.
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(3)
+    await waitForTransferHistory()
   })
 
-  it('still hides Powertrain for a non-motorized vehicle', () => {
+  it('still hides Powertrain for a non-motorized vehicle', async () => {
     renderTab(trailer)
     // A trailer has no engine; an empty engine card there is noise, not an
     // affordance. Details and Warranty still render.
     expect(screen.queryByRole('heading', { name: 'detail.powertrain' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'detail.vehicleDetails' })).toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('shows a chosen wheel layout in Vehicle Details, and nothing for automatic (#272)', () => {
+  it('shows a chosen wheel layout in Vehicle Details, and nothing for automatic (#272)', async () => {
     renderTab({ ...bareVehicle, wheel_layout: 'dually', effective_wheel_layout: 'dually' } as unknown as Vehicle)
     expect(screen.getByText('wheelLayout.label')).toBeInTheDocument()
     expect(screen.getByText('wheelLayout.dually')).toBeInTheDocument()
     // Details has the layout now; Powertrain and Warranty are still empty.
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(2)
+    await waitForTransferHistory()
   })
 
-  it('leaves Vehicle Details empty when the layout just follows the type (#272)', () => {
+  it('leaves Vehicle Details empty when the layout just follows the type (#272)', async () => {
     renderTab({ ...bareVehicle, wheel_layout: null, effective_wheel_layout: 'four' } as unknown as Vehicle)
     expect(screen.queryByText('wheelLayout.label')).toBeNull()
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(3)
+    await waitForTransferHistory()
   })
 
-  it('the overview shows no stale car layout on a trailer', () => {
+  it('the overview shows no stale car layout on a trailer', async () => {
     // A `dually` from its Car days would read "Dual rear wheels" beside a Tandem tab.
     const dually = { ...bareVehicle, wheel_layout: 'dually' }
     const staleTrailer = { ...dually, vehicle_type: 'FifthWheel', effective_wheel_layout: 'trailer_tandem' }
@@ -178,6 +206,7 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     expect(screen.queryByText('wheelLayout.label')).toBeNull()
     // Details counts as empty too. No Powertrain on a trailer, so Details and Warranty.
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(2)
+    await waitForTransferHistory()
 
     // With something else in Details the grid shows, still without the layout row.
     cleanup()
@@ -185,15 +214,17 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     expect(screen.getByText('Limited')).toBeInTheDocument()
     expect(screen.queryByText('wheelLayout.label')).toBeNull()
     expect(screen.queryByText('wheelLayout.dually')).toBeNull()
+    await waitForTransferHistory()
 
     // The same stored value on a Car is its layout again.
     cleanup()
     renderTab({ ...dually, effective_wheel_layout: 'dually' } as unknown as Vehicle)
     expect(screen.getByText('wheelLayout.label')).toBeInTheDocument()
     expect(screen.getByText('wheelLayout.dually')).toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('shows No wheels on a trailer set to it', () => {
+  it('shows No wheels on a trailer set to it', async () => {
     // Guard, passes at t=0. Mutant: never show a layout row on a trailer.
     renderTab({
       ...bareVehicle,
@@ -205,13 +236,15 @@ describe('VehicleOverviewTab — cards stay addable when the vehicle has no deco
     expect(screen.getByText('wheelLayout.none')).toBeInTheDocument()
     // Only Warranty is empty.
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(1)
+    await waitForTransferHistory()
   })
 
-  it('renders real values rather than the empty line when data exists', () => {
+  it('renders real values rather than the empty line when data exists', async () => {
     renderTab({ ...bareVehicle, trim: 'Limited', cylinders: 4 } as unknown as Vehicle)
     expect(screen.getByText('Limited')).toBeInTheDocument()
     // Details and Powertrain now have data; only Warranty is empty.
     expect(screen.getAllByText('detail.cardEmpty')).toHaveLength(1)
+    await waitForTransferHistory()
   })
 })
 
@@ -224,7 +257,7 @@ describe('VehicleOverviewTab — the three EPA fuel-economy figures', () => {
     fuel_economy_combined_l_per_100km: '9.4160546',
   } as unknown as Vehicle
 
-  it('★ reads the account\'s consumption token, not a system collapsed from volume', () => {
+  it('★ reads the account\'s consumption token, not a system collapsed from volume', async () => {
     // These three sites went through `formatFuelEconomy(l, unitSystem)`, and
     // `unitSystem` is collapsed from VOLUME (spec D8). This account chose
     // litres and MPG, so it was shown all three figures in L/100km: the app
@@ -241,9 +274,10 @@ describe('VehicleOverviewTab — the three EPA fuel-economy figures', () => {
     expect(screen.getByText('28.0 MPG')).toBeInTheDocument()
     expect(screen.getByText('25.0 MPG')).toBeInTheDocument()
     expect(screen.queryByText('11.2 L/100km')).not.toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('★ and the mirror: a gallons account that chose L/100km reads L/100km', () => {
+  it('★ and the mirror: a gallons account that chose L/100km reads L/100km', async () => {
     // Without the mirror, the assertion above is satisfied by anything that
     // always answers MPG.
     auth.user = makeUser({
@@ -257,9 +291,10 @@ describe('VehicleOverviewTab — the three EPA fuel-economy figures', () => {
     expect(screen.getByText('8.40 L/100km')).toBeInTheDocument()
     expect(screen.getByText('9.42 L/100km')).toBeInTheDocument()
     expect(screen.queryByText('21.0 MPG')).not.toBeInTheDocument()
+    await waitForTransferHistory()
   })
 
-  it('never appends a counterpart here, whatever show-both says', () => {
+  it('never appends a counterpart here, whatever show-both says', async () => {
     // `formatPrimary`, not `format`: these are three dense figures in one row
     // and a parenthesised second unit on each is noise. Show-both is a
     // preference about A reading, not about every reading.
@@ -281,5 +316,6 @@ describe('VehicleOverviewTab — the three EPA fuel-economy figures', () => {
     expect(screen.queryByText('21.0 MPG (11.20 L/100km)')).not.toBeInTheDocument()
     expect(screen.queryByText('28.0 MPG (8.40 L/100km)')).not.toBeInTheDocument()
     expect(screen.queryByText('25.0 MPG (9.42 L/100km)')).not.toBeInTheDocument()
+    await waitForTransferHistory()
   })
 })

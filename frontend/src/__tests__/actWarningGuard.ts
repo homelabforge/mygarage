@@ -32,13 +32,10 @@ export const ACT_WARNING_ALLOWLIST: ReadonlySet<string> = new Set([
   'components/brakes/__tests__/BrakeList.test.tsx',
   'components/livelink/settings/__tests__/DeviceRow.test.tsx',
   'components/livelink/settings/__tests__/LiveLinkSettingsNames.test.tsx',
-  'components/modals/__tests__/KeyMgmtModals.test.tsx',
   'components/notifications/__tests__/TelegramConfig.test.tsx',
   'components/tabs/__tests__/LiveLinkLiveTab.test.tsx',
   'components/tabs/__tests__/LiveLinkSessionsTab.test.tsx',
   'components/tabs/__tests__/SettingsSystemTab.test.tsx',
-  'components/vehicle-detail/__tests__/TrailerTowPanel.test.tsx',
-  'components/vehicle-detail/__tests__/VehicleOverviewTab.test.tsx',
   'hooks/__tests__/useUnitPreference.precedence.test.tsx',
   // Races: TireAnalyticsSection's load can land after the test's last wait. Only seen under full-suite load.
   'pages/__tests__/Analytics.consumptionUnits.test.tsx',
