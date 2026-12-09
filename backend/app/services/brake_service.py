@@ -82,6 +82,8 @@ _LOW = (BrakeCondition.DUE_SOON, BrakeCondition.REPLACE_NOW)
 _JUDGED_SETUP = ("brake_type", "min_thickness_mm", "new_thickness_mm")
 #: What a job writes into its corners' measurements, and moves when it moves.
 _JOB_CONTEXT = ("performed_on", "odometer_km", "engine_hours")
+#: The axles a motor vehicle's setup always took, whatever its layout (a boat on none, say).
+_MOTOR_AXLES: frozenset[Axle] = frozenset({"front", "rear"})
 
 
 @dataclass(frozen=True)
@@ -775,8 +777,9 @@ class BrakeService:
         """Save an axle's setup. Measurements of the other brake type stay in history.
 
         Only an axle the vehicle lists: its layout's, or one that still has
-        history. Only a trailer's can be set to no brakes, and a trailer with
-        no brakes takes nothing else.
+        history. A motor vehicle also takes front and rear whatever its layout,
+        as it always has. Only a trailer's can be set to no brakes, and a
+        trailer with no brakes takes nothing else.
         """
         from app.services.auth import get_vehicle_or_403
 
@@ -785,7 +788,7 @@ class BrakeService:
         axes = await self._lock(vin, current_user)
         wheels = await vehicle_wheels(self.db, vin)
         setups, listed, _ = await self._corners(vin, axes, wheels)
-        if axle not in listed:
+        if axle not in listed and (wheels.is_trailer or axle not in _MOTOR_AXLES):
             raise HTTPException(status_code=422, detail=f"This vehicle has no {axle} axle")
         if data.brake_type == "none" and not wheels.is_trailer:
             raise HTTPException(status_code=422, detail=NO_BRAKES_ON_MOTOR_VEHICLE)

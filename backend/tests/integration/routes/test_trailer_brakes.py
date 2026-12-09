@@ -599,6 +599,64 @@ async def test_axle_setup_refuses_an_axle_the_vehicle_lacks(
         await _drop(db_session, trailer)
 
 
+@pytest.mark.parametrize("axle", ["front", "rear"])
+async def test_a_motor_vehicle_on_none_still_takes_front_and_rear_setup(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession, axle: str
+) -> None:
+    # Main saved these whatever the layout, so a boat still does. Its overview
+    # lists no axles all the same, the ruled exception for a motor vehicle on none.
+    vin = await _vehicle(client, auth_headers, "Boat")
+    try:
+        assert (await _overview(client, auth_headers, vin))["axles"] == []
+        saved = await _set_axle(
+            client, auth_headers, vin, axle, "disc", min_thickness_mm="3", new_thickness_mm="10"
+        )
+        assert saved.status_code == 200, saved.text
+        db_session.expire_all()
+        stored = await db_session.execute(
+            select(BrakeAxle.axle, BrakeAxle.brake_type).where(BrakeAxle.vin == vin)
+        )
+        assert stored.all() == [(axle, "disc")]
+
+        # Middle and single were never a motor vehicle's.
+        for other in ("middle", "single"):
+            refused = await _set_axle(client, auth_headers, vin, other, "disc")
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"] == f"This vehicle has no {other} axle"
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_car_on_none_keeps_its_front_axle_while_it_has_history(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    vin = await _vehicle(client, auth_headers, "Car")
+    try:
+        await _log(client, auth_headers, vin, FL={"inner_pad_mm": "8"})
+        await _retype(client, auth_headers, vin, wheel_layout="none")
+        body = await _overview(client, auth_headers, vin)
+        assert _axles(body) == [("front", "disc", False)]
+        assert [(c["position"], c["on_layout"]) for c in body["corners"]] == [("FL", False)]
+    finally:
+        await _drop(db_session, vin)
+
+
+async def test_a_trailer_on_none_takes_no_front_setup(
+    client: AsyncClient, auth_headers: Headers, db_session: AsyncSession
+) -> None:
+    # Guard: only a motor vehicle keeps main's front and rear. Four axles is none.
+    vin = await _vehicle(client, auth_headers, "FifthWheel")
+    try:
+        await _trailer(client, auth_headers, vin, brake_type="Electric", axle_count=4)
+        for axle in ("front", "rear"):
+            refused = await _set_axle(client, auth_headers, vin, axle, "drum")
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"] == f"This vehicle has no {axle} axle"
+        assert await _count(db_session, BrakeAxle, vin) == 0
+    finally:
+        await _drop(db_session, vin)
+
+
 @pytest.mark.parametrize(
     ("vehicle_type", "details", "axle"),
     [
