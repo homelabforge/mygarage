@@ -584,3 +584,37 @@ describe('Analytics: the cost trend key matches its lines', () => {
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 })
+
+describe('Analytics: service cost by category', () => {
+  it('shows service cost by category from the analytics response', async () => {
+    respondWith({
+      ...WITH_FINANCING,
+      cost_analysis: {
+        ...WITH_FINANCING.cost_analysis,
+        service_category_breakdown: [
+          { category: 'Maintenance', amount: '900.00' },
+          { category: 'Upgrades', amount: '300.00' },
+        ],
+      },
+    })
+    renderAnalytics()
+
+    expect(await screen.findByText('vehicle.serviceCostByCategory')).toBeInTheDocument()
+    expect(screen.getAllByTestId('service-category-row')).toHaveLength(2)
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+  })
+
+  it('hides the card for a cached copy without the field', async () => {
+    // Shaped like an offline copy saved before the field existed. The cache feeds
+    // the same state a live answer does, so this renders it the same way.
+    const { service_category_breakdown: _dropped, ...oldCostAnalysis } = WITH_FINANCING.cost_analysis
+    respondWith({ ...WITH_FINANCING, cost_analysis: oldCostAnalysis } as unknown as VehicleAnalytics)
+    renderAnalytics()
+
+    await screen.findByText('vehicle.costByServiceType')
+    expect(screen.queryByText('vehicle.serviceCostByCategory')).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+  })
+})

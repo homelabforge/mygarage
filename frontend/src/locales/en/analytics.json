@@ -224,6 +224,7 @@
     "dueToday": "Due today",
     "daysCount": "{{count}} day(s)",
     "pastMileage": "Past mileage",
+    "serviceCostByCategory": "Service Cost by Category",
     "costByServiceType": "Cost by Service Type",
     "other": "Other",
     "total": "Total",

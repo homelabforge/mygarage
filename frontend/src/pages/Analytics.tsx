@@ -76,6 +76,7 @@ import { keyForFilename, vinForDisplay } from '../utils/vehicleIdentifier'
 import AdvancedStatistics from '../components/AdvancedStatistics'
 import AnalyticsHelpModal from '../components/AnalyticsHelpModal'
 import TireAnalyticsSection from '../components/TireAnalyticsSection'
+import ServiceCategoryBreakdown from '../components/ServiceCategoryBreakdown'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_BG, CHART_GAP_SURFACE, CHART_GRID, ChartTooltipBox, categoryColor, chartLegendText, chartSeries, pieLabelText } from '../components/charts/chartTheme'
 import ExportMenu from '../components/ExportMenu'
 import { Badge } from '../components/ui'
@@ -1087,6 +1088,9 @@ function AnalyticsContent({
           </div>
         </div>
       )}
+
+      {/* Service Cost by Category */}
+      <ServiceCategoryBreakdown rows={cost_analysis.service_category_breakdown} />
 
       {/* Cost Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
