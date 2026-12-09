@@ -469,10 +469,12 @@ class ServiceVisitService:
 
     @staticmethod
     def rederive_service_category(visit: ServiceVisit) -> None:
-        """Bring the stored category back in line with the lines after an add or delete.
+        """Bring the stored category back in line with the lines after one is added or deleted.
 
-        It stays while any line still carries it, so an add or delete never
-        undoes the pick a full update made from its request's order. Otherwise
+        Covers a single add, a delete, and a reminder completed into the visit
+        (which adds its line). It stays while any line still carries it, so
+        none of those ever undoes the pick a full update made from its
+        request's order. Otherwise
         it's the first line's, in id order, that the visit's CHECK takes, and
         with none it's left alone. Needs ``line_items`` loaded, as
         ``price_and_recompute_visit_total`` returns it. No flush, no commit.

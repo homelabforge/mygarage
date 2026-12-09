@@ -18,14 +18,18 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 async def _create(
-    client: AsyncClient, headers: dict[str, str], vin: str, items: list[dict[str, Any]]
+    client: AsyncClient,
+    headers: dict[str, str],
+    vin: str,
+    items: list[dict[str, Any]],
+    *,
+    service_category: str | None = None,
 ) -> dict[str, Any]:
-    """POST a visit with these line items and return its body."""
-    r = await client.post(
-        f"/api/vehicles/{vin}/service-visits",
-        json={"date": "2026-03-01", "line_items": items},
-        headers=headers,
-    )
+    """POST a visit with these line items (and a visit-level category, if given)."""
+    payload: dict[str, Any] = {"date": "2026-03-01", "line_items": items}
+    if service_category is not None:
+        payload["service_category"] = service_category
+    r = await client.post(f"/api/vehicles/{vin}/service-visits", json=payload, headers=headers)
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -95,6 +99,30 @@ async def test_adding_a_line_keeps_an_existing_first_category(
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Maintenance"
+
+
+async def test_adding_a_line_replaces_a_category_no_line_holds(
+    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+) -> None:
+    """A category set on the visit alone, with no line carrying it, gives way to the
+    first categorized line added, as a full update already does."""
+    vin = str(test_vehicle["vin"])
+    body = await _create(
+        client, auth_headers, vin, [{"description": "Wash"}], service_category="Maintenance"
+    )
+    assert body["service_category"] == "Maintenance"
+    assert body["line_items"][0]["category"] is None
+
+    await _add(
+        client,
+        auth_headers,
+        vin,
+        body["id"],
+        {"description": "Exhaust", "category": "Upgrades", "cost": "100.00"},
+    )
+
+    visit = await _get(client, auth_headers, vin, body["id"])
+    assert visit["service_category"] == "Upgrades"
 
 
 async def test_deleting_the_first_categorized_line_moves_the_category_on(
