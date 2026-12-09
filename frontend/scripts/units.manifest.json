@@ -4358,7 +4358,7 @@
     {
       "path": "src/services/vinService.ts",
       "disposition": "no unit behaviour",
-      "digest": "916e7939bb0869cdd0f91ef72060a15180d1ed4323364779aaf336e00cbe7a43",
+      "digest": "de1ef62088a29968b3ce94ef1fa0c13abc7ad9cbec7f2a7719d5c2c172a6cf55",
       "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-11-07 (AutoRef version picker): the corrected scan now matches \"kw\": decodeVersion posts a picked candidate's kw back unchanged as expect_kw, an identity check the backend compares against AutoRef's record. Nothing rendered or converted. Still no unit behaviour."
     },
     {

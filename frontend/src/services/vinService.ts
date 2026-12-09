@@ -19,13 +19,26 @@ export interface VINDecodeOptions {
   country?: string | null
 }
 
+/** A 400 body from /vin/validate, as opposed to some other 400 (stale auth etc). */
+function isVinAnswer(data: unknown): data is VINValidationResponse {
+  return typeof data === 'object' && data !== null && (data as { valid?: unknown }).valid === false
+}
+
 export const vinService = {
   /**
    * Validate a VIN format
    */
   async validate(vin: string): Promise<VINValidationResponse> {
-    const response = await api.get<VINValidationResponse>(`/vin/validate/${vin}`)
-    return response.data
+    try {
+      const response = await api.get<VINValidationResponse>(`/vin/validate/${vin}`)
+      return response.data
+    } catch (err: unknown) {
+      // A bad VIN comes back as a 400 with the reason in the body. That's an
+      // answer, not a failure, so hand it back like a 200.
+      const rejected = (err as { response?: { status?: number; data?: unknown } } | null)?.response
+      if (rejected?.status === 400 && isVinAnswer(rejected.data)) return rejected.data
+      throw err
+    }
   },
 
   /**
