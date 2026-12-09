@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quick Entry logs brakes, notes and spot rentals, opens any of its forms from a `?action=` link and shows when you're offline.
 - The home-screen shortcuts are Fuel, Tire Check, Odometer and Service. Engine Hours left them: Quick Entry offers it to vehicles with an hour meter.
 - With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
+- Trailers, fifth wheels and travel trailers get tire tracking, plus brake tracking when they have brakes, on single, tandem or triple axles set from the trailer's Axles and Brake Type.
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
