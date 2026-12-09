@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.wheel_layouts import (
+    TRAILER_TYPES,
     VehicleWheels,
     WheelLayout,
     default_wheel_layout,
@@ -87,6 +88,10 @@ async def keep_wheel_tabs(db: AsyncSession, vin: str) -> None:
     """
     vehicle = (await db.execute(select(Vehicle).where(Vehicle.vin == vin))).scalar_one_or_none()
     if vehicle is None or vehicle.wheel_layout is not None:
+        return
+    # A trailer's tabs follow its axle count, and it ignores a pinned four anyway.
+    # Four axles or more shows none; set to 1 to 3, the imported rows show again.
+    if vehicle.vehicle_type in TRAILER_TYPES:
         return
     if default_wheel_layout(vehicle.vehicle_type) != "none":
         return
