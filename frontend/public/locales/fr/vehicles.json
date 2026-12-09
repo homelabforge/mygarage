@@ -1591,8 +1591,8 @@
       "RRO": "Arrière droit extérieur",
       "SL": "Gauche",
       "SR": "Droit",
-      "ML": "Milieu gauche",
-      "MR": "Milieu droit",
+      "ML": "Centre gauche",
+      "MR": "Centre droit",
       "SPARE": "Roue de secours"
     },
     "pressure": "Pression",

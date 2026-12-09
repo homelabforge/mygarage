@@ -1775,7 +1775,7 @@
     "logTitle": "Rekod ukuran brek",
     "logHint": "Biarkan penjuru kosong untuk melangkaunya.",
     "nothingToLog": "Isi sekurang-kurangnya satu angka.",
-    "noBrakedAxle": "Tiada gandar pada treler ini mempunyai brek. Ubahnya dalam Susunan gandar.",
+    "noBrakedAxle": "Tiada gandar pada treler ini yang mempunyai brek. Ubahnya dalam Susunan gandar.",
     "logged": "Ukuran brek disimpan",
     "logAction": "menyimpan ukuran brek",
     "odometerWithUnit": "Odometer ({{unit}})",
