@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import delete, select, text, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -38,7 +38,6 @@ from app.models.vehicle import Vehicle
 from app.services import read_budget
 from app.services.brake_service import BrakeService
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
-from app.services.vehicle_lock import lock_vehicle_for_write
 from tests._logged import CaplogOnly, problems
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -937,11 +936,11 @@ class TestParseToken:
 
 
 class TestAFailedBrakeSync:
-    """A type change into a trailer syncs the brakes after the vehicle's own
-    commit. A failed sync rolls back, which expires every row in the session,
-    the user the tax records are written as included."""
+    """A type change into a trailer syncs the brakes in the vehicle's own commit,
+    so a sync that fails takes the type change with it, like any failed vehicle
+    write here: the import fails, and the same import again lands it."""
 
-    async def test_the_ticked_taxes_are_still_created(
+    async def test_the_import_fails_and_a_retry_lands_it(
         self,
         client: AsyncClient,
         auth_headers: dict[str, str],
@@ -953,18 +952,41 @@ class TestAFailedBrakeSync:
         vin = await _create_vehicle(client, auth_headers)
         text = _certificate_text(vin, first_registration="12/03/2023", inspection_due=None)
         text = text.replace("J M1   J.1 VP", "J O1   J.1 REM")
-        failure = SQLAlchemyError("the brake sync fell over")
+        real = BrakeService._sync_axle_reminders
+        calls: list[str] = []
 
-        async def fails(self: BrakeService, vin: str) -> None:
-            # Fails holding the lock, so its transaction has to be ended.
-            await lock_vehicle_for_write(self.db, vin)
-            raise failure
+        async def times_out(self: BrakeService, synced_vin: str, *args: Any, **kwargs: Any) -> None:
+            calls.append(synced_vin)
+            if len(calls) == 1:
+                raise OperationalError(
+                    "UPDATE vehicle_reminders", {}, Exception("canceling statement: lock timeout")
+                )
+            await real(self, synced_vin, *args, **kwargs)
 
-        monkeypatch.setattr(BrakeService, "resync_after_type_change", fails)
+        async def stored() -> tuple[str, int]:
+            async with test_sessionmaker() as fresh:
+                kind = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
+                taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
+                return kind.scalar_one(), len(taxes.all())
+
+        monkeypatch.setattr(BrakeService, "_sync_axle_reminders", times_out)
         with (
             patch(READ_DOCUMENT, new=AsyncMock(return_value=_text_read(text))),
             caplog_only("app.services.vehicle_service"),
         ):
+            failed = await client.post(
+                f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
+                headers=auth_headers,
+                files=_upload(_text_pdf(text)),
+                data={"tax_codes": ["Y.1"]},
+            )
+            assert failed.status_code == 503, failed.text
+            (logged,) = problems(caplog, "app.services.vehicle_service")
+            assert logged.getMessage().startswith(
+                f"Database connection error updating vehicle {vin}"
+            )
+            assert await stored() == ("Car", 0)
+
             r = await client.post(
                 f"/api/vehicles/{vin}/registration-certificate?overwrite=true",
                 headers=auth_headers,
@@ -975,14 +997,8 @@ class TestAFailedBrakeSync:
         body = r.json()
         assert "vehicle_type" in body["applied"]
         assert body["taxes_created"] == ["Y.1"]
-        (logged,) = problems(caplog, "app.services.vehicle_service")
-        assert logged.getMessage() == f"Brake reminder sync failed for {vin}: {failure}"
-
-        async with test_sessionmaker() as fresh:
-            stored = await fresh.execute(select(Vehicle.vehicle_type).where(Vehicle.vin == vin))
-            assert stored.scalar_one() == "Trailer"
-            taxes = await fresh.execute(select(TaxRecord.tax_type).where(TaxRecord.vin == vin))
-            assert len(taxes.all()) == 1
+        assert calls == [vin, vin]
+        assert await stored() == ("Trailer", 1)
 
 
 class TestTheVehicleChangesDuringTheRead:
@@ -1008,14 +1024,14 @@ class TestTheVehicleChangesDuringTheRead:
                 await other.commit()
             return _text_read(text_)
 
-        real_sync = BrakeService.resync_after_type_change
+        real_sync = BrakeService.sync_after_type_change
         synced: list[str] = []
 
-        async def recorded(self: BrakeService, synced_vin: str) -> None:
+        async def recorded(self: BrakeService, synced_vin: str, *args: Any) -> None:
             synced.append(synced_vin)
-            await real_sync(self, synced_vin)
+            await real_sync(self, synced_vin, *args)
 
-        monkeypatch.setattr(BrakeService, "resync_after_type_change", recorded)
+        monkeypatch.setattr(BrakeService, "sync_after_type_change", recorded)
         with patch(READ_DOCUMENT, new=read_while_retyped):
             r = await client.post(
                 f"/api/vehicles/{vin}/registration-certificate?overwrite=true",

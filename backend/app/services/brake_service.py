@@ -678,35 +678,56 @@ class BrakeService:
         wheels = await vehicle_wheels(self.db, vin)
         if not wheels.is_trailer:
             return
-        await self._sync_without_news(vin, wheels)
+        await self._sync_stored(vin, wheels)
 
-    async def resync_after_type_change(self, vin: str) -> None:
-        """Bring the axle reminders in step after the vehicle became, or stopped being, a trailer.
+    async def low_axles(self, vin: str) -> frozenset[Axle]:
+        """The axles with a LOW corner, as stored now. No lock, no commit.
 
-        For the vehicle PUT, after its own commit: takes the vehicle lock,
-        syncs every axle for whatever the vehicle is now (no pad news, as in
-        `sync_trailer_brakes`, and a motor vehicle gets the motor rules), then
-        commits. Raises on failure; the caller logs it, since the type change
-        is already saved.
+        The vehicle PUT reads it under the vehicle lock before a type change
+        lands, for `sync_after_type_change`.
         """
-        await lock_vehicle_for_write(self.db, vin)
-        await self._sync_without_news(vin, await vehicle_wheels(self.db, vin))
-        await self.db.commit()
+        wheels = await vehicle_wheels(self.db, vin)
+        _, _, corners = await self._corners(vin, await self._stored_axes(vin), wheels)
+        return frozenset(AXLE_OF[c.position] for c in corners if c.condition in _LOW)
 
-    async def _sync_without_news(self, vin: str, wheels: VehicleWheels) -> None:
-        """Every axle's reminder from what's stored now, with no pad news. No lock, no commit.
+    async def sync_after_type_change(self, vin: str, low_before: Collection[Axle]) -> None:
+        """Bring the axle reminders in step with a flushed change into or out of a trailer.
 
-        The vehicle row is read fresh, since a copy the session already holds
-        can predate the caller's lock.
+        No lock, no commit: the vehicle PUT holds the vehicle lock and commits
+        the type with this, so a sync that fails fails the save and the same
+        PUT can just go again. Every axle is synced for whatever the vehicle is
+        now, and a motor vehicle gets the motor rules.
+
+        The type change judges every corner again (a trailer has no odometer,
+        so no projection), so an axle it took out of LOW has news, and its
+        reminder closes once a corner reads OK. That's `low_before`, read
+        before the change landed. An axle that wasn't LOW has none: its
+        reminder is pending for something the type didn't touch, like a low
+        figure that was deleted.
+        """
+        await self._sync_stored(vin, await vehicle_wheels(self.db, vin), evidence=low_before)
+
+    async def _stored_axes(self, vin: str) -> VehicleAxes:
+        """The vehicle's axes off its row, read fresh: a copy the session holds can predate the lock.
+
+        Refreshes the session's Vehicle too, so the caller flushes first.
         """
         vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
         assert vehicle is not None, "vehicle_wheels just found it"
-        axes = VehicleAxes.for_vehicle(
+        return VehicleAxes.for_vehicle(
             vehicle.usage_unit, vehicle.secondary_usage_enabled, vehicle_type=vehicle.vehicle_type
         )
-        setups, listed, corners = await self._corners(vin, axes, wheels)
+
+    async def _sync_stored(
+        self, vin: str, wheels: VehicleWheels, *, evidence: Collection[Axle] = ()
+    ) -> None:
+        """Every axle's reminder from what's stored now. No lock, no commit.
+
+        No pad news unless the caller brings some (`evidence`).
+        """
+        setups, listed, corners = await self._corners(vin, await self._stored_axes(vin), wheels)
         await self._sync_axle_reminders(
-            vin, wheels, setups, listed, corners, evidence=(), raise_only=False
+            vin, wheels, setups, listed, corners, evidence=evidence, raise_only=False
         )
 
     async def refresh_reminders(self) -> None:

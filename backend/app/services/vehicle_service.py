@@ -18,6 +18,8 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import VehicleCreate, VehicleUpdate
 from app.services.attachment_cleanup import purge_vehicle_attachments, unlink_contained
+from app.services.brake_service import BrakeService
+from app.services.brake_wear import Axle
 from app.services.hours_service import set_manual_current_hours
 from app.services.vehicle_lock import lock_vehicle_for_write
 from app.utils.logging_utils import sanitize_for_log
@@ -177,32 +179,12 @@ class VehicleService:
         """Hand the vehicle to the inspection engine after its own commit (#211).
 
         A failed or deferred sync logs and rolls back, which expires the saved
-        vehicle, and the response and the brake sync still read it, so it's
-        reloaded then.
+        vehicle, and the response still reads it, so it's reloaded then.
         """
         from app.services.inspection_schedule_service import resync_vehicle
 
         await resync_vehicle(self.db, vehicle.vin, force_reactivate=force_reactivate)
         await refresh_if_expired(self.db, vehicle)
-
-    async def _resync_brakes(self, vehicle: Vehicle) -> None:
-        """Bring the brake reminders in step after a type change into or out of a trailer.
-
-        Runs after the vehicle's own commit, in its own transaction. A failure
-        only logs, since the type change is already saved.
-        """
-        from app.services.brake_service import BrakeService
-
-        vin = vehicle.vin
-        try:
-            await BrakeService(self.db).resync_after_type_change(vin)
-        except Exception as e:
-            await self.db.rollback()
-            logger.error(
-                "Brake reminder sync failed for %s: %s", sanitize_for_log(vin), sanitize_for_log(e)
-            )
-            # The rollback expired the saved vehicle, and the response still reads it.
-            await self.db.refresh(vehicle)
 
     async def create_vehicle(
         self, vehicle_data: VehicleCreate, current_user: User | None
@@ -336,10 +318,22 @@ class VehicleService:
             # OWNER-only (D-2): a write-share may add child records but must not
             # mutate the vehicle row itself.
             vehicle = await get_vehicle_for_owner_or_403(vin, current_user, self.db)
-            old_type = vehicle.vehicle_type
 
             # Update fields (only fields explicitly present in the payload)
             update_data = vehicle_data.model_dump(exclude_unset=True)
+            # Into or out of a trailer moves the brakes, so the reminders land in
+            # the same commit as the type. A failed sync fails the save, and the
+            # same PUT can just go again. A motor-only change never gets here.
+            brakes: BrakeService | None = None
+            low_before: frozenset[Axle] = frozenset()
+            if _type_change_moves_brakes(
+                vehicle.vehicle_type, update_data.get("vehicle_type", vehicle.vehicle_type)
+            ):
+                await lock_vehicle_for_write(self.db, vin)
+                brakes = BrakeService(self.db)
+                # Reads the row fresh, so the old type below is the one under the lock.
+                low_before = await brakes.low_axles(vin)
+            old_type = vehicle.vehicle_type
             # R2-H1: current_hours is retired as a source-of-truth column write —
             # pop it out of the setattr dict (exclude_unset means an omitted
             # current_hours does nothing) and route a submitted value into the
@@ -365,6 +359,9 @@ class VehicleService:
                 await set_manual_current_hours(
                     self.db, vehicle.vin, submitted_current_hours, commit=False
                 )
+            if brakes is not None and _type_change_moves_brakes(old_type, vehicle.vehicle_type):
+                await self.db.flush()
+                await brakes.sync_after_type_change(vehicle.vin, low_before)
 
             await self.db.commit()
             await self.db.refresh(vehicle)
@@ -378,8 +375,6 @@ class VehicleService:
                 await self._resync_inspection(vehicle, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
                 await self._resync_inspection(vehicle, force_reactivate=False)
-            if _type_change_moves_brakes(old_type, vehicle.vehicle_type):
-                await self._resync_brakes(vehicle)
 
             return vehicle
 

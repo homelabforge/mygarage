@@ -800,7 +800,7 @@ class TestAFailedInspectionSyncKeepsTheSave:
         caplog_only: CaplogOnly,
         vehicle_type: str,
     ) -> None:
-        # A FifthWheel also runs the brake sync after it, off the same vehicle.
+        # A FifthWheel also syncs its brakes, in the save itself, before this sync.
         vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
         created = await client.post(
             "/api/vehicles",
