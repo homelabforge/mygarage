@@ -157,6 +157,36 @@ def negative_base_total_visit() -> ServiceVisit:
     )
 
 
+def near_cancelling_bases_visit() -> ServiceVisit:
+    return make_visit(
+        "Maintenance", line("Maintenance", "10.00"), line("Upgrades", "-9.99"), tax="5.00"
+    )
+
+
+def mixed_sign_visit() -> ServiceVisit:
+    return make_visit(
+        "Maintenance",
+        line("Maintenance", "10.00"),
+        line("Upgrades", "10.00"),
+        line("Upgrades", "-19.99"),
+        tax="2.00",
+    )
+
+
+def two_upgrades_lines_visit() -> ServiceVisit:
+    return make_visit(
+        "Upgrades",
+        line("Maintenance", "10.00"),
+        line("Upgrades", "10.00"),
+        line("Upgrades", "10.00"),
+        tax="1.00",
+    )
+
+
+def blank_line_visit() -> ServiceVisit:
+    return make_visit("Maintenance", line("Maintenance", None))
+
+
 ALL_VISITS = [
     single_category_visit,
     mixed_visit,
@@ -174,6 +204,10 @@ ALL_VISITS = [
     lineless_zero_visit,
     cancelling_bases_visit,
     negative_base_total_visit,
+    near_cancelling_bases_visit,
+    mixed_sign_visit,
+    two_upgrades_lines_visit,
+    blank_line_visit,
 ]
 
 
@@ -268,12 +302,44 @@ def test_a_lineless_zero_visit_still_has_its_share() -> None:
 def test_bases_that_cancel_out_do_not_divide_by_zero() -> None:
     v = cancelling_bases_visit()
     assert sum(s.amount for s in split_visit_cost(v)) == v.calculated_total_cost == Decimal("5.00")
+    assert amounts(v) == [("Maintenance", Decimal("15.00")), ("Upgrades", Decimal("-10.00"))]
 
 
-def test_a_negative_base_total_puts_the_extras_on_the_anchor() -> None:
-    # Spreading over a negative total would flip the signs, so the anchor takes it all.
+def test_a_negative_line_gets_none_of_the_extras() -> None:
+    # Only lines that cost something carry the extras, whatever the signed total is.
     v = negative_base_total_visit()
     assert amounts(v) == [("Maintenance", Decimal("6.00")), ("Upgrades", Decimal("-10.00"))]
+
+
+def test_bases_that_nearly_cancel_do_not_blow_up_the_shares() -> None:
+    # Weighting by the signed total (0.01) used to hand out thousands each way.
+    v = near_cancelling_bases_visit()
+    assert amounts(v) == [("Maintenance", Decimal("15.00")), ("Upgrades", Decimal("-9.99"))]
+    assert sum(s.amount for s in split_visit_cost(v)) == v.calculated_total_cost == Decimal("5.01")
+
+
+def test_extras_spread_over_the_positive_lines_only() -> None:
+    # Two positive lines, so the anchor's leftover can't hide a bad denominator.
+    v = mixed_sign_visit()
+    assert amounts(v) == [
+        ("Maintenance", Decimal("11.00")),
+        ("Upgrades", Decimal("11.00")),
+        ("Upgrades", Decimal("-19.99")),
+    ]
+
+
+def test_the_anchor_is_the_first_of_several_lines_in_the_visit_category() -> None:
+    # Each line gets 0.33 and the leftover cent goes to line 2, not line 3.
+    shares = split_visit_cost(two_upgrades_lines_visit())
+    assert [(s.line_item_id, s.category, s.amount) for s in shares] == [
+        (1, "Maintenance", Decimal("10.33")),
+        (2, "Upgrades", Decimal("10.34")),
+        (3, "Upgrades", Decimal("10.33")),
+    ]
+
+
+def test_zero_amounts_keep_their_cents() -> None:
+    assert [str(s.amount) for s in split_visit_cost(blank_line_visit())] == ["0.00"]
 
 
 def test_shares_carry_their_line_ids_in_line_order() -> None:

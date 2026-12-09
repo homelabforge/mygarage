@@ -20,6 +20,7 @@ SERVICE_CATEGORY_ORDER: tuple[ServiceCategory, ...] = (
 )
 
 _CENT = Decimal("0.01")
+_ZERO = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -39,20 +40,20 @@ def visit_category(visit: ServiceVisit) -> ServiceCategory:
 
 def _line_base(line: ServiceLineItem) -> Decimal:
     """The line's own cost plus what its supplies cost at the time."""
-    base = line.cost or Decimal(0)
+    base = line.cost or _ZERO
     for usage in line.supply_usages:
-        base += usage.cost_snapshot or Decimal(0)
+        base += usage.cost_snapshot or _ZERO
     return base
 
 
 def split_visit_cost(visit: ServiceVisit) -> list[CostShare]:
     """Split `calculated_total_cost` into one share per line, in line order.
 
-    Tax, shop supplies and misc fees spread over the lines by their base, rounded
-    down to the cent, and the leftover cents land on the anchor line: the first
-    one in the visit's category, else the first line. The shares always add up to
-    the visit total. A visit with no lines is one share in the visit's category.
-    Needs `line_items` and their `supply_usages` loaded.
+    Tax, shop supplies and misc fees spread over the lines that cost more than
+    zero, by their base, rounded down to the cent. The leftover cents land on the
+    anchor line: the first one in the visit's category, else the first line. The
+    shares always add up to the visit total. A visit with no lines is one share
+    in the visit's category. Needs `line_items` and their `supply_usages` loaded.
     """
     category = visit_category(visit)
     lines = visit.line_items
@@ -64,23 +65,23 @@ def split_visit_cost(visit: ServiceVisit) -> list[CostShare]:
     ]
     bases = [_line_base(line) for line in lines]
     extras = (
-        (visit.tax_amount or Decimal(0))
-        + (visit.shop_supplies or Decimal(0))
-        + (visit.misc_fees or Decimal(0))
+        (visit.tax_amount or _ZERO) + (visit.shop_supplies or _ZERO) + (visit.misc_fees or _ZERO)
     )
 
-    # Bases that sum to zero or less (all $0, or an old negative import) get no
-    # proportional share; the anchor takes all the extras instead.
-    total_base = sum(bases, Decimal(0))
-    if total_base > 0:
+    # Only lines that cost something carry the extras, so an old negative import
+    # can't blow the shares up. Nothing positive at all? The anchor takes the lot.
+    weights = [max(base, _ZERO) for base in bases]
+    positive_total = sum(weights, _ZERO)
+    if positive_total > 0:
         shares = [
-            (extras * base / total_base).quantize(_CENT, rounding=ROUND_DOWN) for base in bases
+            (extras * weight / positive_total).quantize(_CENT, rounding=ROUND_DOWN)
+            for weight in weights
         ]
     else:
-        shares = [Decimal(0) for _ in bases]
+        shares = [_ZERO for _ in bases]
 
     anchor = categories.index(category) if category in categories else 0
-    shares[anchor] += extras - sum(shares, Decimal(0))
+    shares[anchor] += extras - sum(shares, _ZERO)
 
     return [
         CostShare(line_item_id=line.id, category=line_category, amount=base + share)
@@ -90,7 +91,7 @@ def split_visit_cost(visit: ServiceVisit) -> list[CostShare]:
 
 def category_totals(visits: Iterable[ServiceVisit]) -> dict[ServiceCategory, Decimal]:
     """Sum the visits' shares per category: every category, in the garage page's order."""
-    totals: dict[ServiceCategory, Decimal] = dict.fromkeys(SERVICE_CATEGORY_ORDER, Decimal("0.00"))
+    totals: dict[ServiceCategory, Decimal] = dict.fromkeys(SERVICE_CATEGORY_ORDER, _ZERO)
     for visit in visits:
         for share in split_visit_cost(visit):
             totals[share.category] += share.amount
