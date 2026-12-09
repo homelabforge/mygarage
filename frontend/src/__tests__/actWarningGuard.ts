@@ -154,8 +154,22 @@ export function isActWarningGuardInstalled(): boolean {
  * sees every line as it's printed, for a helper that checks them itself.
  */
 export function silenceConsoleError(keep?: (args: unknown[]) => void): MockInstance<typeof console.error> {
-  return vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    recordIfActWarning(args)
+  const spy = vi.spyOn(console, 'error')
+  // A test can swap what the spy does later, with mockReturnValue or
+  // vi.mocked(console.error) too, since those go through these. Each swap still
+  // feeds the guard first.
+  const feeding = (impl: (...args: unknown[]) => unknown) =>
+    function (this: unknown, ...args: unknown[]): unknown {
+      recordIfActWarning(args)
+      return impl.apply(this, args)
+    }
+  const swap = spy.mockImplementation.bind(spy)
+  const swapOnce = spy.mockImplementationOnce.bind(spy)
+  const swapFor = spy.withImplementation.bind(spy)
+  spy.mockImplementation = (impl) => swap(feeding(impl))
+  spy.mockImplementationOnce = (impl) => swapOnce(feeding(impl))
+  spy.withImplementation = ((impl, callback) => swapFor(feeding(impl), callback)) as typeof spy.withImplementation
+  return spy.mockImplementation((...args: unknown[]) => {
     keep?.(args)
   })
 }

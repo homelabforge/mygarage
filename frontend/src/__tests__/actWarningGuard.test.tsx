@@ -62,22 +62,26 @@ const anyOf = (...forms: RegExp[]): RegExp => new RegExp(forms.map((f) => f.sour
 // Ways to swap console.error out from under the guard. An alias (const c = console)
 // is beyond any regex, so this only catches the plain forms.
 const RAW_CONSOLE = anyOf(
-  /spyOn\(\s*(?:[\w.]+\.)?console\s*,\s*['"`]error['"`]/,
-  /defineProperty\(\s*(?:[\w.]+\.)?console\b/,
-  /defineProperty\(\s*[\w.]+\s*,\s*['"`]console['"`]/,
-  /console\s*(?:\.\s*error|\[\s*['"`]error['"`]\s*\])\s*=(?!=)/,
+  /spyOn\(\s*[^,]*\bconsole\b[^,]*,\s*['"`]error['"`]/,
+  /(?:definePropert(?:y|ies)|Reflect\.set)\(\s*[^,]*\bconsole\b[^,]*,/,
+  /(?:defineProperty|Reflect\.set)\(\s*[^,]+,\s*['"`]console['"`]/,
+  /console\s*(?:\.\s*error|\[\s*['"`]error['"`]\s*\])\s*(?:&&|\|\||\?\?)?=(?!=)/,
   /Object\.assign\(\s*(?:[\w.]+\.)?console\b/,
-  /\bconsole\s*=(?!=)/,
-  /\[\s*['"`]console['"`]\s*\]\s*=(?!=)/,
+  /\bconsole\s*(?:&&|\|\||\?\?)?=(?!=)/,
+  /\[\s*['"`]console['"`]\s*\]\s*(?:&&|\|\||\?\?)?=(?!=)/,
   /stubGlobal\(\s*['"`]console['"`]/,
+  // console as a key in an object literal, as Object.assign or defineProperties take it.
+  /(?:[{,]|\n)\s*['"`]?console['"`]?\s*:/,
 )
 
 // Ways to turn the act environment off, which leaves React nothing to warn about.
 const ACT_ENV_WRITE = anyOf(
-  /IS_REACT_ACT_ENVIRONMENT['"`]?\s*\]?\s*=(?!=)/,
+  /IS_REACT_ACT_ENVIRONMENT['"`]?\s*\]?\s*(?:&&|\|\||\?\?)?=(?!=)/,
   /stubGlobal\(\s*['"`]IS_REACT_ACT_ENVIRONMENT['"`]/,
-  /defineProperty\(\s*[\w.]+\s*,\s*['"`]IS_REACT_ACT_ENVIRONMENT['"`]/,
-  /Object\.assign\([^)]*\bIS_REACT_ACT_ENVIRONMENT\s*:/,
+  /(?:defineProperty|deleteProperty|Reflect\.set)\(\s*[^,]+,\s*['"`]IS_REACT_ACT_ENVIRONMENT['"`]/,
+  /\bdelete\s+[^;\n]*\bIS_REACT_ACT_ENVIRONMENT/,
+  // The flag as a key in an object literal, as Object.assign or defineProperties take it.
+  /(?:[{,]|\n)\s*['"`]?IS_REACT_ACT_ENVIRONMENT['"`]?\s*:/,
 )
 
 // Each match as file:line. It runs over the whole file, so a call split over lines still counts.
@@ -118,7 +122,8 @@ describe('isActWarning', () => {
 })
 
 // it.fails turns any failure into a pass, the guard's included, so its warnings
-// go to the file check. The afterAll here runs just ahead of setup's and takes them.
+// go to the file check. The afterAll here runs as soon as this describe is done
+// and takes them, before the next describe's tests start.
 describe('an it.fails test', () => {
   afterAll(() => {
     expect(() => checkFileActWarnings()).toThrow(
@@ -151,6 +156,23 @@ describe('the act-warning guard', () => {
     spy.mockRestore()
 
     expect(() => checkTestActWarnings()).toThrow(/^1 act\(\) warning in/)
+  })
+
+  it('keeps feeding the guard when a test swaps what the silenced console does', async () => {
+    const spy = silenceConsoleError()
+    const swaps = [
+      () => spy.mockImplementation(() => {}),
+      () => spy.mockImplementationOnce(() => {}),
+      () => vi.mocked(console.error).mockReturnValue(undefined),
+    ]
+    for (const swap of swaps) {
+      swap()
+      await updateOutsideAct()
+    }
+    await spy.withImplementation(() => {}, updateOutsideAct)
+    spy.mockRestore()
+
+    expect(() => checkTestActWarnings()).toThrow(/^4 act\(\) warnings in/)
   })
 
   it('reports a warning once', async () => {
@@ -316,6 +338,13 @@ describe('the act-warning guard', () => {
       'window.console = quiet',
       "globalThis['console'] = quiet",
       "vi.stubGlobal('console', quiet)",
+      'console.error &&= vi.fn()',
+      "vi.spyOn(globalThis.console as Console, 'error')",
+      'Object.defineProperties(console, { error: { value: vi.fn() } })',
+      "Reflect.set(console, 'error', vi.fn())",
+      "Reflect.set(globalThis, 'console', quiet)",
+      'Object.assign(globalThis, { console: quiet })',
+      'Object.assign(window, {\n  ...rest,\n  console: quiet,\n})',
     ]
     const envForms = [
       `globalThis.${ENV} = false`,
@@ -323,6 +352,13 @@ describe('the act-warning guard', () => {
       `vi.stubGlobal('${ENV}', false)`,
       `Object.defineProperty(globalThis, '${ENV}', { value: false })`,
       `Object.assign(globalThis, { ${ENV}: false })`,
+      `Object.assign(globalThis, { a: f(1), ${ENV}: false })`,
+      `Object.defineProperties(globalThis, { ${ENV}: { value: false } })`,
+      `globalThis.${ENV} &&= false`,
+      `delete globalThis.${ENV}`,
+      `delete (globalThis as { ${ENV}?: boolean }).${ENV}`,
+      `Reflect.deleteProperty(globalThis, '${ENV}')`,
+      `Reflect.set(globalThis, '${ENV}', false)`,
     ]
     const missed = [
       ...consoleForms.filter((form) => hits(RAW_CONSOLE, 'form', form).length === 0),
@@ -332,5 +368,7 @@ describe('the act-warning guard', () => {
     // Reading or comparing them is fine.
     expect(hits(RAW_CONSOLE, 'form', 'if (console.error !== guard) print(console.error)')).toEqual([])
     expect(hits(ACT_ENV_WRITE, 'form', `if (globalThis.${ENV} === true) run()`)).toEqual([])
+    expect(hits(RAW_CONSOLE, 'form', 'const out = quiet ? console : fallback')).toEqual([])
+    expect(hits(ACT_ENV_WRITE, 'form', `const flag = (globalThis as { ${ENV}?: unknown }).${ENV}`)).toEqual([])
   })
 })
