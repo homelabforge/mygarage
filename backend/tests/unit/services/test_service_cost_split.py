@@ -5,11 +5,14 @@ lines and their supply usages.
 """
 
 from decimal import Decimal
+from typing import get_args
 
 import pytest
 
+from app.constants.service_vocab import ServiceCategory
 from app.models import ServiceLineItem, ServiceVisit, SupplyUsage
 from app.services.analytics_service.categories import (
+    SERVICE_CATEGORY_ORDER,
     CostShare,
     category_totals,
     split_visit_cost,
@@ -289,3 +292,9 @@ def test_category_totals_has_every_category_in_order() -> None:
     assert list(totals) == ["Maintenance", "Upgrades", "Inspection", "Collision", "Detailing"]
     assert totals["Upgrades"] == Decimal("20.66") + Decimal("15.00")
     assert totals["Inspection"] == Decimal("0.00")
+
+
+def test_the_category_order_covers_the_vocabulary_once_each() -> None:
+    # A new category without a spot here would KeyError in category_totals.
+    assert set(SERVICE_CATEGORY_ORDER) == set(get_args(ServiceCategory))
+    assert len(SERVICE_CATEGORY_ORDER) == len(set(SERVICE_CATEGORY_ORDER))
