@@ -373,6 +373,11 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
      An older response without the flags reads as distance only. */
   const tracksDistance = data?.tracks_distance ?? true
   const tracksHours = data?.tracks_hours ?? false
+  /* A trailer takes neither, so there's no distance on a tire and nothing to
+     project wear from. Its cards leave those rows out but keep replace now. */
+  const tracksUsage = tracksDistance || tracksHours
+  const showsWearRow = (tire: Tire): boolean =>
+    tracksUsage || wearStatusOf(tire) === 'at_or_below_minimum'
 
   /* Each axis's key only when the vehicle takes it, so a distance vehicle's payloads stay as they were. */
   const odometerKey = <K extends string>(
@@ -1221,29 +1226,37 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
               <dd className="font-mono">
                 {tire.pressure_kpa != null ? u.pressure.format(num(tire.pressure_kpa)) : '—'}
               </dd>
-              <dt className="text-text-mute">{t('tireList.projection')}</dt>
-              <dd className="font-mono text-xs">{wearSummary(tire)}</dd>
+              {showsWearRow(tire) && (
+                <>
+                  <dt className="text-text-mute">{t('tireList.projection')}</dt>
+                  <dd className="font-mono text-xs">{wearSummary(tire)}</dd>
+                </>
+              )}
               {/* Distance on tire belongs on the MOUNTED card, not only on the
                   stored one. It is the number this whole release exists to
                   make correct, and leaving it off the card people actually
                   look at made the feature invisible on real data. */}
-              <dt className="text-text-mute">
-                {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
-              </dt>
-              <dd className="flex items-center gap-2 font-mono text-xs">
-                <span>{distanceSummary(tire)}</span>
-                {/* "Add an odometer to this tire's mount" was an instruction
-                    with no control behind it until v3.4.0. This is the control. */}
-                {needsFix(tire) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setHistoryTireId(tire.id)}
-                  >
-                    {t('tireList.fix')}
-                  </Button>
-                )}
-              </dd>
+              {tracksUsage && (
+                <>
+                  <dt className="text-text-mute">
+                    {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
+                  </dt>
+                  <dd className="flex items-center gap-2 font-mono text-xs">
+                    <span>{distanceSummary(tire)}</span>
+                    {/* "Add an odometer to this tire's mount" was an instruction
+                        with no control behind it until v3.4.0. This is the control. */}
+                    {needsFix(tire) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setHistoryTireId(tire.id)}
+                      >
+                        {t('tireList.fix')}
+                      </Button>
+                    )}
+                  </dd>
+                </>
+              )}
               <dt className="text-text-mute">{t('tireList.mountedOn')}</dt>
               <dd className="font-mono text-xs">{mountedLine(tire)}</dd>
             </dl>
@@ -1322,21 +1335,25 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <dd className="font-mono">
                     {tire.tread_depth_mm != null ? u.tread.format(num(tire.tread_depth_mm)) : '—'}
                   </dd>
-                  <dt className="text-text-mute">
-                    {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
-                  </dt>
-                  <dd className="flex items-center gap-2 font-mono">
-                    <span>{distanceSummary(tire)}</span>
-                    {needsFix(tire) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setHistoryTireId(tire.id)}
-                      >
-                        {t('tireList.fix')}
-                      </Button>
-                    )}
-                  </dd>
+                  {tracksUsage && (
+                    <>
+                      <dt className="text-text-mute">
+                        {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
+                      </dt>
+                      <dd className="flex items-center gap-2 font-mono">
+                        <span>{distanceSummary(tire)}</span>
+                        {needsFix(tire) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setHistoryTireId(tire.id)}
+                          >
+                            {t('tireList.fix')}
+                          </Button>
+                        )}
+                      </dd>
+                    </>
+                  )}
                 </dl>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -1391,10 +1408,14 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <dd className="font-mono">
                     {tire.tread_depth_mm != null ? u.tread.format(num(tire.tread_depth_mm)) : '—'}
                   </dd>
-                  <dt className="text-text-mute">
-                    {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
-                  </dt>
-                  <dd className="font-mono">{distanceSummary(tire)}</dd>
+                  {tracksUsage && (
+                    <>
+                      <dt className="text-text-mute">
+                        {tire.usage_axis === 'hours' ? t('tireList.hoursOnTire') : t('tireList.distanceOnTire')}
+                      </dt>
+                      <dd className="font-mono">{distanceSummary(tire)}</dd>
+                    </>
+                  )}
                 </dl>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="ghost" onClick={() => setHistoryTireId(tire.id)}>

@@ -1049,19 +1049,21 @@ describe('TireList on a trailer', () => {
     useDeleteTireMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
   })
 
-  it('a trailer tire says there is no odometer and offers no fix', () => {
+  it('a trailer tire has no wear estimate or distance row, and offers no fix', () => {
+    // No odometer, so nothing to put in either row. The English render is in TireList.trailerCard.
     show([trailerTire()])
-    expect(row('tireList.projection')).toBe('tireList.wear.usageNotTracked')
-    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.usageNotTracked')
+    expect(screen.queryByText('tireList.projection')).toBeNull()
+    expect(screen.queryByText('tireList.distanceOnTire')).toBeNull()
     expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
     // The mount line is the date, with no "odometer unknown" after it.
     expect(row('tireList.mountedOn')).toBe(formatDateForDisplay('2026-05-02'))
     expect(screen.queryByText(/mountedDateOnly|mountedUnknown|odometerUnknown/)).toBeNull()
   })
 
-  it('a stored trailer tire says so too', () => {
+  it('a stored trailer tire has no distance row either', () => {
     show([trailerTire({ position: null, mount_periods: [{ ...OPEN, dismounted_on: '2026-09-01' }] })])
-    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.usageNotTracked')
+    expect(screen.getByText('tireList.tread')).toBeInTheDocument()
+    expect(screen.queryByText('tireList.distanceOnTire')).toBeNull()
     expect(screen.queryByRole('button', { name: 'tireList.fix' })).toBeNull()
   })
 
@@ -1079,13 +1081,13 @@ describe('TireList on a trailer', () => {
     expect(row('tireList.mountedOn')).toBe(line)
   })
 
-  it('a trailer tire keeps its thickness statuses', () => {
-    // Guard, passes before the change: the line follows the status, not the vehicle.
+  it('a trailer tire keeps replace now', () => {
+    // Guard: the one wear line a trailer still gets. Distance stays off, even with no periods.
     show([
       trailerTire({ wear_status: 'at_or_below_minimum', distance_status: 'no_periods', mount_periods: [] }),
     ])
     expect(row('tireList.projection')).toBe('tireList.wear.replaceNow')
-    expect(row('tireList.distanceOnTire')).toBe('tireList.distance.noPeriods')
+    expect(screen.queryByText('tireList.distanceOnTire')).toBeNull()
   })
 
   it('a status this build does not know still shows the figure the server sent', () => {

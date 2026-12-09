@@ -18,6 +18,13 @@ interface BrakeCornerCardProps {
   onHistory: () => void
 }
 
+/* What the wear row says on a trailer when there's no estimate: that there's
+   none, or to measure for one. Neither helps without an odometer. */
+const NO_ESTIMATE_ON_A_TRAILER: ReadonlySet<BrakeCorner['wear_status']> = new Set([
+  'usage_not_tracked',
+  'replaced_not_measured',
+])
+
 /** A pad's tone: at or below the minimum, inside the due-soon band, or fine. */
 function meterTone(value: number, axle: BrakeAxle): ProgressMeterTone {
   if (value <= Number(axle.min_thickness_mm)) return 'danger'
@@ -45,6 +52,8 @@ export default function BrakeCornerCard({
   // A no-brake axle's corner is only listed for its history: no limits, rotor or drum, and nothing to log.
   const braked = corner.brake_type !== 'none'
   const full = Number(axle.new_thickness_mm)
+  const showsWear =
+    overview.tracks_distance || overview.tracks_hours || !NO_ESTIMATE_ON_A_TRAILER.has(corner.wear_status)
 
   /* `on` is when that pad was last measured. A one-pad check keeps the other
      pad's last figure, which can be older than the corner's last measurement. */
@@ -134,8 +143,12 @@ export default function BrakeCornerCard({
             </dd>
           </>
         )}
-        <dt className="text-text-mute">{t('brakes.wearEstimate')}</dt>
-        <dd className="font-mono text-xs">{text.wearSummary(corner, overview)}</dd>
+        {showsWear && (
+          <>
+            <dt className="text-text-mute">{t('brakes.wearEstimate')}</dt>
+            <dd className="font-mono text-xs">{text.wearSummary(corner, overview)}</dd>
+          </>
+        )}
         <dt className="text-text-mute">{t('brakes.lastMeasured')}</dt>
         <dd className="font-mono text-xs">{text.measuredLine(corner, overview)}</dd>
       </dl>
