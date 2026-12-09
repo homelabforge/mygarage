@@ -1,27 +1,11 @@
 import { expect, vi, type MockInstance } from 'vitest'
-import { relative, resolve, sep } from 'node:path'
+import { relative, resolve } from 'node:path'
 
 // Fails a test on any React act() warning. setup.ts installs it and runs the
 // checks; a warning printed while a test runs fails that test, and one printed
 // with no test running fails the file.
 
 const SRC = resolve(__dirname, '..')
-
-// Files that still print act() warnings, relative to src/. Each cleanup task
-// takes its files off; nothing new goes on.
-export const ACT_WARNING_ALLOWLIST: ReadonlySet<string> = new Set([
-  'components/notifications/__tests__/TelegramConfig.test.tsx',
-  'components/tabs/__tests__/SettingsSystemTab.test.tsx',
-  'hooks/__tests__/useUnitPreference.precedence.test.tsx',
-  // Races: TireAnalyticsSection's load can land after the test's last wait. Only seen under full-suite load.
-  'pages/__tests__/Analytics.consumptionUnits.test.tsx',
-  'pages/__tests__/Dashboard.defaultSort.test.tsx',
-  'pages/__tests__/Dashboard.test.tsx',
-  'pages/__tests__/Login.test.tsx',
-  'pages/__tests__/POIFinder.providers.test.tsx',
-  'pages/__tests__/POIFinder.radius.test.tsx',
-  'pages/__tests__/Settings.secretsBanner.test.tsx',
-])
 
 // The five act() warnings in React 19.3 and React DOM, by their format strings.
 // "not wrapped in act(" covers both the state-update and suspended-resource ones.
@@ -100,10 +84,6 @@ export function endActWarningTest(): void {
   runningTest = null
 }
 
-export function isAllowlisted(testPath: string): boolean {
-  return ACT_WARNING_ALLOWLIST.has(relative(SRC, testPath).split(sep).join('/'))
-}
-
 function fail(warnings: string[], owner: string): never {
   const count = `${warnings.length} act() warning${warnings.length === 1 ? '' : 's'}`
   throw new Error(`${count} ${owner}. First: ${warnings[0]}`)
@@ -111,9 +91,8 @@ function fail(warnings: string[], owner: string): never {
 
 export function checkTestActWarnings(): void {
   const { warnings, owners } = takeActWarnings('test')
-  const { testPath, testName } = owners[0] ?? {}
-  if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
-  fail(warnings, `in "${testName}"`)
+  if (warnings.length === 0) return
+  fail(warnings, `in "${owners[0]?.testName}"`)
 }
 
 // Also picks up a test's leftovers, for when the last test's afterEach threw.
@@ -121,8 +100,8 @@ export function checkFileActWarnings(): void {
   fileLeftovers()
   runningTest = null
   const { warnings, owners } = takeActWarnings('file')
+  if (warnings.length === 0) return
   const testPath = owners[0]?.testPath ?? expect.getState().testPath
-  if (warnings.length === 0 || (testPath && isAllowlisted(testPath))) return
   const file = testPath ? relative(SRC, testPath) : 'this file'
   const leftFrom = owners.filter((o) => o.testName).map((o) => `"${o.testName}"`)
   const where: string[] = []

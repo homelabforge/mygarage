@@ -609,6 +609,8 @@ describe('Login Page: a login filled in by a password manager', () => {
     fill(username, 'jamey')
     fill(password, 'hunter22')
     fireEvent.click(screen.getByRole('button', { name: 'login.submit' }))
+    // The person's sign-in fails, so wait for its banner before settling.
+    await screen.findByRole('alert')
     await settle()
 
     expect(loginMock).toHaveBeenCalledTimes(1)

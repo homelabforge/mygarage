@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
 import { screen, waitFor, within } from '@testing-library/react'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 
 const h = vi.hoisted(() => ({
   isAdmin: true,
@@ -89,9 +90,11 @@ describe('Settings secrets banner', () => {
 
   it('shows nothing when everything reads', async () => {
     answer({ keyring: 'ok', unreadable_keys: [] })
-    renderWithQueryClient(<Settings />)
+    const { client } = renderWithQueryClient(<Settings />)
 
     await waitFor(() => expect(h.get).toHaveBeenCalledWith(STATUS_URL))
+    // The answer has to reach the banner, or "nothing shows" proves nothing.
+    await waitFor(() => expect(client.getQueryState(SECRETS_STATUS_QUERY_KEY)?.status).toBe('success'))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

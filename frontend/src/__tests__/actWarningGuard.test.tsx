@@ -1,10 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { useEffect, useState, type ReactElement } from 'react'
 import { render } from '@testing-library/react'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import {
-  ACT_WARNING_ALLOWLIST,
   assertActEnvironment,
   beginActWarningTest,
   checkFileActWarnings,
@@ -12,14 +11,11 @@ import {
   endActWarningTest,
   isActWarning,
   isActWarningGuardInstalled,
-  isAllowlisted,
+  recordIfActWarning,
   silenceConsoleError,
 } from './actWarningGuard'
 
 const SRC = resolve(__dirname, '..')
-
-// Each cleanup task lowers this as its files come off the list.
-const FILES_STILL_TO_CLEAN = 10
 
 // Sets state when the test's promise resolves, so the test picks whether
 // that update lands inside act or not.
@@ -41,6 +37,15 @@ async function updateOutsideAct(): Promise<void> {
   render(<Late until={until} />)
   finish('done')
   await Promise.resolve()
+}
+
+function throws(check: () => void): boolean {
+  try {
+    check()
+    return false
+  } catch {
+    return true
+  }
 }
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -170,13 +175,27 @@ describe('the act-warning guard', () => {
     spy.mockRestore()
   })
 
-  it('lets a listed file through while the cleanup runs', () => {
-    const [listed] = ACT_WARNING_ALLOWLIST
-    const thisFile = expect.getState().testPath
+  it('fails any file, with no exceptions left', () => {
+    const { testPath, currentTestName } = expect.getState()
+    const warning = ['An update to %s inside a test was not wrapped in act(...).', 'Probe']
+    const letThrough: string[] = []
+    try {
+      // Every test file gets a warning in a test and one with no test running.
+      for (const file of sourceFiles(SRC).filter((f) => /\.test\.tsx?$/.test(f))) {
+        expect.setState({ testPath: file, currentTestName: 'a test' })
+        beginActWarningTest()
+        recordIfActWarning(warning)
+        if (!throws(checkTestActWarnings)) letThrough.push(`${relative(SRC, file)} (test)`)
+        endActWarningTest()
+        recordIfActWarning(warning)
+        if (!throws(checkFileActWarnings)) letThrough.push(`${relative(SRC, file)} (file)`)
+      }
+    } finally {
+      expect.setState({ testPath, currentTestName })
+      beginActWarningTest()
+    }
 
-    expect(isAllowlisted(join(SRC, listed))).toBe(true)
-    expect(thisFile).toBeDefined()
-    expect(isAllowlisted(thisFile!)).toBe(false)
+    expect(letThrough).toEqual([])
   })
 
   it('stays installed after vi.restoreAllMocks()', () => {
@@ -199,12 +218,6 @@ describe('the act-warning guard', () => {
     } finally {
       env.IS_REACT_ACT_ENVIRONMENT = was
     }
-  })
-
-  it('lists the files still to clean', () => {
-    expect(ACT_WARNING_ALLOWLIST.size).toBe(FILES_STILL_TO_CLEAN)
-    const missing = [...ACT_WARNING_ALLOWLIST].filter((entry) => !existsSync(join(SRC, entry)))
-    expect(missing).toEqual([])
   })
 
   it('allows no raw console.error spy', () => {

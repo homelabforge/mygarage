@@ -33,17 +33,20 @@ vi.mock('../../contexts/AuthContext', () => ({
 }))
 
 describe('Dashboard Page', () => {
-  it('renders dashboard header', () => {
+  it('renders dashboard header', async () => {
     render(<Dashboard />)
 
     // With i18n mock, t() returns translation keys
     expect(screen.getByText('dashboard.title')).toBeInTheDocument()
+    // The load answers an empty garage; wait for it so it lands in the test.
+    await screen.findByText('dashboard.noVehiclesYet')
   })
 
-  it('has add vehicle button', () => {
+  it('has add vehicle button', async () => {
     render(<Dashboard />)
 
     // With i18n mock, button text is the translation key
     expect(screen.getByRole('button', { name: /dashboard\.addVehicle/i })).toBeInTheDocument()
+    await screen.findByText('dashboard.noVehiclesYet')
   })
 })

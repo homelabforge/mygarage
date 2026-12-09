@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SettingsProvider, useSettings } from '@/contexts/SettingsContext'
 
@@ -680,7 +680,11 @@ describe('SettingsSystemTab: the SSO modal waits for the re-read', () => {
     await waitFor(() => expect(oidcModal.props).not.toBeNull())
     client.setQueryData(SECRETS_STATUS_QUERY_KEY, { keyring: 'ok', unreadable_keys: ['oidc_client_secret'] })
 
-    await oidcModal.props?.onSaved()
+    // Standing in for the modal's save button, so the config re-read it sets
+    // lands inside act like a real click's would.
+    await act(async () => {
+      await oidcModal.props?.onSaved()
+    })
 
     expect(client.getQueryState(SECRETS_STATUS_QUERY_KEY)?.isInvalidated).toBe(true)
   })

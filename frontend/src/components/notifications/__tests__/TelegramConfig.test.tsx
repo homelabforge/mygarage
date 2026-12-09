@@ -6,7 +6,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-import { render, screen, waitFor } from '../../../__tests__/test-utils'
+import type { QueryClient } from '@tanstack/react-query'
+import { screen, waitFor } from '../../../__tests__/test-utils'
+import { renderWithQueryClient } from '../../../__tests__/queryClient'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/services/api', () => ({ default: api }))
@@ -15,8 +17,9 @@ import { TelegramConfig } from '../TelegramConfig'
 
 const FUEL = { name: 'telegram.fuel.enable' }
 
-function renderConfig(settings: Record<string, string>): void {
-  render(
+// Hands the query client back, so a test can wait on the status query itself.
+function renderConfig(settings: Record<string, string>): QueryClient {
+  return renderWithQueryClient(
     <TelegramConfig
       settings={settings}
       onSettingChange={vi.fn()}
@@ -25,7 +28,7 @@ function renderConfig(settings: Record<string, string>): void {
       testing={false}
       saving={false}
     />,
-  )
+  ).client
 }
 
 function status(body: Record<string, unknown>): void {
@@ -108,9 +111,11 @@ describe('TelegramConfig fuel commands', () => {
 
   it('shows no status to someone the endpoint refuses, and does not ask again', async () => {
     api.get.mockRejectedValue({ response: { status: 403 } })
-    renderConfig({ telegram_enabled: 'true', telegram_inbound_enabled: 'true' })
+    const client = renderConfig({ telegram_enabled: 'true', telegram_inbound_enabled: 'true' })
 
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1))
+    // Nothing on screen changes when the refusal lands, so wait on the query.
+    await waitFor(() => expect(client.getQueryState(['telegram-fuel-status'])?.status).toBe('error'))
     // A retry would come after TanStack's first retry delay (1 s).
     await new Promise((resolve) => setTimeout(resolve, 1200))
     expect(api.get).toHaveBeenCalledTimes(1)
