@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models import HoursRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services import maintenance_service
+from app.services import inspection_schedule_service, maintenance_service
 from app.services.vehicle_lock import LOCK_BUSY_DETAIL
 from tests._logged import CaplogOnly, problems
 
@@ -928,6 +928,108 @@ class TestAFailedInspectionSyncKeepsTheSave:
                 assert stored.scalar_one() is None
         finally:
             await self._drop(db_session, vin)
+
+    @staticmethod
+    def _fail_pause(monkeypatch: pytest.MonkeyPatch, *failing: str) -> list[str]:
+        """The archive's pause falls over for `failing`; returns every VIN it tried."""
+        tried: list[str] = []
+        real_pause = inspection_schedule_service.pause_vehicle
+
+        async def pause(db: AsyncSession, vin: str, *, reason: Any = None) -> object:
+            tried.append(vin)
+            if vin in failing:
+                raise RuntimeError("the inspection pause fell over")
+            return await real_pause(db, vin, reason=reason)
+
+        monkeypatch.setattr(inspection_schedule_service, "pause_vehicle", pause)
+        return tried
+
+    async def test_an_archive_still_answers_200(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+    ) -> None:
+        # Archived pauses the inspection engine after the archive's commit.
+        vin = ("FLT" + uuid.uuid4().hex.upper())[:17]
+        created = await client.post(
+            "/api/vehicles",
+            headers=auth_headers,
+            json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+        )
+        assert created.status_code == 201, created.text
+        try:
+            tried = self._fail_pause(monkeypatch, vin)
+            with caplog_only("app.services.inspection_schedule_service"):
+                response = await client.post(
+                    f"/api/vehicles/{vin}/archive", headers=auth_headers, json={"reason": "Sold"}
+                )
+            assert response.status_code == 200, response.text
+            assert response.json()["archive_reason"] == "Sold"
+            assert tried == [vin]
+            (logged,) = problems(caplog, "app.services.inspection_schedule_service")
+            assert logged.getMessage().startswith(f"Inspection schedule pause failed for {vin}")
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(
+                    select(Vehicle.archive_reason).where(Vehicle.vin == vin)
+                )
+                assert stored.scalar_one() == "Sold"
+        finally:
+            await self._drop(db_session, vin)
+
+    @pytest.mark.parametrize("fails", [0, 1], ids=["first-fails", "last-fails"])
+    async def test_a_bulk_archive_still_answers_200(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        caplog_only: CaplogOnly,
+        fails: int,
+    ) -> None:
+        # One pause's rollback expires every vehicle the session holds, the ones
+        # already paused included, so each is reloaded after the last pause.
+        vins = [("FLT" + uuid.uuid4().hex.upper())[:17] for _ in range(2)]
+        for vin in vins:
+            created = await client.post(
+                "/api/vehicles",
+                headers=auth_headers,
+                json={"vin": vin, "nickname": "Inspection", "vehicle_type": "Car"},
+            )
+            assert created.status_code == 201, created.text
+        try:
+            tried = self._fail_pause(monkeypatch, vins[fails])
+            with caplog_only("app.services.inspection_schedule_service"):
+                response = await client.post(
+                    "/api/vehicles/archive/bulk",
+                    headers=auth_headers,
+                    json={"vins": vins, "reason": "Sold"},
+                )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert sorted(v["vin"] for v in body["vehicles"]) == sorted(vins)
+            assert {v["archive_reason"] for v in body["vehicles"]} == {"Sold"}
+            assert tried == vins
+            (logged,) = problems(caplog, "app.services.inspection_schedule_service")
+            assert logged.getMessage().startswith(
+                f"Inspection schedule pause failed for {vins[fails]}"
+            )
+
+            async with test_sessionmaker() as fresh:
+                stored = await fresh.execute(
+                    select(Vehicle.archive_reason).where(Vehicle.vin.in_(vins))
+                )
+                assert stored.scalars().all() == ["Sold", "Sold"]
+        finally:
+            for vin in vins:
+                await self._drop(db_session, vin)
 
     async def test_a_profile_edit_still_answers_200(
         self,

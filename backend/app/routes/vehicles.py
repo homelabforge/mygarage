@@ -596,9 +596,13 @@ async def bulk_archive_vehicles(
         len(archived),
         sanitize_for_log(payload.reason),
     )
-    # #211 — an archived vehicle has no inspection to schedule.
+    # #211 — an archived vehicle has no inspection to schedule. A failed pause
+    # rolls back, which expires every vehicle here, the ones already paused too,
+    # so the VINs are read up front and the vehicles reloaded after the last one.
+    for vin in [vehicle.vin for vehicle in archived]:
+        await inspection_schedule_service.pause_vehicle_locked(db, vin)
     for vehicle in archived:
-        await inspection_schedule_service.pause_vehicle_locked(db, vehicle.vin)
+        await refresh_if_expired(db, vehicle)
     return VehicleListResponse(
         vehicles=[VehicleResponse.model_validate(v) for v in archived],
         total=len(archived),
@@ -652,6 +656,8 @@ async def archive_vehicle(
     )
     # #211 — an archived vehicle has no inspection to schedule.
     await inspection_schedule_service.pause_vehicle_locked(db, vin)
+    # A failed pause rolls back, which expires the vehicle the response reads.
+    await refresh_if_expired(db, vehicle)
     return VehicleResponse.model_validate(vehicle)
 
 
