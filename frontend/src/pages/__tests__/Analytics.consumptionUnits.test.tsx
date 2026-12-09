@@ -393,12 +393,10 @@ describe('Analytics — every consumption rendering reads units.consumption', ()
     await mountWith(GALLONS_L100KM)
 
     fireEvent.click(screen.getByText('vehicle.comparePeriods'))
-    // The toggle re-renders the page, and the vendor/seasonal fetches this
-    // fixture rejects put it briefly back through its loading branch, so the
-    // four inputs have to be WAITED for rather than read on the next line.
-    await waitFor(() =>
-      expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
-    )
+    // The toggle only flips local state, so the four inputs are there on the next
+    // line. The side fetches re-fire on a vin change alone, and only fetchAnalytics
+    // drives the loading branch.
+    expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
     document.querySelectorAll('input[type="date"]').forEach((input, i) => {
       fireEvent.change(input, { target: { value: `2026-0${i + 1}-01` } })
     })
@@ -456,9 +454,7 @@ describe('Analytics: period comparison problems', () => {
       )
 
       fireEvent.click(screen.getByText('vehicle.comparePeriods'))
-      await waitFor(() =>
-        expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
-      )
+      expect(document.querySelectorAll('input[type="date"]')).toHaveLength(4)
       document.querySelectorAll('input[type="date"]').forEach((input, i) => {
         fireEvent.change(input, { target: { value: `2026-0${i + 1}-01` } })
       })

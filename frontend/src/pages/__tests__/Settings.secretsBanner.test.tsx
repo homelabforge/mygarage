@@ -92,9 +92,9 @@ describe('Settings secrets banner', () => {
     answer({ keyring: 'ok', unreadable_keys: [] })
     const { client } = renderWithQueryClient(<Settings />)
 
-    await waitFor(() => expect(h.get).toHaveBeenCalledWith(STATUS_URL))
     // The answer has to reach the banner, or "nothing shows" proves nothing.
     await waitFor(() => expect(client.getQueryState(SECRETS_STATUS_QUERY_KEY)?.status).toBe('success'))
+    expect(h.get).toHaveBeenCalledWith(STATUS_URL)
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -103,9 +103,9 @@ describe('Settings secrets banner', () => {
     h.get.mockRejectedValue(new Error('network down'))
     const { client } = renderWithQueryClient(<Settings />)
 
-    await waitFor(() => expect(h.get).toHaveBeenCalledWith(STATUS_URL))
     // Same as above: the failure has to land before "nothing shows" counts.
     await waitFor(() => expect(client.getQueryState(SECRETS_STATUS_QUERY_KEY)?.status).toBe('error'))
+    expect(h.get).toHaveBeenCalledWith(STATUS_URL)
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

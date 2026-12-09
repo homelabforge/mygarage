@@ -113,9 +113,9 @@ describe('TelegramConfig fuel commands', () => {
     api.get.mockRejectedValue({ response: { status: 403 } })
     const client = renderConfig({ telegram_enabled: 'true', telegram_inbound_enabled: 'true' })
 
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1))
     // Nothing on screen changes when the refusal lands, so wait on the query.
     await waitFor(() => expect(client.getQueryState(['telegram-fuel-status'])?.status).toBe('error'))
+    expect(api.get).toHaveBeenCalledTimes(1)
     // A retry would come after TanStack's first retry delay (1 s).
     await new Promise((resolve) => setTimeout(resolve, 1200))
     expect(api.get).toHaveBeenCalledTimes(1)
@@ -133,6 +133,7 @@ describe('TelegramConfig — a switch stored as another on word', () => {
     expect(screen.getByRole('checkbox', { name: 'telegram.enable' })).toBeChecked()
     expect(screen.getByRole('checkbox', FUEL)).toBeChecked()
     expect(screen.getByRole('checkbox', FUEL)).toBeEnabled()
-    await waitFor(() => expect(api.get).toHaveBeenCalled())
+    // "yes" reads as on, so the status load runs too, and lands as the off line.
+    expect(await screen.findByText('telegram.fuel.status.off')).toBeInTheDocument()
   })
 })

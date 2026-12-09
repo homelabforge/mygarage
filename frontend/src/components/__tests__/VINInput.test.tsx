@@ -39,25 +39,35 @@ describe('VINInput', () => {
     expect(screen.getByText('vinInput.characterCount')).toBeInTheDocument()
   })
 
-  it('rejects invalid characters I, O, Q', async () => {
+  // VINInput keeps I, O and Q as typed and leaves the call to the server, so the
+  // rejection on screen is the server's own words.
+  it.each(['I', 'O', 'Q'])('rejects a VIN with %s through the server check', async (letter) => {
+    const vin = `1HGBH41JXMN${letter}09186`
+    vi.mocked(vinService.validate).mockResolvedValueOnce({
+      valid: false,
+      vin,
+      error: 'VIN cannot contain the letters I, O, or Q',
+    })
     const onChangeMock = vi.fn()
-    const { container } = render(<VINInput value="" onChange={onChangeMock} />)
+    render(<VINInput value="" onChange={onChangeMock} />)
 
-    const input = screen.getByRole('textbox')
-    // Try to enter invalid character 'I'
-    fireEvent.change(input, { target: { value: '1HGBH41JXMNI09186' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: vin } })
 
-    // Should either reject or show error
-    // Implementation-dependent behavior
-    await validationDone(container)
+    expect(await screen.findByText('VIN cannot contain the letters I, O, or Q')).toBeInTheDocument()
+    expect(onChangeMock).toHaveBeenCalledWith(vin)
+    expect(vinService.validate).toHaveBeenLastCalledWith(vin)
   })
 
-  it('calls onDecode when VIN is complete', () => {
+  it('hands the answer to onDecode once Decode is clicked', async () => {
+    const answer = { vin: '1HGBH41JXMN109186', year: 1991, make: 'Honda', model: 'Accord' }
+    vi.mocked(vinService.decode).mockResolvedValueOnce(answer)
     const onDecodeMock = vi.fn()
     render(<VINInput value="1HGBH41JXMN109186" onChange={vi.fn()} onDecode={onDecodeMock} />)
 
-    // Should trigger decode automatically
-    // Implementation-dependent
+    fireEvent.click(screen.getByRole('button', { name: /vinInput.decode/ }))
+
+    await waitFor(() => expect(onDecodeMock).toHaveBeenCalledWith(answer))
+    expect(screen.getByText('Accord')).toBeInTheDocument()
   })
 })
 

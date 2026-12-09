@@ -39,7 +39,9 @@ import VehicleOverviewTab from '../VehicleOverviewTab'
 import api from '../../../services/api'
 
 // Every other test mocks TransferHistorySection, so this file is its only real
-// render. Its header shows while it loads and goes once the empty history lands.
+// render. Its header goes once its load settles, and a failed one takes it too,
+// so this proves the load settled, not what came back. It says nothing about the
+// compliance and assistant panels' loads; the guard flags either if it lands late.
 async function waitForTransferHistory(): Promise<void> {
   await waitForElementToBeRemoved(() => screen.queryByText('transferHistory.title'))
 }

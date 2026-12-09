@@ -139,7 +139,7 @@ describe('LiveLinkSessionsTab', () => {
     expect(screen.queryByRole('button', { name: 'livelink.sessions.showStationary' })).toBeNull()
   })
 
-  it('refetches with the old drives included when asked, and can put them back', async () => {
+  it('refetches with the old drives included when asked, and settles on the plain empty state', async () => {
     getSessions.mockResolvedValue(list({ sessions: [], total: 0, stationary_total: 2921 }))
     render(<LiveLinkSessionsTab vin="V1" />)
 
