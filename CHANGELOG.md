@@ -112,7 +112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
 - The annual cost summary PDF counts each visit once: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
 - Adding or deleting a single line item, or completing a reminder into an existing visit, now updates the visit's category.
-- A service visit with lines in different categories now splits its cost between them in analytics and the garage page, instead of counting it all under one.
+- A service visit with lines in different categories now splits its cost between them in analytics, the garage page and the annual cost summary, instead of counting it all under one.
 
 ## [3.11.3] - 2026-11-23
 
