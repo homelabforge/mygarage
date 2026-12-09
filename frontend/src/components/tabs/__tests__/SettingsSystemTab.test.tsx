@@ -125,6 +125,12 @@ function failGet(failing: string, error: unknown = new Error('down')): void {
   mockedApi.get.mockImplementation((url: string) => (url === failing ? Promise.reject(error) : served(url)))
 }
 
+// Waits out the 1 s auto-save in real time. The tab's other loads can land in
+// that window on a slow runner, so the wait runs inside act.
+async function waitPastAutoSave(): Promise<void> {
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1300)))
+}
+
 // The Switch button renders before the settings land, disabled. Clicking it then does nothing.
 async function clickWhenEnabled(name: string): Promise<void> {
   const button = await screen.findByRole('button', { name })
@@ -225,7 +231,7 @@ describe('SettingsSystemTab: a save sends only what changed', () => {
     )
     await screen.findByText('common:errors.generic')
     fireEvent.click(screen.getByText('trigger-save'))
-    await new Promise((resolve) => setTimeout(resolve, 1300))
+    await waitPastAutoSave()
     expect(mockedApi.post).not.toHaveBeenCalled()
     expect(mockedApi.put).not.toHaveBeenCalled()
   })
@@ -261,8 +267,7 @@ describe('SettingsSystemTab: the auth tabs only show a panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /auth\.oidc/ }))
 
     expect(await screen.findByRole('button', { name: 'auth.configureOIDC' })).toBeInTheDocument()
-    // Past the 1 s auto-save, the same real wait this file's failed-load test uses.
-    await new Promise((resolve) => setTimeout(resolve, 1300))
+    await waitPastAutoSave()
     expect(mockedApi.post).not.toHaveBeenCalled()
     expect(mockedApi.put).not.toHaveBeenCalled()
   })
