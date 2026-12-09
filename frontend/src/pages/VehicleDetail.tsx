@@ -218,6 +218,8 @@ function VehicleDetailPage() {
         // Brakes, plus the reminders and the hero's counts: any save can close or re-date
         // reminders (brakes on a trailer move, inspection on a date, country, type or fuel).
         invalidateBrakeViews(queryClient, vin)
+        // The compliance panel reads that inspection reminder and the same fields.
+        void queryClient.invalidateQueries({ queryKey: ['vehicle-compliance', vin] })
       }
       syncQuickEntryVehicle(updated)
     },

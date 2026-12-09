@@ -171,3 +171,20 @@ describe('invalidateMaintenanceQueries, which every reminder mutation calls', ()
     expect(spy).toHaveBeenCalledWith(HERO)
   })
 })
+
+// The compliance panel's next inspection is the inspection rule's pending reminder,
+// so any reminder or service visit write can move it.
+describe.each([...REMINDER_CASES, ...CASES.filter(([name]) => name.startsWith('service visit'))])(
+  '%s',
+  (_name, useHook, arg) => {
+    it("refreshes the compliance panel's next inspection", async () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+      const spy = vi.spyOn(qc, 'invalidateQueries')
+      const Wrap = ({ children }: { children: React.ReactNode }): React.ReactElement =>
+        React.createElement(QueryClientProvider, { client: qc }, children)
+      const { result } = renderHook(() => useHook(VIN), { wrapper: Wrap })
+      await result.current.mutateAsync(arg)
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['vehicle-compliance', VIN] })
+    })
+  },
+)

@@ -4,9 +4,10 @@ import type { VehicleCompliance } from '@/types/compliance'
 
 /**
  * What the vehicle's country asks of it (#211): the low-emission-zone class,
- * the next periodic inspection, the Euro class. Read-only and cheap; it is
- * refetched when the vehicle or its reminders change (the callers invalidate
- * `['vehicle-compliance', vin]`).
+ * the next periodic inspection, the Euro class. Read-only and cheap. A vehicle
+ * save on the vehicle page (`handleVehicleUpdated`) and every reminder or
+ * service visit write (`invalidateMaintenanceQueries`) invalidate
+ * `['vehicle-compliance', vin]`.
  */
 export function useVehicleCompliance(vin: string | null | undefined) {
   return useQuery({

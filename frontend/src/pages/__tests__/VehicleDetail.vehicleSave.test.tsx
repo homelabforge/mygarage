@@ -447,6 +447,12 @@ describe('every vehicle save refreshes the reminders and the hero', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
   })
+
+  it('a Car save that only moves the inspection due date refreshes the compliance panel too', async () => {
+    // Its next inspection is that reminder, and its zone class reads the same fields.
+    const invalidate = await saveAndWatch('Car', { inspection_due_date: '2027-03-01' })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['vehicle-compliance', VIN] })
+  })
 })
 
 describe('a registration certificate import is a vehicle save too', () => {
@@ -505,7 +511,9 @@ describe('a registration certificate import is a vehicle save too', () => {
     })
 
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reminders', VIN] }))
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['vehicleDetailStats', VIN] })
+    for (const key of ['vehicleDetailStats', 'vehicle-compliance']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key, VIN] })
+    }
   })
 
   it('files the certificate under Documents, and one that wrote nothing on the vehicle stops there', async () => {

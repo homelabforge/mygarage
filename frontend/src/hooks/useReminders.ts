@@ -22,10 +22,13 @@ import type {
 import { invalidateSupplyLedgers } from './queries/useSupplies'
 import { NOTIFICATION_INBOX_QUERY_KEY } from './useNotificationInbox'
 
-/** Every query a maintenance write can move. */
+/**
+ * Every query a maintenance write can move, including the compliance panel,
+ * whose next inspection is the inspection rule's pending reminder.
+ */
 export function invalidateMaintenanceQueries(queryClient: QueryClient, vin: string): void {
   invalidateReadingViews(queryClient, vin)
-  for (const key of ['reminderDuplicates', 'maintenanceRules', 'packPreview', 'serviceVisits']) {
+  for (const key of ['reminderDuplicates', 'maintenanceRules', 'packPreview', 'serviceVisits', 'vehicle-compliance']) {
     void queryClient.invalidateQueries({ queryKey: [key, vin] })
   }
 }
