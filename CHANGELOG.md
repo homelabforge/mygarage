@@ -114,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The annual cost summary PDF counts a visit once in each row it paid into: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
 - Adding or deleting a single line item, or completing a reminder into an existing visit, now updates the visit's category.
 - A service visit with lines in different categories now splits its cost by each line's category (a line with no category counts under its visit's) in analytics, the garage page and the annual cost summary, instead of counting it all under one.
+- A service line with no category keeps its cost under its visit's category when another line on that visit is added, deleted or edited.
 - Changing the spending anomalies window no longer reloads the whole Analytics page.
 
 ## [3.11.3] - 2026-11-23
