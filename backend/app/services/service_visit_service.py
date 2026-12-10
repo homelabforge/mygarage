@@ -68,8 +68,7 @@ _KEPT_WHEN_OMITTED = (
 def _any_line_inherits(categories: Iterable[str | None]) -> bool:
     """Whether any line has no category the visit's CHECK takes (blank, or an old value).
 
-    The split counts such a line under its visit's category, so while one's left
-    it holds that category and the stored one stays.
+    The split counts such a line under its visit's category, whatever that is.
     """
     return any(not is_service_category(category) for category in categories)
 
@@ -508,6 +507,8 @@ class ServiceVisitService:
         if is_service_category(held) and any(item.category == held for item in lines):
             return
         for item in lines:
+            # Every line's valid by now, so this takes the first. The check just
+            # narrows the type for pyright.
             if is_service_category(item.category):
                 visit.service_category = item.category
                 return
