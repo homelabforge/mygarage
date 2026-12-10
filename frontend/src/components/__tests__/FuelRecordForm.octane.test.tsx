@@ -4,7 +4,7 @@
  * convention (issue #108 shape).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import FuelRecordForm from '../FuelRecordForm'
 import type { Vehicle } from '../../types/vehicle'
@@ -302,13 +302,18 @@ describe('FuelRecordForm — codex code-review fixes', () => {
     })
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(octaneInput()).toBeInTheDocument())
+    // The drawer slides in on the next frame. Let that land first, or it lands
+    // in the tick below, outside act.
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveClass('translate-x-0'))
 
     fireEvent.change(octaneInput()!, { target: { value: '91' } })
     fireEvent.change(octaneInput()!, { target: { value: '' } })
 
-    resolveHistory({ data: { records: [{ id: 9, octane: 93 }] } })
-    // Give the resolved promise's then() a tick to (not) write.
-    await new Promise((r) => setTimeout(r, 0))
+    // Give the resolved promise's then() a tick to (not) write, inside act.
+    await act(async () => {
+      resolveHistory({ data: { records: [{ id: 9, octane: 93 }] } })
+      await new Promise((r) => setTimeout(r, 0))
+    })
     expect(octaneInput()?.value).toBe('')
   })
 })
