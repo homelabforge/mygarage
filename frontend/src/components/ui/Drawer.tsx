@@ -213,6 +213,13 @@ export default function Drawer({
     const panel = panelRef.current
     if (!body || !panel) return
     if (!layerRef.current || !isTopLayer(layerRef.current)) return
+    // On a phone, focusing a field pops the keyboard or a picker, and iOS
+    // anchors a date picker to where the field was mid-slide (#332). So touch
+    // screens get the panel and the person taps what they want.
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      panel.focus()
+      return
+    }
     // Body slot first, never the header's Close (Finding 1): its first form
     // field, else its first focusable, skipping anything not rendered. The
     // panel is the fallback so focus never drops to <body>; the footer never gets it.
