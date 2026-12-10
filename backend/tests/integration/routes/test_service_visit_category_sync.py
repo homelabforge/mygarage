@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_line_item import ServiceLineItem
 from app.models.vehicle import Vehicle
+from tests.integration.routes._category_breakdown import category_breakdown
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -66,18 +67,6 @@ async def _delete(
     assert r.status_code == 204, r.text
 
 
-async def _breakdown(
-    client: AsyncClient, headers: dict[str, str], vin: str
-) -> list[tuple[str, Decimal]]:
-    """The vehicle's service cost by category, as its Analytics page reads it."""
-    r = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
-    assert r.status_code == 200, r.text
-    return [
-        (row["category"], Decimal(str(row["amount"])))
-        for row in r.json()["cost_analysis"]["service_category_breakdown"]
-    ]
-
-
 async def test_adding_the_first_categorized_line_sets_the_visit_category(
     client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
 ) -> None:
@@ -121,7 +110,7 @@ async def test_a_blank_line_holds_a_visit_with_no_category_when_a_line_is_added(
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] is None
-    assert await _breakdown(client, auth_headers, vin) == [
+    assert await category_breakdown(client, auth_headers, vin) == [
         ("Maintenance", Decimal("400.00")),
         ("Upgrades", Decimal("150.00")),
     ]
@@ -171,7 +160,7 @@ async def test_a_blank_line_holds_the_visit_category_when_a_line_is_added(
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Maintenance"
-    assert await _breakdown(client, auth_headers, vin) == [
+    assert await category_breakdown(client, auth_headers, vin) == [
         ("Maintenance", Decimal("25.00")),
         ("Upgrades", Decimal("100.00")),
     ]
@@ -223,7 +212,7 @@ async def test_deleting_a_line_leaves_the_category_a_blank_line_holds(
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Collision"
-    assert await _breakdown(client, auth_headers, vin) == [
+    assert await category_breakdown(client, auth_headers, vin) == [
         ("Upgrades", Decimal("100.00")),
         ("Collision", Decimal("3000.00")),
     ]

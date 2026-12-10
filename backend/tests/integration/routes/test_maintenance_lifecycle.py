@@ -35,6 +35,7 @@ from app.models.vehicle import Vehicle
 from app.schemas.maintenance import AnchorChoice, ReminderCompleteRequest
 from app.services import maintenance_service
 from app.services.reminder_pack_service import builtin_pack
+from tests.integration.routes._category_breakdown import category_breakdown
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -521,10 +522,7 @@ class TestECompleteRecurringReminder:
         ]
         assert linked["service_category"] == "Collision"
 
-        r = await client.get(f"/api/analytics/vehicles/{vin}", headers=auth_headers)
-        assert r.status_code == 200, r.text
-        breakdown = r.json()["cost_analysis"]["service_category_breakdown"]
-        assert [(row["category"], Decimal(str(row["amount"]))) for row in breakdown] == [
+        assert await category_breakdown(client, auth_headers, vin) == [
             ("Maintenance", Decimal("60.00")),
             ("Collision", Decimal("3000.00")),
         ]

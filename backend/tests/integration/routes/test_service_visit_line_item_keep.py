@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_line_item import ServiceLineItem
 from app.models.vehicle import Vehicle
+from tests.integration.routes._category_breakdown import category_breakdown
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -66,18 +67,6 @@ async def _items(
 def _cost(item: dict[str, Any]) -> Decimal | None:
     """A line item's cost as a Decimal (the API sends money as a string)."""
     return None if item["cost"] is None else Decimal(str(item["cost"]))
-
-
-async def _breakdown(
-    client: AsyncClient, headers: dict[str, str], vin: str
-) -> list[tuple[str, Decimal]]:
-    """The vehicle's service cost by category, as its Analytics page reads it."""
-    r = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
-    assert r.status_code == 200, r.text
-    return [
-        (row["category"], Decimal(str(row["amount"])))
-        for row in r.json()["cost_analysis"]["service_category_breakdown"]
-    ]
 
 
 _FORM_FIELDS = (
@@ -880,7 +869,9 @@ async def test_editing_the_line_that_set_the_category_picks_again(
     )
     assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Maintenance"
-    assert await _breakdown(client, auth_headers, vin) == [("Maintenance", Decimal("249.00"))]
+    assert await category_breakdown(client, auth_headers, vin) == [
+        ("Maintenance", Decimal("249.00"))
+    ]
 
 
 async def test_a_blank_line_follows_the_line_it_got_its_category_from(
@@ -917,7 +908,88 @@ async def test_a_blank_line_follows_the_line_it_got_its_category_from(
     )
     assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Upgrades"
-    assert await _breakdown(client, auth_headers, vin) == [("Upgrades", Decimal("80.00"))]
+    assert await category_breakdown(client, auth_headers, vin) == [("Upgrades", Decimal("80.00"))]
+
+
+async def test_a_line_the_update_deletes_still_counts_as_there_before(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """The bumper gave the visit its Collision. Deleting it in the same PUT that adds
+    an oil change is still editing the line it came from, so the visit picks from the
+    lines again and the blank wash follows the oil change into Maintenance."""
+    vin = own_vehicle.vin
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "line_items": [
+                {"description": "Bumper repair", "category": "Collision", "cost": "500.00"},
+                {"description": "Wash", "cost": "20.00"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Collision"
+    wash = body["line_items"][1]["id"]
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": wash, "description": "Wash"},
+                {"description": "Oil change", "category": "Maintenance", "cost": "60.00"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Maintenance"
+    assert await category_breakdown(client, auth_headers, vin) == [
+        ("Maintenance", Decimal("80.00"))
+    ]
+
+
+async def test_an_update_keeps_the_category_it_sends_for_a_blank_line(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """An API PUT that sends Collision, with a blank line and no line that was ever
+    Collision, keeps Collision, so the blank wash counts there."""
+    vin = own_vehicle.vin
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "line_items": [
+                {"description": "Wash", "cost": "20.00"},
+                {"description": "Oil change", "category": "Maintenance", "cost": "60.00"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Maintenance"
+    wash, oil = (li["id"] for li in body["line_items"])
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "service_category": "Collision",
+            "line_items": [
+                {"id": wash, "description": "Wash"},
+                {"id": oil, "description": "Oil change"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Collision"
+    assert await category_breakdown(client, auth_headers, vin) == [
+        ("Maintenance", Decimal("60.00")),
+        ("Collision", Decimal("20.00")),
+    ]
 
 
 async def test_an_all_categorized_update_still_follows_its_first_line(
