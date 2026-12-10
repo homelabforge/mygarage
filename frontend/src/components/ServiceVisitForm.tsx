@@ -560,8 +560,8 @@ function ServiceVisitForm({
   // A vehicle type that isn't motorized, or one that stops tracking distance or
   // hours, hides the odometer and hour meter but keeps their text here. So every
   // box's text moves to the new mark, and a number that reads differently now gets
-  // read again, like a box on screen. The last invoice read holds the text from
-  // before it for Replace to put back, so that moves too.
+  // read again, like a box on screen. The last invoice read holds the text and
+  // number from before it for Replace to put back, so those move the same way.
   useMarkCarry((move, mark, before) => {
     setNumberText((prev) => movedTexts(prev, move))
     for (const field of Object.keys(numberText) as NumericVisitField[]) {
@@ -571,7 +571,13 @@ function ServiceVisitForm({
       }
     }
     const last = lastReadRef.current
-    if (last) lastReadRef.current = { ...last, text: movedTexts(last.text, move) }
+    if (!last) return
+    const numbers = { ...last.before }
+    for (const [field, text] of Object.entries(last.text) as [NumericVisitField & ReadField, string][]) {
+      const moved = move(text)
+      if (!Object.is(readTextWith(moved, mark), readTextWith(text, before))) numbers[field] = readTextWith(moved, mark)
+    }
+    lastReadRef.current = { ...last, before: numbers, text: movedTexts(last.text, move) }
   })
 
   // A repair can only link to an inspection, so links to `ref` go with it.
@@ -815,6 +821,9 @@ function ServiceVisitForm({
    */
   const validateFields = (): Record<string, string> => {
     const errors: Record<string, string> = {}
+    // A meter the form doesn't show can't show its error either, so it isn't checked (or sent).
+    const shown = (field: keyof ServiceVisitFormData): boolean =>
+      (field !== 'odometer_km' || showsOdometer) && (field !== 'engine_hours' || showsHours)
 
     if (!formData.date) {
       errors.date = t('common:required')
@@ -832,6 +841,7 @@ function ServiceVisitForm({
     ]
     const money = new Set<keyof ServiceVisitFormData>(['tax_amount', 'shop_supplies', 'misc_fees'])
     for (const [field, key] of nonNegative) {
+      if (!shown(field)) continue
       const raw = formData[field]
       if (raw === undefined || raw === null || raw === '') continue
       const value = typeof raw === 'string' ? parseFloat(raw) : (raw as number)
@@ -855,7 +865,7 @@ function ServiceVisitForm({
       ['misc_fees', 'misc_fees', 2],
     ]
     for (const [field, key, places] of decimals) {
-      if (errors[key]) continue
+      if (errors[key] || !shown(field)) continue
       const raw = formData[field]
       if (raw === undefined || raw === null || raw === '') continue
       const text = String(raw)
@@ -1057,10 +1067,11 @@ function ServiceVisitForm({
           id: visit.id,
           vendor_id: formData.vendor_id ?? null,
           date: formData.date,
-          odometer_km: odometerKm ?? null,
+          // A meter the form doesn't show stays out, so the visit keeps its stored reading.
+          ...(showsOdometer ? { odometer_km: odometerKm ?? null } : {}),
           // Dimensionless: submitted verbatim, no canonical conversion
           // (mirrors FuelRecordForm's engine_hours submit).
-          engine_hours: formData.engine_hours ?? null,
+          ...(showsHours ? { engine_hours: formData.engine_hours ?? null } : {}),
           notes: formData.notes || null,
           ...updateRefs,
           tax_amount: formData.tax_amount ?? null,
@@ -1096,9 +1107,9 @@ function ServiceVisitForm({
         const payload: ServiceVisitCreate = {
           vendor_id: formData.vendor_id,
           date: formData.date,
-          odometer_km: odometerKm,
+          odometer_km: showsOdometer ? odometerKm : undefined,
           // Dimensionless: submitted verbatim, no canonical conversion.
-          engine_hours: formData.engine_hours,
+          engine_hours: showsHours ? formData.engine_hours : undefined,
           notes: formData.notes || undefined,
           insurance_claim_number: refValue('insurance_claim_number'),
           invoice_number: refValue('invoice_number'),

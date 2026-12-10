@@ -258,4 +258,23 @@ describe('ServiceVisitForm: an odometer and hours a vehicle type hid', () => {
     expect(body.odometer_km).toBe(1.2)
     expect(body.engine_hours).toBe(1.5)
   })
+  // #332 review R1-M3: a hidden box can't show its error, so it can't block the
+  // save either. A meter the form doesn't show stays out of what it sends.
+  it("don't block the save or get sent while they're hidden", async () => {
+    const view = render(form('Car'))
+    type(description(), 'Oil change')
+    // Below zero, and an error nobody can see once the box is gone.
+    type(screen.getByLabelText(/common:mileage/), '-5')
+    // Reads 1.234 after the switch: one decimal too many for an hour meter.
+    type(await screen.findByLabelText(/common:engineHours/), '1,234')
+    view.rerender(form('Trailer'))
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+
+    // Undefined, so it never makes it into the request.
+    const body = await submitAndRead()
+    expect(body.odometer_km).toBeUndefined()
+    expect(body.engine_hours).toBeUndefined()
+  })
 })

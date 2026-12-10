@@ -208,11 +208,15 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // How many loadUser calls are still out, so a refresh knows whether one of
   // them is going to record the mode.
   const loadsInFlightRef = useRef(0)
-  // Each field a save changed, in the order the saves landed. A reload that went
-  // out before a save can answer after it with what the server held before, so
-  // it takes these on top. See applySaved.
+  // Each field a save changed, per account, in the order the saves landed. A
+  // reload that went out before a save can answer after it with what the server
+  // held before, so it takes these on top. See applySaved.
   const saveOrderRef = useRef(0)
-  const savedFieldsRef = useRef(new Map<keyof User, { order: number; id: number; value: User[keyof User] }>())
+  const savedFieldsRef = useRef(new Map<string, { order: number; id: number; field: keyof User; value: User[keyof User] }>())
+  // Every /auth/me read gets a place in line when it goes out. One that answers
+  // after a newer one already did is old news.
+  const meOrderRef = useRef(0)
+  const meLandedRef = useRef(0)
   const lastPublicRefreshRef = useRef(0)
   const [householdTimeZone, setHouseholdTimeZoneState] = useState<string | null>(null)
 
@@ -285,12 +289,17 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }
 
     try {
+      const place = ++meOrderRef.current
       const since = saveOrderRef.current
-      const response = await api.get('/auth/me')
+      const response = await api.get<User | null>('/auth/me')
+      if (place < meLandedRef.current) return
+      meLandedRef.current = place
+      // Null is sign-in turned off while this was out. The next settings read sorts that out.
+      if (response.data == null) return
       const loaded: User = { ...response.data }
       // A save that landed while this was out wins over what the server sent.
-      for (const [field, saved] of savedFieldsRef.current) {
-        if (saved.order > since && saved.id === loaded.id) Object.assign(loaded, { [field]: saved.value })
+      for (const saved of savedFieldsRef.current.values()) {
+        if (saved.order > since && saved.id === loaded.id) Object.assign(loaded, { [saved.field]: saved.value })
       }
       // Claimed before the check below, so the await can't sneak past it.
       // Sign-in got turned off while this was out, so there's no one to show.
@@ -467,7 +476,12 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   }, [loadUser])
 
   const applySaved = useCallback((saved: User, field: keyof User) => {
-    savedFieldsRef.current.set(field, { order: ++saveOrderRef.current, id: saved.id, value: saved[field] })
+    savedFieldsRef.current.set(`${saved.id}:${String(field)}`, {
+      order: ++saveOrderRef.current,
+      id: saved.id,
+      field,
+      value: saved[field],
+    })
     setUser((current) =>
       current !== null && current.id === saved.id ? { ...current, [field]: saved[field] } : current
     )

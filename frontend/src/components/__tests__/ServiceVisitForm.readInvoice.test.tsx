@@ -633,6 +633,30 @@ describe('ServiceVisitForm: read invoice', () => {
       expect(input('service-odometer').value).toBe('1,200')
       expect(await submitted()).toMatchObject({ odometer_km: 1.2 })
     })
+
+    // #332 review R1-H1: the read also keeps the number from before it. A tax that
+    // reads differently after the switch has to go back as the number it reads now.
+    it('Replace puts back a typed tax as the number it reads after the switch', async () => {
+      let reads = 0
+      routePosts(() =>
+        Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, tax_amount: null } } })
+      )
+      render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+      // Read as 1250 with the hint up, so the switch reads it the new way.
+      fireEvent.change(input('tax-amount'), { target: { value: '1,250' } })
+      const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+      fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+      await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+      expect(input('tax-amount').value).toBe('15')
+      act(() => {
+        setActiveDecimalSeparator('comma')
+      })
+      await readAgain()
+      await answer('service.invoiceReplace')
+
+      expect(input('tax-amount').value).toBe('1,250')
+      expect(await submitted()).toMatchObject({ tax_amount: 1.25 })
+    })
   })
 
   it('a file unticked stays out while the others attach', async () => {

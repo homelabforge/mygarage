@@ -550,6 +550,29 @@ describe('AuthContext', () => {
 // the PUT reply, so it shows even when the reload after it fails (that reload keeps
 // the old user). Only that field: the rest of the reply can be older than another
 // save's that already landed.
+// #332 review R1-H3: /auth/me answers null when sign-in is off. If that lands
+// in a mode that has sign-in (it got turned off while the read was out), there's
+// still nobody signed in.
+describe('AuthContext reads a null /auth/me as nobody', () => {
+  it("doesn't sign anybody in on a null answer", async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      if (url === '/auth/me') return Promise.resolve({ data: null })
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    await act(async () => {})
+
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
+    expect(screen.getByTestId('username')).toHaveTextContent('none')
+  })
+})
+
 describe('AuthContext applySaved', () => {
   function Applier({ saved }: { saved: { id: number; username: string; email: string } }): ReactElement {
     const { user, applySaved } = useAuth()
@@ -676,6 +699,83 @@ describe('AuthContext applySaved', () => {
       act(() => screen.getByText('Reload').click())
 
       await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere'))
+    })
+
+    // #332 review R1-M1: reloads answer in any order, and an older one that lands
+    // after a newer one has nothing newer to say, saved field or not.
+    it('drops a reload that answers after a newer one already did', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      const answers: ((value: unknown) => void)[] = []
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+      act(() => screen.getByText('Apply').click())
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 2))
+
+      await act(async () => {
+        answers[1]({ data: { id: 1, username: 'changed elsewhere', email: 'u@test.com', is_admin: false } })
+      })
+      expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere')
+      await act(async () => {
+        answers[0]({ data: { id: 1, username: 'before', email: 'u@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere')
+    })
+
+    // #332 review R1-M2: a save from the account before this one can land late.
+    // It mustn't push this account's own save out of the way.
+    it("keeps this account's save when a late save from another account lands", async () => {
+      function TwoAccounts(): ReactElement {
+        const { applySaved } = useAuth()
+        return (
+          <>
+            <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+            <button
+              onClick={() =>
+                applySaved({ id: 2, username: 'theirs', email: 'x@test.com' } as Parameters<typeof applySaved>[0], 'username')
+              }
+            >
+              Late
+            </button>
+          </>
+        )
+      }
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <TwoAccounts />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+      act(() => screen.getByText('Apply').click())
+      act(() => screen.getByText('Late').click())
+      await act(async () => {
+        answerStale({ data: { id: 1, username: 'before', email: 'u@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
     })
   })
 })

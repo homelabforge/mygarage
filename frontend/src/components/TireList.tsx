@@ -376,13 +376,16 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
     }))
   )
   const [readingForm, setReadingForm] = useState<ReadingFormState>(emptyReadingForm)
-  // A refresh that stops tracking distance or hours hides these two boxes, but
-  // their text stays here, so carry it through a mark switch.
+  // A refresh that stops tracking distance or hours hides the odometer and hours,
+  // and one that drops the tire closes the whole drawer. The text stays here
+  // either way, so carry every box through a mark switch.
   useMarkCarry((move) =>
     setReadingForm((prev) => ({
       ...prev,
       odometer_km: move(prev.odometer_km),
       engine_hours: move(prev.engine_hours),
+      tread_depth_mm: move(prev.tread_depth_mm),
+      pressure_kpa: move(prev.pressure_kpa),
     }))
   )
   const refuseUnreadable = useRefuseUnreadableNumbers()

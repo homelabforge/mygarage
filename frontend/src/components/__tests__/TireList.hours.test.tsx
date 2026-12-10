@@ -5,7 +5,7 @@
  * hours tire's figures in hours.
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const useTiresMock = vi.fn()
@@ -537,5 +537,30 @@ describe('Add reading: an odometer and hours a refresh hid', () => {
     // 1.25 mi, not 1250.
     expect(payload.odometer_km).toBeCloseTo(2.01168)
     expect(payload.engine_hours).toBe(120.5)
+  })
+  // #332 review R1-H2: a refresh that drops the tire closes the whole drawer, and
+  // readingForm keeps every box's text until the tire comes back.
+  it('carry tread and pressure too when a refresh drops the tire', async () => {
+    list([tire(1, 'FL')], DUAL)
+    const view = render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.addReading'))
+    fireEvent.change(field('reading-tread'), { target: { value: '8.125' } })
+    fireEvent.change(field('reading-pressure'), { target: { value: '0.125' } })
+    list([], DUAL)
+    view.rerender(<TireList vin={VIN} />)
+    await waitFor(() => expect(field('reading-pressure')).toBeNull())
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    list([tire(1, 'FL')], DUAL)
+    view.rerender(<TireList vin={VIN} />)
+
+    await waitFor(() => expect(field('reading-pressure')).toHaveValue('0,125'))
+    expect(field('reading-tread')).toHaveValue('8,125')
+    fireEvent.click(dialog().getByText('common:save'))
+    const payload = addReading.mock.calls[0][0]
+    // 0.125 psi and 8.125/32 in, not 125 and 8125.
+    expect(payload.pressure_kpa).toBeCloseTo(0.861845, 4)
+    expect(payload.tread_depth_mm).toBeCloseTo(6.44921875, 4)
   })
 })

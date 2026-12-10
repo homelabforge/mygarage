@@ -364,3 +364,59 @@ describe('ServiceVisitForm — server-side error wiring (Task 10 addendum)', () 
     expect(screen.getByText('Vendor not found')).toBeInTheDocument()
   })
 })
+
+// #332 review R1-M3: an edit leaves out a meter the form doesn't show, so the
+// visit keeps its stored reading instead of getting whatever the hidden box held.
+describe("ServiceVisitForm: an edit and a meter the vehicle doesn't track", () => {
+  const storedVisit = (): ServiceVisit =>
+    ({
+      id: 901,
+      vin: DEFAULT_PROPS.vin,
+      date: '2026-07-01',
+      created_at: '2026-07-01T00:00:00',
+      vendor_id: null,
+      odometer_km: '1000',
+      engine_hours: '640.5',
+      notes: null,
+      tax_amount: null,
+      shop_supplies: null,
+      misc_fees: null,
+      vendor: null,
+      line_items: [
+        {
+          id: 502,
+          visit_id: 901,
+          description: 'Oil change',
+          category: 'Maintenance',
+          cost: null,
+          created_at: '2026-07-01T00:00:00',
+          is_inspection: false,
+          supply_usages: [],
+        },
+      ],
+    }) as unknown as ServiceVisit
+  const editWith = async (vehicle: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    vi.clearAllMocks()
+    mockedApiPut.mockResolvedValue({ data: {} })
+    mockedApiGet.mockResolvedValue({ data: vehicle })
+    render(<ServiceVisitForm {...DEFAULT_PROPS} visit={storedVisit()} />)
+    await waitFor(() => expect(odometerInput() ?? engineHoursInput()).toBeInTheDocument())
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    return mockedApiPut.mock.calls.at(-1)?.[1] as Record<string, unknown>
+  }
+
+  it('sends the odometer it shows and leaves the hours out', async () => {
+    const body = await editWith({ usage_unit: 'distance', secondary_usage_enabled: false })
+    expect(engineHoursInput()).toBeNull()
+    expect(body).toHaveProperty('odometer_km', 1000)
+    expect(body).not.toHaveProperty('engine_hours')
+  })
+
+  it('sends the hours it shows and leaves the odometer out', async () => {
+    const body = await editWith({ usage_unit: 'hours', secondary_usage_enabled: false })
+    expect(odometerInput()).toBeNull()
+    expect(body).toHaveProperty('engine_hours', 640.5)
+    expect(body).not.toHaveProperty('odometer_km')
+  })
+})

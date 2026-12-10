@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, join, relative } from 'node:path'
+import * as ts from 'typescript'
 
 // A number box whose text lives in its form's state can be hidden (a toggle, a
 // refresh where the vehicle stops tracking distance) while the text stays. A
@@ -11,12 +12,13 @@ import { resolve, join, relative } from 'node:path'
 // (MountEventFields' odometer and hours) are checked by host instead.
 
 const SRC = resolve(__dirname, '..')
-const BOX = /<(NumberInput|CurrencyInput|TreadField)\b/
-const CONDITION = /&&|\?\s*\(|\? <|\) : /
+const BOXES = new Set(['NumberInput', 'CurrencyInput', 'TreadField'])
 
 // file|value expression -> the state that holds its text and is carried on a
-// switch, or why it doesn't need to be. A `carried` state is checked below: the
-// file declares it with a carrying hook, or a useMarkCarry call sets it.
+// switch, or why it doesn't need to be. A `carried` state is checked below in
+// the component that shows the box: a carrying hook declares it, or a
+// useMarkCarry call moves it. A box that only gets its value by spread is
+// listed as `...` and the spread.
 type Decision = { carried: string } | { not: string }
 const DECIDED: Record<string, Decision> = {
   'components/RecurrenceFields.tsx|kmText': { carried: 'kmText' },
@@ -33,6 +35,8 @@ const DECIDED: Record<string, Decision> = {
   'components/ReminderForm.tsx|hoursIntervalBox.text': { carried: 'hoursIntervalBox' },
   'components/TireList.tsx|readingForm.odometer_km': { carried: 'readingForm' },
   'components/TireList.tsx|readingForm.engine_hours': { carried: 'readingForm' },
+  'components/TireList.tsx|readingForm.tread_depth_mm': { carried: 'readingForm' },
+  'components/TireList.tsx|readingForm.pressure_kpa': { carried: 'readingForm' },
   'components/CompleteReminderDialog.tsx|odometerText': { carried: 'odometerText' },
   'components/CompleteReminderDialog.tsx|hours.text': { carried: 'hours' },
   'components/CompleteReminderDialog.tsx|costText': { carried: 'costText' },
@@ -49,11 +53,17 @@ const DECIDED: Record<string, Decision> = {
   'components/vehicle-detail/VehicleFieldsDrawer.tsx|value': {
     not: 'a field is a number field for good, the condition is the kind switch',
   },
+  'components/tabs/SettingsSystemTab.tsx|autoArchiveDays': { carried: 'autoArchiveDays' },
+  'components/WindowStickerUpload.tsx|...reviewBoxProps(key, placeholder)': {
+    not: 'the ternary is the field kind, which never changes for a key, and the review stays up once a scan seeds it',
+  },
 }
 
-// A host of MountEventFields holds the odometer and hours it hides.
-const HIDING_CHILD = /<MountEventFields\b/
-const CARRIES = /useCarried(Text|Odometer)\(|useMarkCarry\(/
+interface Found {
+  key: string
+  /** The text of the component the box (or host) sits in. */
+  scope: string
+}
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -65,77 +75,145 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
-/** Every controlled box under a condition in its own file, as `file|value`. */
-function conditionedBoxes(rel: string, source: string): string[] {
-  const lines = source.split('\n')
-  const found: string[] = []
-  lines.forEach((line, i) => {
-    if (!BOX.test(line)) return
-    const rest = lines.slice(i, i + 25).join('\n')
-    const end = rest.indexOf('/>')
-    const element = end >= 0 ? rest.slice(0, end) : rest
-    if (element.includes('registerDecimal')) return
-    const value = /value=\{([^}]*)\}/.exec(element)
-    if (!value) return
-    let indent = line.length - line.trimStart().length
-    let conditioned = false
-    for (let j = i - 1; j >= 0; j--) {
-      const above = lines[j]
-      if (!above.trim()) continue
-      const depth = above.length - above.trimStart().length
-      if (depth >= indent) continue
-      indent = depth
-      if (CONDITION.test(above)) conditioned = true
-      if (depth === 0) break
+function parse(rel: string, source: string): ts.SourceFile {
+  return ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+}
+
+type Element = ts.JsxSelfClosingElement | ts.JsxOpeningElement
+
+function elements(sf: ts.SourceFile, names: Set<string>): Element[] {
+  const found: Element[] = []
+  const visit = (node: ts.Node): void => {
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && names.has(node.tagName.getText(sf))) {
+      found.push(node)
     }
-    if (conditioned) found.push(`${rel}|${value[1]}`)
-  })
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
   return found
 }
 
-/** The text of every `useMarkCarry(...)` call's argument. */
-function carryBodies(source: string): string[] {
-  const bodies: string[] = []
-  for (let at = source.indexOf('useMarkCarry('); at >= 0; at = source.indexOf('useMarkCarry(', at + 1)) {
-    const open = at + 'useMarkCarry('.length
-    let depth = 1
-    let i = open
-    while (i < source.length && depth > 0) {
-      if (source[i] === '(') depth++
-      else if (source[i] === ')') depth--
-      i++
+/** The expression an attribute is set to, as written. */
+function attribute(sf: ts.SourceFile, element: Element, name: string): string | undefined {
+  for (const attr of element.attributes.properties) {
+    if (ts.isJsxAttribute(attr) && attr.name.getText(sf) === name) {
+      const init = attr.initializer
+      if (init && ts.isJsxExpression(init) && init.expression) return init.expression.getText(sf)
+      return init?.getText(sf)
     }
-    bodies.push(source.slice(open, i - 1))
   }
-  return bodies
+  return undefined
+}
+
+const OVERLAY = /Drawer|Dialog|Modal/
+
+/**
+ * Whether a branch, a `&&`/`||`/`??` right side, or an if/case decides if `node`
+ * renders. So does a drawer whose `open` is worked out from data (a refresh can
+ * close it and open it again without its open handler); one opened by a plain
+ * flag or prop only opens through a handler that seeds it.
+ */
+function conditioned(sf: ts.SourceFile, node: ts.Node): boolean {
+  for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isJsxElement(parent) && OVERLAY.test(parent.openingElement.tagName.getText(sf))) {
+      const open = attribute(sf, parent.openingElement, 'open')
+      if (open !== undefined && !/^(\w+|true)$/.test(open)) return true
+    }
+    if (ts.isConditionalExpression(parent) && child !== parent.condition) return true
+    if (
+      ts.isBinaryExpression(parent) &&
+      child === parent.right &&
+      [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(
+        parent.operatorToken.kind
+      )
+    ) {
+      return true
+    }
+    if (ts.isIfStatement(parent) && child !== parent.expression) return true
+    if (ts.isCaseClause(parent) || ts.isDefaultClause(parent)) return true
+  }
+  return false
+}
+
+/** The outermost function around `node`: the component it sits in. */
+function component(sf: ts.SourceFile, node: ts.Node): string {
+  let outer: ts.Node | undefined
+  for (let at = node.parent; at; at = at.parent) {
+    if (ts.isFunctionDeclaration(at) || ts.isFunctionExpression(at) || ts.isArrowFunction(at)) outer = at
+  }
+  return (outer ?? sf).getText(sf)
+}
+
+/** Every controlled box under a condition, as `file|value` and the component it's in. */
+function conditionedBoxes(rel: string, source: string): Found[] {
+  const sf = parse(rel, source)
+  return elements(sf, BOXES).flatMap((element) => {
+    if (!conditioned(sf, element)) return []
+    const value = attribute(sf, element, 'value')
+    if (value !== undefined) return [{ key: `${rel}|${value}`, scope: component(sf, element) }]
+    const spreads = element.attributes.properties.filter(ts.isJsxSpreadAttribute).map((s) => s.expression.getText(sf))
+    // registerDecimal boxes keep their text in the form library, which carries it.
+    if (spreads.length === 0 || spreads.some((s) => s.includes('registerDecimal'))) return []
+    return [{ key: `${rel}|...${spreads.join(' ...')}`, scope: component(sf, element) }]
+  })
+}
+
+/** Each odometer and hours a MountEventFields shows, as `file|expression` and its host. */
+function hostedMeters(rel: string, source: string): Found[] {
+  const sf = parse(rel, source)
+  return elements(sf, new Set(['MountEventFields'])).flatMap((element) =>
+    ['odometer', 'hours'].flatMap((name) => {
+      const value = attribute(sf, element, name)
+      return value === undefined ? [] : [{ key: `${rel}|${value}`, scope: component(sf, element) }]
+    })
+  )
+}
+
+/** The text inside the parentheses that start at `open`. */
+function parenthesized(source: string, open: number): string {
+  let depth = 1
+  let i = open
+  while (i < source.length && depth > 0) {
+    if (source[i] === '(') depth++
+    else if (source[i] === ')') depth--
+    i++
+  }
+  return source.slice(open, i - 1)
+}
+
+/** The argument of every call to `callee` in `source`. */
+function callArguments(source: string, callee: string): string[] {
+  const call = new RegExp(`(?<![\\w$.])${callee}\\(`, 'g')
+  return [...source.matchAll(call)].map((match) => parenthesized(source, match.index + match[0].length))
 }
 
 /**
  * Whether `state` gets carried for the box showing `value`: a carrying hook
  * declares it, or a useMarkCarry call sets it. When the box shows one field of
- * an object (`form.limit`), that call has to move the field, or move every text.
+ * an object (`form.limit`), that set has to move the field, or move every text.
  */
 function isCarried(source: string, state: string, value: string): boolean {
   const hook = new RegExp(
     `const \\[${state}, set\\w+\\] = useCarried(Text|Odometer)\\(|const ${state} = useNumberText\\(`
   )
   if (hook.test(source)) return true
-  const setter = `set${state[0].toUpperCase()}${state.slice(1)}(`
+  const setter = `set${state[0].toUpperCase()}${state.slice(1)}`
   const field = /^\w+\.(\w+)$/.exec(value)?.[1]
-  return carryBodies(source).some(
-    (body) =>
-      body.includes(setter) &&
-      (field === undefined || body.includes('movedTexts(') || new RegExp(`move\\([\\w.]*\\.${field}\\)`).test(body))
+  const moves = field === undefined ? null : new RegExp(`movedTexts\\(|move\\([\\w.]*\\.${field}(\\.typed)?\\)`)
+  return callArguments(source, 'useMarkCarry').some((body) =>
+    callArguments(body, setter).some((argument) => moves === null || moves.test(argument))
   )
 }
 
 describe('a number box that can be hidden keeps its text on a Number format switch', () => {
   const files = walk(SRC).map((file) => ({ rel: relative(SRC, file), source: readFileSync(file, 'utf8') }))
-  const boxes = new Set(files.flatMap(({ rel, source }) => conditionedBoxes(rel, source)))
+  const boxes = files.flatMap(({ rel, source }) => conditionedBoxes(rel, source))
+  const keys = new Set(boxes.map((box) => box.key))
 
   it('spots one', () => {
     const sample = [
       'function F() {',
+      '  if (mode === "a") return <NumberInput value={early} />',
       '  return (',
       '    <div>',
       '      {open && (',
@@ -143,28 +221,52 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       '          value={text}',
       '        />',
       '      )}',
+      '      {open && <NumberInput value={sameLine} />}',
+      '      {open ? <CurrencyInput value={inlineYes} /> : <CurrencyInput value={inlineNo} />}',
+      '      {open ? (',
+      '        <span />',
+      '      ) : (',
+      '        <TreadField value={elseBranch} />',
+      '      )}',
+      '      {rows.map((row) => (row.on ? <NumberInput value={texts[row.id]} /> : null))}',
+      '      {open && <NumberInput {...boxProps(key)} />}',
       '      <NumberInput value={always} />',
       '      {open && <NumberInput {...registerDecimal(register, "x")} />}',
+      '      {open && <NumberInput defaultValue="1" />}',
+      '      <Drawer open={picked !== null}>',
+      '        <NumberInput value={picked} />',
+      '      </Drawer>',
+      '      <Drawer open={drawerOpen}>',
+      '        <NumberInput value={flagged} />',
+      '      </Drawer>',
       '    </div>',
       '  )',
       '}',
     ].join('\n')
-    expect(conditionedBoxes('f.tsx', sample)).toEqual(['f.tsx|text'])
+    expect(conditionedBoxes('f.tsx', sample).map((box) => box.key)).toEqual([
+      'f.tsx|early',
+      'f.tsx|text',
+      'f.tsx|sameLine',
+      'f.tsx|inlineYes',
+      'f.tsx|inlineNo',
+      'f.tsx|elseBranch',
+      'f.tsx|texts[row.id]',
+      'f.tsx|...boxProps(key)',
+      'f.tsx|picked',
+    ])
   })
 
   it('every one has a decision', () => {
-    expect([...boxes].filter((box) => !(box in DECIDED))).toEqual([])
+    expect([...keys].filter((key) => !(key in DECIDED))).toEqual([])
   })
 
-  it('every one marked carried is', () => {
-    const sources = new Map(files.map(({ rel, source }) => [rel, source]))
-    const notCarried = Object.entries(DECIDED).filter(([box, decision]) => {
-      if (!('carried' in decision)) return false
-      const [rel, value] = [box.slice(0, box.indexOf('|')), box.slice(box.indexOf('|') + 1)]
-      const source = sources.get(rel)
-      return source === undefined || !isCarried(source, decision.carried, value)
+  it('every one marked carried is, in the component that shows it', () => {
+    const notCarried = boxes.filter(({ key, scope }) => {
+      const decision = DECIDED[key]
+      if (decision === undefined || !('carried' in decision)) return false
+      return !isCarried(scope, decision.carried, key.slice(key.indexOf('|') + 1))
     })
-    expect(notCarried.map(([box]) => box)).toEqual([])
+    expect(notCarried.map(({ key }) => key)).toEqual([])
   })
 
   it('tells a carried state from one no carry sets', () => {
@@ -174,21 +276,51 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       'const [form, setForm] = useState(seed)',
       'useMarkCarry((move) => setForm((prev) => ({ ...prev, a: move(prev.a) })))',
       'const [loose, setLoose] = useState("")',
+      'const [all, setAll] = useState(seed)',
+      'const [other, setOther] = useState(seed)',
+      'useMarkCarry((move) => { setAll((prev) => prev); setOther((prev) => movedTexts(prev, move)) })',
     ].join('\n')
     expect(isCarried(source, 'text', 'text')).toBe(true)
     expect(isCarried(source, 'hours', 'hours.text')).toBe(true)
     expect(isCarried(source, 'form', 'form.a')).toBe(true)
     expect(isCarried(source, 'form', 'form.b')).toBe(false)
     expect(isCarried(source, 'loose', 'loose')).toBe(false)
+    // movedTexts in the same carry, but for another state.
+    expect(isCarried(source, 'all', 'all.x')).toBe(false)
+    expect(isCarried(source, 'other', 'other.x')).toBe(true)
   })
 
   it('no decision is left over from a box that is gone', () => {
-    expect(Object.keys(DECIDED).filter((box) => !boxes.has(box))).toEqual([])
+    expect(Object.keys(DECIDED).filter((key) => !keys.has(key))).toEqual([])
   })
 
-  it('every MountEventFields host carries what it hides', () => {
-    const hosts = files.filter(({ source }) => HIDING_CHILD.test(source))
-    expect(hosts.length).toBeGreaterThan(0)
-    expect(hosts.filter(({ source }) => !CARRIES.test(source)).map(({ rel }) => rel)).toEqual([])
+  it('every MountEventFields host carries the odometer and hours it hides', () => {
+    const meters = files.flatMap(({ rel, source }) => hostedMeters(rel, source))
+    expect(meters.length).toBeGreaterThan(0)
+    const notCarried = meters.filter(({ key, scope }) => {
+      const value = key.slice(key.indexOf('|') + 1)
+      return !isCarried(scope, value.split('.')[0], value)
+    })
+    expect(notCarried.map(({ key }) => key)).toEqual([])
+  })
+
+  it('checks each host on its own', () => {
+    const sample = [
+      'function A() {',
+      '  const [odometer, setOdometer] = useCarriedOdometer()',
+      '  const [hours, setHours] = useCarriedText()',
+      '  return <MountEventFields odometer={odometer} hours={hours} />',
+      '}',
+      'function B() {',
+      '  const [odometer, setOdometer] = useCarriedOdometer()',
+      '  const [hours, setHours] = useState("")',
+      '  return <MountEventFields odometer={odometer} hours={hours} />',
+      '}',
+    ].join('\n')
+    const loose = hostedMeters('h.tsx', sample).filter(({ key, scope }) => {
+      const value = key.slice(key.indexOf('|') + 1)
+      return !isCarried(scope, value.split('.')[0], value)
+    })
+    expect(loose).toEqual([expect.objectContaining({ key: 'h.tsx|hours', scope: expect.stringContaining('function B') })])
   })
 })
