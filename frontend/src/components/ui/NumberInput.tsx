@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { ChangeEvent, ComponentProps, FocusEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -39,6 +39,15 @@ function groupingReading(text: string, mark: DecimalMark): number | null {
   // The ambiguous shape has exactly one separator, so whichever is in the text is it.
   const separator = text.includes(',') ? ',' : '.'
   return mark === separator ? null : result.value
+}
+
+/**
+ * The same text with its one separator turned into the other mark: `1.779` is
+ * `1,779`. Only for the shape whose reading depends on the mark (one separator,
+ * three digits after it), so it's the same number in the other notation.
+ */
+function withOtherMark(text: string): string {
+  return text.replace(/[.,]/, separator => (separator === '.' ? ',' : '.'))
 }
 
 /**
@@ -169,20 +178,35 @@ function writeInReadersNotation(box: HTMLInputElement): void {
  * One listener for every registerDecimal box, started by the first one. It
  * subscribes before that box's NumberInput does, so the hints see what RHF
  * holds after the change.
+ *
+ * Every box keeps its number. Only text like `1.779` reads differently under
+ * the new mark, and that's swapped to `1,779` without telling RHF, which
+ * already holds that number. The exception is typed text the "Read as" hint
+ * was up for: switching is what the hint told them to do, so it's read again.
  */
 let listening = false
 function listenForMarkChanges(): void {
   if (listening) return
   listening = true
-  onDecimalMarkChange(mark => {
+  onDecimalMarkChange((mark, before) => {
     for (const [box, reread] of [...mounted]) {
+      const text = box.value
       const mine = written.get(box)
-      if (mine !== undefined && mine.text === box.value) {
+      const old = readWith.get(box) ?? before
+      if (mine !== undefined && mine.text === text) {
         // Untouched: the same number, in the new notation.
         box.value = String(mine.raw)
-      } else if (readText(box.value, mark) !== lastRead.get(box)) {
+      } else if (readText(text, mark) === lastRead.get(box)) {
+        readWith.set(box, mark)
+      } else if (groupingReading(text, old) !== null) {
         reread()
       } else {
+        // The setter keeps this text as it is: its separator is the new mark now.
+        const swapped = withOtherMark(text)
+        box.value = swapped
+        written.delete(box)
+        userText.set(box, swapped)
+        lastRead.set(box, readText(swapped, mark))
         readWith.set(box, mark)
       }
     }
@@ -218,9 +242,11 @@ function listenForMarkChanges(): void {
  * mark. So an edit form can't save a 1.779 price as 1779, whether it's left
  * alone or has a digit changed.
  *
- * When the mark changes with the form open, an untouched box moves to the new
- * notation, and a typed one is read again if its number moves. RHF reports
- * that read as a user edit, so only a box whose number really moved re-totals.
+ * When the mark changes with the form open, every box keeps its number: an
+ * untouched one moves to the new notation, and typed `1.779` becomes `1,779`.
+ * Typed text the "Read as" hint was up for is read again instead, since that's
+ * the switch the hint asked for. RHF reports that read as a user edit, so only
+ * that box re-totals.
  */
 export function registerDecimal<T extends FieldValues>(
   register: UseFormRegister<T>,
@@ -349,6 +375,13 @@ function changeOf(box: HTMLInputElement): ChangeEvent<HTMLInputElement> {
   return event as ChangeEvent<HTMLInputElement>
 }
 
+/** A change event that hands a controlled caller `text`, on a box of its own. */
+function changeTo(text: string): ChangeEvent<HTMLInputElement> {
+  const box = document.createElement('input')
+  box.value = text
+  return changeOf(box)
+}
+
 /**
  * Text input for decimals.
  *
@@ -361,11 +394,15 @@ function changeOf(box: HTMLInputElement): ChangeEvent<HTMLInputElement> {
  * It keys off the typed text, so a default nobody touched stays quiet.
  *
  * The hint reads the text the way its owner does. A registerDecimal field is
- * parsed by RHF on change and blur, and again when the mark changes and moves
- * its number. A controlled caller holds the text and parses it at save (or
- * render) with whatever mark is active, so its hint follows the live mark,
- * unless it says `parsedOnChange`: that one gets a fresh change event when a
- * mark change moves its number, so it parses again.
+ * parsed by RHF on change and blur. A controlled caller holds the text and
+ * parses it at save (or render) with whatever mark is active, so its hint
+ * follows the live mark, unless it says `parsedOnChange`: then it reads with
+ * the mark of the last change.
+ *
+ * On a mark change a box keeps its number. Text that would read differently
+ * (`1.779`) goes to a controlled caller as a change to `1,779`, typed or not.
+ * Typed text the hint was up for is read the new way instead: a
+ * parsedOnChange caller gets a fresh change event for it.
  *
  * A plain decimal placeholder (`45.500`) shows in the reader's notation, so
  * typing the example gives the example.
@@ -415,36 +452,48 @@ export default function NumberInput({
   const example = placeholder === undefined ? undefined : toReadersNotation(placeholder)
 
   // What this render showed, for the mark listener below.
-  const shown = useRef({ current, controlled, parsedOnChange, onChange, reading, placeholder, example })
+  const value = rest.value
+  const shown = useRef({ current, controlled, parsedOnChange, onChange, reading, placeholder, example, value })
   useLayoutEffect(() => {
-    shown.current = { current, controlled, parsedOnChange, onChange, reading, placeholder, example }
+    shown.current = { current, controlled, parsedOnChange, onChange, reading, placeholder, example, value }
   })
 
   // The app re-renders on a mark change anyway (it comes with languageChanged), but
-  // a parsedOnChange caller has to hear about it, and a hint or placeholder that
-  // reads differently now has to show it. Nothing else re-renders, so a switch
-  // doesn't wake boxes that look the same.
-  useEffect(
+  // a controlled caller has to be handed its text in the new notation, and a hint
+  // or placeholder that reads differently now has to show it. Nothing else
+  // re-renders, so a switch doesn't wake boxes that look the same. A layout
+  // effect, so a box that mounts in the commit that changes the mark hears it.
+  useLayoutEffect(
     () =>
-      onDecimalMarkChange(mark => {
+      onDecimalMarkChange((mark, previous) => {
         const was = shown.current
         const before = was.current
-        let next = before
-        let resent = false
-        if (before !== null && (!was.controlled || was.parsedOnChange)) {
-          // Read under the new mark from now on: RHF just did, and a parsedOnChange caller is about to.
-          next = { ...before, mark }
-          if (was.controlled && readText(before.text, before.mark) !== readText(before.text, mark)) {
-            was.onChange?.(changeOf(before.box))
-            resent = true
-          }
+        const placeholderMoved = (): boolean =>
+          was.placeholder !== undefined && toReadersNotation(was.placeholder) !== was.example
+        if (!was.controlled) {
+          // RHF reads it under the new mark from now on. Text registerDecimal moved to
+          // the new notation counts as written over, so the check below drops it.
+          const next = before === null ? null : { ...before, mark }
+          if (hintReading(next, false, false) !== was.reading) setTyped(next)
+          else if (placeholderMoved()) rerender()
+          return
         }
-        if (resent || hintReading(next, was.controlled, was.parsedOnChange) !== was.reading) {
-          if (next !== before) setTyped(next)
-          rerender()
-        } else if (was.placeholder !== undefined && toReadersNotation(was.placeholder) !== was.example) {
-          rerender()
+        const text = typeof was.value === 'string' ? was.value : null
+        const old = was.parsedOnChange && before !== null ? before.mark : previous
+        if (text === null || readText(text, old) === readText(text, mark)) {
+          if (placeholderMoved()) rerender()
+          return
         }
+        if (before !== null && was.reading !== null) {
+          // The hint was up: this is the switch it asked for, so it reads the new way.
+          setTyped({ ...before, mark })
+          if (was.parsedOnChange) was.onChange?.(changeOf(before.box))
+          return
+        }
+        // The same number in the new notation, whether typed or code's.
+        const swapped = withOtherMark(text)
+        if (before !== null) setTyped({ ...before, text: swapped, mark })
+        was.onChange?.(changeTo(swapped))
       }),
     []
   )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { getActiveDecimalMark, onDecimalMarkChange } from '@/constants/i18n'
 import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 
@@ -33,7 +33,8 @@ function codeWrite(n: number | null | undefined, digits: number | undefined): Bo
  * user types, `value()` is the seeded number itself, so an untouched box never
  * depends on the decimal mark. A mark switch rewrites an untouched box in the
  * new notation, the same as a `registerDecimal` box. Typed text is the user's
- * and reads with the live mark, like the box's "Read as" hint.
+ * and reads with the live mark, like the box's "Read as" hint. On a mark switch
+ * NumberInput hands typed `1.779` back as `1,779`, so it keeps its number.
  *
  * @param seed The stored number, or null/undefined for an empty box.
  * @param digits Fixed decimals for the seed, like `toFixed`. The seeded number is rounded to match.
@@ -42,7 +43,8 @@ function codeWrite(n: number | null | undefined, digits: number | undefined): Bo
 export function useNumberText(seed: number | null | undefined, digits?: number): NumberText {
   const [box, setBox] = useState<Box>(() => codeWrite(seed, digits))
 
-  useEffect(
+  // A layout effect, so a box that mounts in the commit that changes the mark hears it.
+  useLayoutEffect(
     () =>
       onDecimalMarkChange(() => {
         // Only an untouched box: the user's text stays exactly as they typed it.
@@ -56,7 +58,15 @@ export function useNumberText(seed: number | null | undefined, digits?: number):
     [digits]
   )
 
-  const setText = useCallback((text: string) => setBox({ text, written: null }), [])
+  // NumberInput hands an untouched box its own text in the new notation on a mark
+  // switch. That isn't an edit, so it keeps the exact number.
+  const setText = useCallback(
+    (text: string) =>
+      setBox((now) =>
+        now.written !== null && text === codeWrite(now.written, digits).text ? { text, written: now.written } : { text, written: null }
+      ),
+    [digits]
+  )
   const write = useCallback((n: number | null | undefined) => setBox(codeWrite(n, digits)), [digits])
   const value = (): number | undefined => {
     if (box.written !== null) return box.written

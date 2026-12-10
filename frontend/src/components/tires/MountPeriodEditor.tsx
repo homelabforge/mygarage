@@ -175,11 +175,11 @@ function MountPeriodEditor({
           onDateChange={(next) => setForm({ ...form, mounted_on: next })}
           odometerLabel={odometerLabel}
           odometer={form.mounted_odometer_km}
-          onOdometerChange={(next) => setForm({ ...form, mounted_odometer_km: next })}
+          onOdometerChange={(next) => setForm((prev) => ({ ...prev, mounted_odometer_km: next }))}
           tracksDistance={tracksDistance}
           tracksHours={tracksHours}
           hours={form.mounted_hours}
-          onHoursChange={(next) => setForm({ ...form, mounted_hours: next })}
+          onHoursChange={(next) => setForm((prev) => ({ ...prev, mounted_hours: next }))}
         />
         {closed && (
           <MountEventFields
@@ -191,11 +191,11 @@ function MountPeriodEditor({
             onDateChange={(next) => setForm({ ...form, dismounted_on: next })}
             odometerLabel={odometerLabel}
             odometer={form.dismounted_odometer_km}
-            onOdometerChange={(next) => setForm({ ...form, dismounted_odometer_km: next })}
+            onOdometerChange={(next) => setForm((prev) => ({ ...prev, dismounted_odometer_km: next }))}
             tracksDistance={tracksDistance}
             tracksHours={tracksHours}
             hours={form.dismounted_hours}
-            onHoursChange={(next) => setForm({ ...form, dismounted_hours: next })}
+            onHoursChange={(next) => setForm((prev) => ({ ...prev, dismounted_hours: next }))}
           />
         )}
         <Field id="period-notes" label={t('tireList.notes')}>

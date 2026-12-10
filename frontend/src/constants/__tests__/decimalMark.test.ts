@@ -72,7 +72,7 @@ describe('setActiveDecimalSeparator', () => {
 })
 
 describe('onDecimalMarkChange', () => {
-  it('hears each change of the mark once, with the new mark, and nothing else', () => {
+  it('hears each change of the mark once, with the new mark and the old one, and nothing else', () => {
     const heard = vi.fn()
     const stop = onDecimalMarkChange(heard)
 
@@ -81,7 +81,7 @@ describe('onDecimalMarkChange', () => {
 
     setActiveDecimalSeparator('comma')
     setActiveDecimalSeparator('comma')
-    expect(heard.mock.calls).toStrictEqual([[',']])
+    expect(heard.mock.calls).toStrictEqual([[',', '.']])
 
     stop()
     setActiveDecimalSeparator('period')
@@ -95,7 +95,7 @@ describe('onDecimalMarkChange', () => {
     setActiveLocale('de')
     setActiveLocale('pl')
     setActiveLocale('en')
-    expect(heard.mock.calls).toStrictEqual([[','], ['.']])
+    expect(heard.mock.calls).toStrictEqual([[',', '.'], ['.', ',']])
 
     // A stored choice holds the mark still across languages.
     setActiveDecimalSeparator('period')

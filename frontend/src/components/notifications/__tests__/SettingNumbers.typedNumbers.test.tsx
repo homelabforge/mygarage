@@ -11,7 +11,12 @@ import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 import { EventNotificationsCard } from '../EventNotificationsCard'
 import { EmailConfig } from '../EmailConfig'
 
-afterEach(() => setActiveLocale('en'))
+// In act: an untouched box is handed the stored value in the new notation.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 const card = (onTextChange: (key: string, value: string) => void, settings: Record<string, unknown>) => (
   <EventNotificationsCard
@@ -77,7 +82,9 @@ describe('EventNotificationsCard: number settings', () => {
     fireEvent.blur(box)
     expect(onTextChange).toHaveBeenLastCalledWith('notification_retry_delay', '1.234')
 
-    setActiveLocale('de')
+    act(() => {
+      setActiveLocale('de')
+    })
     onTextChange.rerender(card(onTextChange, { notification_retry_delay: '1.234' }))
     expect(box).toHaveValue('1,234')
     expect(screen.queryByRole('alert')).toBeNull()

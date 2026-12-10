@@ -58,7 +58,7 @@ describe('useNumberText', () => {
     expect(result.current.value()).toBe(1779)
   })
 
-  it('a typed box is not rewritten on a mark switch, and reads the new way', () => {
+  it('the hook alone never rewrites a typed box on a mark switch (NumberInput hands it the new notation)', () => {
     const { result } = renderHook(() => useNumberText(1.779))
     // Typed back to the seed's own characters: still the user's text.
     act(() => result.current.setText('1.7799'))
@@ -66,6 +66,18 @@ describe('useNumberText', () => {
     switchTo('comma')
     expect(result.current.text).toBe('1.779')
     expect(result.current.value()).toBe(1779)
+  })
+
+  it('a change that leaves an untouched box showing its own number keeps the exact number', () => {
+    // NumberInput hands an untouched box its text in the new notation on a mark switch.
+    const seed = 0.1 + 1.679
+    const { result } = renderHook(() => useNumberText(seed))
+    expect(result.current.text).toBe('1.779')
+    switchTo('comma')
+    act(() => result.current.setText('1,779'))
+    expect(result.current.value()).toBe(seed)
+    act(() => result.current.setText('1,78'))
+    expect(result.current.value()).toBe(1.78)
   })
 
   it('blank and unreadable text read as nothing', () => {

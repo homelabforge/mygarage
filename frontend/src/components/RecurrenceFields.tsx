@@ -13,7 +13,7 @@
  * keeps that locale too, even if the language changes before the save.
  */
 
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
@@ -52,7 +52,16 @@ export default function RecurrenceFields({
   const [daysText, setDaysText] = useState(value.interval_days != null ? String(value.interval_days) : '')
   const hours = useNumberText(value.interval_hours)
 
-  const emit = (patch: Partial<RecurrenceDraft>) => onChange({ ...value, ...patch })
+  // A mark switch can re-read two boxes before a re-render brings the new draft,
+  // so each change builds on the last one instead of on this render's value.
+  const latest = useRef(value)
+  useLayoutEffect(() => {
+    latest.current = value
+  })
+  const emit = (patch: Partial<RecurrenceDraft>) => {
+    latest.current = { ...latest.current, ...patch }
+    onChange(latest.current)
+  }
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

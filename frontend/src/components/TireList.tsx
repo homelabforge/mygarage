@@ -2063,11 +2063,11 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                     odometerLabel={unitLabels(pu).odometer}
                     odometerHint={t('tireList.mountOdometerHint')}
                     odometer={form.mounted_odometer_km}
-                    onOdometerChange={(next) => setForm({ ...form, mounted_odometer_km: next })}
+                    onOdometerChange={(next) => setForm((prev) => ({ ...prev, mounted_odometer_km: next }))}
                     tracksDistance={tracksDistance}
                     tracksHours={tracksHours}
                     hours={form.mounted_hours}
-                    onHoursChange={(next) => setForm({ ...form, mounted_hours: next })}
+                    onHoursChange={(next) => setForm((prev) => ({ ...prev, mounted_hours: next }))}
                     hoursHint={tracksDistance ? undefined : t('tireList.mountHoursHint')}
                   />
                 </div>
@@ -2160,7 +2160,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="tire-pressure"
                     value={form.pressure_kpa}
-                    onChange={(e) => setForm({ ...form, pressure_kpa: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, pressure_kpa: e.target.value }))}
                   />
                 </Field>
                 <TreadField
@@ -2243,7 +2243,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                 <NumberInput
                   id="reading-pressure"
                   value={readingForm.pressure_kpa}
-                  onChange={(e) => setReadingForm({ ...readingForm, pressure_kpa: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, pressure_kpa: e.target.value }))}
                 />
               </Field>
               {tracksDistance && (
@@ -2251,7 +2251,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="reading-odo"
                     value={readingForm.odometer_km}
-                    onChange={(e) => setReadingForm({ ...readingForm, odometer_km: e.target.value })}
+                    onChange={(e) => setReadingForm((prev) => ({ ...prev, odometer_km: e.target.value }))}
                   />
                 </Field>
               )}
@@ -2260,7 +2260,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="reading-hours"
                     value={readingForm.engine_hours}
-                    onChange={(e) => setReadingForm({ ...readingForm, engine_hours: e.target.value })}
+                    onChange={(e) => setReadingForm((prev) => ({ ...prev, engine_hours: e.target.value }))}
                   />
                 </Field>
               )}

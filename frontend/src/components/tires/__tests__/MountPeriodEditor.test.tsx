@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 import { IMPERIAL_UNITS, METRIC_UNITS, type UnitSet } from '../../../__tests__/factories'
 
@@ -163,5 +164,35 @@ describe('MountPeriodEditor', () => {
     expect(mount).not.toContainElement(input('period-dismount-odometer'))
     expect(dismount).toContainElement(input('period-dismount-odometer'))
     expect(dismount).toContainElement(input('period-dismount-hours'))
+  })
+})
+
+// #332: both odometers get their text in the new notation in one switch, before a re-render.
+describe('MountPeriodEditor on a Number format switch', () => {
+  const mutate = vi.fn()
+  beforeEach(() => {
+    mutate.mockReset()
+    useUpdateMock.mockReturnValue({ mutate, isPending: false })
+    units = METRIC_UNITS
+    nearestData = undefined
+    nearestSuccess = false
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('typed odometers "10.125" and "12.345" both move to comma notation and keep their numbers', () => {
+    render(<MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} />)
+    fireEvent.change(input('period-mount-odometer'), { target: { value: '10.125' } })
+    fireEvent.change(input('period-dismount-odometer'), { target: { value: '12.345' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(input('period-mount-odometer')).toHaveValue('10,125')
+    expect(input('period-dismount-odometer')).toHaveValue('12,345')
+    fireEvent.click(drawer().getByText('common:save'))
+    expect(mutate.mock.calls[0][0]).toMatchObject({ mounted_odometer_km: 10.125, dismounted_odometer_km: 12.345 })
   })
 })

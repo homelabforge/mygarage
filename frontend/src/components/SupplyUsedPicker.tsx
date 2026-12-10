@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash2 } from 'lucide-react'
 import { unitLabel, type SupplyUnit } from '../utils/supplyUnits'
@@ -102,8 +102,15 @@ export default function SupplyUsedPicker({
     onChange(value.map((row, i) => (i === rowIndex ? { ...row, supply_id: supplyId } : row)))
   }
 
+  // A mark switch can re-read two rows before a re-render brings the new value,
+  // so each change builds on the last one instead of on this render's rows.
+  const latest = useRef(value)
+  useLayoutEffect(() => {
+    latest.current = value
+  })
   const handleQuantityChange = (rowIndex: number, quantity: number) => {
-    onChange(value.map((row, i) => (i === rowIndex ? { ...row, quantity } : row)))
+    latest.current = latest.current.map((row, i) => (i === rowIndex ? { ...row, quantity } : row))
+    onChange(latest.current)
   }
 
   const handleRemoveRow = (rowIndex: number) => {

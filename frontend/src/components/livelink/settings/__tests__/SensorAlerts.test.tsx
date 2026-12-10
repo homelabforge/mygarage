@@ -282,6 +282,30 @@ describe('SensorAlerts: a stored line in a comma-decimal language', () => {
     expect(updateParameter).toHaveBeenCalledTimes(1)
   })
 
+  it('en -> de with the block open: the stored 12.345 moves to "12,345", and a last-digit edit saves 12.346', async () => {
+    const { onSaved } = renderAlerts(STORED)
+    expect(field('Level: Low').value).toBe('12.345')
+    act(() => {
+      setActiveLocale('de')
+    })
+    expect(field('Level: Low').value).toBe('12,345')
+    type('Level: Low', '12,346')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledTimes(1)
+    expect(updateParameter).toHaveBeenCalledWith(LEVEL, { warning_min: 12.346 })
+  })
+
+  it('en -> de with the block open: an untouched 12.345 still sends nothing', () => {
+    renderAlerts(STORED)
+    act(() => {
+      setActiveLocale('de')
+    })
+    expect(save()).toBeDisabled()
+  })
+
   it('de: retyping that field is the user\'s text again, read in German (guard)', () => {
     // Guard: passes on main. Mutation: never mark a field edited, so the stored number always wins.
     setActiveLocale('de')

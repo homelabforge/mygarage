@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
 import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 import ServiceVisitForm from '../ServiceVisitForm'
 import type { Supply } from '../../types/supplies'
 
@@ -107,6 +107,7 @@ beforeEach(() => {
 // Still on screen here, and a language switch re-renders its number boxes.
 afterEach(() => {
   act(() => {
+    setActiveDecimalSeparator(null)
     setActiveLocale('en')
   })
 })
@@ -154,6 +155,30 @@ describe('ServiceVisitForm: numbers read in the user language', () => {
     expect(body.tax_amount).toBe(12.5)
     expect(body.shop_supplies).toBe(3.25)
     expect(body.misc_fees).toBe(1.5)
+  })
+
+  it('a Number format switch reads a hinted supply quantity the new way and keeps the other row\'s number', async () => {
+    // #332: both rows change in one switch, before the form re-renders. The visit's own
+    // amounts allow at most two decimals, so only the supply quantities can hold "0.946".
+    render(<ServiceVisitForm vin="TEST123" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    type(description(), 'Oil change')
+    fireEvent.click(screen.getByRole('button', { name: /suppliesAddRow/ }))
+    fireEvent.click(screen.getByRole('button', { name: /suppliesAddRow/ }))
+    const filter = screen.getByRole('textbox', { name: 'service.suppliesQuantityOf(supply=Oil Filter)' })
+    const coolant = screen.getByRole('textbox', { name: 'service.suppliesQuantityOf(supply=Coolant)' })
+    // Read as 1000, with the hint up; and 0.946 L.
+    type(filter, '1,000')
+    type(coolant, '0.946')
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(filter).toHaveValue('1,000')
+    expect(coolant).toHaveValue('0,946')
+    const body = await submitAndRead()
+    expect(body.line_items[0].supplies_used).toEqual([
+      { supply_id: 1, quantity: 1 },
+      { supply_id: 2, quantity: 0.946 },
+    ])
   })
 
   it('a visit amount that is not a number is refused on the field', async () => {

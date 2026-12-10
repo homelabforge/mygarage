@@ -120,7 +120,7 @@ export function asDecimalSeparator(value: string | null | undefined): DecimalSep
 }
 
 let activeDecimalSeparator: DecimalSeparator | null = null
-const markListeners = new Set<(mark: DecimalMark) => void>()
+const markListeners = new Set<(mark: DecimalMark, before: DecimalMark) => void>()
 
 /** The decimal mark numbers are written and read with right now. */
 export function getActiveDecimalMark(): DecimalMark {
@@ -134,7 +134,7 @@ export function getActiveDecimalMark(): DecimalMark {
 function announceMark(before: DecimalMark): boolean {
   const after = getActiveDecimalMark()
   if (after === before) return false
-  for (const listener of [...markListeners]) listener(after)
+  for (const listener of [...markListeners]) listener(after, before)
   return true
 }
 
@@ -155,12 +155,12 @@ export function setActiveDecimalSeparator(separator: DecimalSeparator | null): b
 
 /**
  * Hear about every change of the mark, from the setting or from a language
- * switch. Number boxes use it to re-read what's typed in them.
+ * switch. Number boxes use it to move what's in them to the new notation.
  *
- * @param listener Called with the new mark.
+ * @param listener Called with the new mark and the one it replaced.
  * @returns A function that stops listening.
  */
-export function onDecimalMarkChange(listener: (mark: DecimalMark) => void): () => void {
+export function onDecimalMarkChange(listener: (mark: DecimalMark, before: DecimalMark) => void): () => void {
   markListeners.add(listener)
   return () => {
     markListeners.delete(listener)

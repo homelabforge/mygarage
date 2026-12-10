@@ -154,12 +154,27 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     expect((await applied()).interval_months).toBe(1)
   })
 
-  it('en -> de: distance typed "1.234" is read again in German: the hint says 1234 and 1234 is saved', async () => {
+  it('en -> de: distance typed "1.234" keeps 1.234 and shows "1,234", with no hint', async () => {
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
     expect(screen.queryByText(/^Read as/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
-    expect((await applied()).interval_km).toBe(1234)
+    expect(distance()).toHaveValue('1,234')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect((await applied()).interval_km).toBe(1.234)
+  })
+})
+
+describe('ApplyPackDialog: two typed intervals read again in one switch', () => {
+  it('en -> de: distance "1,234" and months "2,345" both land, as 1.234 and 2', async () => {
+    // Both boxes hand up their new reading in the same switch, before a re-render brings the draft back.
+    render(<Harness />)
+    fireEvent.change(distance(), { target: { value: '1,234' } })
+    fireEvent.change(months(), { target: { value: '2,345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    const sent = await applied()
+    expect(sent.interval_km).toBe(1.234)
+    expect(sent.interval_months).toBe(2)
   })
 })

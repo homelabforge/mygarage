@@ -4,10 +4,10 @@
  * as blank and the corner was skipped.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 import type { BrakeAxle, BrakeCorner, BrakeOverview } from '../../../types/brake'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 
 const logMock = vi.fn()
 const axleMock = vi.fn()
@@ -99,6 +99,42 @@ describe('brake drawers: numbers read in the user language', () => {
 
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
     expect(axleMock.mock.calls[0][0]).toMatchObject({ axle: 'front', rotor_min_mm: 25.4 })
+  })
+})
+
+// #332: a Number format switch hands a seeded figure back in the new notation,
+// which is the same number, so it isn't an edit.
+describe('Axle setup on a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('an untouched axle with a 1.234 mm minimum still has nothing to save after a switch', async () => {
+    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
+    const onClose = vi.fn()
+    render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={onClose} />)
+    expect(input('brake-setup-front-min')).toHaveValue('1.234')
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(input('brake-setup-front-min')).toHaveValue('1,234')
+    save()
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(axleMock).not.toHaveBeenCalled()
+  })
+
+  it('a changed figure after the switch still saves, read in the new notation', async () => {
+    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
+    render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={vi.fn()} />)
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    fireEvent.change(input('brake-setup-front-min'), { target: { value: '1,235' } })
+    save()
+    await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
+    expect(axleMock.mock.calls[0][0]).toMatchObject({ axle: 'front', min_thickness_mm: 1.235 })
   })
 })
 

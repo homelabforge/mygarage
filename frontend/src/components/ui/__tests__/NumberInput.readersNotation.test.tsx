@@ -1,17 +1,19 @@
 /**
  * #332 D6/D6b: a number code writes into a box shows in the reader's notation
- * and reads back as the same number, and a mark change with a form open moves
- * untouched boxes to the new notation and re-reads typed ones.
+ * and reads back as the same number. A mark change with a form open keeps every
+ * box's number, in the new notation, except typed text whose "Read as" hint was
+ * up: that's the switch the hint asked for, so it's read the new way.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { render } from '../../../__tests__/test-utils'
 import { setActiveDecimalSeparator, setActiveLocale, type DecimalSeparator } from '@/constants/i18n'
-import { parseOptionalDecimal } from '@/utils/decimalInput'
+import { parseOptionalDecimal, toInputText } from '@/utils/decimalInput'
 import { useOnUserEdit } from '@/hooks/useOnUserEdit'
+import { useNumberText } from '../useNumberText'
 import { INVALID_NUMBER } from '@/schemas/shared'
 import NumberInput, { registerDecimal } from '../NumberInput'
 
@@ -227,14 +229,60 @@ describe('D6b: the mark changes with a form open', () => {
     expect(await save(user)).toEqual({ amount: 1.779 })
   })
 
-  it('(c) period to comma: typed "1.779" now reads 1779, and the hint comes up to say so', async () => {
+  it('(c) period to comma: typed "1.779" keeps 1.779 and shows "1,779", with no hint', async () => {
     const user = userEvent.setup()
     render(<SeededForm />)
     await user.type(amount(), '1.779')
     expect(screen.queryByText(/^Read as/)).toBeNull()
     switchTo('comma')
-    expect(screen.getByText(hint(1779))).toBeInTheDocument()
-    expect(await save(user)).toEqual({ amount: 1779 })
+    expect(amount()).toHaveValue('1,779')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await save(user)).toEqual({ amount: 1.779 })
+    await passThrough(user)
+    expect(await save(user)).toEqual({ amount: 1.779 })
+  })
+
+  it('(c) comma to period: typed "1,779" keeps 1.779 and shows "1.779", with no hint', async () => {
+    setActiveDecimalSeparator('comma')
+    const user = userEvent.setup()
+    render(<SeededForm />)
+    await user.type(amount(), '1,779')
+    switchTo('period')
+    expect(amount()).toHaveValue('1.779')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await save(user)).toEqual({ amount: 1.779 })
+  })
+
+  it('(c) there and back: typed "1.779" is still 1.779 after period, comma, period', async () => {
+    const user = userEvent.setup()
+    render(<SeededForm />)
+    await user.type(amount(), '1.779')
+    switchTo('comma')
+    switchTo('period')
+    expect(amount()).toHaveValue('1.779')
+    expect(await save(user)).toEqual({ amount: 1.779 })
+  })
+
+  it('(c) then a digit typed after the switch reads in the new notation', async () => {
+    const user = userEvent.setup()
+    render(<SeededForm />)
+    await user.type(amount(), '1.779')
+    switchTo('comma')
+    await user.type(amount(), '{Backspace}8')
+    expect(amount()).toHaveValue('1,778')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await save(user)).toEqual({ amount: 1.778 })
+  })
+
+  it.each(['1.5', '12.50', '1.234.567', '1,234.5'])('typed %j reads the same with either mark, so a switch leaves it as typed (guard)', async text => {
+    // Guard: passes on main. Mutation: swap the separator in every typed box.
+    const user = userEvent.setup()
+    render(<SeededForm />)
+    await user.type(amount(), text)
+    const before = await save(user)
+    switchTo('comma')
+    expect(amount()).toHaveValue(text)
+    expect(await save(user)).toEqual(before)
   })
 
   /** A controlled caller that parses each change, like RecurrenceFields. */
@@ -271,6 +319,19 @@ describe('D6b: the mark changes with a form open', () => {
     expect(screen.getByRole('status')).toHaveTextContent('1.779')
     expect(screen.queryByText(/^Read as/)).toBeNull()
     expect(screen.getByLabelText('Every')).toHaveValue('1,779')
+  })
+
+  it('(d) a parsedOnChange caller with no hint up gets its "1.779" back as "1,779", still 1.779', async () => {
+    const onParsed = vi.fn()
+    const user = userEvent.setup()
+    render(<ParsedOnChange onParsed={onParsed} />)
+    await user.type(screen.getByLabelText('Every'), '1.779')
+    expect(screen.getByRole('status')).toHaveTextContent('1.779')
+    switchTo('comma')
+    expect(screen.getByLabelText('Every')).toHaveValue('1,779')
+    expect(screen.getByRole('status')).toHaveTextContent('1.779')
+    expect(onParsed).toHaveBeenLastCalledWith(1.779)
+    expect(screen.queryByText(/^Read as/)).toBeNull()
   })
 
   it('(d) a parsedOnChange caller whose reading is the same either way hears nothing (guard)', async () => {
@@ -320,6 +381,20 @@ describe('D6b: the mark changes with a form open', () => {
     expect(await save(user)).toEqual({ volume: 40, price: 2, total: 75 })
   })
 
+  it('(e) a typed price that reads the same number in the new notation never re-totals over a typed total', async () => {
+    // The 1000x Codex proved: re-reading "1.779" under a comma made the price 1779 and re-totalled 75.00 to 71160.
+    const user = userEvent.setup()
+    render(<Totalling />)
+    await user.type(screen.getByLabelText('Volume'), '40')
+    await user.type(screen.getByLabelText('Price'), '1.779')
+    await user.clear(screen.getByLabelText('Total'))
+    await user.type(screen.getByLabelText('Total'), '75.00')
+    switchTo('comma')
+    expect(screen.getByLabelText('Price')).toHaveValue('1,779')
+    expect(screen.getByLabelText('Total')).toHaveValue('75.00')
+    expect(await save(user)).toEqual({ volume: 40, price: 1.779, total: 75 })
+  })
+
   it('(e) a price whose reading did change re-totals, because the number really moved', async () => {
     const user = userEvent.setup()
     render(<Totalling />)
@@ -331,16 +406,49 @@ describe('D6b: the mark changes with a form open', () => {
     expect(await save(user)).toEqual({ volume: 40, price: 1.779, total: 71.16 })
   })
 
-  it('(f) a seeded box typed in and put back is the user\'s: a switch leaves its text and the hint reads it', async () => {
+  it('(f) a seeded box typed in and put back keeps its number too: "1,779" becomes "1.779"', async () => {
     setActiveDecimalSeparator('comma')
     const user = userEvent.setup()
     render(<SeededForm seed={1.779} />)
     await user.type(amount(), '1{Backspace}')
     expect(amount()).toHaveValue('1,779')
     switchTo('period')
-    expect(amount()).toHaveValue('1,779')
-    expect(screen.getByText(hint(1779))).toBeInTheDocument()
-    expect(await save(user)).toEqual({ amount: 1779 })
+    expect(amount()).toHaveValue('1.779')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await save(user)).toEqual({ amount: 1.779 })
+  })
+
+  /** A controlled box code seeds from state, like SupplyUsedPicker's quantities. */
+  function ControlledSeed({ seed }: { seed: number }): React.JSX.Element {
+    const [text, setText] = useState(() => toInputText(seed))
+    return (
+      <>
+        <label htmlFor="qty">Quantity</label>
+        <NumberInput id="qty" value={text} onChange={e => setText(e.target.value)} />
+        <button type="button" onClick={() => onSubmit(parseOptionalDecimal(text))}>Save</button>
+      </>
+    )
+  }
+
+  it('(g) a controlled box code seeded "1.234" is handed "1,234" on a switch, so it still saves 1.234', async () => {
+    const user = userEvent.setup()
+    render(<ControlledSeed seed={1.234} />)
+    expect(screen.getByLabelText('Quantity')).toHaveValue('1.234')
+    switchTo('comma')
+    expect(screen.getByLabelText('Quantity')).toHaveValue('1,234')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenLastCalledWith(1.234)
+  })
+
+  it('(g) a controlled seed that reads the same either way is left alone (guard)', async () => {
+    // Guard: passes on main. Mutation: hand every controlled box a swapped text.
+    const user = userEvent.setup()
+    render(<ControlledSeed seed={1.5} />)
+    switchTo('comma')
+    expect(screen.getByLabelText('Quantity')).toHaveValue('1.5')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenLastCalledWith(1.5)
   })
 
   it('a box that unmounted before the switch is left alone', async () => {
@@ -361,6 +469,88 @@ describe('D6b: the mark changes with a form open', () => {
     expect(() => switchTo('period')).not.toThrow()
     await user.click(screen.getByRole('button', { name: 'Toggle' }))
     expect(amount()).toHaveValue('1.779')
+  })
+})
+
+describe('D6b: a useNumberText box on a mark change', () => {
+  function HookBox({ seed }: { seed?: number }): React.JSX.Element {
+    const box = useNumberText(seed)
+    return (
+      <>
+        <label htmlFor="hours">Hours</label>
+        <NumberInput id="hours" value={box.text} onChange={e => box.setText(e.target.value)} />
+        <button type="button" onClick={() => onSubmit(box.value())}>Save</button>
+      </>
+    )
+  }
+
+  const hours = (): HTMLInputElement => screen.getByLabelText('Hours')
+
+  async function saveHook(user: ReturnType<typeof userEvent.setup>): Promise<unknown> {
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    return onSubmit.mock.calls.at(-1)?.[0]
+  }
+
+  it('untouched: moves to "1,779" and still hands back the exact seeded number', async () => {
+    const seed = 0.1 + 1.679
+    const user = userEvent.setup()
+    render(<HookBox seed={seed} />)
+    expect(hours()).toHaveValue('1.779')
+    switchTo('comma')
+    expect(hours()).toHaveValue('1,779')
+    expect(await saveHook(user)).toBe(seed)
+  })
+
+  it('typed "1.779": keeps 1.779 and shows "1,779"', async () => {
+    const user = userEvent.setup()
+    render(<HookBox />)
+    await user.type(hours(), '1.779')
+    switchTo('comma')
+    expect(hours()).toHaveValue('1,779')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await saveHook(user)).toBe(1.779)
+  })
+
+  it('typed "1,779" with the hint up: the switch reads it as 1.779 and the hint goes', async () => {
+    const user = userEvent.setup()
+    render(<HookBox />)
+    await user.type(hours(), '1,779')
+    expect(screen.getByText(hint(1779))).toBeInTheDocument()
+    switchTo('comma')
+    expect(hours()).toHaveValue('1,779')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(await saveHook(user)).toBe(1.779)
+  })
+})
+
+describe('D6b: a box that mounts in the commit that changes the mark', () => {
+  // useDecimalSeparatorSync switches the mark in a layout effect high in the tree,
+  // after the layout effects of whatever mounted below it in the same commit.
+  function SwitchOnMount({ children }: { children: React.ReactNode }): React.JSX.Element {
+    useLayoutEffect(() => {
+      setActiveDecimalSeparator('comma')
+    }, [])
+    return <>{children}</>
+  }
+
+  function Seeded({ seed }: { seed: number }): React.JSX.Element {
+    const [text, setText] = useState(() => toInputText(seed))
+    return <NumberInput aria-label="Qty" value={text} onChange={e => setText(e.target.value)} />
+  }
+
+  function HookSeeded({ seed }: { seed: number }): React.JSX.Element {
+    const box = useNumberText(seed)
+    return <NumberInput aria-label="Qty" value={box.text} onChange={e => box.setText(e.target.value)} />
+  }
+
+  it('a controlled box seeded "1.234" under the old mark still gets "1,234"', () => {
+    render(<SwitchOnMount><Seeded seed={1.234} /></SwitchOnMount>)
+    expect(screen.getByLabelText('Qty')).toHaveValue('1,234')
+  })
+
+  it('a useNumberText box seeded 1.5 under the old mark still moves to "1,5"', () => {
+    render(<SwitchOnMount><HookSeeded seed={1.5} /></SwitchOnMount>)
+    expect(screen.getByLabelText('Qty')).toHaveValue('1,5')
   })
 })
 

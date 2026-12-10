@@ -469,16 +469,16 @@ describe('NumberInput across a language switch (D6b)', () => {
     )
   }
 
-  it('en -> de: typed "1.234" is read again in German, so the hint says 1234 and 1234 is saved', async () => {
+  it('en -> de: typed "1.234" keeps its number and moves to German notation, "1,234"', async () => {
     const user = userEvent.setup()
     render(<Switchable />)
     await user.type(screen.getByLabelText('Amount'), '1.234')
     expect(screen.queryByText(/^Read as/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Amount')).toHaveValue('1.234')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(screen.getByLabelText('Amount')).toHaveValue('1,234')
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1234 })
+    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1.234 })
   })
 
   it('de -> en: typed "1.234" is read again in English, so the hint goes and 1.234 is saved', async () => {
@@ -508,8 +508,7 @@ describe('NumberInput across a language switch (D6b)', () => {
     expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1.234 })
   })
 
-  it('a controlled caller parses at save in the new language, so its hint follows it (guard)', async () => {
-    // Guard: passes on main. Mutation: read controlled text under the typing-time stamp too.
+  it('a controlled caller gets its typed "1.234" back as "1,234" in German, so it still saves 1.234', async () => {
     const saved = vi.fn()
     function Controlled(): React.JSX.Element {
       const [text, setText] = useState('')
@@ -528,9 +527,36 @@ describe('NumberInput across a language switch (D6b)', () => {
     await user.type(screen.getByLabelText('Amount'), '1.234')
     expect(screen.queryByText(/^Read as/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount')).toHaveValue('1,234')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'value', value: 1234 }))
+    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'value', value: 1.234 }))
+  })
+
+  it('a controlled caller whose hint was up gets the switch it asked for: German reads its "1,234" as 1.234 (guard)', async () => {
+    // Guard: passes on main. Mutation: swap hinted text too, which turns "1,234" into "1.234" = 1234 in German.
+    const saved = vi.fn()
+    function Controlled(): React.JSX.Element {
+      const [text, setText] = useState('')
+      const [, setLang] = useState('')
+      return (
+        <>
+          <label htmlFor="ctl">Amount</label>
+          <NumberInput id="ctl" value={text} onChange={e => setText(e.target.value)} />
+          <LanguageButtons onSwitch={setLang} />
+          <button type="button" onClick={() => saved(parseDecimalInput(text, getActiveDecimalMark()))}>Save</button>
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<Controlled />)
+    await user.type(screen.getByLabelText('Amount'), '1,234')
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(screen.getByLabelText('Amount')).toHaveValue('1,234')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'value', value: 1.234 }))
   })
 })
 
