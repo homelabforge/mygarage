@@ -276,8 +276,9 @@ describe('SettingsSystemTab: the auth tabs only show a panel', () => {
     serveSettings('local')
     renderTab()
 
-    const local = await screen.findByRole('button', { name: /auth\.local/ })
-    expect(local).toHaveTextContent('auth.current')
+    // The tabs draw before the settings load, so wait for the saved mode to reach them.
+    expect(await screen.findByRole('button', { name: /auth\.local.*auth\.current/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /auth\.none/ })).not.toHaveTextContent('auth.current')
   })
 })
 
