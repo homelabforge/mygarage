@@ -93,6 +93,10 @@ const READ = {
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement
 
+// The category label isn't tied to its select, so the select is found under its label.
+const category = (index: number): HTMLSelectElement =>
+  screen.getAllByText('lineItemEditor.misc.categoryLabel')[index].parentElement?.querySelector('select') as HTMLSelectElement
+
 // Every read answers `read()`; the create answers id 42.
 const routePosts = (read: () => Promise<unknown>): void => {
   mockedApiPost.mockImplementation((url: string) => {
@@ -476,13 +480,34 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(screen.getAllByPlaceholderText('lineItemEditor.misc.typeOrSelect')).toHaveLength(1)
   })
 
-  // The draft has no category, so a read line is a new line like any other.
-  it("a read's lines start as Maintenance", async () => {
+  // Blank, so they follow the visit: a collision repair's labour isn't Maintenance.
+  it("a read's lines come in blank, and the first one's Collision carries the visit", async () => {
     await firstRead()
+    expect([category(0).value, category(1).value]).toEqual(['', ''])
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
+
     const created = await submitted()
-    expect(created.line_items.map((l) => [l.description, l.category])).toEqual([
-      ['Water Pump', 'Maintenance'],
-      ['Fit pump', 'Maintenance'],
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Water Pump', 'Collision'],
+      ['Fit pump', null],
+    ])
+  })
+
+  it("a line typed into before the read keeps its Maintenance, and the read's lines come in blank", async () => {
+    let resolveRead: (value: unknown) => void = () => {}
+    routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
+    await readWith()
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
+      target: { value: 'Oil change' },
+    })
+    resolveRead({ data: READ })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Oil change', 'Maintenance'],
+      ['Water Pump', null],
+      ['Fit pump', null],
     ])
   })
 
@@ -493,8 +518,7 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     await readAgain()
     await answer('service.invoiceReplace')
-    const [label] = screen.getAllByText('lineItemEditor.misc.categoryLabel')
-    expect(label.parentElement?.querySelector('select')?.value).toBe('Maintenance')
+    expect(category(0).value).toBe('Maintenance')
   })
 
   it('a tax typed after a read that had none stays when that read is replaced', async () => {

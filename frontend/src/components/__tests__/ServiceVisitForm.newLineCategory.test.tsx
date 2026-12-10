@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
 import type { ServiceVisit } from '../../types/serviceVisit'
 
-// A line you add starts as Maintenance, so a new visit splits its cost right
-// without anyone picking a category. A line loaded from a saved visit keeps
-// what it had, blank included, or an untouched edit would fill it in.
+// A new visit's first line starts as Maintenance and an added line copies the
+// one above it, blank too. A line loaded from a saved visit keeps what it had,
+// blank included, or an untouched edit would fill it in.
 
 const mockedApiGet = vi.fn()
 const mockedApiPost = vi.fn()
@@ -116,6 +116,9 @@ const blankLineVisit = {
   ],
 } as unknown as ServiceVisit
 
+// A saved visit with no lines at all, like the seeded $0 one. The form loads it with none.
+const noLineVisit = { ...blankLineVisit, line_item_count: 0, line_items: [] } as unknown as ServiceVisit
+
 const found = <T extends Element>(el: T | null | undefined): T => {
   if (!el) throw new Error('control not found')
   return el
@@ -147,7 +150,7 @@ async function sentLines(call: Mock): Promise<Record<string, unknown>[]> {
   return (call.mock.calls.at(-1)?.[1] as { line_items: Record<string, unknown>[] }).line_items
 }
 
-describe('ServiceVisitForm: a new line starts as Maintenance', () => {
+describe("ServiceVisitForm: a new line's category follows how it was added", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockedApiPost.mockResolvedValue({ data: {} })
@@ -159,10 +162,29 @@ describe('ServiceVisitForm: a new line starts as Maintenance', () => {
     expect(category(0).value).toBe('Maintenance')
   })
 
-  it('a line added with the button starts as Maintenance', async () => {
+  // The last line, not the first: the second add copies Upgrades, not Collision.
+  it('a line added with the button copies the line above it', async () => {
     await renderForm()
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
     addLine()
-    expect(category(1).value).toBe('Maintenance')
+    expect(category(1).value).toBe('Collision')
+
+    fireEvent.change(category(1), { target: { value: 'Upgrades' } })
+    addLine()
+    expect(category(2).value).toBe('Upgrades')
+  })
+
+  // Both clicks in one batch, so the add's render still shows the Upgrades line. It has to read the state.
+  it('a line added right after a remove, before the form redraws, copies the line left at the end', async () => {
+    await renderForm()
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
+    addLine()
+    fireEvent.change(category(1), { target: { value: 'Upgrades' } })
+    act(() => {
+      fireEvent.click(screen.getAllByTitle('lineItemEditor.misc.removeLineItem')[1])
+      addLine()
+    })
+    expect(category(1).value).toBe('Collision')
   })
 
   it('a new visit saved without touching a category sends Maintenance on every line', async () => {
@@ -198,17 +220,24 @@ describe('ServiceVisitForm: a new line starts as Maintenance', () => {
     expect(line).toHaveProperty('category', null)
   })
 
-  it('a line added on an edit starts as Maintenance, and the stored blank one stays blank', async () => {
+  it('a line added below a blank line comes in blank too', async () => {
     await renderForm(blankLineVisit)
     addLine()
-    expect(category(1).value).toBe('Maintenance')
+    expect(category(1).value).toBe('')
     fireEvent.change(description(1), { target: { value: 'Wiper blades' } })
 
     const lines = await sentLines(mockedApiPut)
     expect(lines.map((line) => [line.id ?? null, line.category])).toEqual([
       [501, null],
-      [null, 'Maintenance'],
+      [null, null],
     ])
+  })
+
+  it('a line added to a saved visit with no lines starts as Maintenance', async () => {
+    await renderForm(noLineVisit)
+    expect(screen.queryAllByText('lineItemEditor.misc.categoryLabel')).toHaveLength(0)
+    addLine()
+    expect(category(0).value).toBe('Maintenance')
   })
 
   const failedInspection = (): void => {
