@@ -610,15 +610,25 @@ describe('Analytics: service cost by category', () => {
   })
 
   it('hides the card for a cached copy without the field', async () => {
-    // Shaped like an offline copy saved before the field existed. The cache feeds
-    // the same state a live answer does, so this renders it the same way.
+    // An offline copy saved before the field existed, read back while offline.
     const { service_category_breakdown: _dropped, ...oldCostAnalysis } = WITH_FINANCING.cost_analysis
-    respondWith({ ...WITH_FINANCING, cost_analysis: oldCostAnalysis } as unknown as VehicleAnalytics)
-    renderAnalytics()
+    localStorage.setItem(
+      'analytics-cache-1-V1',
+      JSON.stringify({ timestamp: Date.now(), data: { ...WITH_FINANCING, cost_analysis: oldCostAnalysis } }),
+    )
+    mockedApiGet.mockRejectedValue(new Error('offline'))
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    try {
+      renderAnalytics()
 
-    await screen.findByText('vehicle.costByServiceType')
-    expect(screen.queryByText('vehicle.serviceCostByCategory')).not.toBeInTheDocument()
+      expect(await screen.findByText('vehicle.offlineCached')).toBeInTheDocument()
+      expect(screen.getByText('vehicle.costByServiceType')).toBeInTheDocument()
+      expect(screen.queryByText('vehicle.serviceCostByCategory')).not.toBeInTheDocument()
 
-    await sideFetchesFailed(...FULL_PAGE_LOAD)
+      await sideFetchesFailed(...FULL_PAGE_LOAD)
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+      localStorage.removeItem('analytics-cache-1-V1')
+    }
   })
 })
