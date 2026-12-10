@@ -113,9 +113,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
 - The annual cost summary PDF counts a visit once in each row it paid into: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
-- Adding or deleting a single line item, or completing a reminder into an existing visit, now updates the visit's category.
+- Completing a reminder into an existing visit, or adding or deleting a single line item through the API, now updates the visit's category, but only when every line on it has one.
 - A service visit with lines in different categories now splits its cost by each line's category (a line with no category counts under its visit's) in analytics, the garage page and the annual cost summary, instead of counting it all under one.
-- A service line with no category keeps its cost under its visit's category when another line on that visit is added, deleted or edited.
+- Editing a service visit keeps an imported visit's category (one none of its lines has) while a line with no category is left on it, and otherwise picks it from the lines as before.
 - Changing the spending anomalies window no longer reloads the whole Analytics page.
 - Screen readers now announce loading and status messages that used to appear silently.
 
