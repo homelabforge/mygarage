@@ -15,6 +15,7 @@
  */
 
 import { getActiveLocale } from '@/constants/i18n'
+import { localeDecimalMark } from './numberFormatCache'
 
 export type DecimalParseResult =
   | { kind: 'empty' }
@@ -37,28 +38,9 @@ const NON_NUMERIC = /[^\d.,+-]/g
 const groupingWellFormed = (parts: string[]): boolean =>
   parts[0] !== '' && parts[0].length <= 3 && parts.slice(1).every(p => p.length === 3)
 
-const separators = new Map<string, string>()
-
-/**
- * The character this locale writes a decimal point with.
- *
- * Cached because `parseDecimalInput` reaches it on the ambiguous-separator path,
- * which means once per keystroke in every `NumberInput` on screen, and it built a
- * whole `Intl.NumberFormat` each time only to read ONE character out of it. The
- * RESULT is cached rather than the formatter (so this does not use
- * `numberFormatCache`): a single character is cheaper to keep than the machine
- * that produced it, and nothing else here needs that machine.
- *
- * Keyed on the locale, which is the only thing the answer depends on.
- */
-export function localeDecimalSeparator(locale: string): string {
-  const cached = separators.get(locale)
-  if (cached !== undefined) return cached
-  const parts = new Intl.NumberFormat(locale).formatToParts(1.1)
-  const separator = parts.find(p => p.type === 'decimal')?.value ?? '.'
-  separators.set(locale, separator)
-  return separator
-}
+// Moved to numberFormatCache, the one place that builds Intl formatters. The
+// old name stays until the parser takes a mark instead of a locale (#332).
+export { localeDecimalMark as localeDecimalSeparator }
 
 export function parseDecimalInput(raw: string, locale: string): DecimalParseResult {
   if (typeof raw !== 'string') return { kind: 'invalid' }
@@ -121,7 +103,7 @@ export function parseDecimalInput(raw: string, locale: string): DecimalParseResu
         // Both readings are legal, so this is the ambiguous shape.
         ambiguous = true
         normalized =
-          localeDecimalSeparator(locale) === separator ? parts.join('.') : parts.join('')
+          localeDecimalMark(locale) === separator ? parts.join('.') : parts.join('')
       } else {
         normalized = parts.join('.')
       }

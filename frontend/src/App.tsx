@@ -17,6 +17,7 @@ import { useLanguageSync } from './hooks/useLanguageSync'
 import { useAccentSync } from './hooks/useAccentSync'
 import { useThemeSync } from './hooks/useThemeSync'
 import { useDateFormatSync } from './hooks/useDateFormatSync'
+import { useDecimalSeparatorSync } from './hooks/useDecimalSeparatorSync'
 import { basePath } from './utils/basePath'
 import { queryClient } from './lib/queryClient'
 
@@ -56,12 +57,13 @@ const LoadingFallback = () => (
   </div>
 )
 
-/** Syncs language + UI accent + theme + date format with the authenticated user's DB preferences. */
+/** Syncs language + UI accent + theme + date format + decimal mark with the authenticated user's DB preferences. */
 function PreferenceSyncProvider({ children }: { children: React.ReactNode }) {
   useLanguageSync()
   useAccentSync()
   useThemeSync()
   useDateFormatSync()
+  useDecimalSeparatorSync()
   return <>{children}</>
 }
 

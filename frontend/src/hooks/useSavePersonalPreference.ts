@@ -19,6 +19,7 @@ import api from '@/services/api'
 export type PersonalPreferenceField =
   | 'time_format'
   | 'date_format'
+  | 'decimal_separator'
   | 'language'
   | 'currency_code'
   | 'dashboard_sort'
