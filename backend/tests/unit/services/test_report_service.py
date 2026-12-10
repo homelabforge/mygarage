@@ -694,6 +694,104 @@ class TestCostSummaryPdf:
         assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.66"))
         assert (cost_data["collision_count"], cost_data["collision_total"]) == (0, 0)
 
+    async def test_a_single_row_visit_keeps_its_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """An old CSV import cached 20.01 for two 10.01 lines. All of it is service,
+        so the row prints the stored 20.01, as it always did, not the 20.02 of its parts."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "20.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.01"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+
+    async def test_a_costless_line_elsewhere_keeps_the_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 upgrades line puts no money in the upgrades row, so the visit is still
+        one row's and keeps its stored total there."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "20.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01"), ("Upgrades", "0.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.01"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+
+    async def test_a_single_row_visit_with_no_stored_total_adds_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """No stored total adds nothing to its row, as the old SQL sum skipped it. It
+        still counts."""
+        visit = _visit(_SPLIT_VIN, "Maintenance", "0.00", [("Maintenance", "25.00")])
+        visit.total_cost = None
+        await _add_car(db_session, _SPLIT_VIN, "Split", visit)
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, 0)
+
+    async def test_a_mixed_visit_splits_its_parts_not_its_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A visit in two rows adds its split, even with a stored total a cent off."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "40.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01"), ("Upgrades", "20.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.02"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.00"))
+
     async def test_one_visit_counts_once_in_the_service_row(
         self,
         client: AsyncClient,
