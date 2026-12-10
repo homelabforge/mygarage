@@ -474,3 +474,42 @@ class TestServiceVisitRoutes:
             assert response.status_code == 201, f"Failed for category: {category}"
             data = response.json()
             assert data["service_category"] == category
+
+    async def test_create_keeps_the_category_a_blank_line_holds(
+        self, client: AsyncClient, auth_headers, own_vehicle
+    ):
+        """A blank line counts under the visit's category, so the one the request sends
+        stays instead of the first categorized line's."""
+        response = await client.post(
+            f"/api/vehicles/{own_vehicle.vin}/service-visits",
+            json={
+                "date": "2026-03-01",
+                "service_category": "Collision",
+                "line_items": [
+                    {"description": "Bumper", "cost": "3000.00"},
+                    {"description": "Oil change", "category": "Maintenance", "cost": "60.00"},
+                ],
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["service_category"] == "Collision"
+
+    async def test_create_without_a_category_takes_the_first_categorized_line(
+        self, client: AsyncClient, auth_headers, own_vehicle
+    ):
+        """No category sent, so a blank line has nothing to hold: the first categorized
+        line's category is the visit's."""
+        response = await client.post(
+            f"/api/vehicles/{own_vehicle.vin}/service-visits",
+            json={
+                "date": "2026-03-01",
+                "line_items": [
+                    {"description": "Wash"},
+                    {"description": "Exhaust", "category": "Upgrades"},
+                ],
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["service_category"] == "Upgrades"

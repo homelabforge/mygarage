@@ -779,7 +779,8 @@ async def test_service_category_follows_effective_categories(
     assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Collision"
 
-    # Cleared on both, so a new item's category is the first one left.
+    # Cleared on both, so they count under the visit's Collision and hold it. The
+    # new Detailing item doesn't take over.
     r = await client.put(
         f"/api/vehicles/{vin}/service-visits/{body['id']}",
         json={
@@ -792,18 +793,101 @@ async def test_service_category_follows_effective_categories(
         headers=auth_headers,
     )
     assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Collision"
+
+    # Both gone, so the new item's category is the only one left.
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={"line_items": [{"description": "Wax", "category": "Detailing"}]},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Detailing"
 
 
-async def test_an_unknown_stored_item_category_is_not_copied_to_the_visit(
+async def test_a_blank_line_keeps_the_visit_category_through_an_update(
+    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+) -> None:
+    """An import's shape: the category is on the visit and its lines are blank. Setting
+    one line to Maintenance leaves the other counting as Collision, so the visit stays."""
+    vin = str(test_vehicle["vin"])
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "service_category": "Collision",
+            "line_items": [
+                {"description": "Bumper repair", "cost": "2000.00"},
+                {"description": "Paint", "cost": "1000.00"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Collision"
+    bumper, paint = (li["id"] for li in body["line_items"])
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": bumper, "description": "Bumper repair"},
+                {"id": paint, "description": "Paint", "category": "Maintenance"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Collision"
+
+
+async def test_an_all_categorized_update_still_follows_its_first_line(
+    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+) -> None:
+    """With no blank line, the update takes the first line's category in the order it
+    was sent, as it always has, even while another line still carries the old one."""
+    vin = str(test_vehicle["vin"])
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "line_items": [
+                {"description": "Exhaust", "category": "Collision"},
+                {"description": "Oil change", "category": "Maintenance"},
+                {"description": "Bumper repair", "category": "Collision"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Collision"
+    exhaust, oil, bumper = (li["id"] for li in body["line_items"])
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": exhaust, "description": "Exhaust", "category": "Upgrades"},
+                {"id": oil, "description": "Oil change"},
+                {"id": bumper, "description": "Bumper repair"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Upgrades"
+
+
+async def test_an_unknown_stored_item_category_holds_the_visit_category(
     client: AsyncClient,
     auth_headers: dict[str, str],
     test_vehicle: dict[str, object],
     db_session: AsyncSession,
 ) -> None:
-    """Items have no CHECK on category but the visit does, so a kept item still
-    holding an old value (a restored backup) must be skipped, not copied onto
-    the visit, where the CHECK refuses it."""
+    """A kept item still holding an old value (a restored backup) counts under the
+    visit's category, like a blank one, so the visit keeps it through an update."""
     vin = str(test_vehicle["vin"])
     r = await client.post(
         f"/api/vehicles/{vin}/service-visits",
@@ -830,6 +914,47 @@ async def test_an_unknown_stored_item_category_is_not_copied_to_the_visit(
             "line_items": [
                 {"id": first, "description": "Bumper repair"},
                 {"id": second, "description": "Oil change"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Collision"
+
+
+async def test_an_unknown_stored_item_category_is_not_copied_to_the_visit(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_vehicle: dict[str, object],
+    db_session: AsyncSession,
+) -> None:
+    """Items have no CHECK on category but the visit does, so with no category on
+    the visit a kept item still holding an old value (a restored backup) must be
+    skipped, not copied onto the visit, where the CHECK refuses it."""
+    vin = str(test_vehicle["vin"])
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-05",
+            "line_items": [{"description": "Bumper repair"}, {"description": "Oil change"}],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] is None
+    first, second = (li["id"] for li in body["line_items"])
+    await db_session.execute(
+        update(ServiceLineItem).where(ServiceLineItem.id == first).values(category="Bodywork")
+    )
+    await db_session.commit()
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": first, "description": "Bumper repair"},
+                {"id": second, "description": "Oil change", "category": "Maintenance"},
             ]
         },
         headers=auth_headers,

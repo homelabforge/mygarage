@@ -1,10 +1,12 @@
 """Adding or deleting a single line item keeps the visit's stored category current.
 
-The stored category stays while any line still carries it. Otherwise it moves
-to the first line, in id order, whose category the visit's CHECK takes, and
-with no such line it's left alone.
+The stored category stays while any line holds it: one that carries it, or a
+blank (or unknown) one, which counts under its visit's category in the split.
+Otherwise it moves to the first line, in id order, whose category the visit's
+CHECK takes, and with no such line it's left alone.
 """
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -13,6 +15,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_line_item import ServiceLineItem
+from app.models.vehicle import Vehicle
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -63,6 +66,18 @@ async def _delete(
     assert r.status_code == 204, r.text
 
 
+async def _breakdown(
+    client: AsyncClient, headers: dict[str, str], vin: str
+) -> list[tuple[str, Decimal]]:
+    """The vehicle's service cost by category, as its Analytics page reads it."""
+    r = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
+    assert r.status_code == 200, r.text
+    return [
+        (row["category"], Decimal(str(row["amount"])))
+        for row in r.json()["cost_analysis"]["service_category_breakdown"]
+    ]
+
+
 async def test_adding_the_first_categorized_line_sets_the_visit_category(
     client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
 ) -> None:
@@ -101,14 +116,18 @@ async def test_adding_a_line_keeps_an_existing_first_category(
     assert visit["service_category"] == "Maintenance"
 
 
-async def test_adding_a_line_replaces_a_category_no_line_holds(
-    client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
+async def test_a_blank_line_holds_the_visit_category_when_a_line_is_added(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
 ) -> None:
-    """A category set on the visit alone, with no line carrying it, gives way to the
-    first categorized line added, as a full update already does."""
-    vin = str(test_vehicle["vin"])
+    """A blank line counts under its visit's category, so an Upgrades line added next
+    to it leaves the visit Maintenance and only its own $100 moves to Upgrades."""
+    vin = own_vehicle.vin
     body = await _create(
-        client, auth_headers, vin, [{"description": "Wash"}], service_category="Maintenance"
+        client,
+        auth_headers,
+        vin,
+        [{"description": "Wash", "cost": "25.00"}],
+        service_category="Maintenance",
     )
     assert body["service_category"] == "Maintenance"
     assert body["line_items"][0]["category"] is None
@@ -122,7 +141,11 @@ async def test_adding_a_line_replaces_a_category_no_line_holds(
     )
 
     visit = await _get(client, auth_headers, vin, body["id"])
-    assert visit["service_category"] == "Upgrades"
+    assert visit["service_category"] == "Maintenance"
+    assert await _breakdown(client, auth_headers, vin) == [
+        ("Maintenance", Decimal("25.00")),
+        ("Upgrades", Decimal("100.00")),
+    ]
 
 
 async def test_deleting_the_first_categorized_line_moves_the_category_on(
@@ -148,14 +171,43 @@ async def test_deleting_the_first_categorized_line_moves_the_category_on(
     assert visit["service_category"] == "Upgrades"
 
 
-async def test_delete_skips_a_stored_line_category_outside_the_vocabulary(
+async def test_deleting_a_line_leaves_the_category_a_blank_line_holds(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """A Collision visit keeps Collision while its blank line is left, even with an
+    Upgrades line the old rule would have moved it to."""
+    vin = own_vehicle.vin
+    body = await _create(
+        client,
+        auth_headers,
+        vin,
+        [
+            {"description": "Bumper", "cost": "3000.00"},
+            {"description": "Oil change", "category": "Maintenance", "cost": "60.00"},
+            {"description": "Exhaust", "category": "Upgrades", "cost": "100.00"},
+        ],
+        service_category="Collision",
+    )
+    oil = body["line_items"][1]["id"]
+
+    await _delete(client, auth_headers, vin, body["id"], oil)
+
+    visit = await _get(client, auth_headers, vin, body["id"])
+    assert visit["service_category"] == "Collision"
+    assert await _breakdown(client, auth_headers, vin) == [
+        ("Upgrades", Decimal("100.00")),
+        ("Collision", Decimal("3000.00")),
+    ]
+
+
+async def test_an_unknown_line_holds_the_visit_category_on_delete(
     client: AsyncClient,
     auth_headers: dict[str, str],
     test_vehicle: dict[str, object],
     db_session: AsyncSession,
 ) -> None:
-    """A line still holding an old value (a restored backup) is passed over, since
-    the visit's CHECK would refuse it."""
+    """A line still holding an old value (a restored backup) counts under the visit's
+    category, like a blank one, so it keeps that category when its other line goes."""
     vin = str(test_vehicle["vin"])
     body = await _create(
         client,
@@ -175,6 +227,37 @@ async def test_delete_skips_a_stored_line_category_outside_the_vocabulary(
     await db_session.commit()
 
     await _delete(client, auth_headers, vin, body["id"], oil)
+
+    visit = await _get(client, auth_headers, vin, body["id"])
+    assert visit["service_category"] == "Maintenance"
+
+
+async def test_delete_skips_a_stored_line_category_outside_the_vocabulary(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_vehicle: dict[str, object],
+    db_session: AsyncSession,
+) -> None:
+    """With no category on the visit, a line still holding an old value (a restored
+    backup) is passed over, since the visit's CHECK would refuse it."""
+    vin = str(test_vehicle["vin"])
+    body = await _create(
+        client,
+        auth_headers,
+        vin,
+        [{"description": "Bumper"}, {"description": "Wash"}, {"description": "Exhaust"}],
+    )
+    assert body["service_category"] is None
+    bumper, wash, exhaust = (li["id"] for li in body["line_items"])
+    await db_session.execute(
+        update(ServiceLineItem).where(ServiceLineItem.id == bumper).values(category="Bodywork")
+    )
+    await db_session.execute(
+        update(ServiceLineItem).where(ServiceLineItem.id == exhaust).values(category="Upgrades")
+    )
+    await db_session.commit()
+
+    await _delete(client, auth_headers, vin, body["id"], wash)
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Upgrades"

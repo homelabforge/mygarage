@@ -89,12 +89,15 @@ async def _visit(
     odometer_km: float | None,
     items: list[dict],
     engine_hours: float | None = None,
+    service_category: str | None = None,
 ) -> dict:
     payload: dict = {"date": on, "line_items": items}
     if odometer_km is not None:
         payload["odometer_km"] = odometer_km
     if engine_hours is not None:
         payload["engine_hours"] = engine_hours
+    if service_category is not None:
+        payload["service_category"] = service_category
     r = await client.post(f"/api/vehicles/{vin}/service-visits", headers=headers, json=payload)
     assert r.status_code == 201, r.text
     return r.json()
@@ -462,6 +465,62 @@ class TestECompleteRecurringReminder:
         ).json()
         assert any(li["category"] == "Maintenance" for li in linked["line_items"])
         assert linked["service_category"] == "Maintenance"
+
+    async def test_completing_into_a_visit_keeps_the_category_its_blank_lines_hold(
+        self, client, auth_headers
+    ):
+        """An imported Collision visit has blank lines, which count as Collision. The
+        reminder's Maintenance line doesn't take the visit over: $3,000 stays Collision
+        and only the $60 counts as Maintenance."""
+        vin = await _vehicle(client, auth_headers)
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        oil = await _oil(client, auth_headers, vin)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=date.today().isoformat(),
+            odometer_km=SERVICE_KM,
+            items=[
+                {"description": "Bumper", "cost": "2000.00"},
+                {"description": "Paint", "cost": "1000.00"},
+            ],
+            service_category="Collision",
+        )
+        assert visit["service_category"] == "Collision"
+
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            oil["id"],
+            {
+                "completed_date": date.today().isoformat(),
+                "mode": "link_visit",
+                "service_visit_id": visit["id"],
+                "cost": "60.00",
+            },
+        )
+        assert r.status_code == 200, r.text
+        linked = (
+            await client.get(
+                f"/api/vehicles/{vin}/service-visits/{visit['id']}", headers=auth_headers
+            )
+        ).json()
+        assert [(li["category"], Decimal(str(li["cost"]))) for li in linked["line_items"]] == [
+            (None, Decimal("2000.00")),
+            (None, Decimal("1000.00")),
+            ("Maintenance", Decimal("60.00")),
+        ]
+        assert linked["service_category"] == "Collision"
+
+        r = await client.get(f"/api/analytics/vehicles/{vin}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        breakdown = r.json()["cost_analysis"]["service_category_breakdown"]
+        assert [(row["category"], Decimal(str(row["amount"]))) for row in breakdown] == [
+            ("Maintenance", Decimal("60.00")),
+            ("Collision", Decimal("3000.00")),
+        ]
 
     async def test_a_visit_logged_by_completion_reconciles_the_other_rule_of_its_type(
         self, client, auth_headers
