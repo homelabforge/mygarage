@@ -1,6 +1,6 @@
 /**
  * Save one of this person's display preferences: to the account when signed
- * in (`PUT /auth/me`, then reload the user so every reader moves), or to this
+ * in (`PUT /auth/me`, whose reply becomes the user, then a reload), or to this
  * browser when there is no account (auth mode none). Null clears one that can
  * be unset, so it goes back to its default.
  *
@@ -15,6 +15,9 @@
 import { useCallback } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/services/api'
+import type { components } from '@/types/api.generated'
+
+type User = components['schemas']['UserResponse']
 
 /** The `PUT /auth/me` fields a display preference is saved as. */
 export type PersonalPreferenceField =
@@ -36,11 +39,13 @@ export interface SavePersonalPreference {
 }
 
 export function useSavePersonalPreference(): SavePersonalPreference {
-  const { isAuthenticated, refreshUser } = useAuth()
+  const { isAuthenticated, refreshUser, applyUser } = useAuth()
   return useCallback(
     async (field: PersonalPreferenceField, value: string | null, storageKey: string): Promise<void> => {
       if (isAuthenticated) {
-        await api.put('/auth/me', { [field]: value })
+        const response = await api.put<User>('/auth/me', { [field]: value })
+        // The reply is the saved account, so every reader moves even if the reload fails.
+        applyUser(response.data)
         await refreshUser()
         return
       }
@@ -51,6 +56,6 @@ export function useSavePersonalPreference(): SavePersonalPreference {
         new StorageEvent('storage', { key: storageKey, newValue: value, storageArea: localStorage })
       )
     },
-    [isAuthenticated, refreshUser]
+    [isAuthenticated, refreshUser, applyUser]
   )
 }

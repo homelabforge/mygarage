@@ -98,6 +98,7 @@ vi.mock('../../contexts/AuthContext', () => ({
     register: vi.fn(),
     logout: vi.fn(),
     refreshUser: vi.fn(),
+    applyUser: vi.fn(),
     refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
     setAuthToken: vi.fn(),

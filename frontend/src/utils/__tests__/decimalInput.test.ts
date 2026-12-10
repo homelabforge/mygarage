@@ -215,11 +215,21 @@ describe('carryText', () => {
     expect(carryText('1.250', '.', ',')).toBe('1.250')
   })
 
-  it('leaves everything that reads the same with either mark', () => {
-    for (const text of ['1.25', '12', '', 'abc', '1.234.567', '1,234.56', '0,5']) {
+  it('moves a plain decimal written with the old mark to the new notation too, same number', () => {
+    expect(carryText('1.25', ',', '.')).toBe('1,25')
+    expect(carryText('-10.5', ',', '.')).toBe('-10,5')
+    expect(carryText('0,5', '.', ',')).toBe('0.5')
+    // So a digit typed later reads right: 10,255 is 10.255, where 10.255 would read 10255.
+    expect(val(carryText('10.25', ',', '.') + '5', ',')).toBe(10.255)
+  })
+
+  it('leaves text already in the new notation, and anything that is not a plain decimal', () => {
+    for (const text of ['12', '', 'abc', '1.234.567', '1,234.56', '1 234,5']) {
       expect(carryText(text, ',', '.')).toBe(text)
       expect(carryText(text, '.', ',')).toBe(text)
     }
+    expect(carryText('1,25', ',', '.')).toBe('1,25')
+    expect(carryText('1.25', '.', ',')).toBe('1.25')
   })
 
   it('changes nothing when the mark is the same', () => {

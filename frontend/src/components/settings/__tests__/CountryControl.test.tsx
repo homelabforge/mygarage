@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   isAuthenticated: true,
   user: { country: null as string | null },
   refreshUser: vi.fn(),
+  applyUser: vi.fn(),
 }))
 
 vi.mock('@/services/api', () => ({ default: { put: vi.fn() } }))
@@ -18,6 +19,7 @@ vi.mock('@/contexts/AuthContext', () => ({
     isAuthenticated: h.isAuthenticated,
     user: h.isAuthenticated ? h.user : null,
     refreshUser: h.refreshUser,
+    applyUser: h.applyUser,
     defaultCountry: null,
   }),
 }))

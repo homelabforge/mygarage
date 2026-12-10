@@ -142,7 +142,12 @@ export function parseOptionalDecimal(raw: string): number | undefined {
  * instead of the entry quietly going away.
  */
 export function readTypedNumber(raw: string): number | undefined {
-  const result = parseDecimalInput(raw, getActiveDecimalMark())
+  return readTextWith(raw, getActiveDecimalMark())
+}
+
+/** `readTypedNumber` under a given mark, to compare what a text read before a switch with after. */
+export function readTextWith(raw: string, mark: DecimalMark): number | undefined {
+  const result = parseDecimalInput(raw, mark)
   if (result.kind === 'empty') return undefined
   return result.kind === 'value' ? result.value : Number.NaN
 }
@@ -195,15 +200,20 @@ export function withOtherMark(text: string): string {
   return text.replace(/[.,]/, (separator) => (separator === '.' ? ',' : '.'))
 }
 
+/** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */
+export function writtenWith(text: string, mark: DecimalMark): boolean {
+  return text.includes(mark) && isPlainDecimal(mark === ',' ? withOtherMark(text) : text)
+}
+
 /**
- * Text a box held through a decimal mark switch, moved to the new mark the way
- * an on-screen box moves it, for text that lives in a form's state where the
- * box can be hidden. Only one shape reads differently under the two marks: one
- * separator with three digits after it. Written with the old mark (`1.779`,
- * read as a decimal) it's rewritten with the new one, so it keeps its number.
- * Written with the new mark, the old one read it as grouping and showed a
- * "Read as" hint, so it stays and reads the new way, like on screen. Anything
- * else reads the same under both and stays as it is.
+ * Text a box held through a decimal mark switch, moved to the new mark, for
+ * text that lives in a form's state where the box can be hidden. A plain
+ * decimal written with the old mark (`1.779`, `10.25`) is rewritten with the
+ * new one: the same number, and a digit typed later reads right. So is the one
+ * shape whose reading depends on the mark (one separator, three digits after)
+ * with symbols or spaces around it. That shape written with the new mark was
+ * read as grouping by the old one and showed a "Read as" hint, so it stays and
+ * reads the new way, like on screen. Anything else reads the same either way.
  *
  * @param text The held text.
  * @param mark The new decimal mark.
@@ -212,6 +222,7 @@ export function withOtherMark(text: string): string {
  */
 export function carryText(text: string, mark: DecimalMark, before: DecimalMark): string {
   if (mark === before) return text
+  if (writtenWith(text, before)) return withOtherMark(text)
   const result = parseDecimalInput(text, before)
   if (result.kind !== 'value' || !result.ambiguous) return text
   // The ambiguous shape has exactly one separator, so whichever is in the text is it.

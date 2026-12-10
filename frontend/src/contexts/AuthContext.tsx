@@ -70,6 +70,13 @@ interface AuthContextType {
   logout: () => Promise<boolean>
   refreshUser: () => Promise<void>
   /**
+   * Take the account the server just sent back (a `PUT /auth/me` reply) as the
+   * signed-in user, so a save shows even when the reload after it fails: a
+   * failed reload keeps the old user. Only for the same account; a sign-out or
+   * another sign-in since the request leaves the user alone.
+   */
+  applyUser: (updated: User) => void
+  /**
    * Refetch `/settings/public` and update the stores it feeds (the shared
    * query every reader selects from, the instance unit defaults and the
    * household time zone). The Settings page awaits it after every save; the
@@ -447,6 +454,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     await loadUser()
   }, [loadUser])
 
+  const applyUser = useCallback((updated: User) => {
+    setUser((current) => (current !== null && current.id === updated.id ? updated : current))
+  }, [])
+
   const setAuthToken = useCallback((newToken: string) => {
     // Cookie is set by backend automatically
     // Token state updated for backward compatibility
@@ -467,6 +478,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     register,
     logout,
     refreshUser,
+    applyUser,
     refreshPublicSettings,
     householdTimeZone,
     setAuthToken,

@@ -546,6 +546,51 @@ describe('AuthContext', () => {
   })
 })
 
+// #332 review R1-M2: a preference save hands the PUT reply over, so the saved
+// account shows even when the reload after it fails (that reload keeps the old user).
+describe('AuthContext applyUser', () => {
+  function Applier({ update }: { update: { id: number; username: string } }): ReactElement {
+    const { user, applyUser } = useAuth()
+    return (
+      <div>
+        <span data-testid="username">{user?.username ?? 'none'}</span>
+        <button onClick={() => applyUser(update as Parameters<typeof applyUser>[0])}>Apply</button>
+      </div>
+    )
+  }
+  const signedInAs = (id: number, username: string): void => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      if (url === '/auth/me') return Promise.resolve({ data: { id, username, email: 'u@test.com', is_admin: false } })
+      return Promise.reject(new Error('Not found'))
+    })
+  }
+
+  it("takes the reply as the user when it's the same account", async () => {
+    signedInAs(1, 'before')
+    renderWithQueryClient(
+      <AuthProvider>
+        <Applier update={{ id: 1, username: 'after' }} />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+    act(() => screen.getByText('Apply').click())
+    expect(screen.getByTestId('username')).toHaveTextContent('after')
+  })
+
+  it('leaves another account, or nobody, alone', async () => {
+    signedInAs(1, 'before')
+    renderWithQueryClient(
+      <AuthProvider>
+        <Applier update={{ id: 2, username: 'someone else' }} />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+    act(() => screen.getByText('Apply').click())
+    expect(screen.getByTestId('username')).toHaveTextContent('before')
+  })
+})
+
 describe('AuthContext refreshPublicSettings', () => {
   // Not gated on `loading`, so a refresh can land while boot is still out.
   function RefreshProbe() {

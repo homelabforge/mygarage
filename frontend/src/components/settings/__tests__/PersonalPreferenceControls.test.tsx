@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
     string | number
   > | null,
   refreshUser: vi.fn(),
+  applyUser: vi.fn(),
   changeLanguage: vi.fn(),
   language: 'en',
 }))
@@ -22,7 +23,12 @@ const h = vi.hoisted(() => ({
 vi.mock('@/services/api', () => ({ default: { put: vi.fn() } }))
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ isAuthenticated: h.isAuthenticated, user: h.user, refreshUser: h.refreshUser }),
+  useAuth: () => ({
+    isAuthenticated: h.isAuthenticated,
+    user: h.user,
+    refreshUser: h.refreshUser,
+    applyUser: h.applyUser,
+  }),
 }))
 
 vi.mock('react-i18next', () => {
@@ -63,6 +69,7 @@ beforeEach(() => {
   h.isAuthenticated = true
   h.user = { time_format: '12h', language: 'en', currency_code: 'USD', dashboard_sort: 'name' }
   h.refreshUser = vi.fn().mockResolvedValue(undefined)
+  h.applyUser = vi.fn()
   // As the real ones do: the PUT lands on the account refreshUser reloads, and
   // a language change moves i18n. A control reads them back once its save settles.
   h.changeLanguage = vi.fn(async (lang: string) => {
@@ -346,6 +353,35 @@ describe('NumberFormatControl', () => {
     expect(pressed(COMMA)).toBe('false')
     expect(toast.error).toHaveBeenCalledWith('preferences.numberError')
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('a failed save back to the language leaves the saved comma in place', async () => {
+    h.user = { ...h.user, decimal_separator: 'comma' }
+    mockedPut.mockRejectedValue(new Error('down'))
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: LANGUAGE }))
+
+    await waitFor(() => expect(pressed(COMMA)).toBe('true'))
+    expect(pressed(LANGUAGE)).toBe('false')
+    expect(toast.error).toHaveBeenCalledWith('preferences.numberError')
+  })
+
+  it("takes the PUT's reply as the account, so a reload that fails to confirm it doesn't undo the save", async () => {
+    // The reload resolves without a new user, the way a failed one does; the reply still lands.
+    h.user = { ...h.user, decimal_separator: 'comma' }
+    const saved = { ...h.user, decimal_separator: null }
+    mockedPut.mockResolvedValue({ data: saved })
+    h.applyUser = vi.fn((user: Record<string, string | number | null>) => {
+      h.user = user as typeof h.user
+    })
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: LANGUAGE }))
+
+    expect(h.applyUser).toHaveBeenCalledWith(saved)
+    expect(h.applyUser.mock.invocationCallOrder[0]).toBeLessThan(h.refreshUser.mock.invocationCallOrder[0])
+    expect(pressed(LANGUAGE)).toBe('true')
   })
 
   it('holds every choice while a save is in flight', async () => {

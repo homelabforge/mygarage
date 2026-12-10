@@ -75,7 +75,7 @@ import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveDecimalMark } from '../constants/i18n'
-import { parseDecimalInput, toDisplayText, toReadersNotation } from '../utils/decimalInput'
+import { parseDecimalInput, readTextWith, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 import { useMarkCarry } from '@/hooks/useMarkCarry'
 
@@ -670,8 +670,30 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [outsideTempDisplay, setOutsideTempDisplay] = useState<string>(
     () => toReadersNotation(unitOrigins.outside_temp_c.display)
   )
-  // Closing More details hides the box while its text stays here.
-  useMarkCarry((move) => setOutsideTempDisplay(move))
+  const changeOutsideTemp = (raw: string): void => {
+    setOutsideTempDisplay(raw)
+    // A lone sign is a negative on its way, so no error yet. It's
+    // still not a number, so a save with it left there is refused.
+    if (/^\s*[+-]\s*$/.test(raw)) {
+      clearErrors('outside_temp_c')
+      setValue('outside_temp_c', INVALID_NUMBER as unknown as number)
+      return
+    }
+    // Re-typing the seeded reading isn't an edit of the quantity,
+    // so it hands back the stored Celsius, not a round trip.
+    const next =
+      parseDecimalInput(raw, getActiveDecimalMark()).kind === 'invalid'
+        ? INVALID_NUMBER
+        : (canonicalFromTypedUnitField(raw, unitOrigins.outside_temp_c, u.temperature) ?? undefined)
+    setValue('outside_temp_c', next as unknown as number, { shouldValidate: true })
+  }
+  // Closing More details hides the box while its text stays here. Text the old mark
+  // read as grouping reads the new way after a switch, and the reading has to follow.
+  useMarkCarry((move, mark, before) => {
+    const next = move(outsideTempDisplay)
+    if (Object.is(readTextWith(next, mark), readTextWith(outsideTempDisplay, before))) setOutsideTempDisplay(next)
+    else changeOutsideTemp(next)
+  })
   const filledAt = watch('filled_at')
   const isMultiFuel = !!vehicleFuelTypeSecondary
   const obcAvailable = !!filledAt && filledAt.length > 0
@@ -2081,24 +2103,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <NumberInput
                     id="outside_temp_display"
                     value={outsideTempDisplay}
-                    onChange={(e) => {
-                      const raw = e.target.value
-                      setOutsideTempDisplay(raw)
-                      // A lone sign is a negative on its way, so no error yet. It's
-                      // still not a number, so a save with it left there is refused.
-                      if (/^\s*[+-]\s*$/.test(raw)) {
-                        clearErrors('outside_temp_c')
-                        setValue('outside_temp_c', INVALID_NUMBER as unknown as number)
-                        return
-                      }
-                      // Re-typing the seeded reading isn't an edit of the quantity,
-                      // so it hands back the stored Celsius, not a round trip.
-                      const next =
-                        parseDecimalInput(raw, getActiveDecimalMark()).kind === 'invalid'
-                          ? INVALID_NUMBER
-                          : (canonicalFromTypedUnitField(raw, unitOrigins.outside_temp_c, u.temperature) ?? undefined)
-                      setValue('outside_temp_c', next as unknown as number, { shouldValidate: true })
-                    }}
+                    onChange={(e) => changeOutsideTemp(e.target.value)}
                     invalid={!!errors.outside_temp_c}
                     disabled={isSubmitting}
                     parsedOnChange

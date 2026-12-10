@@ -76,6 +76,21 @@ describe('useDecimalSeparatorSync', () => {
     expect(h.emit).toHaveBeenCalledTimes(2)
   })
 
+  it('once the account clears its comma, the mark follows a language switch again', () => {
+    h.user = { decimal_separator: 'comma' }
+    const { rerender } = renderHook(() => useDecimalSeparatorSync())
+    expect(getActiveDecimalMark()).toBe(',')
+
+    // What picking "Language" saves on the account.
+    h.user = { decimal_separator: null }
+    rerender()
+    expect(getActiveDecimalMark()).toBe('.')
+    act(() => {
+      setActiveLocale('de')
+    })
+    expect(getActiveDecimalMark()).toBe(',')
+  })
+
   it('lets number boxes re-read before the page re-renders', () => {
     const order: string[] = []
     const stop = onDecimalMarkChange(() => order.push('boxes'))

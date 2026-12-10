@@ -74,12 +74,12 @@ function BrakeJobDrawer({
   const [newThickness, setNewThickness] = useState<Partial<Record<BrakeAxleName, string>>>(() =>
     Object.fromEntries(pickable.map((axle) => [axle, toInputText(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
   )
-  // The friction toggle and the corner picks hide these boxes while their text stays here.
+  // The friction toggle and the corner picks hide these boxes while their text stays
+  // here, and so does a refresh that drops an axle, so every axle kept is carried.
   useMarkCarry((move) =>
     setNewThickness((prev) => {
       const next = { ...prev }
-      for (const axle of pickable) {
-        const text = prev[axle]
+      for (const [axle, text] of Object.entries(prev) as [BrakeAxleName, string | undefined][]) {
         if (text !== undefined) next[axle] = move(text)
       }
       return next

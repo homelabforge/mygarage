@@ -10,7 +10,7 @@ import type {
 } from 'react-hook-form'
 import Input from './Input'
 import { getActiveDecimalMark, onDecimalMarkChange, type DecimalMark } from '@/constants/i18n'
-import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation, withOtherMark } from '@/utils/decimalInput'
+import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation, withOtherMark, writtenWith } from '@/utils/decimalInput'
 import { INVALID_NUMBER } from '@/schemas/shared'
 
 interface NumberInputProps extends Omit<ComponentProps<typeof Input>, 'type' | 'inputMode'> {
@@ -39,11 +39,6 @@ function groupingReading(text: string, mark: DecimalMark): number | null {
   // The ambiguous shape has exactly one separator, so whichever is in the text is it.
   const separator = text.includes(',') ? ',' : '.'
   return mark === separator ? null : result.value
-}
-
-/** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */
-function writtenWith(text: string, mark: DecimalMark): boolean {
-  return text.includes(mark) && isPlainDecimal(mark === ',' ? withOtherMark(text) : text)
 }
 
 /**
@@ -490,6 +485,13 @@ export default function NumberInput({
           // The hint was up: this is the switch it asked for, so it reads the new way.
           setTyped({ ...before, mark })
           if (was.parsedOnChange) was.onChange?.(changeOf(before.box))
+          return
+        }
+        if (moved && before === null && groupingReading(text, old) !== null) {
+          // A box shown again has forgotten its typing, but code never writes text the
+          // old mark reads as grouping: it was typed with the hint up, so it reads the
+          // new way here too, as useMarkCarry and useNumberText decide it.
+          if (was.parsedOnChange) was.onChange?.(changeTo(text))
           return
         }
         // The same number in the new notation: typed text when its number would move,

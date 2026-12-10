@@ -123,8 +123,7 @@ describe('LineItemEditor: the cost hidden through a Number format switch', () =>
     })
   })
 
-  it('comes back in the new notation, still the same number', () => {
-    const onChange = vi.fn()
+  const renderWith = (onChange: React.ComponentProps<typeof LineItemEditor>['onChange']): void => {
     render(
       <LineItemEditor
         item={item}
@@ -139,22 +138,42 @@ describe('LineItemEditor: the cost hidden through a Number format switch', () =>
         categories={['Maintenance']}
       />,
     )
-    const cost = (): HTMLInputElement => screen.getByLabelText('lineItemEditor.costPartsLabor')
-    // The header's chevron button, which has no name of its own.
-    const collapse = (): void => {
-      fireEvent.click(document.querySelector('.border-b button') as HTMLElement)
-    }
-    fireEvent.change(cost(), { target: { value: '1.250' } })
+  }
+  const costBox = (): HTMLInputElement => screen.getByLabelText('lineItemEditor.costPartsLabor')
+  const toggleLine = (): void => {
+    fireEvent.click(document.querySelector('.border-b button') as HTMLElement)
+  }
+
+  it('typed with its hint up, it comes back reading the new way, and so does the cost sent', () => {
+    // 1,250 under a period is 1250 with a "Read as" hint; after the switch to comma it's 1.25.
+    const onChange = vi.fn()
+    renderWith(onChange)
+    fireEvent.change(costBox(), { target: { value: '1,250' } })
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1250)
+    toggleLine()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    toggleLine()
+
+    expect(costBox()).toHaveValue('1,250')
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
+  })
+
+  it('comes back in the new notation, still the same number', () => {
+    const onChange = vi.fn()
+    renderWith(onChange)
+    fireEvent.change(costBox(), { target: { value: '1.250' } })
     expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
 
-    collapse()
+    toggleLine()
     expect(screen.queryByLabelText('lineItemEditor.costPartsLabor')).not.toBeInTheDocument()
     act(() => {
       setActiveDecimalSeparator('comma')
     })
-    collapse()
+    toggleLine()
 
-    expect(cost()).toHaveValue('1,250')
+    expect(costBox()).toHaveValue('1,250')
     expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
   })
 })

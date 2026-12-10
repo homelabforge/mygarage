@@ -249,3 +249,21 @@ describe('Brake job: a new lining hidden through a Number format switch', () => 
     expect(corners.map((corner) => corner.new_thickness_mm)).toStrictEqual([10.5, 10.5])
   })
 })
+
+// #332 review R1-H3: a refresh can drop an axle from the overview while the
+// drawer keeps its typed lining; a switch then must still carry it.
+describe('Brake job: a lining kept for an axle the overview dropped', () => {
+  it('comes back in the new notation when the axle does', () => {
+    const view = render(<BrakeJobDrawer vin={VIN} overview={OVERVIEW} open onClose={vi.fn()} initialCorners={['FL', 'FR']} />)
+    fireEvent.change(input('brake-job-new-front'), { target: { value: '10.500' } })
+    const rearOnly = brakeOverview({ axles: [AXLES[1]] })
+    view.rerender(<BrakeJobDrawer vin={VIN} overview={rearOnly} open onClose={vi.fn()} initialCorners={['FL', 'FR']} />)
+    expect(input('brake-job-new-front')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(<BrakeJobDrawer vin={VIN} overview={OVERVIEW} open onClose={vi.fn()} initialCorners={['FL', 'FR']} />)
+
+    expect(input('brake-job-new-front')).toHaveValue('10,500')
+  })
+})

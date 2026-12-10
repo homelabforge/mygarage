@@ -177,6 +177,26 @@ describe('FuelRecordForm: the outside temperature hidden through a Number format
     })
   })
 
+  it('typed with its hint up, it comes back reading the new way, and so does the reading saved', async () => {
+    // 0,025 under a period is 25 degrees with a "Read as" hint; after the switch to comma it's 0.025.
+    const onSuccess = vi.fn()
+    render(<FuelRecordForm vin={VIN} record={fillUp} onClose={vi.fn()} onSuccess={onSuccess} />)
+    await waitFor(() => expect(temperature()).toBeInTheDocument())
+    const user = userEvent.setup()
+    await user.type(temperature(), '0,025')
+    const moreDetails = screen.getByRole('button', { name: /^fuel\.moreDetails/ })
+    await user.click(moreDetails)
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    await user.click(moreDetails)
+
+    expect(temperature()).toHaveValue('0,025')
+    await user.click(save())
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(putBody().outside_temp_c).toBe(0.025)
+  })
+
   it('comes back in the new notation and saves the same number', async () => {
     const onSuccess = vi.fn()
     render(<FuelRecordForm vin={VIN} record={fillUp} onClose={vi.fn()} onSuccess={onSuccess} />)
