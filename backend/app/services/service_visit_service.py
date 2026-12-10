@@ -492,20 +492,20 @@ class ServiceVisitService:
         """Bring the stored category back in line with the lines after one is added or deleted.
 
         Covers a single add, a delete, and a reminder completed into the visit
-        (which adds its line). It stays while any line holds it: one that
-        carries it, or a blank (or unknown) one, which the split counts under
-        its visit's category. So none of those ever undoes the pick a full
-        update made from its request's order, or moves a blank line's money.
-        Otherwise it's the first line's, in id order, that the visit's CHECK
-        takes, and with none it's left alone. Needs ``line_items`` loaded, as
+        (which adds its line). While any line is blank or unknown it never
+        changes, whatever it is, NULL and unknown included: the split counts
+        that line under its visit's category, so moving the category would move
+        its money. Otherwise a valid stored category stays while a line carries
+        it, so none of these undoes the pick a full update made from its
+        request's order. Else it's the first valid line category in id order,
+        and with none it's left alone. Needs ``line_items`` loaded, as
         ``price_and_recompute_visit_total`` returns it. No flush, no commit.
         """
         held = visit.service_category
         lines = visit.line_items
-        if is_service_category(held) and (
-            any(item.category == held for item in lines)
-            or _any_line_inherits(item.category for item in lines)
-        ):
+        if _any_line_inherits(item.category for item in lines):
+            return
+        if is_service_category(held) and any(item.category == held for item in lines):
             return
         for item in lines:
             if is_service_category(item.category):
@@ -546,6 +546,8 @@ class ServiceVisitService:
             visit = await self.get_service_visit(vin, visit_id, current_user)
             old_date = visit.date
             linked_before = [item.recall_id for item in visit.line_items]
+            # The lines' categories as they came in, before this request touches any.
+            categories_before = {item.category for item in visit.line_items}
 
             update_data = visit_data.model_dump(exclude_unset=True)
 
@@ -707,11 +709,14 @@ class ServiceVisitService:
                             self.db, vin, line_item, visit, item_data.reminder
                         )
 
-                # From the items' categories as they are now, kept or sent. A blank
-                # line counts under the visit's category, so while one's left it stays.
+                # From the items' categories as they are now, kept or sent. A blank line
+                # holds the visit's category only if no line had it coming in, like an
+                # import's. Edit the line it came from and it's picked again.
+                held = visit.service_category
                 if effective_cats and not (
-                    is_service_category(visit.service_category)
+                    is_service_category(held)
                     and _any_line_inherits(item.category for item in kept_items)
+                    and held not in categories_before
                 ):
                     visit.service_category = effective_cats[0]
             elif visit.date != old_date:

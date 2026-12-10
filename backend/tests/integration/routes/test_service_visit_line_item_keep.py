@@ -14,6 +14,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_line_item import ServiceLineItem
+from app.models.vehicle import Vehicle
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -65,6 +66,18 @@ async def _items(
 def _cost(item: dict[str, Any]) -> Decimal | None:
     """A line item's cost as a Decimal (the API sends money as a string)."""
     return None if item["cost"] is None else Decimal(str(item["cost"]))
+
+
+async def _breakdown(
+    client: AsyncClient, headers: dict[str, str], vin: str
+) -> list[tuple[str, Decimal]]:
+    """The vehicle's service cost by category, as its Analytics page reads it."""
+    r = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
+    assert r.status_code == 200, r.text
+    return [
+        (row["category"], Decimal(str(row["amount"])))
+        for row in r.json()["cost_analysis"]["service_category_breakdown"]
+    ]
 
 
 _FORM_FIELDS = (
@@ -779,8 +792,8 @@ async def test_service_category_follows_effective_categories(
     assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Collision"
 
-    # Cleared on both, so they count under the visit's Collision and hold it. The
-    # new Detailing item doesn't take over.
+    # Cleared on both, so a new item's category is the first one left. The bumper
+    # line gave the visit its Collision, so clearing it doesn't hold it.
     r = await client.put(
         f"/api/vehicles/{vin}/service-visits/{body['id']}",
         json={
@@ -790,15 +803,6 @@ async def test_service_category_follows_effective_categories(
                 {"description": "Wax", "category": "Detailing"},
             ]
         },
-        headers=auth_headers,
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["service_category"] == "Collision"
-
-    # Both gone, so the new item's category is the only one left.
-    r = await client.put(
-        f"/api/vehicles/{vin}/service-visits/{body['id']}",
-        json={"line_items": [{"description": "Wax", "category": "Detailing"}]},
         headers=auth_headers,
     )
     assert r.status_code == 200, r.text
@@ -840,6 +844,80 @@ async def test_a_blank_line_keeps_the_visit_category_through_an_update(
     )
     assert r.status_code == 200, r.text
     assert r.json()["service_category"] == "Collision"
+
+
+async def test_editing_the_line_that_set_the_category_picks_again(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """The sliders gave the visit its Upgrades. Moving them to Maintenance picks from
+    the lines again, so the blank oil change follows them and it's all Maintenance."""
+    vin = own_vehicle.vin
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "line_items": [
+                {"description": "Oil change", "cost": "60.00"},
+                {"description": "Frame sliders", "category": "Upgrades", "cost": "189.00"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Upgrades"
+    oil, sliders = (li["id"] for li in body["line_items"])
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": oil, "description": "Oil change"},
+                {"id": sliders, "description": "Frame sliders", "category": "Maintenance"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Maintenance"
+    assert await _breakdown(client, auth_headers, vin) == [("Maintenance", Decimal("249.00"))]
+
+
+async def test_a_blank_line_follows_the_line_it_got_its_category_from(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """A form visit: the oil change set Maintenance and the wash is blank. Making the
+    oil change Upgrades moves the visit, and the wash with it, to Upgrades."""
+    vin = own_vehicle.vin
+    r = await client.post(
+        f"/api/vehicles/{vin}/service-visits",
+        json={
+            "date": "2026-03-04",
+            "line_items": [
+                {"description": "Oil change", "category": "Maintenance", "cost": "60.00"},
+                {"description": "Wash", "cost": "20.00"},
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["service_category"] == "Maintenance"
+    oil, wash = (li["id"] for li in body["line_items"])
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/service-visits/{body['id']}",
+        json={
+            "line_items": [
+                {"id": oil, "description": "Oil change", "category": "Upgrades"},
+                {"id": wash, "description": "Wash"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["service_category"] == "Upgrades"
+    assert await _breakdown(client, auth_headers, vin) == [("Upgrades", Decimal("80.00"))]
 
 
 async def test_an_all_categorized_update_still_follows_its_first_line(

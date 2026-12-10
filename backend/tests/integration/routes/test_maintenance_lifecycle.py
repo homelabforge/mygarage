@@ -432,7 +432,8 @@ class TestECompleteRecurringReminder:
 
     async def test_completing_into_a_visit_sets_its_category(self, client, auth_headers):
         """The Maintenance line a link_visit completion adds sets the category of a
-        visit that had none."""
+        visit that had none. Its blank line's deleted first: while one's left, no
+        category stays no category."""
         vin = await _vehicle(client, auth_headers)
         await _apply(client, auth_headers, vin, "oil_and_filter")
         oil = await _oil(client, auth_headers, vin)
@@ -445,6 +446,12 @@ class TestECompleteRecurringReminder:
             items=[{"description": "Labor"}],
         )
         assert visit["service_category"] is None
+        r = await client.delete(
+            f"/api/vehicles/{vin}/service-visits/{visit['id']}/line-items/"
+            f"{visit['line_items'][0]['id']}",
+            headers=auth_headers,
+        )
+        assert r.status_code == 204, r.text
 
         r = await _complete(
             client,

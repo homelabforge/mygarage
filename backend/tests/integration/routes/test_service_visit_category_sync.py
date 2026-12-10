@@ -1,9 +1,9 @@
 """Adding or deleting a single line item keeps the visit's stored category current.
 
-The stored category stays while any line holds it: one that carries it, or a
-blank (or unknown) one, which counts under its visit's category in the split.
-Otherwise it moves to the first line, in id order, whose category the visit's
-CHECK takes, and with no such line it's left alone.
+While any line is blank (or unknown) the stored category never changes, whatever
+it is, no category included: the split counts that line under its visit's
+category. Otherwise a valid one stays while a line carries it, else it moves to
+the first line's category in id order, and with no lines it's left alone.
 """
 
 from decimal import Decimal
@@ -81,10 +81,12 @@ async def _breakdown(
 async def test_adding_the_first_categorized_line_sets_the_visit_category(
     client: AsyncClient, auth_headers: dict[str, str], test_vehicle: dict[str, object]
 ) -> None:
-    """A visit with no category picks up the first categorized line added to it."""
+    """A visit with no category and no lines left picks up the first categorized
+    line added to it. With a blank line still there it wouldn't (see below)."""
     vin = str(test_vehicle["vin"])
     body = await _create(client, auth_headers, vin, [{"description": "Wash"}])
     assert body["service_category"] is None
+    await _delete(client, auth_headers, vin, body["id"], body["line_items"][0]["id"])
 
     await _add(
         client,
@@ -96,6 +98,33 @@ async def test_adding_the_first_categorized_line_sets_the_visit_category(
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Upgrades"
+
+
+async def test_a_blank_line_holds_a_visit_with_no_category_when_a_line_is_added(
+    client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+) -> None:
+    """No category reads as Maintenance, so the blank brake pads count there. An LED
+    line added next to them mustn't drag their $400 into Upgrades."""
+    vin = own_vehicle.vin
+    body = await _create(
+        client, auth_headers, vin, [{"description": "Brake pads", "cost": "400.00"}]
+    )
+    assert body["service_category"] is None
+
+    await _add(
+        client,
+        auth_headers,
+        vin,
+        body["id"],
+        {"description": "LED", "category": "Upgrades", "cost": "150.00"},
+    )
+
+    visit = await _get(client, auth_headers, vin, body["id"])
+    assert visit["service_category"] is None
+    assert await _breakdown(client, auth_headers, vin) == [
+        ("Maintenance", Decimal("400.00")),
+        ("Upgrades", Decimal("150.00")),
+    ]
 
 
 async def test_adding_a_line_keeps_an_existing_first_category(
@@ -232,14 +261,15 @@ async def test_an_unknown_line_holds_the_visit_category_on_delete(
     assert visit["service_category"] == "Maintenance"
 
 
-async def test_delete_skips_a_stored_line_category_outside_the_vocabulary(
+async def test_an_unknown_line_holds_a_visit_with_no_category_until_it_goes(
     client: AsyncClient,
     auth_headers: dict[str, str],
     test_vehicle: dict[str, object],
     db_session: AsyncSession,
 ) -> None:
-    """With no category on the visit, a line still holding an old value (a restored
-    backup) is passed over, since the visit's CHECK would refuse it."""
+    """A line still holding an old value (a restored backup) counts as Maintenance on
+    a visit with no category, like a blank one, so the visit stays as it is. Once it's
+    gone, the Upgrades line left takes over."""
     vin = str(test_vehicle["vin"])
     body = await _create(
         client,
@@ -258,6 +288,11 @@ async def test_delete_skips_a_stored_line_category_outside_the_vocabulary(
     await db_session.commit()
 
     await _delete(client, auth_headers, vin, body["id"], wash)
+
+    visit = await _get(client, auth_headers, vin, body["id"])
+    assert visit["service_category"] is None
+
+    await _delete(client, auth_headers, vin, body["id"], bumper)
 
     visit = await _get(client, auth_headers, vin, body["id"])
     assert visit["service_category"] == "Upgrades"
