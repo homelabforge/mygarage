@@ -102,12 +102,12 @@ function priceRow(set: { name: string; units: UnitSet }, canonical: number): Row
     set: set.name,
     canonical,
     seeded: origin.display,
-    kept: canonicalFromPriceField(origin.display, origin, set.units, 'per_volume'),
+    kept: canonicalFromPriceField(Number(origin.display), origin, set.units, 'per_volume'),
     // The shipped path: the same display, converted back with no origin. An
     // unseeded origin is exactly "no origin", so this is the production read
     // with the one thing this task added taken away.
     naive: canonicalFromPriceField(
-      origin.display,
+      Number(origin.display),
       { canonical: null, display: '', basis: 'per_volume' },
       set.units,
       'per_volume'

@@ -1166,7 +1166,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         battery_soh_pct: data.battery_soh_pct ?? cleared,
         price_per_unit:
           canonicalFromPriceField(
-            String(priceTyped ?? ''),
+            priceTyped,
             priceOrigin,
             units,
             data.price_basis

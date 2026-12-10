@@ -352,20 +352,22 @@ export function seedPriceField(
  * unchanged but whose DENOMINATOR moved is an edit, because the same characters
  * now mean a different quantity.
  *
- * @param typed What the input currently holds.
+ * Takes the number the form already read, never text: every caller holds an
+ * RHF number, and `String(1.778)` read back the comma way is 1778 (#332).
+ *
+ * @param typed The number the price box holds, or undefined when it's empty.
  * @param origin What `seedPriceField` recorded for this field.
  * @param units The client's resolved unit set.
  * @param basis The basis the submitted value is quoted under.
- * @returns The canonical price to store, or null when the field is empty or
- *   holds something that is not a number.
+ * @returns The canonical price to store, or null when the field is empty.
  */
 export function canonicalFromPriceField(
-  typed: string,
+  typed: number | undefined,
   origin: PriceFieldOrigin,
   units: UnitSet,
   basis: PriceBasis | string | null | undefined,
 ): number | null {
-  if ((basis ?? null) === origin.basis && unitFieldUnchanged(typed, origin)) return origin.canonical
-  if (typed.trim() === '') return null
-  return priceToCanonical(Number(typed), units, basis)
+  if ((basis ?? null) === origin.basis && unitFieldUnchanged(typed ?? '', origin)) return origin.canonical
+  if (typed === undefined) return null
+  return priceToCanonical(typed, units, basis)
 }

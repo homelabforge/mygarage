@@ -26,6 +26,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { makeUnitSet } from '@/__tests__/factories'
 import {
   canonicalFromPriceField,
@@ -72,7 +73,7 @@ const enteredPrice = (
   units: UnitSet,
   basis: PriceBasis | string | null | undefined
 ): number | null =>
-  canonicalFromPriceField(String(typed ?? ''), unseededPrice(basis ?? null), units, basis)
+  canonicalFromPriceField(typed ?? undefined, unseededPrice(basis ?? null), units, basis)
 
 describe('an entered volume, through the adapter and the wire precision', () => {
   it('converts on the resolved volume token', () => {
@@ -247,10 +248,10 @@ describe('seedPriceField / canonicalFromPriceField — the origin', () => {
     // form that reconverted an untouched field rewrote a price nobody edited.
     const origin = seedPriceField(1.136, UK, 'per_volume')
     expect(origin.display).toBe('5.164')
-    expect(canonicalFromPriceField('5.164', origin, UK, 'per_volume')).toBe(1.136)
+    expect(canonicalFromPriceField(5.164, origin, UK, 'per_volume')).toBe(1.136)
     // Stated rather than implied: the reconversion really does move, so the
     // assertion above is not satisfied by an arithmetic coincidence.
-    expect(canonicalFromPriceField('5.164', unseededPrice('per_volume'), UK, 'per_volume')).toBe(
+    expect(canonicalFromPriceField(5.164, unseededPrice('per_volume'), UK, 'per_volume')).toBe(
       1.13592119822
     )
   })
@@ -258,21 +259,34 @@ describe('seedPriceField / canonicalFromPriceField — the origin', () => {
   it('converts once the number differs from what the field was seeded with', () => {
     const origin = seedPriceField(1.136, UK, 'per_volume')
     // 5.20 / 4.54609 = 1.14384009116 $/L
-    expect(canonicalFromPriceField('5.2', origin, UK, 'per_volume')).toBe(1.14384009116)
+    expect(canonicalFromPriceField(5.2, origin, UK, 'per_volume')).toBe(1.14384009116)
   })
 
   it('reads a cleared price field as null, not as the value it used to hold', () => {
     const origin = seedPriceField(1.136, UK, 'per_volume')
-    expect(canonicalFromPriceField('', origin, UK, 'per_volume')).toBeNull()
-    expect(canonicalFromPriceField('   ', origin, UK, 'per_volume')).toBeNull()
+    expect(canonicalFromPriceField(undefined, origin, UK, 'per_volume')).toBeNull()
   })
 
-  it('accepts the control\'s own spelling of the seeded number as unchanged', () => {
-    // `String(priceToDisplay(...))` writes '4.3'; a react-hook-form NUMBER
-    // field round-trips through `Number` and can hand back '4.30'.
+  it('compares the form\'s number with the seeded text as a quantity', () => {
+    // The seed is text ('4.3') and the form hands back a number, so the check
+    // is numeric: 4.3 against '4.3' is the untouched price.
     const origin = seedPriceField(1.136, US, 'per_volume')
     expect(origin.display).toBe('4.3')
-    expect(canonicalFromPriceField('4.30', origin, US, 'per_volume')).toBe(1.136)
+    expect(canonicalFromPriceField(4.3, origin, US, 'per_volume')).toBe(1.136)
+  })
+
+  it('★ reads the price as the number the form parsed, whatever the reader\'s mark (#332)', () => {
+    // DEF and Propane used to pass `String(price)`, JS notation. A comma reader
+    // types `1,778`, the form reads 1.778, and reading '1.778' back the comma
+    // way would post 1778. A number can't be misread, so that's all it takes.
+    const origin = seedPriceField(1.779, METRIC, 'per_volume')
+    setActiveDecimalSeparator('comma')
+    try {
+      expect(canonicalFromPriceField(1.778, origin, METRIC, 'per_volume')).toBe(1.778)
+      expect(canonicalFromPriceField(1.779, origin, METRIC, 'per_volume')).toBe(1.779)
+    } finally {
+      setActiveDecimalSeparator(null)
+    }
   })
 
   it('★ treats a moved BASIS as an edit even when the number never changed', () => {
@@ -283,8 +297,8 @@ describe('seedPriceField / canonicalFromPriceField — the origin', () => {
     const origin = seedPriceField(1.136, US, 'per_volume')
     expect(origin.display).toBe('4.3')
     // 4.3 / 0.45359237 = 9.47987727395 $/kg
-    expect(canonicalFromPriceField('4.3', origin, US, 'per_weight')).toBe(9.47987727395)
-    expect(canonicalFromPriceField('4.3', origin, US, 'per_weight')).not.toBe(1.136)
+    expect(canonicalFromPriceField(4.3, origin, US, 'per_weight')).toBe(9.47987727395)
+    expect(canonicalFromPriceField(4.3, origin, US, 'per_weight')).not.toBe(1.136)
   })
 
   it('★ reinterprets a legacy per_tank seed as the per_volume price it is saved as', () => {
@@ -296,7 +310,7 @@ describe('seedPriceField / canonicalFromPriceField — the origin', () => {
     const origin = seedPriceField(2.899, US, 'per_tank')
     expect(origin.display).toBe('2.899')
     // 2.899 / 3.785411784 = 0.765834779786 $/L
-    expect(canonicalFromPriceField('2.899', origin, US, 'per_volume')).toBe(0.765834779786)
+    expect(canonicalFromPriceField(2.899, origin, US, 'per_volume')).toBe(0.765834779786)
   })
 
   it('holds an unchanged basis and an unchanged number together', () => {
@@ -304,7 +318,7 @@ describe('seedPriceField / canonicalFromPriceField — the origin', () => {
     // origin still wins, so neither of them is passing because the basis leg
     // fires unconditionally.
     const origin = seedPriceField(2.899, US, 'per_tank')
-    expect(canonicalFromPriceField('2.899', origin, US, 'per_tank')).toBe(2.899)
+    expect(canonicalFromPriceField(2.899, origin, US, 'per_tank')).toBe(2.899)
   })
 })
 

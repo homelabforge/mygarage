@@ -204,7 +204,7 @@ function DEFRecordForm({
           ) ?? cleared,
         price_per_unit:
           canonicalFromPriceField(
-            String(readNumber(data.price_per_unit) ?? ''),
+            readNumber(data.price_per_unit),
             priceOrigin,
             units,
             'per_volume'
