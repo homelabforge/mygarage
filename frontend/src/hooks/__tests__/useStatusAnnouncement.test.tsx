@@ -126,6 +126,29 @@ describe('useStatusAnnouncement', () => {
     expect(announcer().textContent).toBe('Newer')
   })
 
+  it('takes back only its own entry when two callers say the same thing', () => {
+    // Why entries are matched by object, not text: dropping the first "Loading"
+    // here would leave the gone caller's copy up instead of "Saved".
+    const { rerender } = render(
+      <>
+        <StatusAnnouncer />
+        <Caller message="Loading" />
+        <Caller message="Saved" />
+        <Caller message="Loading" />
+      </>,
+    )
+    expect(announcer().textContent).toBe('Loading')
+
+    rerender(
+      <>
+        <StatusAnnouncer />
+        <Caller message="Loading" />
+        <Caller message="Saved" />
+      </>,
+    )
+    expect(announcer().textContent).toBe('Saved')
+  })
+
   it('reaches an announcer rendered after it, as App renders it after the routes', () => {
     render(
       <>
