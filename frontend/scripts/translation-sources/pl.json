@@ -5053,6 +5053,7 @@
   "settings:dateFormat.monthFirst": "11533b7e:ebf127da:d",
   "settings:dateFormat.dayFirst": "3525f98a:14598619:d",
   "settings:numberFormat.label": "b953d780:4e6c3b0b:d",
+  "settings:numberFormat.followLanguage": "5354ac71:b97a814c:d",
   "settings:widgetKeys.createTitle": "431b43ab:1f7f31ac:d",
   "settings:widgetKeys.createdTitle": "9781fd3b:09e2ecab:d",
   "settings:widgetKeys.revealWarningLabel": "b44ef3d5:654b41d4:d",

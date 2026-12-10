@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
 - Trailers, fifth wheels and travel trailers get tire tracking, plus brake tracking when they have brakes, on single, tandem or triple axles set from the trailer's Axles and Brake Type.
 - The vehicle Analytics page shows service spending by category, Upgrades included.
-- Quick settings has a Number format: pick a comma or a period as your decimal mark, for what you type and what the app shows (#332).
+- Quick settings has a Number format: a comma or a period as your decimal mark, or your language's own, for what you type and what the app shows (#332).
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.

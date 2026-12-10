@@ -717,7 +717,8 @@
     "dayFirst": "Сначала день (24/10/2026)"
   },
   "numberFormat": {
-    "label": "Формат чисел"
+    "label": "Формат чисел",
+    "followLanguage": "Язык ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Новый ключ API",

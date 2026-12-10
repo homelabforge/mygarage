@@ -716,7 +716,8 @@
     "dayFirst": "Dia primeiro (24/10/2026)"
   },
   "numberFormat": {
-    "label": "Formato de número"
+    "label": "Formato de número",
+    "followLanguage": "Idioma ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Nova chave API",

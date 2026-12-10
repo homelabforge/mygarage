@@ -1,7 +1,8 @@
 /**
  * Save one of this person's display preferences: to the account when signed
  * in (`PUT /auth/me`, then reload the user so every reader moves), or to this
- * browser when there is no account (auth mode none).
+ * browser when there is no account (auth mode none). Null clears one that can
+ * be unset, so it goes back to its default.
  *
  * The browser write is announced with a `storage` event, since the real one
  * only reaches OTHER tabs and readers such as `useTimeFormat` listen for it. It
@@ -26,20 +27,26 @@ export type PersonalPreferenceField =
   | 'country'
   | 'inspection_auto_schedule'
 
-export function useSavePersonalPreference(): (
-  field: PersonalPreferenceField,
-  value: string,
-  storageKey: string
-) => Promise<void> {
+/** The ones null can clear: nullable on the account. The rest 422 on null. */
+export type ClearablePreferenceField = 'decimal_separator'
+
+export interface SavePersonalPreference {
+  (field: ClearablePreferenceField, value: string | null, storageKey: string): Promise<void>
+  (field: PersonalPreferenceField, value: string, storageKey: string): Promise<void>
+}
+
+export function useSavePersonalPreference(): SavePersonalPreference {
   const { isAuthenticated, refreshUser } = useAuth()
   return useCallback(
-    async (field: PersonalPreferenceField, value: string, storageKey: string): Promise<void> => {
+    async (field: PersonalPreferenceField, value: string | null, storageKey: string): Promise<void> => {
       if (isAuthenticated) {
         await api.put('/auth/me', { [field]: value })
         await refreshUser()
         return
       }
-      localStorage.setItem(storageKey, value)
+      // A cleared one is removed, and its event says so with a null, like a real removal.
+      if (value === null) localStorage.removeItem(storageKey)
+      else localStorage.setItem(storageKey, value)
       window.dispatchEvent(
         new StorageEvent('storage', { key: storageKey, newValue: value, storageArea: localStorage })
       )

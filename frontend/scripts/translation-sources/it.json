@@ -5039,6 +5039,7 @@
   "settings:dateFormat.monthFirst": "11533b7e:2dfabdbe:d",
   "settings:dateFormat.dayFirst": "3525f98a:8de81e88:d",
   "settings:numberFormat.label": "b953d780:1bb54de4:d",
+  "settings:numberFormat.followLanguage": "5354ac71:29fe27e4:d",
   "settings:widgetKeys.createTitle": "431b43ab:18066f40",
   "settings:widgetKeys.createdTitle": "9781fd3b:920c8f3e",
   "settings:widgetKeys.revealWarningLabel": "b44ef3d5:421a1b8e",

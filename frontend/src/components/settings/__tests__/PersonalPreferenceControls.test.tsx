@@ -26,7 +26,9 @@ vi.mock('@/contexts/AuthContext', () => ({
 }))
 
 vi.mock('react-i18next', () => {
-  const t = (key: string): string => key
+  // The key, plus the sample a label carries, so a test can see which one it got.
+  const t = (key: string, options?: { sample?: string }): string =>
+    options?.sample === undefined ? key : `${key} ${options.sample}`
   const i18n = {
     get language() {
       return h.language
@@ -220,19 +222,61 @@ describe('NumberFormatControl', () => {
   // Each choice is labelled with what it looks like.
   const PERIOD = '1,234.56'
   const COMMA = '1.234,56'
+  // "Language", with the sample the language itself writes.
+  const LANGUAGE = `numberFormat.followLanguage ${PERIOD}`
 
-  it("labels each choice with a sample and presses the language's own mark when nothing is saved", () => {
+  it('labels each choice with a sample and presses following the language when nothing is saved', () => {
     render(<NumberFormatControl />)
     expect(screen.getByRole('group', { name: 'numberFormat.label' })).toBeInTheDocument()
-    expect(pressed(PERIOD)).toBe('true')
+    expect(pressed(LANGUAGE)).toBe('true')
+    expect(pressed(PERIOD)).toBe('false')
     expect(pressed(COMMA)).toBe('false')
   })
 
-  it('presses comma for a language that writes a decimal comma', () => {
+  it("shows the language's own mark on the language choice", () => {
     h.language = 'de'
     render(<NumberFormatControl />)
-    expect(pressed(COMMA)).toBe('true')
+    expect(pressed(`numberFormat.followLanguage ${COMMA}`)).toBe('true')
+    expect(pressed(COMMA)).toBe('false')
     expect(pressed(PERIOD)).toBe('false')
+  })
+
+  it('goes back to following the language: saves null to the account', async () => {
+    h.user = { ...h.user, decimal_separator: 'comma' }
+    render(<NumberFormatControl />)
+    expect(pressed(COMMA)).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: LANGUAGE }))
+
+    expect(mockedPut).toHaveBeenCalledWith('/auth/me', { decimal_separator: null })
+    expect(h.refreshUser).toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('preferences.numberSaved')
+    expect(pressed(LANGUAGE)).toBe('true')
+    expect(pressed(COMMA)).toBe('false')
+  })
+
+  it("goes back to following the language without an account: removes this browser's copy, announced as a removal", async () => {
+    h.isAuthenticated = false
+    h.user = null
+    localStorage.setItem('decimal_separator', 'comma')
+    const events: StorageEvent[] = []
+    const listen = (event: Event): void => {
+      events.push(event as StorageEvent)
+    }
+    window.addEventListener('storage', listen)
+    render(<NumberFormatControl />)
+    expect(pressed(COMMA)).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: LANGUAGE }))
+    window.removeEventListener('storage', listen)
+
+    expect(localStorage.getItem('decimal_separator')).toBeNull()
+    expect(mockedPut).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0].key).toBe('decimal_separator')
+    expect(events[0].newValue).toBeNull()
+    expect(events[0].storageArea).toBe(localStorage)
+    expect(pressed(LANGUAGE)).toBe('true')
   })
 
   it('is offered in every language, not just English', () => {
@@ -298,12 +342,13 @@ describe('NumberFormatControl', () => {
 
     await userEvent.click(screen.getByRole('button', { name: COMMA }))
 
-    await waitFor(() => expect(pressed(PERIOD)).toBe('true'))
+    await waitFor(() => expect(pressed(LANGUAGE)).toBe('true'))
+    expect(pressed(COMMA)).toBe('false')
     expect(toast.error).toHaveBeenCalledWith('preferences.numberError')
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('holds both choices while a save is in flight', async () => {
+  it('holds every choice while a save is in flight', async () => {
     let finish: () => void = () => {}
     mockedPut.mockImplementation(
       () =>
@@ -317,6 +362,7 @@ describe('NumberFormatControl', () => {
 
     expect(screen.getByRole('button', { name: COMMA })).toBeDisabled()
     expect(screen.getByRole('button', { name: PERIOD })).toBeDisabled()
+    expect(screen.getByRole('button', { name: LANGUAGE })).toBeDisabled()
     await act(async () => finish())
     await waitFor(() => expect(screen.getByRole('button', { name: PERIOD })).toBeEnabled())
   })

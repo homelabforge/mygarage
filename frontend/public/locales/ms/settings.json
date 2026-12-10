@@ -714,7 +714,8 @@
     "dayFirst": "Hari dahulu (24/10/2026)"
   },
   "numberFormat": {
-    "label": "Format Nombor"
+    "label": "Format Nombor",
+    "followLanguage": "Bahasa ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Kunci API Baharu",

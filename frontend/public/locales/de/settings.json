@@ -715,7 +715,8 @@
     "dayFirst": "Tag zuerst (24/10/2026)"
   },
   "numberFormat": {
-    "label": "Zahlenformat"
+    "label": "Zahlenformat",
+    "followLanguage": "Sprache ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Neuer API-Schlüssel",

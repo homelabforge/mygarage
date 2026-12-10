@@ -108,4 +108,23 @@ describe('useDecimalSeparatorSync', () => {
     expect(getActiveDecimalMark()).toBe(',')
     expect(h.emit).toHaveBeenCalledTimes(1)
   })
+
+  it("goes back to the language's own mark when this browser's copy is removed", () => {
+    h.isAuthenticated = false
+    h.user = null
+    setActiveLocale('de')
+    localStorage.setItem('decimal_separator', 'period')
+    renderHook(() => useDecimalSeparatorSync())
+    expect(getActiveDecimalMark()).toBe('.')
+
+    // What picking "Language" sends with no account.
+    act(() => {
+      localStorage.removeItem('decimal_separator')
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'decimal_separator', newValue: null, storageArea: localStorage })
+      )
+    })
+
+    expect(getActiveDecimalMark()).toBe(',')
+  })
 })
