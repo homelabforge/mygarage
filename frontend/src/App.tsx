@@ -11,6 +11,7 @@ import { useAuth } from './contexts/AuthContext'
 import Layout from './components/Layout'
 import InstallPrompt from './components/InstallPrompt'
 import AppToaster from './components/AppToaster'
+import StatusAnnouncer from './components/StatusAnnouncer'
 import { ConfirmProvider } from './components/ui'
 import { useLanguageSync } from './hooks/useLanguageSync'
 import { useAccentSync } from './hooks/useAccentSync'
@@ -119,6 +120,7 @@ function App() {
             </Suspense>
             <InstallPrompt />
             <AppToaster />
+            <StatusAnnouncer />
             </ConfirmProvider>
           </BrowserRouter>
           </PreferenceSyncProvider>
