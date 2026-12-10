@@ -149,6 +149,29 @@ describe('useStatusAnnouncement', () => {
     expect(announcer().textContent).toBe('Saved')
   })
 
+  it('takes back only its own entry when the first of two same-text callers goes', () => {
+    // The other end of the one above: dropping the last "Loading" here would
+    // leave "Saved" up while the newer caller still says "Loading".
+    const { rerender } = render(
+      <>
+        <StatusAnnouncer />
+        <Caller key="first" message="Loading" />
+        <Caller key="middle" message="Saved" />
+        <Caller key="last" message="Loading" />
+      </>,
+    )
+    expect(announcer().textContent).toBe('Loading')
+
+    rerender(
+      <>
+        <StatusAnnouncer />
+        <Caller key="middle" message="Saved" />
+        <Caller key="last" message="Loading" />
+      </>,
+    )
+    expect(announcer().textContent).toBe('Loading')
+  })
+
   it('reaches an announcer rendered after it, as App renders it after the routes', () => {
     render(
       <>
