@@ -596,10 +596,11 @@ describe('ServiceVisitForm: read invoice', () => {
     await answer('service.invoiceReplace')
     expect(input('service-odometer').value).toBe('45000')
 
-    await waitFor(() => {
-      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
-      expect(mockedApiPut).toHaveBeenCalled()
-    })
+    // An edit refuses to save until it's hydrated, and the update button says when that is. Then one submit.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common:update' })).toBeEnabled())
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut).toHaveBeenCalledTimes(1)
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 72420.5 })
   })
 
