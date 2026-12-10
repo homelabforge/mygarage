@@ -111,9 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - EV charges saved per volume move to per kWh in migration 168 when they have no price, or when their own cost or two of the vehicle's other charges prove the price, restoring one the form divided by the gallon; the rest are left as they are.
 - A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
-- The annual cost summary PDF counts each visit once: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
+- The annual cost summary PDF counts a visit once in each row it paid into: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
 - Adding or deleting a single line item, or completing a reminder into an existing visit, now updates the visit's category.
-- A service visit with lines in different categories now splits its cost between them in analytics, the garage page and the annual cost summary, instead of counting it all under one.
+- A service visit with lines in different categories now splits its cost by each line's category (a line with no category counts under its visit's) in analytics, the garage page and the annual cost summary, instead of counting it all under one.
 - Changing the spending anomalies window no longer reloads the whole Analytics page.
 
 ## [3.11.3] - 2026-11-23
