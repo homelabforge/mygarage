@@ -59,6 +59,12 @@ class User(Base):
     date_format: Mapped[str] = mapped_column(
         String(10), default="mdy", server_default="mdy", nullable=False
     )  # 'mdy' or 'dmy'
+    # The decimal mark they type and read (migration 170, #332). NULL means
+    # the language's own mark; a phone keypad only offers the region's, so
+    # an English UI on a comma phone needs this.
+    decimal_separator: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
+    )  # 'period' or 'comma'
 
     # Per-quantity unit overrides (issue #152, migration 093).
     #

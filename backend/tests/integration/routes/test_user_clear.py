@@ -144,6 +144,28 @@ class TestAdminUserUpdate:
         assert r.status_code == 422, r.text
         assert "string_pattern_mismatch" in r.text, r.text
 
+    async def test_admin_can_set_decimal_separator(
+        self, client: AsyncClient, auth_headers, db_session, fresh_user
+    ):
+        r = await client.put(
+            f"/api/auth/users/{fresh_user.id}",
+            json={"decimal_separator": "comma"},
+            headers=auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        assert (await _stored(db_session, fresh_user.id)).decimal_separator == "comma"
+
+    async def test_admin_unknown_decimal_separator_is_a_422(
+        self, client: AsyncClient, auth_headers, fresh_user
+    ):
+        r = await client.put(
+            f"/api/auth/users/{fresh_user.id}",
+            json={"decimal_separator": "semicolon"},
+            headers=auth_headers,
+        )
+        assert r.status_code == 422, r.text
+        assert "string_pattern_mismatch" in r.text, r.text
+
 
 class TestSelfUpdate:
     @pytest.mark.parametrize("field", ["full_name", "accent_color", "theme"])
@@ -198,4 +220,35 @@ class TestSelfUpdate:
         )
         assert r.status_code == 422, r.text
         # The pattern said no. Without the field, extra="forbid" 422s too.
+        assert "string_pattern_mismatch" in r.text, r.text
+
+    async def test_decimal_separator_is_saved_returned_and_cleared(
+        self, client: AsyncClient, db_session, fresh_user
+    ):
+        headers = _headers_for(fresh_user)
+        # Nobody has one until they pick it: null follows the language's mark.
+        assert (await client.get("/api/auth/me", headers=headers)).json()[
+            "decimal_separator"
+        ] is None
+
+        r = await client.put("/api/auth/me", json={"decimal_separator": "comma"}, headers=headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["decimal_separator"] == "comma"
+        assert (await _stored(db_session, fresh_user.id)).decimal_separator == "comma"
+        assert (await client.get("/api/auth/me", headers=headers)).json()[
+            "decimal_separator"
+        ] == "comma"
+
+        # Null is allowed and clears it back to the language's mark.
+        r = await client.put("/api/auth/me", json={"decimal_separator": None}, headers=headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["decimal_separator"] is None
+        assert (await _stored(db_session, fresh_user.id)).decimal_separator is None
+
+    @pytest.mark.parametrize("value", ["semicolon", "Comma", ",", ".", ""])
+    async def test_unknown_decimal_separator_is_a_422(self, client: AsyncClient, fresh_user, value):
+        r = await client.put(
+            "/api/auth/me", json={"decimal_separator": value}, headers=_headers_for(fresh_user)
+        )
+        assert r.status_code == 422, r.text
         assert "string_pattern_mismatch" in r.text, r.text

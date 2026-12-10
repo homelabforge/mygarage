@@ -865,6 +865,18 @@
             ],
             "title": "Date Format"
           },
+          "decimal_separator": {
+            "anyOf": [
+              {
+                "pattern": "^(period|comma)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decimal Separator"
+          },
           "email": {
             "anyOf": [
               {
@@ -29204,6 +29216,17 @@
             "title": "Date Format",
             "type": "string"
           },
+          "decimal_separator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decimal Separator"
+          },
           "default_payment_method": {
             "anyOf": [
               {
@@ -29627,6 +29650,18 @@
               }
             ],
             "title": "Date Format"
+          },
+          "decimal_separator": {
+            "anyOf": [
+              {
+                "pattern": "^(period|comma)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decimal Separator"
           },
           "default_payment_method": {
             "anyOf": [

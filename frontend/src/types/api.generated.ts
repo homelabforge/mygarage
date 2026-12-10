@@ -8666,6 +8666,8 @@ export interface components {
             currency_code?: string | null;
             /** Date Format */
             date_format?: string | null;
+            /** Decimal Separator */
+            decimal_separator?: string | null;
             /** Email */
             email?: string | null;
             /** Family Dashboard Order */
@@ -20119,6 +20121,8 @@ export interface components {
              * @default mdy
              */
             date_format: string;
+            /** Decimal Separator */
+            decimal_separator?: string | null;
             /** Default Payment Method */
             default_payment_method?: string | null;
             /** Default Trip Type */
@@ -20249,6 +20253,8 @@ export interface components {
             dashboard_sort?: string | null;
             /** Date Format */
             date_format?: string | null;
+            /** Decimal Separator */
+            decimal_separator?: string | null;
             /** Default Payment Method */
             default_payment_method?: string | null;
             /** Default Trip Type */
