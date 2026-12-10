@@ -182,6 +182,8 @@ describe("ServiceVisitForm: a new line's category follows how it was added", () 
     fireEvent.change(category(1), { target: { value: 'Upgrades' } })
     act(() => {
       fireEvent.click(screen.getAllByTitle('lineItemEditor.misc.removeLineItem')[1])
+      // Still two lines on screen, so nothing redrew. If React ever renders here, this test proves nothing.
+      expect(screen.getAllByTitle('lineItemEditor.misc.removeLineItem')).toHaveLength(2)
       addLine()
     })
     expect(category(1).value).toBe('Collision')

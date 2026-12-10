@@ -674,7 +674,7 @@ function ServiceVisitForm({
         (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
     )
     // A visit keeps one line item. On a new visit that's the starting line again, so Maintenance.
-    // On an edit the saved visit had no lines, so it's blank and follows the visit.
+    // On an edit it's blank, so it follows the visit's stored category.
     const lineItems =
       kept.length + read.length > 0
         ? [...kept, ...read]

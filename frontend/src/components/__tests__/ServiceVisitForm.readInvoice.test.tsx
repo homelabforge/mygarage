@@ -493,6 +493,22 @@ describe('ServiceVisitForm: read invoice', () => {
     ])
   })
 
+  // Only a description, a cost or an id keeps the starting line. A category alone doesn't.
+  it('a starting line with only its category changed still goes when a read lands', async () => {
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const picker = await screen.findByTestId('service-invoice-file')
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
+    fireEvent.change(picker, { target: { files: [new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })] } })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(screen.getAllByText('lineItemEditor.misc.categoryLabel').map((_, i) => category(i).value)).toEqual(['', ''])
+
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Water Pump', null],
+      ['Fit pump', null],
+    ])
+  })
+
   it("a line typed into before the read keeps its Maintenance, and the read's lines come in blank", async () => {
     let resolveRead: (value: unknown) => void = () => {}
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
@@ -521,7 +537,7 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(category(0).value).toBe('Maintenance')
   })
 
-  // An empty saved visit is the only edit that gets here. Blank, the line follows its stored category.
+  // An empty saved visit is the plainest edit that gets here. Blank, the line follows its stored category.
   it('on a saved visit with no lines, a read with none leaves a blank line that sends no category', async () => {
     mockedApiGet.mockImplementation((url: string) =>
       Promise.resolve({
