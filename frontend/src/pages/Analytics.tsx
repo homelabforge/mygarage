@@ -665,12 +665,16 @@ function AnalyticsContent({
             <div className="flex items-center gap-2">
               <h3 className="text-lg font-semibold text-garage-text">{t('vehicle.spendingAnomalies')}</h3>
               <AlertTriangle className="w-5 h-5 text-garage-text-muted" />
-              {loading && (
-                <div role="status" className="flex items-center">
-                  <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-                  <span className="sr-only">{t('vehicle.loading')}</span>
-                </div>
-              )}
+              {/* Always mounted, so the loading line lands in a live region that's
+                  already there. Some screen readers skip one that mounts with its text. */}
+              <div role="status" className="flex items-center">
+                {loading && (
+                  <>
+                    <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                    <span className="sr-only">{t('vehicle.loading')}</span>
+                  </>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="anomaly-range" className="text-sm text-garage-text-muted">

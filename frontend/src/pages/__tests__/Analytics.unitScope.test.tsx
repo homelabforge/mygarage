@@ -255,7 +255,9 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     renderAt('V1')
 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // No full-page spinner left. The anomalies card's own status region stays, empty.
+    expect(screen.queryByRole('status', { name: 'vehicle.loadingAria' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
@@ -469,8 +471,8 @@ describe('Analytics: the offline copy belongs to one account', () => {
     const select = screen.getByLabelText('vehicle.anomalyRange')
     fireEvent.change(select, { target: { value: '3m' } })
     fireEvent.change(select, { target: { value: '6m' } })
-    // The card's spinner goes once 6m has landed on the cached copy.
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    // The card's status empties once 6m has landed on the cached copy.
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement())
 
     // 3m answers fresh, but 6m is the window on screen, so the cached copy and its banner stay.
     await act(async () => {

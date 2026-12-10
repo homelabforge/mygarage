@@ -251,13 +251,18 @@ describe('Analytics: changing the anomalies window', () => {
     await screen.findByText(/vehicle\.anomalyAbove/)
     const select = screen.getByLabelText('vehicle.anomalyRange')
     const list = anomalyListOf(/vehicle\.anomalyAbove/)
+    // The card's status region is there and empty before anything loads, so
+    // screen readers see the loading line arrive in it.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
     fireEvent.change(select, { target: { value: '3m' } })
     expect(screen.getByLabelText('vehicle.anomalyRange')).toBe(select) // never unmounted
     expect(screen.getByText(/vehicle\.anomalyAbove/)).toBeInTheDocument()
     expect(list).toHaveAttribute('aria-busy', 'true')
     // The card's own spinner by its heading, not the full-page one. It sits
     // outside the busy list, or a screen reader could hold it back.
-    const status = screen.getByRole('status')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('vehicle.loading')
     expect(screen.getByText('vehicle.spendingAnomalies').parentElement).toContainElement(status)
     expect(status.closest('[aria-busy="true"]')).toBeNull()
 
@@ -266,7 +271,7 @@ describe('Analytics: changing the anomalies window', () => {
     })
     expect(await screen.findByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
     expect(list).toHaveAttribute('aria-busy', 'false')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(status).toBeEmptyDOMElement()
 
     // One tire line: the tire section never remounted.
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
@@ -319,7 +324,7 @@ describe('Analytics: changing the anomalies window', () => {
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
-  it('an older window failing while the newest is out sets no error and keeps the card busy', async () => {
+  it('an older window failing while the newest is out sets no error and keeps the list busy', async () => {
     const older = deferred<AnalyticsAnswer>()
     const newest = deferred<AnalyticsAnswer>()
     respondByRange({ '12m': quick([ABOVE]), '3m': () => older.promise, '6m': () => newest.promise })
