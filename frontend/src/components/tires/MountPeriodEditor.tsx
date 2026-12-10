@@ -172,7 +172,7 @@ function MountPeriodEditor({
           groupLabel={t('tireList.periodMount')}
           dateLabel={t('tireList.periodMount')}
           date={form.mounted_on}
-          onDateChange={(next) => setForm({ ...form, mounted_on: next })}
+          onDateChange={(next) => setForm((prev) => ({ ...prev, mounted_on: next }))}
           odometerLabel={odometerLabel}
           odometer={form.mounted_odometer_km}
           onOdometerChange={(next) => setForm((prev) => ({ ...prev, mounted_odometer_km: next }))}
@@ -188,7 +188,7 @@ function MountPeriodEditor({
             groupLabel={t('tireList.periodDismount')}
             dateLabel={t('tireList.periodDismount')}
             date={form.dismounted_on}
-            onDateChange={(next) => setForm({ ...form, dismounted_on: next })}
+            onDateChange={(next) => setForm((prev) => ({ ...prev, dismounted_on: next }))}
             odometerLabel={odometerLabel}
             odometer={form.dismounted_odometer_km}
             onOdometerChange={(next) => setForm((prev) => ({ ...prev, dismounted_odometer_km: next }))}
@@ -202,7 +202,7 @@ function MountPeriodEditor({
           <Input
             id="period-notes"
             value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
           />
         </Field>
       </div>

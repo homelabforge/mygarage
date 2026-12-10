@@ -57,6 +57,12 @@ describe('MountPeriodEditor', () => {
     nearestData = undefined
     nearestSuccess = false
   })
+  // In act: a box's text moves to the new notation when the mark resets.
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
 
   it('seeds every field from a closed period and sends all five', () => {
     render(<MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} />)
@@ -165,24 +171,8 @@ describe('MountPeriodEditor', () => {
     expect(dismount).toContainElement(input('period-dismount-odometer'))
     expect(dismount).toContainElement(input('period-dismount-hours'))
   })
-})
 
-// #332: both odometers get their text in the new notation in one switch, before a re-render.
-describe('MountPeriodEditor on a Number format switch', () => {
-  const mutate = vi.fn()
-  beforeEach(() => {
-    mutate.mockReset()
-    useUpdateMock.mockReturnValue({ mutate, isPending: false })
-    units = METRIC_UNITS
-    nearestData = undefined
-    nearestSuccess = false
-  })
-  afterEach(() => {
-    act(() => {
-      setActiveDecimalSeparator(null)
-    })
-  })
-
+  // #332: both odometers get their text in the new notation in one switch, before a re-render.
   it('typed odometers "10.125" and "12.345" both move to comma notation and keep their numbers', () => {
     render(<MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} />)
     fireEvent.change(input('period-mount-odometer'), { target: { value: '10.125' } })

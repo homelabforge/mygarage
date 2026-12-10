@@ -62,9 +62,10 @@ export function useNumberText(seed: number | null | undefined, digits?: number):
   // switch. That isn't an edit, so it keeps the exact number.
   const setText = useCallback(
     (text: string) =>
-      setBox((now) =>
-        now.written !== null && text === codeWrite(now.written, digits).text ? { text, written: now.written } : { text, written: null }
-      ),
+      setBox((now) => ({
+        text,
+        written: now.written !== null && text === codeWrite(now.written, digits).text ? now.written : null,
+      })),
     [digits]
   )
   const write = useCallback((n: number | null | undefined) => setBox(codeWrite(n, digits)), [digits])

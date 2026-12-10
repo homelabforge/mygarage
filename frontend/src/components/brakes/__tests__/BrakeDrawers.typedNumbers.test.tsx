@@ -66,9 +66,10 @@ beforeEach(() => {
   jobMock.mockReset()
   toastError.mockReset()
 })
-// In act: the drawers' seeds move to the new notation when the language resets.
+// In act: the drawers' seeds move to the new notation when the mark resets.
 afterEach(() => {
   act(() => {
+    setActiveDecimalSeparator(null)
     setActiveLocale('en')
   })
 })
@@ -110,14 +111,10 @@ describe('brake drawers: numbers read in the user language', () => {
 // #332: a Number format switch hands a seeded figure back in the new notation,
 // which is the same number, so it isn't an edit.
 describe('Axle setup on a Number format switch', () => {
-  afterEach(() => {
-    act(() => {
-      setActiveDecimalSeparator(null)
-    })
-  })
+  // The front axle's minimum is the one shape a switch rewrites.
+  const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
 
   it('an untouched axle with a 1.234 mm minimum still has nothing to save after a switch', async () => {
-    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
     const onClose = vi.fn()
     render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={onClose} />)
     expect(input('brake-setup-front-min')).toHaveValue('1.234')
@@ -131,7 +128,6 @@ describe('Axle setup on a Number format switch', () => {
   })
 
   it('a changed figure after the switch still saves, read in the new notation', async () => {
-    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
     render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={vi.fn()} />)
     act(() => {
       setActiveDecimalSeparator('comma')

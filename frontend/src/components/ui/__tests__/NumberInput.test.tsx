@@ -469,6 +469,21 @@ describe('NumberInput across a language switch (D6b)', () => {
     )
   }
 
+  /** A controlled caller that parses its text at save, with the mark active then. */
+  const saved = vi.fn()
+  function Controlled(): React.JSX.Element {
+    const [text, setText] = useState('')
+    const [, setLang] = useState('')
+    return (
+      <>
+        <label htmlFor="ctl">Amount</label>
+        <NumberInput id="ctl" value={text} onChange={e => setText(e.target.value)} />
+        <LanguageButtons onSwitch={setLang} />
+        <button type="button" onClick={() => saved(parseDecimalInput(text, getActiveDecimalMark()))}>Save</button>
+      </>
+    )
+  }
+
   it('en -> de: typed "1.234" keeps its number and moves to German notation, "1,234"', async () => {
     const user = userEvent.setup()
     render(<Switchable />)
@@ -509,19 +524,6 @@ describe('NumberInput across a language switch (D6b)', () => {
   })
 
   it('a controlled caller gets its typed "1.234" back as "1,234" in German, so it still saves 1.234', async () => {
-    const saved = vi.fn()
-    function Controlled(): React.JSX.Element {
-      const [text, setText] = useState('')
-      const [, setLang] = useState('')
-      return (
-        <>
-          <label htmlFor="ctl">Amount</label>
-          <NumberInput id="ctl" value={text} onChange={e => setText(e.target.value)} />
-          <LanguageButtons onSwitch={setLang} />
-          <button type="button" onClick={() => saved(parseDecimalInput(text, getActiveDecimalMark()))}>Save</button>
-        </>
-      )
-    }
     const user = userEvent.setup()
     render(<Controlled />)
     await user.type(screen.getByLabelText('Amount'), '1.234')
@@ -535,19 +537,6 @@ describe('NumberInput across a language switch (D6b)', () => {
 
   it('a controlled caller whose hint was up gets the switch it asked for: German reads its "1,234" as 1.234 (guard)', async () => {
     // Guard: passes on main. Mutation: swap hinted text too, which turns "1,234" into "1.234" = 1234 in German.
-    const saved = vi.fn()
-    function Controlled(): React.JSX.Element {
-      const [text, setText] = useState('')
-      const [, setLang] = useState('')
-      return (
-        <>
-          <label htmlFor="ctl">Amount</label>
-          <NumberInput id="ctl" value={text} onChange={e => setText(e.target.value)} />
-          <LanguageButtons onSwitch={setLang} />
-          <button type="button" onClick={() => saved(parseDecimalInput(text, getActiveDecimalMark()))}>Save</button>
-        </>
-      )
-    }
     const user = userEvent.setup()
     render(<Controlled />)
     await user.type(screen.getByLabelText('Amount'), '1,234')

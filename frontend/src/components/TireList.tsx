@@ -117,8 +117,8 @@ const ROTATION_PATTERN_IDS = Object.keys(ROTATION_PATTERNS) as RotationPatternId
 /**
  * The canonical origin of every unit-bearing field on the tire form.
  *
- * Held INSIDE the form state rather than beside it: every `setForm({ ...form,
- * x })` then carries the origins forward automatically, so there is no way to
+ * Held INSIDE the form state rather than beside it: every `setForm((prev) => ({
+ * ...prev, x }))` then carries the origins forward automatically, so there is no way to
  * update one and forget the other. See `utils/unitFormat.ts` for why an
  * untouched field must submit the value it was seeded from rather than a
  * re-conversion of what it displays.
@@ -2012,7 +2012,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                         key={p}
                         tone={taken && !locked ? 'muted' : 'default'}
                         selected={form.position === p}
-                        onClick={selectable ? () => setForm({ ...form, position: p }) : undefined}
+                        onClick={selectable ? () => setForm((prev) => ({ ...prev, position: p })) : undefined}
                       >
                         {labelFor(p)}
                       </Chip>
@@ -2035,7 +2035,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <Chip
                     selected={form.position == null}
                     onClick={
-                      editingTireId === null ? () => setForm({ ...form, position: null }) : undefined
+                      editingTireId === null ? () => setForm((prev) => ({ ...prev, position: null })) : undefined
                     }
                   >
                     {t('tireList.inStorage')}
@@ -2059,7 +2059,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                     idPrefix="tire-mount"
                     dateLabel={t('tireList.mountedOn')}
                     date={form.mounted_on}
-                    onDateChange={(next) => setForm({ ...form, mounted_on: next })}
+                    onDateChange={(next) => setForm((prev) => ({ ...prev, mounted_on: next }))}
                     odometerLabel={unitLabels(pu).odometer}
                     odometerHint={t('tireList.mountOdometerHint')}
                     odometer={form.mounted_odometer_km}
@@ -2082,7 +2082,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                     <Input
                       id="tire-storage"
                       value={form.storage_location}
-                      onChange={(e) => setForm({ ...form, storage_location: e.target.value })}
+                      onChange={(e) => setForm((prev) => ({ ...prev, storage_location: e.target.value }))}
                     />
                   </Field>
                 </div>
@@ -2099,7 +2099,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <div role="group" aria-labelledby="tire-set-label" className="flex flex-wrap gap-2">
                     <Chip
                       selected={form.set_id == null}
-                      onClick={() => setForm({ ...form, set_id: null })}
+                      onClick={() => setForm((prev) => ({ ...prev, set_id: null }))}
                     >
                       {t('tireList.setNone')}
                     </Chip>
@@ -2107,7 +2107,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                       <Chip
                         key={tireSet.id}
                         selected={form.set_id === tireSet.id}
-                        onClick={() => setForm({ ...form, set_id: tireSet.id })}
+                        onClick={() => setForm((prev) => ({ ...prev, set_id: tireSet.id }))}
                       >
                         {tireSet.name}
                       </Chip>
@@ -2120,28 +2120,28 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <Input
                     id="tire-brand"
                     value={form.brand}
-                    onChange={(e) => setForm({ ...form, brand: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, brand: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-model" label={t('tireList.model')}>
                   <Input
                     id="tire-model"
                     value={form.model_name}
-                    onChange={(e) => setForm({ ...form, model_name: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, model_name: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-size" label={t('tireList.size')}>
                   <Input
                     id="tire-size"
                     value={form.size}
-                    onChange={(e) => setForm({ ...form, size: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, size: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-dot" label={t('tireList.dot')}>
                   <Input
                     id="tire-dot"
                     value={form.dot_code}
-                    onChange={(e) => setForm({ ...form, dot_code: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, dot_code: e.target.value }))}
                   />
                 </Field>
                 <TreadField
@@ -2224,7 +2224,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   id="reading-date"
                   type="date"
                   value={readingForm.recorded_at}
-                  onChange={(e) => setReadingForm({ ...readingForm, recorded_at: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, recorded_at: e.target.value }))}
                 />
               </Field>
               <TreadField
@@ -2268,7 +2268,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                 <Input
                   id="reading-notes"
                   value={readingForm.notes}
-                  onChange={(e) => setReadingForm({ ...readingForm, notes: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, notes: e.target.value }))}
                 />
               </Field>
             </div>

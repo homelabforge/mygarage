@@ -72,6 +72,31 @@ function SeededForm({ seed }: { seed?: number }): React.JSX.Element {
 
 const amount = (): HTMLInputElement => screen.getByLabelText('Amount')
 
+/** A controlled box code seeds from state, like SupplyUsedPicker's quantities. */
+function ControlledSeed({ seed }: { seed: number }): React.JSX.Element {
+  const [text, setText] = useState(() => toInputText(seed))
+  return (
+    <>
+      <label htmlFor="qty">Quantity</label>
+      <NumberInput id="qty" value={text} onChange={e => setText(e.target.value)} />
+      <button type="button" onClick={() => onSubmit(parseOptionalDecimal(text))}>Save</button>
+    </>
+  )
+}
+
+function HookBox({ seed }: { seed?: number }): React.JSX.Element {
+  const box = useNumberText(seed)
+  return (
+    <>
+      <label htmlFor="hours">Hours</label>
+      <NumberInput id="hours" value={box.text} onChange={e => box.setText(e.target.value)} />
+      <button type="button" onClick={() => onSubmit(box.value())}>Save</button>
+    </>
+  )
+}
+
+const hours = (): HTMLInputElement => screen.getByLabelText('Hours')
+
 /** Focus the box and tab out without typing, which is when RHF re-reads it. */
 async function passThrough(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(amount())
@@ -419,18 +444,6 @@ describe('D6b: the mark changes with a form open', () => {
     expect(await save(user)).toEqual({ amount: 1.779 })
   })
 
-  /** A controlled box code seeds from state, like SupplyUsedPicker's quantities. */
-  function ControlledSeed({ seed }: { seed: number }): React.JSX.Element {
-    const [text, setText] = useState(() => toInputText(seed))
-    return (
-      <>
-        <label htmlFor="qty">Quantity</label>
-        <NumberInput id="qty" value={text} onChange={e => setText(e.target.value)} />
-        <button type="button" onClick={() => onSubmit(parseOptionalDecimal(text))}>Save</button>
-      </>
-    )
-  }
-
   it('(g) a controlled box code seeded "1.234" is handed "1,234" on a switch, so it still saves 1.234', async () => {
     const user = userEvent.setup()
     render(<ControlledSeed seed={1.234} />)
@@ -508,24 +521,6 @@ describe('D6b: the mark changes with a form open', () => {
 })
 
 describe('D6b: a useNumberText box on a mark change', () => {
-  function HookBox({ seed }: { seed?: number }): React.JSX.Element {
-    const box = useNumberText(seed)
-    return (
-      <>
-        <label htmlFor="hours">Hours</label>
-        <NumberInput id="hours" value={box.text} onChange={e => box.setText(e.target.value)} />
-        <button type="button" onClick={() => onSubmit(box.value())}>Save</button>
-      </>
-    )
-  }
-
-  const hours = (): HTMLInputElement => screen.getByLabelText('Hours')
-
-  async function saveHook(user: ReturnType<typeof userEvent.setup>): Promise<unknown> {
-    await user.click(screen.getByRole('button', { name: 'Save' }))
-    return onSubmit.mock.calls.at(-1)?.[0]
-  }
-
   it('untouched: moves to "1,779" and still hands back the exact seeded number', async () => {
     const seed = 0.1 + 1.679
     const user = userEvent.setup()
@@ -533,7 +528,7 @@ describe('D6b: a useNumberText box on a mark change', () => {
     expect(hours()).toHaveValue('1.779')
     switchTo('comma')
     expect(hours()).toHaveValue('1,779')
-    expect(await saveHook(user)).toBe(seed)
+    expect(await save(user)).toBe(seed)
   })
 
   it('typed "1.779": keeps 1.779 and shows "1,779"', async () => {
@@ -543,7 +538,7 @@ describe('D6b: a useNumberText box on a mark change', () => {
     switchTo('comma')
     expect(hours()).toHaveValue('1,779')
     expect(screen.queryByText(/^Read as/)).toBeNull()
-    expect(await saveHook(user)).toBe(1.779)
+    expect(await save(user)).toBe(1.779)
   })
 
   it('typed "1,779" with the hint up: the switch reads it as 1.779 and the hint goes', async () => {
@@ -554,7 +549,7 @@ describe('D6b: a useNumberText box on a mark change', () => {
     switchTo('comma')
     expect(hours()).toHaveValue('1,779')
     expect(screen.queryByText(/^Read as/)).toBeNull()
-    expect(await saveHook(user)).toBe(1.779)
+    expect(await save(user)).toBe(1.779)
   })
 })
 
@@ -568,24 +563,14 @@ describe('D6b: a box that mounts in the commit that changes the mark', () => {
     return <>{children}</>
   }
 
-  function Seeded({ seed }: { seed: number }): React.JSX.Element {
-    const [text, setText] = useState(() => toInputText(seed))
-    return <NumberInput aria-label="Qty" value={text} onChange={e => setText(e.target.value)} />
-  }
-
-  function HookSeeded({ seed }: { seed: number }): React.JSX.Element {
-    const box = useNumberText(seed)
-    return <NumberInput aria-label="Qty" value={box.text} onChange={e => box.setText(e.target.value)} />
-  }
-
   it('a controlled box seeded "1.234" under the old mark still gets "1,234"', () => {
-    render(<SwitchOnMount><Seeded seed={1.234} /></SwitchOnMount>)
-    expect(screen.getByLabelText('Qty')).toHaveValue('1,234')
+    render(<SwitchOnMount><ControlledSeed seed={1.234} /></SwitchOnMount>)
+    expect(screen.getByLabelText('Quantity')).toHaveValue('1,234')
   })
 
   it('a useNumberText box seeded 1.5 under the old mark still moves to "1,5"', () => {
-    render(<SwitchOnMount><HookSeeded seed={1.5} /></SwitchOnMount>)
-    expect(screen.getByLabelText('Qty')).toHaveValue('1,5')
+    render(<SwitchOnMount><HookBox seed={1.5} /></SwitchOnMount>)
+    expect(screen.getByLabelText('Hours')).toHaveValue('1,5')
   })
 })
 

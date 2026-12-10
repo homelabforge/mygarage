@@ -9,6 +9,7 @@ import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip, Drawer, Field, NumberInput } from '../ui'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
 import { numberFromField, toInputText, toReadersNotation } from '../../utils/decimalInput'
+import { num } from '../../utils/wireNumber'
 import { useBrakeText } from './useBrakeText'
 
 /** What a fresh axle of each type starts from: the server's defaults. No brakes has no figures to set. */
@@ -32,25 +33,19 @@ interface Figures {
   limit: number | null
 }
 
-const figuresOf = (axle: BrakeAxle): Figures => {
-  const limit = axle.brake_type === 'drum' ? axle.drum_max_mm : axle.rotor_min_mm
-  return {
-    min: Number(axle.min_thickness_mm),
-    new: Number(axle.new_thickness_mm),
-    limit: limit != null ? Number(limit) : null,
-  }
-}
+const figuresOf = (axle: BrakeAxle): Figures => ({
+  min: Number(axle.min_thickness_mm),
+  new: Number(axle.new_thickness_mm),
+  limit: num(axle.brake_type === 'drum' ? axle.drum_max_mm : axle.rotor_min_mm),
+})
 
 /** The form an axle opens with, written the reader's way. */
-const seed = (axle: BrakeAxle): AxleForm => {
-  const figures = figuresOf(axle)
-  return {
-    brake_type: axle.brake_type,
-    min: toInputText(figures.min),
-    new: toInputText(figures.new),
-    limit: figures.limit === null ? '' : toInputText(figures.limit),
-  }
-}
+const seed = (brakeType: BrakeType, figures: Figures): AxleForm => ({
+  brake_type: brakeType,
+  min: toInputText(figures.min),
+  new: toInputText(figures.new),
+  limit: figures.limit === null ? '' : toInputText(figures.limit),
+})
 
 /* The server's bounds (backend/app/schemas/brake.py), in mm. Each axle is its
    own request, so these are checked for every axle before any is sent. */
@@ -92,7 +87,7 @@ export default function AxleSetupDrawer({
      started from, so Save writes only an axle that changed: an untouched axle
      keeps having no setup of its own (`configured: false`). */
   const [opened] = useState(() => axles.map((axle) => ({ axle, figures: figuresOf(axle) })))
-  const [forms, setForms] = useState<AxleForm[]>(() => opened.map((entry) => seed(entry.axle)))
+  const [forms, setForms] = useState<AxleForm[]>(() => opened.map(({ axle, figures }) => seed(axle.brake_type, figures)))
 
   const set = (index: number, next: Partial<AxleForm>): void =>
     setForms((prev) => prev.map((form, i) => (i === index ? { ...form, ...next } : form)))
@@ -103,8 +98,8 @@ export default function AxleSetupDrawer({
   const changeType = (index: number, type: BrakeType): void => {
     if (forms[index].brake_type === type) return
     if (type === 'none') {
-      const { min, new: fresh } = seed(opened[index].axle)
-      set(index, { brake_type: 'none', min, new: fresh, limit: '' })
+      const { figures } = opened[index]
+      set(index, { brake_type: 'none', min: toInputText(figures.min), new: toInputText(figures.new), limit: '' })
       return
     }
     const { min, new: fresh } = DEFAULTS[type]

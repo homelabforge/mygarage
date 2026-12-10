@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash2 } from 'lucide-react'
 import { unitLabel, type SupplyUnit } from '../utils/supplyUnits'
@@ -6,6 +6,7 @@ import type { SupplyUsedEntry } from '../types/serviceVisit'
 import type { Supply } from '../types/supplies'
 import { NumberInput, Select } from './ui'
 import { readTypedNumber, toInputText } from '../utils/decimalInput'
+import { useChainedChange } from '../hooks/useChainedChange'
 
 interface SupplyUsedPickerProps {
   value: SupplyUsedEntry[]
@@ -102,16 +103,9 @@ export default function SupplyUsedPicker({
     onChange(value.map((row, i) => (i === rowIndex ? { ...row, supply_id: supplyId } : row)))
   }
 
-  // A mark switch can re-read two rows before a re-render brings the new value,
-  // so each change builds on the last one instead of on this render's rows.
-  const latest = useRef(value)
-  useLayoutEffect(() => {
-    latest.current = value
-  })
-  const handleQuantityChange = (rowIndex: number, quantity: number) => {
-    latest.current = latest.current.map((row, i) => (i === rowIndex ? { ...row, quantity } : row))
-    onChange(latest.current)
-  }
+  const change = useChainedChange(value, onChange)
+  const handleQuantityChange = (rowIndex: number, quantity: number) =>
+    change((rows) => rows.map((row, i) => (i === rowIndex ? { ...row, quantity } : row)))
 
   const handleRemoveRow = (rowIndex: number) => {
     onChange(value.filter((_, i) => i !== rowIndex))

@@ -14,13 +14,14 @@
  * text whose "Read as" hint was up the new way.
  */
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { canonicalFromTypedUnitField, formatAtPrecision, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import { parseOptionalDecimal } from '../utils/decimalInput'
 import { useNumberText } from './ui/useNumberText'
+import { useChainedChange } from '../hooks/useChainedChange'
 import type { RecurrenceDraft } from '../types/reminder'
 
 interface RecurrenceFieldsProps {
@@ -53,16 +54,8 @@ export default function RecurrenceFields({
   const [daysText, setDaysText] = useState(value.interval_days != null ? String(value.interval_days) : '')
   const hours = useNumberText(value.interval_hours)
 
-  // A mark switch can re-read two boxes before a re-render brings the new draft,
-  // so each change builds on the last one instead of on this render's value.
-  const latest = useRef(value)
-  useLayoutEffect(() => {
-    latest.current = value
-  })
-  const emit = (patch: Partial<RecurrenceDraft>) => {
-    latest.current = { ...latest.current, ...patch }
-    onChange(latest.current)
-  }
+  const change = useChainedChange(value, onChange)
+  const emit = (patch: Partial<RecurrenceDraft>) => change((latest) => ({ ...latest, ...patch }))
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

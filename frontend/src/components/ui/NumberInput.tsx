@@ -52,7 +52,7 @@ function withOtherMark(text: string): string {
 
 /** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */
 function writtenWith(text: string, mark: DecimalMark): boolean {
-  return (mark === '.' ? /^-?\d+\.\d+$/ : /^-?\d+,\d+$/).test(text)
+  return text.includes(mark) && isPlainDecimal(mark === ',' ? withOtherMark(text) : text)
 }
 
 /**
@@ -197,29 +197,31 @@ function listenForMarkChanges(): void {
     for (const [box, reread] of [...mounted]) {
       const text = box.value
       const mine = written.get(box)
-      const old = readWith.get(box) ?? before
       if (mine !== undefined && mine.text === text) {
         // Untouched: the same number, in the new notation.
         box.value = String(mine.raw)
-      } else if (readText(text, mark) === lastRead.get(box)) {
-        readWith.set(box, mark)
-      } else if (userText.get(box) !== text) {
-        // Code's text nobody typed (comma text from setValue): the number it stood for, written
-        // again. Blank and unreadable text read the same either way, so this one is a number.
-        const held = lastRead.get(box)
-        if (typeof held === 'number') box.value = String(held)
-        readWith.set(box, mark)
-      } else if (groupingReading(text, old) !== null) {
-        reread()
-      } else {
-        // The setter keeps this text as it is: its separator is the new mark now.
-        const swapped = withOtherMark(text)
-        box.value = swapped
-        written.delete(box)
-        userText.set(box, swapped)
-        lastRead.set(box, readText(swapped, mark))
-        readWith.set(box, mark)
+        continue
       }
+      const held = lastRead.get(box)
+      if (readText(text, mark) !== held) {
+        if (userText.get(box) !== text) {
+          // Code's text nobody typed (comma text from setValue): the number it stood for, written
+          // again. Blank and unreadable text read the same either way, so this one is a number.
+          if (typeof held === 'number') box.value = String(held)
+        } else if (groupingReading(text, readWith.get(box) ?? before) !== null) {
+          // setValueAs stamps the new mark as it reads it.
+          reread()
+          continue
+        } else {
+          // The setter keeps this text as it is: its separator is the new mark now.
+          const swapped = withOtherMark(text)
+          box.value = swapped
+          written.delete(box)
+          userText.set(box, swapped)
+          lastRead.set(box, readText(swapped, mark))
+        }
+      }
+      readWith.set(box, mark)
     }
   })
 }
@@ -464,10 +466,10 @@ export default function NumberInput({
   const example = placeholder === undefined ? undefined : toReadersNotation(placeholder)
 
   // What this render showed, for the mark listener below.
-  const value = rest.value
-  const shown = useRef({ current, controlled, parsedOnChange, onChange, reading, placeholder, example, value })
+  const snapshot = { current, controlled, parsedOnChange, onChange, reading, placeholder, example, value: rest.value }
+  const shown = useRef(snapshot)
   useLayoutEffect(() => {
-    shown.current = { current, controlled, parsedOnChange, onChange, reading, placeholder, example, value }
+    shown.current = snapshot
   })
 
   // The app re-renders on a mark change anyway (it comes with languageChanged), but

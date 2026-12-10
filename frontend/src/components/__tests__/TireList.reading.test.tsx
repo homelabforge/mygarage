@@ -86,16 +86,17 @@ const list = (tires: unknown[], flags: Record<string, unknown> = {}) =>
 const dialog = () => within(screen.getByRole('dialog'))
 const field = (id: string) => document.getElementById(id) as HTMLInputElement
 
+const addReading = vi.fn()
+beforeEach(() => {
+  addReading.mockReset()
+  toastError.mockReset()
+  writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
+  useUpdateTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
+})
+
 describe('Log Reading notes (TR L-5)', () => {
-  const addReading = vi.fn()
-  beforeEach(() => {
-    addReading.mockReset()
-    toastError.mockReset()
-    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
-    useUpdateTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
-  })
 
   const openAndFill = () => {
     fireEvent.click(screen.getByText('tireList.addReading'))
@@ -140,15 +141,6 @@ describe('Log Reading notes (TR L-5)', () => {
 // #332: a Number format switch hands each box its text in the new notation, and
 // both changes have to land even though they come before a re-render.
 describe('Log Reading on a Number format switch', () => {
-  const addReading = vi.fn()
-  beforeEach(() => {
-    addReading.mockReset()
-    toastError.mockReset()
-    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
-    useUpdateTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
-  })
   afterEach(() => {
     act(() => {
       setActiveDecimalSeparator(null)
