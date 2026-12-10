@@ -283,14 +283,40 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
 
-    // Step 2 opens with the notice to check the values…
-    expect(await screen.findByText('registrationImport.checkFields')).toBeInTheDocument()
+    // Step 2 opens with the notice to check the values (shown, and in the status region)…
+    expect(await screen.findAllByText('registrationImport.checkFields')).toHaveLength(2)
     // …and the certificate's values in the form, still editable.
     expect(screen.getByPlaceholderText('wizard.misc.licensePlatePlaceholder')).toHaveValue('AB-123-CD')
     expect(screen.getByPlaceholderText('wizard.misc.nicknamePlaceholder')).toHaveValue('2023 RENAULT CLIO')
     expect(screen.getByLabelText('wizard.fuelType')).toHaveValue('gasoline')
     // No country resolves here (no account, no instance default): the hint is absent.
     expect(registrationCertificateService.parse).toHaveBeenCalledWith(file, undefined, null)
+  })
+
+  it('says to check the fields in a status region that was there before step 2', async () => {
+    vi.mocked(registrationCertificateService.parse).mockResolvedValue(PARSE as never)
+    render(<VehicleWizard onClose={vi.fn()} />)
+    // Step 2's notice mounts with its text, so the wizard reads it out through
+    // its own region, there and empty from step 1.
+    const status = screen.getByTestId('wizard-certificate-status')
+    expect(status).toHaveAttribute('role', 'status')
+    expect(status).toBeEmptyDOMElement()
+
+    const file = new File(['%PDF-1.4'], 'carte-grise.pdf', { type: 'application/pdf' })
+    fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
+
+    await waitFor(() => expect(status).toHaveTextContent('registrationImport.checkFields'))
+    expect(screen.getByTestId('wizard-certificate-status')).toBe(status)
+    // Said once: the visible notice isn't a region of its own.
+    const shown = screen.getAllByText('registrationImport.checkFields').filter((el) => !status.contains(el))
+    expect(shown).toHaveLength(1)
+    expect(shown[0].closest('[role="status"]')).toBeNull()
+
+    // Back to step 1 the notice goes, and the region empties.
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
+    expect(screen.getByTestId('wizard-certificate-status')).toBe(status)
+    expect(status).toBeEmptyDOMElement()
   })
 
   it('files the certificate with the parse token and only the ticked taxes (B5)', async () => {
@@ -309,7 +335,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     const file = new File(['%PDF-1.4'], 'carte-grise.pdf', { type: 'application/pdf' })
     fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
-    await screen.findByText('registrationImport.checkFields')
+    await screen.findAllByText('registrationImport.checkFields')
 
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
     await screen.findByLabelText('wizard.misc.uploadPhotos')
@@ -344,7 +370,7 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
     fireEvent.click(await screen.findByRole('button', { name: 'visionConsent.send' }))
-    await screen.findByText('registrationImport.checkFields')
+    await screen.findAllByText('registrationImport.checkFields')
     expect(registrationCertificateService.parse).toHaveBeenLastCalledWith(file, undefined, 'ep-openrouter')
 
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
@@ -389,7 +415,7 @@ describe('VehicleWizard: filing the certificate after the vehicle exists', () =>
     const file = new File(['%PDF-1.4'], 'carte-grise.pdf', { type: 'application/pdf' })
     fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
-    await screen.findByText('registrationImport.checkFields')
+    await screen.findAllByText('registrationImport.checkFields')
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
     await screen.findByLabelText('wizard.misc.uploadPhotos')
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
@@ -552,7 +578,7 @@ describe('VehicleWizard: No VIN (#226)', () => {
     fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
 
-    expect(await screen.findByText('registrationImport.chassisRouted')).toBeInTheDocument()
+    expect(await screen.findAllByText('registrationImport.chassisRouted')).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
     expect(screen.getByRole('tab', { name: 'identifier.noVin' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('identifier.typeLabel')).toHaveValue('chassis')

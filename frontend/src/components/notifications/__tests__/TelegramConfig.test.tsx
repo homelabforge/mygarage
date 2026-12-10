@@ -119,7 +119,7 @@ describe('TelegramConfig fuel commands', () => {
     // A retry would come after TanStack's first retry delay (1 s).
     await new Promise((resolve) => setTimeout(resolve, 1200))
     expect(api.get).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 })
 

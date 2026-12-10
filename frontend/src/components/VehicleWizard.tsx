@@ -485,6 +485,17 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
 
       {/* Content */}
       <div className="mt-6">
+        {/* Reads out step 2's certificate notice, which mounts with the step. Kept
+            out here so it's already there when its text arrives. */}
+        <div role="status" className="sr-only" data-testid="wizard-certificate-status">
+          {currentStep === 2 && certificate && (
+            <>
+              <p>{t('registrationImport.checkFields')}</p>
+              {noVin && chassisFromCertificate && <p>{t('registrationImport.chassisRouted')}</p>}
+            </>
+          )}
+        </div>
+
         {error && (
           <div className="mb-4 p-4 bg-danger/10 border border-danger rounded-control text-danger">
             {error}
@@ -576,11 +587,9 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
           <div className="space-y-6">
             <h3 className="text-lg font-semibold text-text mb-4">{t('edit.vehicleDetails')}</h3>
 
+            {/* Read out by the status region above the steps. */}
             {certificate && (
-              <div
-                role="status"
-                className="rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text"
-              >
+              <div className="rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text">
                 {t('registrationImport.checkFields')}
                 {noVin && chassisFromCertificate && (
                   <span className="mt-1 block">{t('registrationImport.chassisRouted')}</span>

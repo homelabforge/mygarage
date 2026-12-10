@@ -44,8 +44,11 @@ type TestTarget = 'nhtsa' | 'llm' | 'autoref'
 // A Test button's answer goes right under it. The tab's banner sits at the
 // top, screens away from the lower cards on a phone, so a result up there
 // looked like the button did nothing.
-function TestResultNote({ result }: { result?: Notice }): React.ReactElement | null {
-  if (!result) return null
+//
+// The <p> stays mounted, so the answer lands in a live region that's already
+// there. It's sr-only while empty so it takes no room.
+function TestResultNote({ result }: { result?: Notice }): React.ReactElement {
+  if (!result) return <p role="status" className="sr-only" />
   const Icon = result.type === 'success' ? CheckCircle : AlertCircle
   return (
     <p

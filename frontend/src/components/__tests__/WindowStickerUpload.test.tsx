@@ -170,22 +170,37 @@ describe('WindowStickerUpload: errors and results are announced', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to windowSticker.saveAction. Please check your input.')
   })
 
-  it('the upload success line is a status', async () => {
+  // A status box that mounts with its text inside goes unread by a lot of
+  // screen readers, so the region waits empty and the text swaps in.
+  it('the upload success line lands in a status region that was already there', async () => {
     const user = userEvent.setup({ applyAccept: false })
     apiPost.mockResolvedValueOnce({ data: { msrp_base: 30000, scan_read_nothing: false } })
     render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+    // Out of the layout while empty, so the form doesn't move.
+    expect(status).toHaveClass('sr-only')
+
     await uploadAndReachEditScreen(user)
 
-    expect(screen.getByRole('status')).toHaveTextContent('windowSticker.misc.uploadSuccess')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('windowSticker.misc.uploadSuccess')
+    // It's the banner itself now, shown.
+    expect(status).not.toHaveClass('sr-only')
   })
 
-  it('the read-nothing notice is a status', async () => {
+  it('the read-nothing notice lands in a status region that was already there', async () => {
     const user = userEvent.setup({ applyAccept: false })
     apiPost.mockResolvedValueOnce({ data: { msrp_base: null, scan_read_nothing: true } })
     render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
     await uploadAndReachEditScreen(user)
 
-    expect(screen.getByRole('status')).toHaveTextContent('windowSticker.scanReadNothing')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('windowSticker.scanReadNothing')
+    expect(status).not.toHaveClass('sr-only')
   })
 })
 

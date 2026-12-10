@@ -250,15 +250,36 @@ export default function SettingsBackupTab() {
 
   const postgresRestoreDisabled = isPostgresBackupTarget(stats)
 
+  // Reads out the restore-pending notice. Every reload swaps the tab for its
+  // loading screen, so this sits outside the swap: it's already there when the
+  // notice's text arrives, whether on load or after a restore is staged.
+  const pending = stats?.restore_pending
+  const withPendingStatus = (body: React.ReactElement): React.ReactElement => (
+    <>
+      <div role="status" className="sr-only">
+        {pending && (
+          <>
+            <p>{t('backupTab.restorePendingTitle')}</p>
+            <p>{pending.source_backup ?? t('backupTab.restorePendingUnreadable')}</p>
+            {pending.staged_at && (
+              <p>{t('backupTab.restorePendingBody', { stagedAt: formatDate(pending.staged_at) })}</p>
+            )}
+          </>
+        )}
+      </div>
+      {body}
+    </>
+  )
+
   if (loading) {
-    return (
+    return withPendingStatus(
       <div className="flex justify-center items-center min-h-[200px]">
         <div className="text-garage-text-muted">{t('backup.loading')}</div>
       </div>
     )
   }
 
-  return (
+  return withPendingStatus(
     <div className="space-y-6">
       {/* Success/Error Messages */}
       {message && (
@@ -287,7 +308,7 @@ export default function SettingsBackupTab() {
       )}
 
       {stats?.restore_pending && (
-        <div role="status" className="bg-warning-500/10 border border-warning-500 rounded-lg p-4">
+        <div data-testid="restore-pending-notice" className="bg-warning-500/10 border border-warning-500 rounded-lg p-4">
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-warning-500 mt-0.5" />
             <div className="flex-1">

@@ -337,6 +337,29 @@ export default function VINInput({
   // The pick note leads the banner while it's the answer on screen.
   const leadWithPick = showVersions && (decodedData?.notes ?? []).includes(PICK_NOTE)
 
+  // A partial decode (#211): a European VIN names the maker and nothing else, so
+  // the notice says so and points at the certificate instead of showing an empty
+  // card as if the vehicle were unknown.
+  const showPartial =
+    !!decodedData && !errorMessage && !!decodedData.decode_quality && decodedData.decode_quality !== 'full'
+  // Partial means no model. Some makers put the year in the VIN (a Porsche
+  // reads 2019), so ask for it only when it's missing.
+  const partialMessage = !decodedData
+    ? ''
+    : leadWithPick
+      ? t(NOTE_LABEL_KEYS[PICK_NOTE])
+      : !decodedData.make
+        ? t('vinInput.nothingDecoded')
+        : decodedData.year
+          ? t(decodedData.region === 'EU' ? 'vinInput.euNoModel' : 'vinInput.partialNoModel', {
+              make: decodedData.make,
+              year: decodedData.year,
+            })
+          : t(decodedData.region === 'EU' ? 'vinInput.euPartial' : 'vinInput.partialDecode', {
+              make: decodedData.make,
+            })
+  const partialNotes = (decodedData?.notes ?? []).filter((note) => !leadWithPick || note !== PICK_NOTE)
+
   const getStatusIcon = () => {
     if (isValidating) {
       return <Loader2 className="w-5 h-5 text-garage-text-muted animate-spin" />
@@ -352,6 +375,20 @@ export default function VINInput({
 
   return (
     <div className={`space-y-3 ${className}`}>
+      {/* Reads out the partial-decode notice below. Always mounted, so its text
+          lands in a live region that's already there; first, because space-y
+          adds a margin to every child but the last. */}
+      <div role="status" className="sr-only">
+        {showPartial && (
+          <>
+            <p>{partialMessage}</p>
+            {partialNotes.map((note) => (
+              <p key={note}>{t(NOTE_LABEL_KEYS[note] ?? note)}</p>
+            ))}
+          </>
+        )}
+      </div>
+
       {/* VIN Input with validation status */}
       <div className="relative">
         <input
@@ -435,40 +472,20 @@ export default function VINInput({
         </div>
       )}
 
-      {/* A partial decode (#211): a European VIN names the maker and nothing
-          else, so say so and point at the certificate instead of showing
-          an empty card as if the vehicle were unknown. */}
-      {decodedData && !errorMessage && decodedData.decode_quality && decodedData.decode_quality !== 'full' && (
+      {/* Read out by the status region at the top. */}
+      {showPartial && (
         <div
-          role="status"
           data-testid="vin-partial-decode"
           className="flex items-start gap-2 rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text"
         >
           <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-(--accent-fg)" />
           <div className="space-y-2">
-            <p>
-              {/* Partial means no model. Some makers put the year in the VIN
-                  (a Porsche reads 2019), so ask for it only when it's missing. */}
-              {leadWithPick
-                ? t(NOTE_LABEL_KEYS[PICK_NOTE])
-                : !decodedData.make
-                ? t('vinInput.nothingDecoded')
-                : decodedData.year
-                  ? t(decodedData.region === 'EU' ? 'vinInput.euNoModel' : 'vinInput.partialNoModel', {
-                      make: decodedData.make,
-                      year: decodedData.year,
-                    })
-                  : t(decodedData.region === 'EU' ? 'vinInput.euPartial' : 'vinInput.partialDecode', {
-                      make: decodedData.make,
-                    })}
-            </p>
-            {(decodedData.notes ?? []).some((note) => !leadWithPick || note !== PICK_NOTE) && (
+            <p>{partialMessage}</p>
+            {partialNotes.length > 0 && (
               <ul className="list-disc pl-5 text-xs text-text-mute">
-                {(decodedData.notes ?? [])
-                  .filter((note) => !leadWithPick || note !== PICK_NOTE)
-                  .map((note) => (
-                    <li key={note}>{t(NOTE_LABEL_KEYS[note] ?? note)}</li>
-                  ))}
+                {partialNotes.map((note) => (
+                  <li key={note}>{t(NOTE_LABEL_KEYS[note] ?? note)}</li>
+                ))}
               </ul>
             )}
             {/* Try NHTSA would replace the answer and drop the versions, and

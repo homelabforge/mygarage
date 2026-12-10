@@ -90,7 +90,31 @@ describe('SettingsBackupTab full restore', () => {
   it('says up front that a full restore needs a restart, and shows no notice with nothing staged', async () => {
     render(<SettingsBackupTab />, { wrapper: withConfirm })
     expect(await screen.findByText(/backupTab\.infoRestartFinishesRestore/)).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('restore-pending-notice')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
+  it('says a newly staged restore in a status region that was there before it', async () => {
+    mockedApi.post.mockImplementation(() => {
+      pending = { source_backup: FULL, staged_at: '2026-10-02T12:00:00+00:00' }
+      return Promise.resolve({ data: { success: true, message: 'Restore staged.', details: {} } })
+    })
+    render(<SettingsBackupTab />, { wrapper: withConfirm })
+    const restore = await screen.findByTitle('backup.restoreOverwrite')
+    // Empty and waiting, so the notice's text lands in a live region that's already there.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    fireEvent.click(restore)
+    await answerConfirm('confirm', 'backupTab.confirmRestoreFull')
+
+    // The tab reloads behind its loading screen, and the region rides through it.
+    expect(await screen.findByTestId('restore-pending-notice')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('backupTab.restorePendingTitle')
+    expect(status).toHaveTextContent(FULL)
+    // Said once: the visible notice isn't a region of its own.
+    expect(screen.getByTestId('restore-pending-notice')).not.toHaveAttribute('role')
   })
 
   it('shows a staged restore and cancels it', async () => {
@@ -101,21 +125,22 @@ describe('SettingsBackupTab full restore', () => {
     })
     render(<SettingsBackupTab />, { wrapper: withConfirm })
 
-    const notice = await screen.findByRole('status')
+    const notice = await screen.findByTestId('restore-pending-notice')
     expect(within(notice).getByText('backupTab.restorePendingTitle')).toBeInTheDocument()
     expect(within(notice).getByText(FULL)).toBeInTheDocument()
     fireEvent.click(within(notice).getByRole('button', { name: 'backupTab.cancelRestore' }))
 
     await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('/backup/restore/pending'))
     expect(await screen.findByText('backupTab.cancelRestoreSuccess')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('restore-pending-notice')).not.toBeInTheDocument())
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
   it('offers Cancel for a staged restore whose details are unreadable', async () => {
     pending = { source_backup: null, staged_at: null }
     render(<SettingsBackupTab />, { wrapper: withConfirm })
 
-    const notice = await screen.findByRole('status')
+    const notice = await screen.findByTestId('restore-pending-notice')
     expect(within(notice).getByText('backupTab.restorePendingUnreadable')).toBeInTheDocument()
     expect(within(notice).getByRole('button', { name: 'backupTab.cancelRestore' })).toBeInTheDocument()
   })
@@ -146,12 +171,13 @@ describe('SettingsBackupTab full restore', () => {
       return Promise.reject(new Error('400'))
     })
     render(<SettingsBackupTab />, { wrapper: withConfirm })
-    expect(await screen.findByRole('status')).toBeInTheDocument()
+    expect(await screen.findByTestId('restore-pending-notice')).toBeInTheDocument()
 
     fireEvent.click(screen.getByTitle('backup.restoreOverwrite'))
     await answerConfirm('confirm', 'backupTab.confirmRestoreFull')
 
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('restore-pending-notice')).not.toBeInTheDocument())
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 })
 

@@ -220,6 +220,12 @@ export default function RegistrationCertificateImport({
 
   return (
     <div className="space-y-4" data-testid="registration-certificate-import">
+      {/* Reads out the AI notice below. Always mounted, so its text lands in a
+          live region that's already there; first, because space-y adds a
+          margin to every child but the last. */}
+      <div role="status" className="sr-only">
+        {(needsAi || aiMissing) && t('registrationImport.aiNotConfigured')}
+      </div>
       <p className="text-sm text-text-mute">
         {aiEnabled ? t('registrationImport.hint') : t('registrationImport.aiNotConfiguredHint')}
       </p>
@@ -273,10 +279,7 @@ export default function RegistrationCertificateImport({
       )}
 
       {(needsAi || aiMissing) && (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-panel border border-warning/40 bg-warning/10 p-3 text-sm text-text"
-        >
+        <div className="flex items-start gap-2 rounded-panel border border-warning/40 bg-warning/10 p-3 text-sm text-text">
           <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <span>{t('registrationImport.aiNotConfigured')}</span>
         </div>

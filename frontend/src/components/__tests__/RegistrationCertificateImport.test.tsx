@@ -124,6 +124,22 @@ describe('RegistrationCertificateImport', () => {
     expect(mockedApi.post).not.toHaveBeenCalled()
   })
 
+  it('says AI reading is off in a status region that was there before it', async () => {
+    mockedApi.get.mockResolvedValue(publicSettings(false))
+    renderImport()
+    await screen.findByText('registrationImport.aiNotConfiguredHint')
+    // Empty and waiting, so the notice's text lands in a live region that's already there.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    pick('IMG_0001.jpg', 'image/jpeg')
+
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('registrationImport.aiNotConfigured')
+    // The visible notice still shows, but isn't a region of its own.
+    expect(screen.getAllByText('registrationImport.aiNotConfigured')).toHaveLength(2)
+  })
+
   it('a photo is read by the model when AI document reading is on', async () => {
     mockedApi.get.mockResolvedValue(publicSettings(true))
     mockedApi.post.mockResolvedValue({ data: { ...PARSE, source: 'llm', model: 'llava', pages: 1, warnings: ['E: dropped'] } })
