@@ -19,8 +19,9 @@ import { useTranslation } from 'react-i18next'
 import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { canonicalFromTypedUnitField, formatAtPrecision, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
-import { parseOptionalDecimal } from '../utils/decimalInput'
+import { parseOptionalDecimal, readTextWith } from '../utils/decimalInput'
 import { useNumberText } from './ui/useNumberText'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 import { useChainedChange } from '../hooks/useChainedChange'
 import type { RecurrenceDraft } from '../types/reminder'
 
@@ -56,6 +57,21 @@ export default function RecurrenceFields({
 
   const change = useChainedChange(value, onChange)
   const emit = (patch: Partial<RecurrenceDraft>) => change((latest) => ({ ...latest, ...patch }))
+  // The vehicle can stop tracking distance or hours with this open, hiding a box but
+  // not its text. The distance text moves to the new mark here (useNumberText moves
+  // the hours), and a number that reads differently now goes out again, like a box on screen.
+  useMarkCarry((move, mark, before) => {
+    const km = move(kmText)
+    setKmText(km)
+    if (!Object.is(readTextWith(km, mark), readTextWith(kmText, before))) {
+      const canonical = canonicalFromTypedUnitField(km, kmOrigin, u.distance)
+      emit({ interval_km: canonical == null ? undefined : canonical })
+    }
+    const typedHours = move(hours.text)
+    if (!Object.is(readTextWith(typedHours, mark), readTextWith(hours.text, before))) {
+      emit({ interval_hours: parseOptionalDecimal(typedHours) })
+    }
+  })
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

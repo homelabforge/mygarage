@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
     string | number
   > | null,
   refreshUser: vi.fn(),
-  applyUser: vi.fn(),
+  applySaved: vi.fn(),
   changeLanguage: vi.fn(),
   language: 'en',
 }))
@@ -27,7 +27,7 @@ vi.mock('@/contexts/AuthContext', () => ({
     isAuthenticated: h.isAuthenticated,
     user: h.user,
     refreshUser: h.refreshUser,
-    applyUser: h.applyUser,
+    applySaved: h.applySaved,
   }),
 }))
 
@@ -69,7 +69,7 @@ beforeEach(() => {
   h.isAuthenticated = true
   h.user = { time_format: '12h', language: 'en', currency_code: 'USD', dashboard_sort: 'name' }
   h.refreshUser = vi.fn().mockResolvedValue(undefined)
-  h.applyUser = vi.fn()
+  h.applySaved = vi.fn()
   // As the real ones do: the PUT lands on the account refreshUser reloads, and
   // a language change moves i18n. A control reads them back once its save settles.
   h.changeLanguage = vi.fn(async (lang: string) => {
@@ -367,20 +367,20 @@ describe('NumberFormatControl', () => {
     expect(toast.error).toHaveBeenCalledWith('preferences.numberError')
   })
 
-  it("takes the PUT's reply as the account, so a reload that fails to confirm it doesn't undo the save", async () => {
+  it("takes the saved field from the PUT's reply, so a reload that fails to confirm it doesn't undo the save", async () => {
     // The reload resolves without a new user, the way a failed one does; the reply still lands.
     h.user = { ...h.user, decimal_separator: 'comma' }
     const saved = { ...h.user, decimal_separator: null }
     mockedPut.mockResolvedValue({ data: saved })
-    h.applyUser = vi.fn((user: Record<string, string | number | null>) => {
-      h.user = user as typeof h.user
+    h.applySaved = vi.fn((reply: Record<string, string | number | null>, field: string) => {
+      h.user = { ...h.user, [field]: reply[field] } as typeof h.user
     })
     render(<NumberFormatControl />)
 
     await userEvent.click(screen.getByRole('button', { name: LANGUAGE }))
 
-    expect(h.applyUser).toHaveBeenCalledWith(saved)
-    expect(h.applyUser.mock.invocationCallOrder[0]).toBeLessThan(h.refreshUser.mock.invocationCallOrder[0])
+    expect(h.applySaved).toHaveBeenCalledWith(saved, 'decimal_separator')
+    expect(h.applySaved.mock.invocationCallOrder[0]).toBeLessThan(h.refreshUser.mock.invocationCallOrder[0])
     expect(pressed(LANGUAGE)).toBe('true')
   })
 

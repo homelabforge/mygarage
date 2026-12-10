@@ -71,7 +71,7 @@ import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
 import { useTirePositionLabels } from './tires/useTirePositionLabels'
 import { isTrailerLayout, useWheelLayoutText } from './tires/useWheelLayoutText'
-import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 
 /**
  * The corners a rotation moves.
@@ -277,8 +277,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
    * dead rather than merely behind -- and a fit needs one field, which does not
    * justify a nested surface even if it worked. */
   const [fittingSetId, setFittingSetId] = useState<number | null>(null)
-  const [fitOdometer, setFitOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [fitHours, setFitHours] = useState('')
+  const [fitOdometer, setFitOdometer] = useCarriedOdometer()
+  const [fitHours, setFitHours] = useCarriedText()
   const [mountTireId, setMountTireId] = useState<number | null>(null)
   const [dismountTireId, setDismountTireId] = useState<number | null>(null)
   const [mountPosition, setMountPosition] = useState<MountedPosition | null>(null)
@@ -287,15 +287,15 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
    * and silently became that period's closing bound. A wrong odometer here is
    * not a cosmetic slip: it is the number the tire's whole distance is
    * computed from. */
-  const [mountOdometer, setMountOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [dismountOdometer, setDismountOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [retireOdometer, setRetireOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [rotateOdometer, setRotateOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
+  const [mountOdometer, setMountOdometer] = useCarriedOdometer()
+  const [dismountOdometer, setDismountOdometer] = useCarriedOdometer()
+  const [retireOdometer, setRetireOdometer] = useCarriedOdometer()
+  const [rotateOdometer, setRotateOdometer] = useCarriedOdometer()
   // The hour meter gets its own state per drawer too, for the same reason (#217).
-  const [mountHours, setMountHours] = useState('')
-  const [dismountHours, setDismountHours] = useState('')
-  const [retireHours, setRetireHours] = useState('')
-  const [rotateHours, setRotateHours] = useState('')
+  const [mountHours, setMountHours] = useCarriedText()
+  const [dismountHours, setDismountHours] = useCarriedText()
+  const [retireHours, setRetireHours] = useCarriedText()
+  const [rotateHours, setRotateHours] = useCarriedText()
   // One date per dialog, defaulting to the LOCAL calendar date. Reset to
   // today, with the odometer emptied, each time its dialog opens.
   const [mountDate, setMountDate] = useState(() => formatDateForInput())

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { useUpdateTireReading } from '../../hooks/queries/useTires'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
 import type { Tire, TirePosition, TireReading } from '../../types/tire'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import { toInputText, toReadersNotation } from '../../utils/decimalInput'
@@ -83,6 +84,14 @@ function ReadingEditor({
       origins: { tread_depth_mm: tread, pressure_kpa: pressure },
     }
   })
+  // A refresh where the vehicle stops tracking distance or hours hides those boxes, not their text.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      odometer_km: { ...prev.odometer_km, typed: move(prev.odometer_km.typed) },
+      engine_hours: move(prev.engine_hours),
+    }))
+  )
 
   const save = (): void => {
     if (form.recorded_at === '') {

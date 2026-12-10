@@ -12,7 +12,7 @@ import { setActiveDecimalSeparator, type DecimalSeparator } from '@/constants/i1
 import NumberInput from '@/components/ui/NumberInput'
 import { useNumberText } from '@/components/ui/useNumberText'
 import { readTypedNumber } from '@/utils/decimalInput'
-import { useMarkCarry } from '../useMarkCarry'
+import { movedTexts, useCarriedOdometer, useCarriedText, useMarkCarry } from '../useMarkCarry'
 
 function switchTo(separator: DecimalSeparator | null): void {
   act(() => {
@@ -29,7 +29,13 @@ function useHeldText(seed: string): [string, (text: string) => void] {
 }
 
 /** A form holding the box's text, with a toggle that hides the box. */
-function HidingForm({ startHidden = false }: { startHidden?: boolean }): React.ReactElement {
+function HidingForm({
+  startHidden = false,
+  onBoxChange,
+}: {
+  startHidden?: boolean
+  onBoxChange?: (text: string) => void
+}): React.ReactElement {
   const [text, setText] = useHeldText('')
   const [shown, setShown] = useState(!startHidden)
   return (
@@ -37,7 +43,16 @@ function HidingForm({ startHidden = false }: { startHidden?: boolean }): React.R
       <button type="button" onClick={() => setShown((now) => !now)}>
         toggle
       </button>
-      {shown && <NumberInput aria-label="box" value={text} onChange={(e) => setText(e.target.value)} />}
+      {shown && (
+        <NumberInput
+          aria-label="box"
+          value={text}
+          onChange={(e) => {
+            onBoxChange?.(e.target.value)
+            setText(e.target.value)
+          }}
+        />
+      )}
       <output>{text}</output>
     </>
   )
@@ -203,10 +218,14 @@ describe('a box shown again over text the old mark read as grouping', () => {
   }
 
   it('in a useMarkCarry form, reads the new way', async () => {
-    render(<HidingForm />)
+    const boxChanges: string[] = []
+    render(<HidingForm onBoxChange={(text) => boxChanges.push(text)} />)
     await typeHintedThenRemount()
+    boxChanges.length = 0
     switchTo('comma')
     expect(held()).toBe('1,250')
+    // The box keeps the text too, rather than swapping it to 1.250 for the carry to swap back.
+    expect(boxChanges).toEqual([])
   })
 
   it('in a useNumberText form, reads the new way', async () => {
@@ -223,5 +242,40 @@ describe('a box shown again over text the old mark read as grouping', () => {
     switchTo('comma')
     expect(held()).toBe('1,250')
     expect(screen.getByTestId('value')).toHaveTextContent('1.25')
+  })
+})
+
+// #332 review R2-H1: useState for a box's text, carried. For boxes a refresh can hide.
+describe('useCarriedText and useCarriedOdometer', () => {
+  it('useCarriedText moves its text on a switch, both ways', () => {
+    const { result } = renderHook(() => useCarriedText('1.250'))
+    switchTo('comma')
+    expect(result.current[0]).toBe('1,250')
+    act(() => result.current[1]('12,5'))
+    switchTo('period')
+    expect(result.current[0]).toBe('12.5')
+  })
+
+  it('useCarriedText takes a lazy seed', () => {
+    const { result } = renderHook(() => useCarriedText(() => '7.5'))
+    switchTo('comma')
+    expect(result.current[0]).toBe('7,5')
+  })
+
+  it('useCarriedOdometer moves the typed text and keeps the origin it was seeded from', () => {
+    const origin = { canonical: 1.25, display: '1.250' }
+    const { result } = renderHook(() => useCarriedOdometer({ typed: '1.250', origin }))
+    switchTo('comma')
+    expect(result.current[0].typed).toBe('1,250')
+    expect(result.current[0].origin).toBe(origin)
+  })
+
+  it('movedTexts moves every text in an object and leaves gaps alone', () => {
+    const move = (text: string): string => `<${text}>`
+    expect(movedTexts({ a: '1', b: undefined, c: '' } as { a: string; b?: string; c: string }, move)).toEqual({
+      a: '<1>',
+      b: undefined,
+      c: '<>',
+    })
   })
 })

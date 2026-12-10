@@ -1,6 +1,6 @@
 /**
  * Save one of this person's display preferences: to the account when signed
- * in (`PUT /auth/me`, whose reply becomes the user, then a reload), or to this
+ * in (`PUT /auth/me`, whose reply gives the user that field, then a reload), or to this
  * browser when there is no account (auth mode none). Null clears one that can
  * be unset, so it goes back to its default.
  *
@@ -39,13 +39,13 @@ export interface SavePersonalPreference {
 }
 
 export function useSavePersonalPreference(): SavePersonalPreference {
-  const { isAuthenticated, refreshUser, applyUser } = useAuth()
+  const { isAuthenticated, refreshUser, applySaved } = useAuth()
   return useCallback(
     async (field: PersonalPreferenceField, value: string | null, storageKey: string): Promise<void> => {
       if (isAuthenticated) {
         const response = await api.put<User>('/auth/me', { [field]: value })
-        // The reply is the saved account, so every reader moves even if the reload fails.
-        applyUser(response.data)
+        // The saved field from the reply, so every reader moves even if the reload fails.
+        applySaved(response.data, field)
         await refreshUser()
         return
       }
@@ -56,6 +56,6 @@ export function useSavePersonalPreference(): SavePersonalPreference {
         new StorageEvent('storage', { key: storageKey, newValue: value, storageArea: localStorage })
       )
     },
-    [isAuthenticated, refreshUser, applyUser]
+    [isAuthenticated, refreshUser, applySaved]
   )
 }

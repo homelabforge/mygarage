@@ -24,10 +24,10 @@ import { canonicalFromTypedUnitField, type UnitFieldOrigin } from '../../utils/u
 import { num } from '../../utils/wireNumber'
 import { withUnitSession } from '../../contexts/UnitSession'
 import { Button, Drawer, Field, NumberInput, Toggle } from '../ui'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './MountEventFields'
+import MountEventFields from './MountEventFields'
 import TreadField from './TreadField'
 import { useTirePositionLabels } from './useTirePositionLabels'
-import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { movedTexts, useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 
 /** A tire on a corner. */
 type MountedTire = Tire & { position: MountedPosition }
@@ -100,21 +100,17 @@ function TireCheckDrawer({ vin, data, open, onClose }: TireCheckDrawerProps): Re
   }
   const tires = mountedInLayoutOrder(shown.tires, shown.positions)
   const [date, setDate] = useState(() => formatDateForInput())
-  const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [hours, setHours] = useState('')
+  const [odometer, setOdometer] = useCarriedOdometer()
+  const [hours, setHours] = useCarriedText()
   const [withTread, setWithTread] = useState(false)
   // Keyed by corner, since a figure is read off a corner: after a refresh that
   // finds the tires rotated, it stays with the corner it was read on.
   const [typed, setTyped] = useState<Partial<Record<string, TireFigures>>>({})
   // Turning tread off hides its boxes while their text stays here.
   useMarkCarry((move) =>
-    setTyped((prev) => {
-      const next = { ...prev }
-      for (const [position, figures] of Object.entries(prev)) {
-        if (figures !== undefined) next[position] = { pressure: move(figures.pressure), tread: move(figures.tread) }
-      }
-      return next
-    })
+    setTyped((prev) =>
+      Object.fromEntries(Object.entries(prev).map(([position, figures]) => [position, figures && movedTexts(figures, move)]))
+    )
   )
 
   const figuresOf = (tire: MountedTire): TireFigures => typed[tire.position] ?? BLANK

@@ -9,7 +9,7 @@ import { ACCENT_KEYS } from '../../../constants/accents'
 const h = vi.hoisted(() => ({
   setAccent: vi.fn(),
   refreshUser: vi.fn(),
-  applyUser: vi.fn(),
+  applySaved: vi.fn(),
     refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
   logout: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({
     isAuthenticated: h.state.authed,
     refreshUser: h.refreshUser,
-    applyUser: h.applyUser,
+    applySaved: h.applySaved,
     logout: h.logout,
     authMode: h.state.authMode,
   }),

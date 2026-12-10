@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { useUpdateMountPeriod } from '../../hooks/queries/useTires'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
 import type { MountedPosition, Tire, TireMountPeriod, TirePosition } from '../../types/tire'
 import { toInputText } from '../../utils/decimalInput'
 import { hoursFromField } from '../../utils/hoursFormat'
@@ -79,6 +80,16 @@ function MountPeriodEditor({
       notes: period.notes ?? '',
     }
   })
+  // A refresh where the vehicle stops tracking distance or hours hides those boxes, not their text.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      mounted_odometer_km: { ...prev.mounted_odometer_km, typed: move(prev.mounted_odometer_km.typed) },
+      mounted_hours: move(prev.mounted_hours),
+      dismounted_odometer_km: { ...prev.dismounted_odometer_km, typed: move(prev.dismounted_odometer_km.typed) },
+      dismounted_hours: move(prev.dismounted_hours),
+    }))
+  )
 
   const odometerLabel = t('tireList.odometerWithUnit', { unit: u.distance.label })
   // The two halves have the same boxes, so a refusal says which half.

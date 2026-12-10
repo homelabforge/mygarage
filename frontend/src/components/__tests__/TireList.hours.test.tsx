@@ -444,3 +444,56 @@ describe('Add Tire: mount readings hidden through a Number format switch', () =>
     expect(payload.mounted_hours).toBe(120.5)
   })
 })
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides a move's odometer and hour meter while the list keeps their text.
+describe('Tire moves: an odometer and hours a refresh hid', () => {
+  beforeEach(() => {
+    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useTireSetsMock.mockReturnValue({
+      data: { sets: [{ id: 7, vin: VIN, name: 'Winter', notes: null, created_at: '2026-01-01T00:00:00', tire_ids: [5], mounted_count: 0 }], total: 1 },
+      isLoading: false,
+      error: null,
+    })
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  const moves: [string, string, () => void][] = [
+    ['Mount', 'mount', () => fireEvent.click(screen.getByText('tireList.mount'))],
+    ['Dismount', 'dismount', () => fireEvent.click(screen.getAllByText('tireList.dismount')[0])],
+    ['Retire', 'retire', () => fireEvent.click(screen.getAllByText('tireList.retire')[0])],
+    ['Rotate', 'rotate', () => fireEvent.click(screen.getByText('tireList.rotate'))],
+    [
+      'Set fit',
+      'set-fit-7',
+      () => {
+        fireEvent.click(screen.getByText('tireList.sets'))
+        fireEvent.click(dialog().getByText('tireList.setFit'))
+      },
+    ],
+  ]
+
+  it.each(moves)('%s: they come back in the new notation', (_name, prefix, open) => {
+    list(FULL, DUAL)
+    const view = render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    open()
+    fireEvent.change(field(`${prefix}-odometer`), { target: { value: '1.250' } })
+    fireEvent.change(field(`${prefix}-hours`), { target: { value: '12.5' } })
+    list(FULL, { usage_axis: 'distance', tracks_distance: false, tracks_hours: false })
+    view.rerender(<TireList vin={VIN} />)
+    expect(field(`${prefix}-odometer`)).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    list(FULL, DUAL)
+    view.rerender(<TireList vin={VIN} />)
+
+    expect(field(`${prefix}-odometer`)).toHaveValue('1,250')
+    expect(field(`${prefix}-hours`)).toHaveValue('12,5')
+  })
+})

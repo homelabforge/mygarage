@@ -8,6 +8,7 @@ import type { BrakeAxle, BrakeType } from '../../types/brake'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip, Drawer, Field, NumberInput } from '../ui'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
 import { numberFromField, toInputText, toReadersNotation } from '../../utils/decimalInput'
 import { num } from '../../utils/wireNumber'
 import { useBrakeText } from './useBrakeText'
@@ -88,6 +89,10 @@ export default function AxleSetupDrawer({
      keeps having no setup of its own (`configured: false`). */
   const [opened] = useState(() => axles.map((axle) => ({ axle, figures: figuresOf(axle) })))
   const [forms, setForms] = useState<AxleForm[]>(() => opened.map(({ axle, figures }) => seed(axle.brake_type, figures)))
+  // No brakes hides an axle's boxes while their text stays.
+  useMarkCarry((move) =>
+    setForms((prev) => prev.map((form) => ({ ...form, min: move(form.min), new: move(form.new), limit: move(form.limit) })))
+  )
 
   const set = (index: number, next: Partial<AxleForm>): void =>
     setForms((prev) => prev.map((form, i) => (i === index ? { ...form, ...next } : form)))

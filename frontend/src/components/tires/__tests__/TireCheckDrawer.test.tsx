@@ -455,3 +455,30 @@ describe('TireCheckDrawer: a tread hidden through a Number format switch', () =>
     expect(posted().readings).toEqual([{ tire_id: 11, position: 'FL', tread_depth_mm: 6.5 }])
   })
 })
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the drawer keeps their text.
+describe('TireCheckDrawer: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const both = list([RR, FL, RL, FR], { tracks_hours: true })
+    const view = renderDrawer(both)
+    type('tire-check-odometer', '1.250')
+    type('tire-check-hours', '12.5')
+    view.rerender(list([RR, FL, RL, FR], { tracks_distance: false }))
+    expect(input('tire-check-odometer')).toBeNull()
+    expect(input('tire-check-hours')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(both)
+
+    expect(input('tire-check-odometer')).toHaveValue('1,250')
+    expect(input('tire-check-hours')).toHaveValue('12,5')
+  })
+})

@@ -186,3 +186,35 @@ describe('MountPeriodEditor', () => {
     expect(mutate.mock.calls[0][0]).toMatchObject({ mounted_odometer_km: 10.125, dismounted_odometer_km: 12.345 })
   })
 })
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the editor keeps their text.
+describe('MountPeriodEditor: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const editor = (tracks: boolean) => (
+      <MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} tracksDistance={tracks} tracksHours={tracks} />
+    )
+    const view = render(editor(true))
+    fireEvent.change(input('period-mount-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('period-mount-hours'), { target: { value: '10.5' } })
+    fireEvent.change(input('period-dismount-odometer'), { target: { value: '2.250' } })
+    fireEvent.change(input('period-dismount-hours'), { target: { value: '12.5' } })
+    view.rerender(editor(false))
+    expect(input('period-mount-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(editor(true))
+
+    expect(input('period-mount-odometer')).toHaveValue('1,250')
+    expect(input('period-mount-hours')).toHaveValue('10,5')
+    expect(input('period-dismount-odometer')).toHaveValue('2,250')
+    expect(input('period-dismount-hours')).toHaveValue('12,5')
+  })
+})

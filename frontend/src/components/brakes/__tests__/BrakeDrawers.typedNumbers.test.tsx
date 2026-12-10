@@ -267,3 +267,75 @@ describe('Brake job: a lining kept for an axle the overview dropped', () => {
     expect(input('brake-job-new-front')).toHaveValue('10,500')
   })
 })
+
+// #332 review R2-H1: a refresh can hide every box in a drawer (no braked corner left)
+// or one corner's, while the drawer keeps their text. A switch then must still move it.
+describe('brake drawers: text kept for boxes a refresh hid', () => {
+  const withHours = brakeOverview({ axles: AXLES, tracks_hours: true })
+  const noBrakes = brakeOverview({
+    axles: AXLES,
+    tracks_hours: true,
+    corners: (['FL', 'FR', 'RL', 'RR'] as const).map((position) => brakeCorner(position, { brake_type: 'none' })),
+  })
+  const frontDropped = brakeOverview({
+    axles: AXLES,
+    corners: (['FL', 'FR', 'RL', 'RR'] as const).map((position) =>
+      brakeCorner(position, position.startsWith('F') ? { brake_type: 'none' } : {})
+    ),
+  })
+  const toComma = (): void => {
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+  }
+
+  it('Brake job: the odometer and hours come back in the new notation', () => {
+    const job = (overview: BrakeOverview) => (
+      <BrakeJobDrawer vin={VIN} overview={overview} open onClose={vi.fn()} initialCorners={['FL', 'FR']} />
+    )
+    const view = render(job(withHours))
+    fireEvent.change(input('brake-job-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('brake-job-hours'), { target: { value: '12.5' } })
+    view.rerender(job(noBrakes))
+    expect(input('brake-job-odometer')).toBeNull()
+    toComma()
+    view.rerender(job(withHours))
+
+    expect(input('brake-job-odometer')).toHaveValue('1,250')
+    expect(input('brake-job-hours')).toHaveValue('12,5')
+  })
+
+  it('Log measurements: the odometer, hours and a dropped corner come back in the new notation', () => {
+    const log = (overview: BrakeOverview) => (
+      <LogBrakeMeasurementsDrawer vin={VIN} overview={overview} open onClose={vi.fn()} />
+    )
+    const view = render(log(withHours))
+    fireEvent.change(input('brake-log-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('brake-log-hours'), { target: { value: '12.5' } })
+    fireEvent.change(input('brake-log-FL-inner_pad_mm'), { target: { value: '6.500' } })
+    view.rerender(log(frontDropped))
+    expect(input('brake-log-FL-inner_pad_mm')).toBeNull()
+    view.rerender(log(noBrakes))
+    expect(input('brake-log-odometer')).toBeNull()
+    toComma()
+    view.rerender(log(withHours))
+
+    expect(input('brake-log-odometer')).toHaveValue('1,250')
+    expect(input('brake-log-hours')).toHaveValue('12,5')
+    expect(input('brake-log-FL-inner_pad_mm')).toHaveValue('6,500')
+  })
+
+  it('Axle setup: an axle set to no brakes still saves its own figures after a switch', async () => {
+    // Its 1.234 mm minimum is kept (and sent) while the boxes are hidden.
+    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
+    // A trailer's axle can have no brakes.
+    render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={vi.fn()} noBrakesAllowed />)
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'brakes.none' })[0])
+    expect(input('brake-setup-front-min')).toBeNull()
+    toComma()
+    save()
+
+    await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
+    expect(axleMock.mock.calls[0][0]).toMatchObject({ axle: 'front', brake_type: 'none', min_thickness_mm: 1.234 })
+  })
+})

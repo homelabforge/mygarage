@@ -546,15 +546,18 @@ describe('AuthContext', () => {
   })
 })
 
-// #332 review R1-M2: a preference save hands the PUT reply over, so the saved
-// account shows even when the reload after it fails (that reload keeps the old user).
-describe('AuthContext applyUser', () => {
-  function Applier({ update }: { update: { id: number; username: string } }): ReactElement {
-    const { user, applyUser } = useAuth()
+// #332 review R1-M2 / R2-M1: a preference save hands over the field it saved, from
+// the PUT reply, so it shows even when the reload after it fails (that reload keeps
+// the old user). Only that field: the rest of the reply can be older than another
+// save's that already landed.
+describe('AuthContext applySaved', () => {
+  function Applier({ saved }: { saved: { id: number; username: string; email: string } }): ReactElement {
+    const { user, applySaved } = useAuth()
     return (
       <div>
         <span data-testid="username">{user?.username ?? 'none'}</span>
-        <button onClick={() => applyUser(update as Parameters<typeof applyUser>[0])}>Apply</button>
+        <span data-testid="email">{user?.email ?? 'none'}</span>
+        <button onClick={() => applySaved(saved as Parameters<typeof applySaved>[0], 'username')}>Apply</button>
       </div>
     )
   }
@@ -566,23 +569,24 @@ describe('AuthContext applyUser', () => {
     })
   }
 
-  it("takes the reply as the user when it's the same account", async () => {
+  it("takes the saved field when it's the same account, and only that field", async () => {
     signedInAs(1, 'before')
     renderWithQueryClient(
       <AuthProvider>
-        <Applier update={{ id: 1, username: 'after' }} />
+        <Applier saved={{ id: 1, username: 'after', email: 'older@test.com' }} />
       </AuthProvider>
     )
     await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
     act(() => screen.getByText('Apply').click())
     expect(screen.getByTestId('username')).toHaveTextContent('after')
+    expect(screen.getByTestId('email')).toHaveTextContent('u@test.com')
   })
 
   it('leaves another account, or nobody, alone', async () => {
     signedInAs(1, 'before')
     renderWithQueryClient(
       <AuthProvider>
-        <Applier update={{ id: 2, username: 'someone else' }} />
+        <Applier saved={{ id: 2, username: 'someone else', email: 'x@test.com' }} />
       </AuthProvider>
     )
     await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))

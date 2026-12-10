@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 import { IMPERIAL_UNITS, METRIC_UNITS, type UnitSet } from '../../../__tests__/factories'
 import { formatDateForDisplay } from '../../../utils/dateUtils'
@@ -292,5 +293,33 @@ describe('ReadingEditor', () => {
       fireEvent.click(drawer().getByText('common:save'))
       expect(mutate.mock.calls[0][0]).not.toHaveProperty('engine_hours')
     })
+  })
+})
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the editor keeps their text.
+describe('ReadingEditor: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const editor = (tracks: boolean) => (
+      <ReadingEditor vin={VIN} tire={TIRE as never} reading={TYPO as never} open onClose={onClose} labelFor={labelFor} tracksDistance={tracks} tracksHours={tracks} />
+    )
+    const view = render(editor(true))
+    fireEvent.change(input('reading-edit-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('reading-edit-hours'), { target: { value: '12.5' } })
+    view.rerender(editor(false))
+    expect(input('reading-edit-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(editor(true))
+
+    expect(input('reading-edit-odometer')).toHaveValue('1,250')
+    expect(input('reading-edit-hours')).toHaveValue('12,5')
   })
 })

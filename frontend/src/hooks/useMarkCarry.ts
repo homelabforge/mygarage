@@ -1,4 +1,5 @@
-import { useLayoutEffect } from 'react'
+import { useCallback, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { EMPTY_ODOMETER, type OdometerFieldValue } from '@/components/tires/MountEventFields'
 import { onDecimalMarkChange, type DecimalMark } from '@/constants/i18n'
 import { carryText } from '@/utils/decimalInput'
 
@@ -26,4 +27,36 @@ export function useMarkCarry(
     () => onDecimalMarkChange((mark, before) => carry((text) => carryText(text, mark, before), mark, before)),
     [carry]
   )
+}
+
+/**
+ * `useState` for one number box's text, carried on a switch. For a box that can
+ * go away while the form keeps its text: an option that hides it, or a refresh
+ * that does (a vehicle that stops tracking distance hides every odometer box).
+ */
+export function useCarriedText(
+  init: string | (() => string) = ''
+): [string, Dispatch<SetStateAction<string>>] {
+  const [text, setText] = useState(init)
+  useMarkCarry(useCallback((move) => setText(move), []))
+  return [text, setText]
+}
+
+/** `useState` for a MountEventFields odometer, carried on a switch. The origin stays. */
+export function useCarriedOdometer(
+  init: OdometerFieldValue | (() => OdometerFieldValue) = EMPTY_ODOMETER
+): [OdometerFieldValue, Dispatch<SetStateAction<OdometerFieldValue>>] {
+  const [odometer, setOdometer] = useState(init)
+  useMarkCarry(useCallback((move) => setOdometer((prev) => ({ ...prev, typed: move(prev.typed) })), []))
+  return [odometer, setOdometer]
+}
+
+/** Every text in a form's object of box texts, through `move`. */
+export function movedTexts<T extends { [K in keyof T]?: string }>(texts: T, move: (text: string) => string): T {
+  return Object.fromEntries(
+    Object.entries(texts as Record<string, string | undefined>).map(([key, text]) => [
+      key,
+      text === undefined ? text : move(text),
+    ])
+  ) as T
 }

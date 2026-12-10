@@ -70,12 +70,13 @@ interface AuthContextType {
   logout: () => Promise<boolean>
   refreshUser: () => Promise<void>
   /**
-   * Take the account the server just sent back (a `PUT /auth/me` reply) as the
-   * signed-in user, so a save shows even when the reload after it fails: a
-   * failed reload keeps the old user. Only for the same account; a sign-out or
-   * another sign-in since the request leaves the user alone.
+   * Take the field a `PUT /auth/me` just saved from its reply, so the save shows
+   * even when the reload after it fails: a failed reload keeps the old user. Only
+   * that field, since the rest of the reply can be older than another save's that
+   * landed first. Only for the same account; a sign-out or another sign-in since
+   * the request leaves the user alone.
    */
-  applyUser: (updated: User) => void
+  applySaved: (saved: User, field: keyof User) => void
   /**
    * Refetch `/settings/public` and update the stores it feeds (the shared
    * query every reader selects from, the instance unit defaults and the
@@ -162,7 +163,8 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   }, [user, queryClient])
 
   // Every place a user gets set goes through here, so the offline copies are
-  // claimed for that account before any page can read them. `gen` is the
+  // claimed for that account before any page can read them. (applySaved only
+  // changes a field of the account already set, so it doesn't need to.) `gen` is the
   // logout count when the caller started, and `current` is asked after the
   // claim, since the await can outlive the reason for setting this user.
   const adoptUser = useCallback(
@@ -454,8 +456,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     await loadUser()
   }, [loadUser])
 
-  const applyUser = useCallback((updated: User) => {
-    setUser((current) => (current !== null && current.id === updated.id ? updated : current))
+  const applySaved = useCallback((saved: User, field: keyof User) => {
+    setUser((current) =>
+      current !== null && current.id === saved.id ? { ...current, [field]: saved[field] } : current
+    )
   }, [])
 
   const setAuthToken = useCallback((newToken: string) => {
@@ -478,7 +482,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     register,
     logout,
     refreshUser,
-    applyUser,
+    applySaved,
     refreshPublicSettings,
     householdTimeZone,
     setAuthToken,

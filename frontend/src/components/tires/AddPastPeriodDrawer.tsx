@@ -11,7 +11,8 @@ import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField } from '../../utils/unitFormat'
 import { Button, Chip, Drawer, Field, Input } from '../ui'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './MountEventFields'
+import MountEventFields from './MountEventFields'
+import { useCarriedOdometer, useCarriedText } from '@/hooks/useMarkCarry'
 import { withUnitSession } from '../../contexts/UnitSession'
 
 interface AddPastPeriodDrawerProps {
@@ -56,11 +57,11 @@ function AddPastPeriodDrawer({
 
   const [position, setPosition] = useState<MountedPosition | null>(null)
   const [mountedOn, setMountedOn] = useState('')
-  const [mountedOdometer, setMountedOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [mountedHours, setMountedHours] = useState('')
+  const [mountedOdometer, setMountedOdometer] = useCarriedOdometer()
+  const [mountedHours, setMountedHours] = useCarriedText()
   const [dismountedOn, setDismountedOn] = useState('')
-  const [dismountedOdometer, setDismountedOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [dismountedHours, setDismountedHours] = useState('')
+  const [dismountedOdometer, setDismountedOdometer] = useCarriedOdometer()
+  const [dismountedHours, setDismountedHours] = useCarriedText()
   const [notes, setNotes] = useState('')
 
   const odometerLabel = t('tireList.odometerWithUnit', { unit: u.distance.label })
