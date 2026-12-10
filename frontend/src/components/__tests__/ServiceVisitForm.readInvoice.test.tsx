@@ -481,7 +481,7 @@ describe('ServiceVisitForm: read invoice', () => {
   })
 
   // Blank, so they follow the visit: a collision repair's labour isn't Maintenance.
-  it("a read's lines come in blank, and the first one's Collision carries the visit", async () => {
+  it("a read's lines come in blank, and only the one set to Collision sends a category", async () => {
     await firstRead()
     expect([category(0).value, category(1).value]).toEqual(['', ''])
     fireEvent.change(category(0), { target: { value: 'Collision' } })

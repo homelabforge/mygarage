@@ -116,7 +116,7 @@ const blankLineVisit = {
   ],
 } as unknown as ServiceVisit
 
-// A saved visit with no lines at all, like the seeded $0 one. The form loads it with none.
+// A saved visit with no lines left, say its last one was deleted. The form loads it with none.
 const noLineVisit = { ...blankLineVisit, line_item_count: 0, line_items: [] } as unknown as ServiceVisit
 
 const found = <T extends Element>(el: T | null | undefined): T => {
