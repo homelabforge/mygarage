@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NumberInput } from '@/components/ui'
 import { getActiveDecimalMark, getActiveLocale } from '@/constants/i18n'
-import { parseDecimalInput } from '@/utils/decimalInput'
+import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 
 interface SettingNumberInputProps {
   id: string
@@ -65,8 +65,8 @@ export function SettingNumberInput({
 
   const locale = getActiveLocale()
   const stored = storedNumber(value)
-  const text =
-    typed ?? (stored === null ? value : new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 20 }).format(stored))
+  // The stored value shows with the reader's decimal mark, the one they type.
+  const text = typed ?? (stored === null ? value : toInputText(stored))
   const parsed = typed === null ? null : parseDecimalInput(typed, getActiveDecimalMark())
   const reading = typed === null ? stored : parsed?.kind === 'value' ? parsed.value : null
   const n =

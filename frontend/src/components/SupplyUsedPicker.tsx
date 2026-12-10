@@ -5,7 +5,7 @@ import { unitLabel, type SupplyUnit } from '../utils/supplyUnits'
 import type { SupplyUsedEntry } from '../types/serviceVisit'
 import type { Supply } from '../types/supplies'
 import { NumberInput, Select } from './ui'
-import { readTypedNumber } from '../utils/decimalInput'
+import { readTypedNumber, toInputText } from '../utils/decimalInput'
 
 interface SupplyUsedPickerProps {
   value: SupplyUsedEntry[]
@@ -38,13 +38,13 @@ function QuantityInput({
   disabled: boolean
   'aria-label': string
 }) {
-  const [text, setText] = useState(() => String(quantity))
+  const [text, setText] = useState(() => toInputText(quantity))
   // The number this text stands for. Rows are keyed by position, so when one
   // above is removed (or an edit hydrates) the number changes under this box.
   const [shown, setShown] = useState(quantity)
   if (!Object.is(shown, quantity)) {
     setShown(quantity)
-    setText(Number.isNaN(quantity) ? '' : String(quantity))
+    setText(Number.isNaN(quantity) ? '' : toInputText(quantity))
   }
   return (
     <NumberInput

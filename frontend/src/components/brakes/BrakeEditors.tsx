@@ -18,7 +18,7 @@ import { formatDateForDisplay } from '../../utils/dateUtils'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField, seedUnitField } from '../../utils/unitFormat'
-import { numberFromField } from '../../utils/decimalInput'
+import { numberFromField, toInputText } from '../../utils/decimalInput'
 import { num } from '../../utils/wireNumber'
 import { withUnitSession } from '../../contexts/UnitSession'
 import MountEventFields, { type OdometerFieldValue } from '../tires/MountEventFields'
@@ -35,7 +35,7 @@ const FIGURES: Record<Exclude<BrakeType, 'none'>, Figure[]> = {
 // Built on num so a blank figure seeds a blank field, not '0'.
 const typed = (v: number | string | null | undefined): string => {
   const n = num(v)
-  return n == null ? '' : String(n)
+  return n == null ? '' : toInputText(n)
 }
 
 interface MeasurementEditorProps {
@@ -72,7 +72,7 @@ function MeasurementEditorForm({
     return { typed: seed.display, origin: seed }
   })
   const [hours, setHours] = useState(
-    measurement.engine_hours != null ? Number(measurement.engine_hours).toFixed(1) : ''
+    measurement.engine_hours != null ? toInputText(Number(measurement.engine_hours), 1) : ''
   )
   const [values, setValues] = useState<Record<Figure, string>>({
     inner_pad_mm: typed(measurement.inner_pad_mm),
@@ -218,7 +218,7 @@ function JobEditorForm({ vin, overview, job, open, onClose }: JobEditorProps): R
     const seed = seedUnitField(num(job.odometer_km), u.distance)
     return { typed: seed.display, origin: seed }
   })
-  const [hours, setHours] = useState(job.engine_hours != null ? Number(job.engine_hours).toFixed(1) : '')
+  const [hours, setHours] = useState(job.engine_hours != null ? toInputText(Number(job.engine_hours), 1) : '')
   const [friction, setFriction] = useState(job.friction_replaced)
   const [surface, setSurface] = useState<BrakeSurface | null>(job.surface ?? null)
   const [notes, setNotes] = useState(job.notes ?? '')

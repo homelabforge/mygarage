@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { render } from '../../../__tests__/test-utils'
 import type { Vehicle } from '../../../types/vehicle'
 import vehicleService from '../../../services/vehicleService'
@@ -52,6 +52,7 @@ vi.mock('@/constants/i18n', async (importOriginal) => {
 })
 
 import VehicleSpecsPanel from '../VehicleSpecsPanel'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { toast } from 'sonner'
 
 const mockedUpdate = vi.mocked(vehicleService).update
@@ -316,4 +317,38 @@ describe('VehicleSpecsPanel', () => {
     })
     expect(screen.getByText('detail.specs.empty')).toBeInTheDocument()
   })
+})
+
+// #332: the quart and lb-ft boxes are seeded by code, so they show the stored
+// value the reader's way, and an unrelated edit still posts it untouched.
+describe('VehicleSpecsPanel: seeded specs under either mark', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    unitPrefMock.units = { ...IMPERIAL_UNITS }
+    localeMock.value = 'en-US'
+    mockedUpdate.mockResolvedValue(baseVehicle)
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  for (const [mark, oil, torque] of [[null, '5.0', '99.6'], ['comma', '5,0', '99,6']] as const) {
+    it(`${mark ?? 'period'}: shows ${oil} qt and keeps 4.7 L through an unrelated edit`, async () => {
+      setActiveDecimalSeparator(mark)
+      renderPanel()
+      fireEvent.click(screen.getByRole('button', { name: 'detail.specs.editAria' }))
+      const drawer = await screen.findByRole('dialog')
+      expect(within(drawer).getByLabelText('detail.specs.oilCapacityWithUnit')).toHaveValue(oil)
+      expect(within(drawer).getByLabelText('detail.specs.lugTorqueWithUnit')).toHaveValue(torque)
+      fireEvent.change(within(drawer).getByLabelText('detail.specs.oilViscosity'), { target: { value: '0W-20' } })
+      fireEvent.click(within(drawer).getByRole('button', { name: 'common:save' }))
+
+      await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1))
+      const [, payload] = mockedUpdate.mock.calls[0]
+      expect(payload.oil_capacity_liters).toBe(4.7)
+      expect(payload.lug_nut_torque_nm).toBe(135)
+    })
+  }
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Upload, FileText, DollarSign, Fuel, Edit2, Save, Palette, Shield, Leaf, Cog, Car } from 'lucide-react'
 import api from '../services/api'
@@ -9,10 +9,10 @@ import {
   type DisplayUnit,
   type FieldUnits,
 } from '../utils/apiFormErrors'
-import { parseDecimalInput } from '../utils/decimalInput'
+import { parseDecimalInput, toReadersNotation } from '../utils/decimalInput'
 import { moneyTextError } from '../schemas/shared'
 import { getActiveDecimalMark } from '@/constants/i18n'
-import { Checkbox, Drawer } from './ui'
+import { Checkbox, Drawer, Input, NumberInput } from './ui'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { formatStickerValue } from '../utils/formatUtils'
@@ -243,8 +243,9 @@ function WindowStickerUpload({
       ) as Record<EconomyField, UnitFieldOrigin>
       const seeded = {} as Record<ReviewField, string>
       for (const key of TEXT_KEYS) seeded[key] = data[key] ?? ''
-      for (const key of MONEY_FIELDS) seeded[key] = data[key] ?? ''
-      for (const key of ECONOMY_FIELDS) seeded[key] = origins[key].display
+      // Numbers show the reader's way; the diff below compares them as amounts.
+      for (const key of MONEY_FIELDS) seeded[key] = toReadersNotation(String(data[key] ?? ''))
+      for (const key of ECONOMY_FIELDS) seeded[key] = toReadersNotation(origins[key].display)
       setSeed(data)
       setEconomyOrigins(origins)
       setDraft(seeded)
@@ -296,7 +297,8 @@ function WindowStickerUpload({
       changes[key] = typed[key] === '' ? null : typed[key]
     }
     for (const key of MONEY_FIELDS) {
-      if (typed[key] === (stored[key] ?? '')) continue
+      // As an amount, so the seed shown the comma way is still the seed.
+      if (unitFieldUnchanged(typed[key], { canonical: null, display: String(stored[key] ?? '') })) continue
       // Unreadable, negative or past the API's MONEY_MAX, said on the field.
       const problem = moneyTextError(t, typed[key])
       if (problem) {
@@ -371,29 +373,31 @@ function WindowStickerUpload({
     }
   }
 
+  // What a review box takes either way. Numbers get NumberInput, for its "Read as" hint.
+  const reviewBoxProps = (key: ReviewField, placeholder?: string) => ({
+    value: draft?.[key] ?? '',
+    onChange: (e: ChangeEvent<HTMLInputElement>) => {
+      const value = e.target.value
+      setDraft((prev) => (prev ? { ...prev, [key]: value } : prev))
+      setFieldErrors((prev) => withoutFieldError(prev, key))
+    },
+    disabled: !editMode,
+    placeholder,
+    invalid: !!fieldErrors[key],
+    'aria-describedby': fieldErrors[key] ? `sticker-${key}-error` : undefined,
+  })
+
   const reviewInput = (key: ReviewField, label: string, placeholder?: string, unit?: string) => (
     <div>
       <label htmlFor={`sticker-${key}`} className="block text-xs text-garage-text-muted mb-1">
         {label}
         {unit ? ` (${unit})` : ''}
       </label>
-      <input
-        id={`sticker-${key}`}
-        type="text"
-        inputMode={key in TEXT_FIELDS ? undefined : 'decimal'}
-        maxLength={key in TEXT_FIELDS ? TEXT_FIELDS[key as TextField] : undefined}
-        value={draft?.[key] ?? ''}
-        onChange={(e) => {
-          const value = e.target.value
-          setDraft((prev) => (prev ? { ...prev, [key]: value } : prev))
-          setFieldErrors((prev) => withoutFieldError(prev, key))
-        }}
-        disabled={!editMode}
-        placeholder={placeholder}
-        aria-invalid={fieldErrors[key] ? true : undefined}
-        aria-describedby={fieldErrors[key] ? `sticker-${key}-error` : undefined}
-        className="w-full px-3 py-2 bg-garage-surface border border-garage-border rounded text-garage-text text-sm disabled:opacity-60"
-      />
+      {key in TEXT_FIELDS ? (
+        <Input id={`sticker-${key}`} maxLength={TEXT_FIELDS[key as TextField]} {...reviewBoxProps(key, placeholder)} />
+      ) : (
+        <NumberInput id={`sticker-${key}`} {...reviewBoxProps(key, placeholder)} />
+      )}
       {fieldErrors[key] && (
         <p id={`sticker-${key}-error`} role="alert" className="mt-1 text-xs text-danger-500">{fieldErrors[key]}</p>
       )}

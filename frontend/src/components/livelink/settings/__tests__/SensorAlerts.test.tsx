@@ -259,7 +259,8 @@ describe('SensorAlerts: a stored line in a comma-decimal language', () => {
     setActiveLocale('de')
     const { onSaved } = renderAlerts(STORED)
 
-    expect(field('Level: Low').value).toBe('12.345')
+    // Shown the German way (#332), and still sent as the stored number.
+    expect(field('Level: Low').value).toBe('12,345')
     expect(screen.queryByRole('alert')).toBeNull()
     type('Battery: Low', '15')
     fireEvent.click(save())
@@ -267,6 +268,18 @@ describe('SensorAlerts: a stored line in a comma-decimal language', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(updateParameter).toHaveBeenCalledTimes(1)
     expect(updateParameter).toHaveBeenCalledWith(BATTERY, { warning_min: 15 })
+  })
+
+  it('en: the same line shows 12.345 and an untouched save leaves it alone', async () => {
+    const { onSaved } = renderAlerts(STORED)
+
+    expect(field('Level: Low').value).toBe('12.345')
+    type('Battery: Low', '15')
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledWith(BATTERY, { warning_min: 15 })
+    expect(updateParameter).toHaveBeenCalledTimes(1)
   })
 
   it('de: retyping that field is the user\'s text again, read in German (guard)', () => {

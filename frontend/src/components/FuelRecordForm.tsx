@@ -74,7 +74,7 @@ import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveDecimalMark } from '../constants/i18n'
-import { parseDecimalInput } from '../utils/decimalInput'
+import { parseDecimalInput, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 
 const MORE_DETAILS_KEY = 'fuel_form:more_details_expanded'
@@ -666,7 +666,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // adapter's business and never a local `9/5 + 32`. It lives up here, not in
   // More details, so unreadable text is still there when that section reopens.
   const [outsideTempDisplay, setOutsideTempDisplay] = useState<string>(
-    () => unitOrigins.outside_temp_c.display
+    () => toReadersNotation(unitOrigins.outside_temp_c.display)
   )
   const filledAt = watch('filled_at')
   const isMultiFuel = !!vehicleFuelTypeSecondary

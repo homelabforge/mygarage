@@ -19,6 +19,7 @@ import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import { parseOptionalDecimal } from '../utils/decimalInput'
+import { useNumberText } from './ui/useNumberText'
 import type { RecurrenceDraft } from '../types/reminder'
 
 interface RecurrenceFieldsProps {
@@ -49,7 +50,7 @@ export default function RecurrenceFields({
   // so editing that rule round-trips it instead of dropping it.
   const [showDays] = useState(value.interval_days != null)
   const [daysText, setDaysText] = useState(value.interval_days != null ? String(value.interval_days) : '')
-  const [hoursText, setHoursText] = useState(value.interval_hours != null ? String(value.interval_hours) : '')
+  const hours = useNumberText(value.interval_hours)
 
   const emit = (patch: Partial<RecurrenceDraft>) => onChange({ ...value, ...patch })
 
@@ -125,11 +126,11 @@ export default function RecurrenceFields({
         >
           <NumberInput
             id={`${idPrefix}-interval-hours`}
-            value={hoursText}
+            value={hours.text}
             onChange={(e) => {
-              setHoursText(e.target.value)
-              const hours = parseOptionalDecimal(e.target.value)
-              emit({ interval_hours: hours == null ? undefined : hours })
+              hours.setText(e.target.value)
+              const typed = parseOptionalDecimal(e.target.value)
+              emit({ interval_hours: typed == null ? undefined : typed })
             }}
             placeholder={t('recurrence.hoursPlaceholder')}
             disabled={disabled}

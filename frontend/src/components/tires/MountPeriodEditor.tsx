@@ -7,6 +7,7 @@ import { useUpdateMountPeriod } from '../../hooks/queries/useTires'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
 import type { MountedPosition, Tire, TireMountPeriod, TirePosition } from '../../types/tire'
+import { toInputText } from '../../utils/decimalInput'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField, seedUnitField } from '../../utils/unitFormat'
@@ -71,10 +72,10 @@ function MountPeriodEditor({
     return {
       mounted_on: period.mounted_on ?? '',
       mounted_odometer_km: { typed: mount.display, origin: mount },
-      mounted_hours: period.mounted_hours != null ? Number(period.mounted_hours).toFixed(1) : '',
+      mounted_hours: period.mounted_hours != null ? toInputText(Number(period.mounted_hours), 1) : '',
       dismounted_on: period.dismounted_on ?? '',
       dismounted_odometer_km: { typed: dismount.display, origin: dismount },
-      dismounted_hours: period.dismounted_hours != null ? Number(period.dismounted_hours).toFixed(1) : '',
+      dismounted_hours: period.dismounted_hours != null ? toInputText(Number(period.dismounted_hours), 1) : '',
       notes: period.notes ?? '',
     }
   })

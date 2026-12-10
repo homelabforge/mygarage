@@ -25,9 +25,10 @@ import MaintenanceTypeSelect from './MaintenanceTypeSelect'
 import type { RecurrenceDraft, Reminder, ReminderType } from '../types/reminder'
 import type { Vehicle } from '../types/vehicle'
 import { useUnitFormat } from '../hooks/useUnitFormat'
-import { canonicalFromUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
+import { canonicalFromUnitField, seedUnitField, unitFieldUnchanged, type UnitFieldOrigin } from '../utils/unitFormat'
 import { readNumber } from '../utils/decimalSafe'
 import { parseOptionalDecimal } from '../utils/decimalInput'
+import { useNumberText } from './ui/useNumberText'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
@@ -162,15 +163,13 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
     const remainingHours = currentHours != null ? Math.max(0, dhNum - currentHours) : dhNum
     return Math.round(remainingHours * 10) / 10
   })()
-  const [hoursIntervalText, setHoursIntervalText] = useState(
-    initialHoursInterval != null ? String(initialHoursInterval) : '',
-  )
+  const hoursIntervalBox = useNumberText(initialHoursInterval)
 
   const mileageInterval = (() => {
     const n = parseOptionalDecimal(mileageIntervalText)
     return n == null ? undefined : Math.round(n)
   })()
-  const hoursInterval = parseOptionalDecimal(hoursIntervalText)
+  const hoursInterval = hoursIntervalBox.value()
   const lastDoneMileage = (() => {
     const n = parseOptionalDecimal(lastDoneMileageText)
     return n == null ? undefined : Math.round(n)
@@ -343,12 +342,13 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
       isEdit &&
       readNumber(reminder?.due_mileage_km) != null &&
       mileageMode === 'from_now' &&
-      mileageIntervalText === mileageIntervalOrigin.display
+      unitFieldUnchanged(mileageIntervalText, mileageIntervalOrigin)
     const hoursUntouched =
       isEdit &&
       readNumber(reminder?.due_hours) != null &&
       hoursMode === 'from_now' &&
-      hoursIntervalText === (initialHoursInterval != null ? String(initialHoursInterval) : '')
+      // Compared as a number, so the seed shown the comma way still counts.
+      hoursInterval === initialHoursInterval
 
     if (needsMileageField && !mileageInterval && !mileageUntouched) {
       setError(t('reminder.distanceRequired'))
@@ -880,8 +880,8 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
             >
               <NumberInput
                 id="reminder-hours"
-                value={hoursIntervalText}
-                onChange={(e) => setHoursIntervalText(e.target.value)}
+                value={hoursIntervalBox.text}
+                onChange={(e) => hoursIntervalBox.setText(e.target.value)}
                 placeholder={
                   hasHours
                     ? t('reminderForm.hoursIntervalPlaceholder')

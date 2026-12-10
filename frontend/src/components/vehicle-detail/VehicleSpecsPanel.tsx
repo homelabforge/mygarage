@@ -7,7 +7,7 @@ import FormModalWrapper from '../FormModalWrapper'
 import EditableCard from './EditableCard'
 import vehicleService from '../../services/vehicleService'
 import { emptyToNull, str } from '../../utils/formUtils'
-import { parseDecimalInput } from '../../utils/decimalInput'
+import { parseDecimalInput, toReadersNotation } from '../../utils/decimalInput'
 import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
 import {
   seedUnitField,
@@ -91,10 +91,10 @@ function seedForm(vehicle: Vehicle, u: UnitFormat, oilFormat: QuantityFormat): S
 
   return {
     oil_viscosity: str(vehicle.oil_viscosity),
-    oil_capacity: oil.display,
+    oil_capacity: toReadersNotation(oil.display),
     oil_filter_part_number: str(vehicle.oil_filter_part_number),
     fuel_filter_part_number: str(vehicle.fuel_filter_part_number),
-    lug_nut_torque: torque.display,
+    lug_nut_torque: toReadersNotation(torque.display),
     coolant_type: str(vehicle.coolant_type),
     brake_fluid_type: str(vehicle.brake_fluid_type),
     transmission_fluid_type: str(vehicle.transmission_fluid_type),

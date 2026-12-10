@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import userEvent from '@testing-library/user-event'
 import type { Reminder } from '../../types/reminder'
 
@@ -360,4 +361,33 @@ describe('ReminderForm — from last service hours baseline', () => {
     expect(screen.getByText('reminder.lastDoneExceedsCurrentHours')).toBeInTheDocument()
     expect(createMock).not.toHaveBeenCalled()
   })
+})
+
+// #332: the remaining hours are seeded by code, so they show the reader's way,
+// and an untouched save keeps the stored target. 1000.1 - 812.4 shows as 187.7,
+// and 812.4 + 187.7 is 1000.0999999999999, so a re-computed target would drift.
+describe('ReminderForm: seeded hours interval under either mark', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const reminder = {
+    id: 5, vin: 'V1', title: 'Hydraulic service', reminder_type: 'hours', status: 'pending',
+    due_date: null, due_mileage_km: null, due_hours: '1000.1', estimated_due_date: null, notes: null,
+    line_item_id: null, last_notified_at: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  } as unknown as Reminder
+
+  for (const [mark, shown] of [[null, '187.7'], ['comma', '187,7']] as const) {
+    it(`${mark ?? 'period'}: shows ${shown} and an untouched save keeps due_hours 1000.1`, async () => {
+      setActiveDecimalSeparator(mark)
+      render(<ReminderForm {...DEFAULT_PROPS} reminder={reminder} currentHours={812.4} />)
+      await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+      expect((screen.getByLabelText('reminder.hoursUntilDue * (hr)') as HTMLInputElement).value).toBe(shown)
+      fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+      await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
+      expect(updateMock.mock.calls[0][0].due_hours).toBe(1000.1)
+    })
+  }
 })

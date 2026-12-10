@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
 import { act, fireEvent } from '@testing-library/react'
 import type { Reminder } from '../../types/reminder'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 
 const completeMock = vi.fn()
 vi.mock('../../hooks/useReminders', () => ({
@@ -279,4 +279,34 @@ describe('CompleteReminderDialog: the odometer reads the user language', () => {
     await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
     expect(completeMock.mock.calls[0][0].odometer_km).toBeUndefined()
   })
+})
+
+// #332: the hours box is seeded from the stored reading, so it shows it the
+// reader's way and posts it untouched without reading the text back.
+describe('CompleteReminderDialog: the seeded hours under either mark', () => {
+  const hoursBox = (): HTMLInputElement => screen.getByLabelText(/completeReminder\.hours/)
+  const openHours = (): void => {
+    renderDialog({ tracksDistance: false, tracksHours: true, currentMileage: null, currentHours: 812.4 })
+  }
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  for (const [mark, shown, edit] of [[null, '812.4', '812.7'], ['comma', '812,4', '812,7']] as const) {
+    it(`${mark ?? 'period'}: shows ${shown}, posts it untouched and posts an edit`, async () => {
+      setActiveDecimalSeparator(mark)
+      openHours()
+      expect(hoursBox().value).toBe(shown)
+      fireEvent.submit(form())
+      await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+      expect(completeMock.mock.calls[0][0].engine_hours).toBe(812.4)
+
+      fireEvent.change(hoursBox(), { target: { value: edit } })
+      fireEvent.submit(form())
+      await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(2))
+      expect(completeMock.mock.calls[1][0].engine_hours).toBe(812.7)
+    })
+  }
 })

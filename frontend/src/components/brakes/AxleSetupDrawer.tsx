@@ -8,7 +8,7 @@ import type { BrakeAxle, BrakeType } from '../../types/brake'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip, Drawer, Field, NumberInput } from '../ui'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
-import { numberFromField } from '../../utils/decimalInput'
+import { numberFromField, toInputText, toReadersNotation } from '../../utils/decimalInput'
 import { useBrakeText } from './useBrakeText'
 
 /** What a fresh axle of each type starts from: the server's defaults. No brakes has no figures to set. */
@@ -27,15 +27,15 @@ interface AxleForm {
 
 const seed = (axle: BrakeAxle): AxleForm => ({
   brake_type: axle.brake_type,
-  min: String(Number(axle.min_thickness_mm)),
-  new: String(Number(axle.new_thickness_mm)),
+  min: toInputText(Number(axle.min_thickness_mm)),
+  new: toInputText(Number(axle.new_thickness_mm)),
   limit:
     axle.brake_type === 'drum'
       ? axle.drum_max_mm != null
-        ? String(Number(axle.drum_max_mm))
+        ? toInputText(Number(axle.drum_max_mm))
         : ''
       : axle.rotor_min_mm != null
-        ? String(Number(axle.rotor_min_mm))
+        ? toInputText(Number(axle.rotor_min_mm))
         : '',
 })
 
@@ -94,9 +94,12 @@ export default function AxleSetupDrawer({
       set(index, { brake_type: 'none', min, new: fresh, limit: '' })
       return
     }
-    set(index, { brake_type: type, ...DEFAULTS[type], limit: '' })
+    const { min, new: fresh } = DEFAULTS[type]
+    set(index, { brake_type: type, min: toReadersNotation(min), new: toReadersNotation(fresh), limit: '' })
   }
 
+  /* Re-reading the seeds is fine: they're written the reader's way, and stored
+     figures have two decimals, which read the same under either mark. */
   const changed = (index: number): boolean => {
     const a = forms[index]
     const b = opened[index].seeded

@@ -29,7 +29,7 @@ import { useUnitPreference } from '../hooks/useUnitPreference'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useLatestMileage } from '../hooks/useLatestMileage'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
-import { readTypedNumber } from '../utils/decimalInput'
+import { readTypedNumber, toInputText } from '../utils/decimalInput'
 import { readNumber } from '../utils/decimalSafe'
 import { supplyDisplayUnit, toCanonical, toDisplay, type SupplyUnit } from '../utils/supplyUnits'
 import { estimateUsageCost } from '../utils/supplyUsageCost'
@@ -144,8 +144,8 @@ const isRefField = (field: string): field is RefField => REF_FIELDS.some((ref) =
 const recallIsFree = (recall: Recall, visitId: number | undefined): boolean =>
   recall.linked_visit == null || recall.linked_visit.visit_id === visitId
 
-/** A seeded number as box text. It's only parsed once the user edits it; until then formData keeps the number. */
-const textOf = (value: number | undefined): string => (value == null ? '' : String(value))
+/** A seeded number as box text, the reader's way. It's only parsed once the user edits it; until then formData keeps the number. */
+const textOf = (value: number | undefined): string => (value == null ? '' : toInputText(value))
 
 function ServiceVisitForm({
   vin,

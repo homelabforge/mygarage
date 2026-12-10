@@ -8,6 +8,7 @@ import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
 import type { Tire, TirePosition, TireReading } from '../../types/tire'
 import { formatDateForDisplay } from '../../utils/dateUtils'
+import { toInputText, toReadersNotation } from '../../utils/decimalInput'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTreadField } from '../../utils/treadEntry'
@@ -75,9 +76,9 @@ function ReadingEditor({
     return {
       recorded_at: reading.recorded_at,
       odometer_km: { typed: odometer.display, origin: odometer },
-      engine_hours: reading.engine_hours != null ? Number(reading.engine_hours).toFixed(1) : '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
+      engine_hours: reading.engine_hours != null ? toInputText(Number(reading.engine_hours), 1) : '',
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
       notes: reading.notes ?? '',
       origins: { tread_depth_mm: tread, pressure_kpa: pressure },
     }

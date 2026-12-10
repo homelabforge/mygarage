@@ -76,7 +76,12 @@ export interface QuantityFormat {
   toDisplay(canonical: number | null | undefined): number | null
   /** This unit to canonical. Exact; the conversion layer's answer, unrounded. */
   toCanonical(typed: number | null | undefined): number | null
-  /** Canonical to the ungrouped JS-notation string a NumberInput is seeded with. */
+  /**
+   * Canonical to an ungrouped JS-notation string (`toFixed(precision)`), which is
+   * what origins hold and code reads back with `Number()`. It's never the box
+   * text itself: the box converts to the reader's mark (`registerDecimal`'s
+   * setter, `toReadersNotation` for a controlled box).
+   */
   toInputValue(canonical: number | null | undefined): string
   /**
    * Canonical to the grouped number a reader sees, with NO label.

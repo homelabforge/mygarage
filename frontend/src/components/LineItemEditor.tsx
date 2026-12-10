@@ -12,7 +12,7 @@ import MaintenanceTypeSelect from './MaintenanceTypeSelect'
 import RecurrenceFields from './RecurrenceFields'
 import { Badge, Chip, Select, useCombobox, type SelectOption } from './ui'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
-import { readTypedNumber } from '../utils/decimalInput'
+import { readTypedNumber, toInputText } from '../utils/decimalInput'
 
 // Service suggestions per category. Module scope can't reach `t`, so these are
 // translation-key suffixes under `lineItemEditor.misc.suggestions.*`, resolved
@@ -97,7 +97,7 @@ export default function LineItemEditor({
   const { formatCurrency } = useCurrencyPreference()
   // The cost as typed. The item holds the number it reads as (NaN when it
   // doesn't), and ServiceVisitForm's line-item check says so on save.
-  const [costText, setCostText] = useState(() => (item.cost == null ? '' : String(item.cost)))
+  const [costText, setCostText] = useState(() => (item.cost == null ? '' : toInputText(item.cost)))
   const [expanded, setExpanded] = useState(true)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const descriptionWrapRef = useRef<HTMLDivElement>(null)

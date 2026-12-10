@@ -7,7 +7,8 @@ import { Button, Field, Input, NumberInput } from '../ui'
 import vehicleService from '../../services/vehicleService'
 import { withoutFieldError } from '../../utils/apiFormErrors'
 import { moneyTextError } from '../../schemas/shared'
-import { parseOptionalDecimal } from '../../utils/decimalInput'
+import { parseOptionalDecimal, toReadersNotation } from '../../utils/decimalInput'
+import { unitFieldUnchanged } from '../../utils/unitFormat'
 import { str, dateStr, emptyToNull } from '../../utils/formUtils'
 import type { Vehicle, VehicleUpdate } from '../../types/vehicle'
 
@@ -68,6 +69,15 @@ function seedForm(v: Vehicle): PricingForm {
   }
 }
 
+/** The seeded form as the boxes show it: money written the reader's way. */
+function shownForm(seeded: PricingForm): PricingForm {
+  const shown = { ...seeded }
+  for (const key of PRICE_FIELDS) shown[key] = toReadersNotation(seeded[key])
+  return shown
+}
+
+const isPriceField = (key: keyof PricingForm): key is PriceField => (PRICE_FIELDS as readonly string[]).includes(key)
+
 /**
  * Edit-pricing sidecar: purchase, sale, and MSRP in one form. Opened from the
  * combined Pricing card's Edit button. Unlike the equipment drawer's per-change
@@ -84,7 +94,7 @@ export default function PricingDrawer({ open, onClose, vehicle, vin, onUpdated }
   const [form, setForm] = useState<PricingForm>(EMPTY_FORM)
   const [errors, setErrors] = useState<Partial<Record<PriceField, string>>>({})
   const [saving, setSaving] = useState(false)
-  // What the form was seeded with, so save can tell what changed.
+  // What the form was seeded with (the API's own text), so save can tell what changed.
   const seededRef = useRef<PricingForm>(EMPTY_FORM)
 
   useEffect(() => {
@@ -93,7 +103,7 @@ export default function PricingDrawer({ open, onClose, vehicle, vin, onUpdated }
     if (open) {
       const seeded = seedForm(vehicle)
       seededRef.current = seeded
-      setForm(seeded)
+      setForm(shownForm(seeded))
       setErrors({})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -106,7 +116,11 @@ export default function PricingDrawer({ open, onClose, vehicle, vin, onUpdated }
       setErrors((prev) => withoutFieldError(prev, key))
     }
 
-  const changed = (key: keyof PricingForm): boolean => form[key] !== seededRef.current[key]
+  // Money is compared as an amount, so a seed shown the comma way is still the seed.
+  const changed = (key: keyof PricingForm): boolean =>
+    isPriceField(key)
+      ? !unitFieldUnchanged(form[key], { canonical: null, display: seededRef.current[key] })
+      : form[key] !== seededRef.current[key]
 
   const handleSave = async (): Promise<void> => {
     // Checked by hand, and only where the user typed: an untouched legacy

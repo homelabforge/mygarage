@@ -5,6 +5,7 @@ import { useNearestHours } from '../../hooks/queries/useHoursRecords'
 import { useNearestOdometer } from '../../hooks/queries/useOdometerRecords'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../../utils/dateUtils'
+import { toInputText } from '../../utils/decimalInput'
 import { formatHours } from '../../utils/hoursFormat'
 import { seedUnitField, type UnitFieldOrigin } from '../../utils/unitFormat'
 import { Button, Field, Input, NumberInput } from '../ui'
@@ -245,7 +246,7 @@ function HoursField({ vin, idPrefix, date, hint, hours, onChange }: HoursFieldPr
             size="sm"
             variant="ghost"
             aria-label={t('tireList.suggestionUseHours', { hours: shown })}
-            onClick={() => onChange(Number(reading.engine_hours).toFixed(1))}
+            onClick={() => onChange(toInputText(Number(reading.engine_hours), 1))}
           >
             {t('tireList.suggestionUse')}
           </Button>

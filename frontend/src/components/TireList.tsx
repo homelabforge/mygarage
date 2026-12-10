@@ -33,7 +33,7 @@ import {
 } from '../hooks/queries/useTires'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../hooks/useRefuseUnreadableNumbers'
-import type { LabelledNumberText } from '../utils/decimalInput'
+import { toReadersNotation, type LabelledNumberText } from '../utils/decimalInput'
 import {
   canonicalFromTypedUnitField,
   seedUnitField,
@@ -345,9 +345,9 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       model_name: tire?.model_name ?? '',
       size: tire?.size ?? '',
       dot_code: tire?.dot_code ?? '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
-      min_tread_mm: minTread.display,
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
+      min_tread_mm: toReadersNotation(minTread.display),
       notes: tire?.notes ?? '',
       mounted_on: formatDateForInput(),
       mounted_odometer_km: EMPTY_ODOMETER,
@@ -715,8 +715,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       recorded_at: formatDateForInput(),
       odometer_km: '',
       engine_hours: '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
       notes: '',
       origins: {
         odometer_km: { canonical: null, display: '' },

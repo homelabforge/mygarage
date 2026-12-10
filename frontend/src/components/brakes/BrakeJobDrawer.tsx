@@ -17,7 +17,7 @@ import { formatDateForInput } from '../../utils/dateUtils'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField } from '../../utils/unitFormat'
-import { numberFromField } from '../../utils/decimalInput'
+import { numberFromField, toInputText } from '../../utils/decimalInput'
 import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from '../tires/MountEventFields'
 import { Button, Chip, Drawer, Field, NumberInput, Textarea, Toggle } from '../ui'
 import { useBrakeText } from './useBrakeText'
@@ -71,7 +71,7 @@ function BrakeJobDrawer({
   const [surface, setSurface] = useState<BrakeSurface | null>(null)
   const [notes, setNotes] = useState('')
   const [newThickness, setNewThickness] = useState<Partial<Record<BrakeAxleName, string>>>(() =>
-    Object.fromEntries(pickable.map((axle) => [axle, String(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
+    Object.fromEntries(pickable.map((axle) => [axle, toInputText(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
   )
 
   const axles = pickable.filter((axle) => corners.some((position) => AXLE_OF[position] === axle))

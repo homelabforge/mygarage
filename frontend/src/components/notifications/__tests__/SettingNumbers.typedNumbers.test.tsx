@@ -4,10 +4,10 @@
  * saved, and a German "2,5" second delay read as blank.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 import { EventNotificationsCard } from '../EventNotificationsCard'
 import { EmailConfig } from '../EmailConfig'
 
@@ -122,5 +122,33 @@ describe('EmailConfig: SMTP port', () => {
     // 7000 was a valid stop on the way to 70000 and used to save.
     expect(onTextChange).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent('numberField.wholeBetween')
+  })
+})
+
+// #332: the stored value shows with the reader's chosen mark, not the language's.
+describe('EventNotificationsCard: a stored delay under the Number format setting', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('en with a comma: a stored 1.234 shows as 1,234 and a blur leaves it alone', () => {
+    setActiveDecimalSeparator('comma')
+    const onTextChange = renderCard(vi.fn(), { notification_retry_delay: '1.234' })
+    const box = boxBeside('events.card.retryDelay')
+    expect(box).toHaveValue('1,234')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.focus(box)
+    fireEvent.blur(box)
+    expect(onTextChange).not.toHaveBeenCalled()
+  })
+
+  it('de with a period: the same delay shows as 1.234', () => {
+    setActiveLocale('de')
+    setActiveDecimalSeparator('period')
+    renderCard(vi.fn(), { notification_retry_delay: '1.234' })
+    expect(boxBeside('events.card.retryDelay')).toHaveValue('1.234')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
