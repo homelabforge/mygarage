@@ -26,12 +26,13 @@ export default function ServiceCategoryBreakdown({ rows }: { rows: ServiceCatego
         <Wrench className="w-5 h-5 text-garage-text-muted" />
         <h2 className="text-xl font-bold text-garage-text">{t('vehicle.serviceCostByCategory')}</h2>
       </div>
-      <div className="space-y-3">
+      {/* role="list" because Safari drops list semantics once list-style is none. */}
+      <ul role="list" className="list-none m-0 p-0 space-y-3">
         {rows.map((row) => {
           const value = parseFloat(row.amount)
           const color = categoryColor(row.category)
           return (
-            <div key={row.category} data-testid="service-category-row" data-category={row.category}>
+            <li key={row.category} data-testid="service-category-row" data-category={row.category}>
               <div className="flex items-center justify-between text-sm mb-1">
                 <span className="flex items-center gap-2 text-garage-text">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
@@ -42,17 +43,18 @@ export default function ServiceCategoryBreakdown({ rows }: { rows: ServiceCatego
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-garage-border/40 overflow-hidden">
-                {/* chart-bar-fill shades the colour in light mode so the thin bar clears 3:1. */}
+                {/* chart-bar-fill shades the colour in light mode so the thin bar clears 3:1.
+                    2% floor like the garage page, so a tiny amount still shows a sliver. */}
                 <div
                   data-testid="service-category-bar"
                   className="h-full rounded-full chart-bar-fill"
-                  style={{ width: `${(Math.abs(value) / maxAbs) * 100}%`, ...({ '--bar-colour': color } as CSSProperties) }}
+                  style={{ width: `${Math.max((Math.abs(value) / maxAbs) * 100, 2)}%`, ...({ '--bar-colour': color } as CSSProperties) }}
                 />
               </div>
-            </div>
+            </li>
           )
         })}
-      </div>
+      </ul>
     </div>
   )
 }

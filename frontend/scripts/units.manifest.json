@@ -1854,8 +1854,8 @@
     {
       "path": "src/components/ServiceCategoryBreakdown.tsx",
       "disposition": "no unit behaviour",
-      "digest": "0a05d1a1334d55d3c072a5c8b92170a6ce59488d87f18a421167f30e4d2c3eea",
-      "reason": "2026-12-09: new. Read in full: the vehicle Analytics page's service cost by category card. One row per entry of cost_analysis.service_category_breakdown with a categoryColor swatch, the category name as the API sends it, the signed amount through formatCurrencyZero in the user's currency, and a bar sized as abs(amount) over the largest abs(amount). It formats currency only; it reads, converts and labels no distance, volume or other quantity, and names no unit. Exercised in components/__tests__/ServiceCategoryBreakdown.test.tsx."
+      "digest": "0208a1d4143de4bbda0dd6cbd0b5d8b29f07065ecf2b2ffec877745c875f9c3e",
+      "reason": "2026-12-09: new. Read in full: the vehicle Analytics page's service cost by category card. One row per entry of cost_analysis.service_category_breakdown with a categoryColor swatch, the category name as the API sends it, the signed amount through formatCurrencyZero in the user's currency, and a bar sized as abs(amount) over the largest abs(amount). It formats currency only; it reads, converts and labels no distance, volume or other quantity, and names no unit. Exercised in components/__tests__/ServiceCategoryBreakdown.test.tsx. 2026-12-09 (review): the rows are a ul/li list and each bar has a 2% floor like the garage page. Markup and bar width only; still no quantity or unit."
     },
     {
       "path": "src/components/ServiceInvoiceReader.tsx",

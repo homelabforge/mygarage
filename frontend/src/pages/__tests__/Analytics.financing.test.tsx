@@ -601,6 +601,10 @@ describe('Analytics: service cost by category', () => {
 
     expect(await screen.findByText('vehicle.serviceCostByCategory')).toBeInTheDocument()
     expect(screen.getAllByTestId('service-category-row')).toHaveLength(2)
+    // The card sits above the Cost Breakdown grid.
+    const card = screen.getByText('vehicle.serviceCostByCategory')
+    const costBreakdown = screen.getByText('vehicle.costByServiceType')
+    expect(card.compareDocumentPosition(costBreakdown) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })

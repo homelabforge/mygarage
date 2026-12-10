@@ -21,6 +21,8 @@ describe('ServiceCategoryBreakdown', () => {
     )
     const rows = screen.getAllByTestId('service-category-row')
     expect(rows.map((r) => r.getAttribute('data-category'))).toEqual(['Maintenance', 'Upgrades'])
+    // A screen reader hears a list of two.
+    expect(screen.getAllByRole('listitem')).toEqual(rows)
     expect(rows[1]).toHaveTextContent('Upgrades')
     expect(rows[1]).toHaveTextContent(/300/)
   })
@@ -37,6 +39,19 @@ describe('ServiceCategoryBreakdown', () => {
     const upgrades = screen.getAllByTestId('service-category-row')[1]
     expect(upgrades).toHaveTextContent(/-|−/)
     expect(upgrades.querySelector('[data-testid="service-category-bar"]')).toHaveStyle({ width: `${(10 / 15) * 100}%` })
+  })
+
+  it('gives a tiny amount a 2% bar so it still shows', () => {
+    render(
+      <ServiceCategoryBreakdown
+        rows={[
+          { category: 'Maintenance', amount: '1000.00' },
+          { category: 'Upgrades', amount: '0.20' },
+        ]}
+      />
+    )
+    const upgrades = screen.getAllByTestId('service-category-row')[1]
+    expect(upgrades.querySelector('[data-testid="service-category-bar"]')).toHaveStyle({ width: '2%' })
   })
 
   it('renders nothing for an empty list', () => {
