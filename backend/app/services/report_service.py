@@ -193,7 +193,7 @@ async def cost_summary_pdf(
     """Annual cost summary PDF: service, fuel, collision and upgrade totals for `year`.
 
     A visit with lines in several categories splits across the rows by line. One
-    whose money all lands in a single row adds its stored total there.
+    whose money all lands in its own category's row adds its stored total there.
     """
     vin = vehicle.vin
     is_motorized = vehicle.vehicle_type not in NON_MOTORIZED_VEHICLE_TYPES
@@ -237,10 +237,12 @@ async def cost_summary_pdf(
             rows.append(_summary_row(only))
         for row in rows:
             counts[row] += 1
-        if len(rows) == 1:
-            # All in one row: its stored total, like the old SQL sum. An old import can
-            # cache a total a cent off its parts, and a one-row visit shouldn't move.
-            totals[rows[0]] += visit.total_cost or Decimal("0.00")
+        own_row = _summary_row(visit_category(visit))
+        if rows == [own_row]:
+            # All in its own category's row: its stored total, like the old SQL sum. An
+            # old import can cache a total a cent off its parts, and that shouldn't move.
+            # One whose lines moved it to another row reads its parts, as Analytics does.
+            totals[own_row] += visit.total_cost or Decimal("0.00")
         else:
             for row, amount in paid.items():
                 totals[row] += amount

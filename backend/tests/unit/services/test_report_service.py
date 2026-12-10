@@ -792,6 +792,34 @@ class TestCostSummaryPdf:
         assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.02"))
         assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.00"))
 
+    async def test_a_visit_whose_lines_moved_rows_adds_its_parts(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """An old import left Collision on a visit whose lines are all Upgrades, and
+        cached 20.01 for its two 10.01 lines. It moved rows, so it reads its parts, the
+        20.02 Analytics shows, not the stored total."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Collision",
+                "20.01",
+                [("Upgrades", "10.01"), ("Upgrades", "10.01")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.02"))
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (0, 0)
+
     async def test_a_costless_line_in_the_visits_category_gets_no_row(
         self,
         client: AsyncClient,
