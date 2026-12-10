@@ -19,6 +19,7 @@ import { useCreateBillingEntry, useUpdateBillingEntry } from '../hooks/queries/u
 import { formatDateForInput } from '../utils/dateUtils'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
+import { readNumber } from '../utils/decimalSafe'
 
 interface BillingEntryFormProps {
   vin: string
@@ -67,9 +68,10 @@ export default function BillingEntryForm({
 
   // Suggest the total from the amounts, but only when the user edits one.
   // Recomputing on open overwrote a total adjusted by hand.
+  // readNumber, since unreadable text in a box is a Symbol and adding one throws.
   useOnUserEdit(subscribe, ['monthly_rate', 'electric', 'water', 'waste'], (values) => {
-    const calculatedTotal =
-      (values.monthly_rate || 0) + (values.electric || 0) + (values.water || 0) + (values.waste || 0)
+    const calculatedTotal = [values.monthly_rate, values.electric, values.water, values.waste]
+      .reduce<number>((sum, amount) => sum + (readNumber(amount) ?? 0), 0)
     if (calculatedTotal > 0) {
       setValue('total', calculatedTotal)
     }

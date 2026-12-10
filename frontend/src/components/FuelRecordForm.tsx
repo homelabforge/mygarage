@@ -1464,6 +1464,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // starts on per kWh and the rest on per volume. Keyed on the vehicle alone, a REx petrol
   // fill saved per kWh and a plug-in hybrid's charge saved per volume.
   const [filledLiters, filledKwh, filledPropane] = watch(['liters', 'kwh', 'propane_liters'])
+  // What the DEF level bar draws. Unreadable text is a Symbol, which throws in any arithmetic.
+  const defFillLevel = readNumber(watch('def_fill_level'))
   useEffect(() => {
     if (record) return
     let fellBack = false
@@ -1846,14 +1848,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   />
                 </div>
                 <span className="text-sm text-text-mute">%</span>
-                {watch('def_fill_level') !== undefined && !isNaN(watch('def_fill_level') ?? NaN) && (
+                {defFillLevel !== undefined && (
                   <div className="flex-1 h-4 rounded-full border border-border bg-surface-2 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        (watch('def_fill_level') ?? 0) > 50 ? 'bg-success' :
-                        (watch('def_fill_level') ?? 0) > 25 ? 'bg-warning' : 'bg-danger'
+                        defFillLevel > 50 ? 'bg-success' : defFillLevel > 25 ? 'bg-warning' : 'bg-danger'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(0, watch('def_fill_level') ?? 0))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(0, defFillLevel))}%` }}
                     />
                   </div>
                 )}

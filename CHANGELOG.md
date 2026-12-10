@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "Read as" hint under a number box shows the number it read without separators, and says where to change the decimal mark (#332).
 - Edit forms show stored numbers with your decimal mark, so changing a digit of a `1,779` price no longer saves 1779 in comma languages (#332).
 - In comma languages, typing `1.000` (a thousand) over a stored `1.0` in vehicle specs or a window sticker review now saves it instead of keeping the old value (#332).
-- Typing text that isn't a number into an insurance premium, a DEF fill level or a new vehicle's year no longer crashes the form (#332).
+- Typing text that isn't a number into an insurance premium, a DEF fill level, a spot rental bill's amounts or a new vehicle's year no longer breaks the form (#332).
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.

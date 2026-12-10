@@ -93,3 +93,25 @@ describe('FuelRecordForm: unreadable text in a section that closes and opens', (
     expect(mockedApiPut).not.toHaveBeenCalled()
   })
 })
+
+describe('FuelRecordForm: unreadable text in the DEF level (#332)', () => {
+  it('★ hides the level bar instead of crashing the form', async () => {
+    mockedApiGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: String(url).includes('/fuel') ? { records: [] } : { ...vehicle, fuel_type: 'diesel' } })
+    )
+    render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const level = await waitFor(() => {
+      const box = document.querySelector<HTMLInputElement>('input[name="def_fill_level"]')
+      expect(box).not.toBeNull()
+      return box as HTMLInputElement
+    })
+    const bar = () => document.querySelector<HTMLElement>('.transition-all.rounded-full')
+    const user = userEvent.setup()
+    await user.type(level, '60')
+    expect(bar()?.style.width).toBe('60%')
+    await user.clear(level)
+    await user.type(level, 'abc')
+    expect(level).toHaveValue('abc')
+    expect(bar()).toBeNull()
+  })
+})
