@@ -580,11 +580,11 @@ function ServiceVisitForm({
   const handleAddLineItem = () => {
     const tempId = assignTempId()
     setFormData((prev) => {
-      // Copies the last line, blank too. A saved visit can load with no lines; then it's Maintenance.
+      // Copies the last line, blank too. A saved visit can load with no lines; then it's blank and follows the visit.
       const above = prev.line_items.at(-1)
       return {
         ...prev,
-        line_items: [...prev.line_items, createEmptyLineItem(tempId, above ? above.category : 'Maintenance')],
+        line_items: [...prev.line_items, createEmptyLineItem(tempId, above ? above.category : '')],
       }
     })
   }

@@ -233,11 +233,16 @@ describe("ServiceVisitForm: a new line's category follows how it was added", () 
     ])
   })
 
-  it('a line added to a saved visit with no lines starts as Maintenance', async () => {
+  // Blank, so it follows the visit's stored category instead of moving the visit to Maintenance.
+  it('a line added to a saved visit with no lines comes in blank', async () => {
     await renderForm(noLineVisit)
     expect(screen.queryAllByText('lineItemEditor.misc.categoryLabel')).toHaveLength(0)
     addLine()
-    expect(category(0).value).toBe('Maintenance')
+    expect(category(0).value).toBe('')
+    fireEvent.change(description(0), { target: { value: 'Wiper blades' } })
+
+    const lines = await sentLines(mockedApiPut)
+    expect(lines.map((line) => [line.id ?? null, line.category])).toEqual([[null, null]])
   })
 
   const failedInspection = (): void => {
