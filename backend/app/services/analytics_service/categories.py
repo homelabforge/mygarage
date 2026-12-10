@@ -51,9 +51,11 @@ def split_visit_cost(visit: ServiceVisit) -> list[CostShare]:
 
     Tax, shop supplies and misc fees spread over the lines that cost more than
     zero, by their base, rounded down to the cent. The leftover cents land on the
-    anchor line: the first one in the visit's category, else the first line. The
-    shares always add up to the visit total. A visit with no lines is one share
-    in the visit's category. Needs `line_items` and their `supply_usages` loaded.
+    anchor line: the first one in the visit's category that costs more than zero,
+    else the first that does. When none does, it's the first in the visit's
+    category, else the first line. The shares always add up to the visit total.
+    A visit with no lines is one share in the visit's category. Needs `line_items`
+    and their `supply_usages` loaded.
     """
     category = visit_category(visit)
     lines = visit.line_items
@@ -80,7 +82,11 @@ def split_visit_cost(visit: ServiceVisit) -> list[CostShare]:
     else:
         shares = [_ZERO for _ in bases]
 
-    anchor = categories.index(category) if category in categories else 0
+    # The leftover cents go to the first line in the visit's category that costs
+    # something, else the first that does, so a $0 line never grabs a stray cent.
+    # With none that does, it's the first in the category, else the first line.
+    paying = [i for i, base in enumerate(bases) if base > 0] or list(range(len(bases)))
+    anchor = next((i for i in paying if categories[i] == category), paying[0])
     shares[anchor] += extras - sum(shares, _ZERO)
 
     return [

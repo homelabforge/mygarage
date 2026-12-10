@@ -136,6 +136,17 @@ def zero_anchor_visit() -> ServiceVisit:
     )
 
 
+def costless_category_line_visit() -> ServiceVisit:
+    # The only Upgrades line is a $0 freebie, so it can't be the anchor.
+    return make_visit(
+        "Upgrades",
+        line("Upgrades", "0.00"),
+        line("Maintenance", "10.00"),
+        line("Maintenance", "20.00"),
+        tax="1.00",
+    )
+
+
 def lineless_upgrades_visit() -> ServiceVisit:
     return make_visit("Upgrades", misc="15.00")
 
@@ -200,6 +211,7 @@ ALL_VISITS = [
     all_fees_visit,
     all_zero_bases_visit,
     zero_anchor_visit,
+    costless_category_line_visit,
     lineless_upgrades_visit,
     lineless_zero_visit,
     cancelling_bases_visit,
@@ -276,12 +288,23 @@ def test_all_zero_bases_put_the_extras_on_the_anchor() -> None:
 
 
 def test_no_line_ends_up_negative() -> None:
-    # Half-up would give 0.01 + 0.01 and leave the $0 anchor at -0.01.
+    # Half-up would hand out 0.01 + 0.01, a cent too many. Rounded down, the stray
+    # cent goes to the first line that costs something, not the $0 one.
     v = zero_anchor_visit()
     assert amounts(v) == [
-        ("Maintenance", Decimal("0.01")),
+        ("Maintenance", Decimal("0.00")),
+        ("Upgrades", Decimal("1.01")),
         ("Upgrades", Decimal("1.00")),
-        ("Upgrades", Decimal("1.00")),
+    ]
+
+
+def test_the_anchor_skips_a_costless_line_in_the_visit_category() -> None:
+    # The $0 LED line keeps its $0, so it never picks up a cent or a PDF row.
+    v = costless_category_line_visit()
+    assert amounts(v) == [
+        ("Upgrades", Decimal("0.00")),
+        ("Maintenance", Decimal("10.34")),
+        ("Maintenance", Decimal("20.66")),
     ]
 
 

@@ -792,6 +792,34 @@ class TestCostSummaryPdf:
         assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.02"))
         assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.00"))
 
+    async def test_a_costless_line_in_the_visits_category_gets_no_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 LED line on an Upgrades visit doesn't take the stray tax cent, so the
+        visit counts in the service row only, with all $31.00 there."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Upgrades",
+                "31.00",
+                [("Upgrades", "0.00"), ("Maintenance", "10.00"), ("Maintenance", "20.00")],
+                tax_amount=Decimal("1.00"),
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("31.00"))
+
     async def test_one_visit_counts_once_in_the_service_row(
         self,
         client: AsyncClient,
