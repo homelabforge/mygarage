@@ -7,6 +7,7 @@ import { Chip, Mono, Toggle } from '@/components/ui'
 import api from '@/services/api'
 import type { components } from '@/types/api.generated'
 import { isSettingOn } from '@/utils/settingSwitch'
+import { cachedNumberFormat } from '@/utils/numberFormatCache'
 
 type SettingRecord = {
   key: string
@@ -30,9 +31,8 @@ const DOCUMENT_SIZE_ENV = 'MYGARAGE_MAX_DOCUMENT_SIZE_MB'
 
 /** A byte limit in MB, to one decimal at most (10 MB, 2.5 MB). */
 function formatMegabytes(bytes: number): string {
-  return new Intl.NumberFormat(getActiveLocale(), { maximumFractionDigits: 1 }).format(
-    bytes / (1024 * 1024),
-  )
+  const locale = getActiveLocale()
+  return cachedNumberFormat(`${locale}|max1`, locale, { maximumFractionDigits: 1 }).format(bytes / (1024 * 1024))
 }
 
 export default function SettingsFilesTab(): React.ReactElement {

@@ -67,6 +67,7 @@ import { getUsageTracking } from '../utils/usageTracking'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, Input, NumberInput, Select, Textarea, Checkbox, registerDecimal } from './ui'
 import { formatDateForInput } from '../utils/dateUtils'
+import { formatCurrency } from '../utils/formatUtils'
 import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInput24'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
@@ -74,7 +75,7 @@ import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveDecimalMark } from '../constants/i18n'
-import { parseDecimalInput, toReadersNotation } from '../utils/decimalInput'
+import { parseDecimalInput, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 
 const MORE_DETAILS_KEY = 'fuel_form:more_details_expanded'
@@ -811,12 +812,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const formatStationPrice = (price: FuelPrice) => {
     const perLitre = Number(price.price)
     const display = readNumber(seedPriceField(perLitre, units, 'per_volume').display) ?? perLitre
-    const money = new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: fuelPrices.data?.currency ?? 'EUR',
-      minimumFractionDigits: 3,
-      maximumFractionDigits: 3,
-    }).format(display)
+    const money = formatCurrency(display, {
+      currencyCode: fuelPrices.data?.currency ?? 'EUR',
+      locale,
+      fractionDigits: 3,
+      zeroIsValid: true,
+    })
     return `${money} / ${UnitFormatter.getVolumeUnit(units)}`
   }
 
@@ -1616,8 +1617,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       showGallons && receiptDraft.liters != null
                         ? u.volume.formatPrimary(Number(receiptDraft.liters))
                         : null,
-                      showKwh && receiptDraft.kwh != null ? `${receiptDraft.kwh} kWh` : null,
-                      receiptDraft.cost != null ? String(receiptDraft.cost) : null,
+                      showKwh && receiptDraft.kwh != null ? `${toDisplayText(receiptDraft.kwh)} kWh` : null,
+                      receiptDraft.cost != null ? toDisplayText(receiptDraft.cost) : null,
                     ]
                       .filter(Boolean)
                       .join(' · ') || t('fuel.receiptDraftEmpty')}

@@ -47,8 +47,9 @@
  * component and has no `useTranslation`.
  */
 
-import { getActiveDecimalMark, getActiveLocale } from '@/constants/i18n'
-import { cachedCurrencyFormat, cachedNumberFormat } from './numberFormatCache'
+import { getActiveDecimalMark } from '@/constants/i18n'
+import { cachedCurrencyFormat } from './numberFormatCache'
+import { formatAtPrecision } from './numberFormat'
 import { UNIT_QUANTITIES, type UnitQuantity, type UnitSet } from '@/types/units'
 import { adapterFor, counterpartFor, type UnitAdapter, type UnitToken } from './unitAdapters'
 import { parseDecimalInput } from './decimalInput'
@@ -145,25 +146,8 @@ export interface UnitFieldOrigin {
   display: string
 }
 
-/**
- * Render a number at a fixed precision, grouped for the active locale.
- *
- * Exported because a value OUTSIDE the unit system still has to be rendered the
- * same way: LiveLink's RPM, voltage and percentage gauges carry a precision but
- * no adapter, and formatting them locally is how `telemetryUnits.ts` grew a
- * second implementation of this function.
- *
- * @param value The already-converted display value.
- * @param precision Decimal places.
- * @returns The grouped string, e.g. `'1,000'`.
- */
-export function formatAtPrecision(value: number, precision: number): string {
-  const locale = getActiveLocale()
-  return cachedNumberFormat(`${locale}|${precision}`, locale, {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
-  }).format(value)
-}
+// Plain numbers live in a leaf module so the converter can use them too.
+export { formatAtPrecision, formatNumber } from './numberFormat'
 
 /**
  * Put a unit label after an already formatted number.

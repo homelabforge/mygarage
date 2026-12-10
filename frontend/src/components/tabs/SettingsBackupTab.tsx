@@ -18,6 +18,8 @@ import { useConfirm } from '@/components/ui'
 import { formatDateTime } from '@/utils/parseAPITimestamp'
 import { useTimeFormat } from '@/hooks/useTimeFormat'
 import { useAuth } from '@/contexts/AuthContext'
+import { formatAtPrecision } from '@/utils/numberFormat'
+import { toDisplayText } from '@/utils/decimalInput'
 
 interface BackupFile {
   filename: string
@@ -243,9 +245,9 @@ export default function SettingsBackupTab() {
 
   const formatSize = (sizeMb: number) => {
     if (sizeMb < 1) {
-      return `${(sizeMb * 1024).toFixed(1)} KB`
+      return `${formatAtPrecision(sizeMb * 1024, 1)} KB`
     }
-    return `${sizeMb.toFixed(2)} MB`
+    return `${formatAtPrecision(sizeMb, 2)} MB`
   }
 
   const postgresRestoreDisabled = isPostgresBackupTarget(stats)
@@ -354,7 +356,7 @@ export default function SettingsBackupTab() {
                 <Database className="w-4 h-4" />
                 <span className="text-sm font-medium">{t('backup.databaseSize')}</span>
               </div>
-              <p className="text-2xl font-bold text-(--accent-fg)">{stats.database.size_mb} MB</p>
+              <p className="text-2xl font-bold text-(--accent-fg)">{toDisplayText(stats.database.size_mb)} MB</p>
             </div>
             <div className="bg-garage-bg rounded-lg p-4 border border-garage-border">
               <div className="flex items-center gap-2 text-garage-text-muted mb-2">

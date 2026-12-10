@@ -6,9 +6,10 @@ import {
   getActiveLocale,
   languageToDateLocale,
   setActiveDateFormat,
+  setActiveDecimalSeparator,
   setActiveLocale,
 } from '@/constants/i18n'
-import { formatAtPrecision, makeUnitFormat } from '@/utils/unitFormat'
+import { formatAtPrecision, formatNumber, makeUnitFormat } from '@/utils/unitFormat'
 import { presetUnitsFor } from '@/types/units'
 import { formatDateForDisplay, getDateFnsLocale } from '@/utils/dateUtils'
 import { formatDateTime } from '@/utils/parseAPITimestamp'
@@ -23,7 +24,10 @@ import { formatDateTime } from '@/utils/parseAPITimestamp'
  * active locale that src/i18n.ts keeps in sync on languageChanged.
  */
 describe('locale-aware number formatting', () => {
-  afterEach(() => setActiveLocale('en'))
+  afterEach(() => {
+    setActiveDecimalSeparator(null)
+    setActiveLocale('en')
+  })
 
   it('maps a language to its Intl locale', () => {
     setActiveLocale('de')
@@ -66,6 +70,20 @@ describe('locale-aware number formatting', () => {
     setActiveLocale('de')
     expect(formatAtPrecision(1234.5, 0)).toBe('1.235')
     expect(formatAtPrecision(1234.5, 2)).toBe('1.234,50')
+  })
+
+  it('formats a plain number with the language and the reader’s mark', () => {
+    setActiveLocale('en')
+    expect(formatNumber(1234.5)).toBe('1,234.5')
+    expect(formatNumber(1234.56789)).toBe('1,234.568')
+    setActiveDecimalSeparator('comma')
+    expect(formatNumber(1234.5)).toBe('1.234,5')
+    setActiveDecimalSeparator(null)
+    setActiveLocale('de')
+    expect(formatNumber(1234.5)).toBe('1.234,5')
+    setActiveDecimalSeparator('period')
+    expect(formatNumber(1234.5)).toBe('1,234.5')
+    setActiveDecimalSeparator(null)
   })
 
   it('formats mass with the separators of the active language', () => {

@@ -7,7 +7,7 @@ import { Play, RefreshCw, Server, Wifi } from 'lucide-react'
 
 import { Button, Chip, Drawer, Field, Input, Toggle } from '@/components/ui'
 import { parseWholeInRange } from '@/constants/livelink'
-import { getActiveLocale } from '@/constants/i18n'
+import { formatNumber } from '@/utils/unitFormat'
 import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 import { livelinkService } from '@/services/livelinkService'
 import type { IntegrationTab, MQTTSettings, MQTTSettingsUpdate, MQTTStatus } from '@/types/livelink'
@@ -215,7 +215,7 @@ export default function MosquittoSettingsDrawer({ open, tab, onClose, onChanged 
               {status.messages_processed > 0 ? (
                 <span className="text-text-mute">
                   {t('modal.livelink.messagesProcessed', {
-                    count: status.messages_processed.toLocaleString(getActiveLocale()),
+                    count: formatNumber(status.messages_processed),
                   })}
                 </span>
               ) : null}

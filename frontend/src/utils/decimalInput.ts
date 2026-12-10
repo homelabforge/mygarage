@@ -202,3 +202,16 @@ export function isPlainDecimal(text: string): boolean {
 export function toReadersNotation(text: string): string {
   return isPlainDecimal(text) && getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
 }
+
+/**
+ * A raw number shown as it is, digits untouched, with the reader's decimal
+ * mark: `12.5` reads `12,5` under a comma. Whole numbers never get grouped, so
+ * a year or an id comes out as typed, and `Infinity` or `1.5e-7` stay as
+ * `String(n)`. For grouping or fixed decimals use `formatNumber` instead.
+ *
+ * @param n The number.
+ * @returns `String(n)`, with the reader's mark if it has a decimal point.
+ */
+export function toDisplayText(n: number): string {
+  return toReadersNotation(String(n))
+}

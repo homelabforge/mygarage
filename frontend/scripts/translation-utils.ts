@@ -469,6 +469,24 @@ export function englishDashes(valuesByNamespace: ReadonlyMap<string, ReadonlyMap
   return out
 }
 
+/**
+ * English values whose placeholders name a format other than `number`, as
+ * `ns:key`. The app's formatter only knows `number` (#332): `{{x, currency}}`
+ * would come out unformatted in the wrong decimal mark. Translations have to
+ * keep English's placeholders, so checking English covers every language.
+ */
+export function englishFormats(valuesByNamespace: ReadonlyMap<string, ReadonlyMap<string, unknown>>): string[] {
+  const out: string[] = []
+  for (const [ns, values] of valuesByNamespace) {
+    for (const [key, value] of values) {
+      if (typeof value !== 'string') continue
+      const formats = [...placeholderTokens(value)].map(t => /^\{\{[^,]*, (.*)\}\}$/.exec(t)?.[1])
+      if (formats.some(f => f !== undefined && f !== 'number')) out.push(`${ns}:${key}`)
+    }
+  }
+  return out
+}
+
 // Letters that can't belong in a language: Cyrillic in a Latin-script locale,
 // Russian-only letters in uk and Ukrainian-only ones in ru. A pl string once
 // shipped in Ukrainian, so this blocks.

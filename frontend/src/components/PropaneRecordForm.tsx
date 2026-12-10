@@ -11,7 +11,7 @@ import { useCreatePropaneRecord, useUpdatePropaneRecord } from '../hooks/queries
 import { useUnitPreference } from '../hooks/useUnitPreference'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { UnitFormatter } from '../utils/units'
-import { canonicalFromUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
+import { canonicalFromUnitField, formatAtPrecision, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import {
   canonicalFromPriceField,
   LITERS_WIRE_DECIMALS,
@@ -398,7 +398,7 @@ function PropaneRecordForm({
               const display = displayVolumeForTank(size, quantity)
               return (
                 <p className="text-xs text-text-mute mt-2">
-                  {t('propaneRecordForm.autoCalculatedVolume', { value: display?.toFixed(2) ?? '', unit: UnitFormatter.getVolumeUnit(units) })}
+                  {t('propaneRecordForm.autoCalculatedVolume', { value: display == null ? '' : formatAtPrecision(display, 2), unit: UnitFormatter.getVolumeUnit(units) })}
                 </p>
               )
             })()}

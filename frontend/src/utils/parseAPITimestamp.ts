@@ -102,6 +102,7 @@ export function formatDateTime(
 ): string {
   const d = toDate(value)
   if (!d) return fallback
+  // eslint-disable-next-line no-restricted-properties -- a Date, not a number
   return d.toLocaleString(getActiveDateLocale(), {
     year: 'numeric',
     month: 'numeric',

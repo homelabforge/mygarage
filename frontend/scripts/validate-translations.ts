@@ -12,8 +12,9 @@
  * Exit code: 1 if any {{interpolation}} placeholder (formatter included) is
  * broken, a protected span (a command, flag, env name or URL) is missing, a
  * translation uses letters from the wrong alphabet, leading or trailing
- * spaces don't match English, a value is empty (i18next renders "" blank), or
- * an English value uses an em-dash or en-dash; 0 otherwise.
+ * spaces don't match English, a value is empty (i18next renders "" blank),
+ * an English value uses an em-dash or en-dash, or an English placeholder names
+ * a format other than `number`; 0 otherwise.
  * Missing keys are reported as a non-blocking warning (they fall back to
  * English), so this can gate PRs without blocking new English strings.
  */
@@ -23,6 +24,7 @@ import {
   discoverLanguages,
   discoverNamespaces,
   englishDashes,
+  englishFormats,
   loadEnglishData,
   type LocaleIssue,
 } from './translation-utils'
@@ -119,6 +121,7 @@ function main(): void {
   const whitespaceCount = issues.filter(i => i.type === 'whitespace').length
   const emptyCount = issues.filter(i => i.type === 'empty').length
   const dashes = englishDashes(english.valuesByNamespace)
+  const formats = englishFormats(english.valuesByNamespace)
 
   // The hard failures: a broken placeholder or a changed command is a real bug
   // in a provided translation (a raw {{x}}, or a command that won't paste), and
@@ -128,7 +131,11 @@ function main(): void {
     console.log(`✗ ${dashes.length} English value(s) use an em-dash or en-dash (house style is none):`)
     for (const key of dashes) console.log(`    - ${key}`)
   }
-  if (interpolationCount > 0 || protectedCount > 0 || scriptCount > 0 || whitespaceCount > 0 || emptyCount > 0 || dashes.length > 0) {
+  if (formats.length > 0) {
+    console.log(`✗ ${formats.length} English value(s) use a format other than {{x, number}}, which the app can't format:`)
+    for (const key of formats) console.log(`    - ${key}`)
+  }
+  if (interpolationCount > 0 || protectedCount > 0 || scriptCount > 0 || whitespaceCount > 0 || emptyCount > 0 || dashes.length > 0 || formats.length > 0) {
     if (interpolationCount > 0) {
       console.log(`✗ ${interpolationCount} broken interpolation variable(s): these break rendering.`)
     }

@@ -20,7 +20,7 @@ import { useUnitFormat } from '../hooks/useUnitFormat'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
 import { isSettingOn } from '../utils/settingSwitch'
 import { documentMaxBytes, megabytes } from '../utils/uploadLimits'
-import { seedUnitField, unitFieldUnchanged, type UnitFieldOrigin } from '../utils/unitFormat'
+import { formatAtPrecision, seedUnitField, unitFieldUnchanged, type UnitFieldOrigin } from '../utils/unitFormat'
 import { num } from '../utils/wireNumber'
 import type { components } from '../types/api.generated'
 import { withUnitSession } from '../contexts/UnitSession'
@@ -538,7 +538,7 @@ function WindowStickerUpload({
                   <div className="flex-1">
                     <p className="text-sm font-medium text-garage-text">{file.name}</p>
                     <p className="text-xs text-garage-text-muted">
-                      {(file.size / 1024 / 1024).toFixed(2)} MB
+                      {formatAtPrecision(file.size / 1024 / 1024, 2)} MB
                     </p>
                   </div>
                 </div>

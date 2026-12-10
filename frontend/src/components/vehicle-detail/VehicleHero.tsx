@@ -7,6 +7,7 @@ import { formatDateForDisplay } from '../../utils/dateUtils'
 import { useDateLocale } from '../../hooks/useDateLocale'
 import { getUsageTracking } from '../../utils/usageTracking'
 import { yearMakeModel } from '../../utils/vehicleLabel'
+import { formatNumber } from '../../utils/unitFormat'
 import { Chip, Badge, Mono } from '../ui'
 import { hasVin, identifierLabel } from '../../utils/vehicleIdentifier'
 
@@ -50,7 +51,7 @@ export default function VehicleHero({ vehicle, photoUrl, fromCache, detailStats 
 
   const primaryReading = primaryIsHours
     ? detailStats?.latest_hours != null
-      ? t('vehicleStats.hoursValue', { value: Number(detailStats.latest_hours).toLocaleString() })
+      ? t('vehicleStats.hoursValue', { value: formatNumber(Number(detailStats.latest_hours)) })
       : null
     : isMotorized && detailStats?.latest_odometer_km
       ? u.distance.formatPrimary(parseFloat(detailStats.latest_odometer_km))
@@ -76,7 +77,7 @@ export default function VehicleHero({ vehicle, photoUrl, fromCache, detailStats 
         ? u.distance.formatPrimary(parseFloat(detailStats.latest_odometer_km))
         : null
       : detailStats?.latest_hours != null
-        ? t('vehicleStats.hoursValue', { value: Number(detailStats.latest_hours).toLocaleString() })
+        ? t('vehicleStats.hoursValue', { value: formatNumber(Number(detailStats.latest_hours)) })
         : null
     : null
 

@@ -37,6 +37,7 @@ import { taxTypeLabel } from '../schemas/tax'
 import { VEHICLE_TYPES } from '../schemas/vehicle'
 import { NON_VIN_IDENTIFIER_TYPES, identifierTypeLabel, type IdentifierType } from '../utils/vehicleIdentifier'
 import { toast } from 'sonner'
+import { formatAtPrecision } from '@/utils/numberFormat'
 
 /** The certificate fields the wizard form edits; the rest ride in the payload. */
 type CertificateExtras = Pick<
@@ -952,7 +953,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
                     <li key={index} className="text-sm text-text-mute">
                       {t('wizard.misc.photoFileEntry', {
                         name: file.name,
-                        size: (file.size / 1024 / 1024).toFixed(2),
+                        size: formatAtPrecision(file.size / 1024 / 1024, 2),
                       })}
                     </li>
                   ))}

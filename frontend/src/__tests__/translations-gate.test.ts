@@ -6,6 +6,7 @@ import {
   compareNamespace,
   deleteNestedKey,
   englishDashes,
+  englishFormats,
   discoverNamespaces,
   expectedKeys,
   hash8,
@@ -236,6 +237,28 @@ describe('translation gate: no dashes in English copy', () => {
 
   it('finds none in the real English bundle', () => {
     expect(englishDashes(loadEnglishData(discoverNamespaces()).valuesByNamespace)).toEqual([])
+  })
+})
+
+describe('translation gate: only the number format', () => {
+  it('lists English values naming any other format, and nothing else', () => {
+    const values = new Map<string, Map<string, unknown>>([
+      [
+        'common',
+        new Map<string, unknown>([
+          ['a', 'Saved {{count, number}} rows for {{name}}'],
+          ['b', 'Costs {{amount, currency}}'],
+          ['c', '{{n, number(minimumFractionDigits: 2)}} left'],
+          ['d', 'On {{when, datetime}} and {{count , number }}'],
+          ['e', 'Plain {{name}}'],
+        ]),
+      ],
+    ])
+    expect(englishFormats(values)).toEqual(['common:b', 'common:c', 'common:d'])
+  })
+
+  it('finds none in the real English bundle', () => {
+    expect(englishFormats(loadEnglishData(discoverNamespaces()).valuesByNamespace)).toEqual([])
   })
 })
 

@@ -13,6 +13,7 @@ import { VehicleUnitScope, type VehicleDistanceUnit } from '../contexts/VehicleU
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import {
   costPerDistanceUnitLabel,
+  formatAtPrecision,
   formatCostPerDistance,
   formatFuelRate,
   formatVolumePerDistance,
@@ -77,7 +78,7 @@ import AdvancedStatistics from '../components/AdvancedStatistics'
 import AnalyticsHelpModal from '../components/AnalyticsHelpModal'
 import TireAnalyticsSection from '../components/TireAnalyticsSection'
 import ServiceCategoryBreakdown from '../components/ServiceCategoryBreakdown'
-import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_BG, CHART_GAP_SURFACE, CHART_GRID, ChartTooltipBox, categoryColor, chartLegendText, chartSeries, pieLabelText } from '../components/charts/chartTheme'
+import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_BG, CHART_GAP_SURFACE, CHART_GRID, ChartTooltipBox, categoryColor, chartLegendText, chartNumberTick, chartSeries, pieLabelText } from '../components/charts/chartTheme'
 import ExportMenu from '../components/ExportMenu'
 import { Badge } from '../components/ui'
 import { formatCurrencyZero as formatCurrency, RATE_DIGITS } from '../utils/formatUtils'
@@ -763,7 +764,7 @@ function AnalyticsContent({
                     {
                       spent: formatCurrency(alert.amount, { currencyCode, locale }),
                       avg: formatCurrency(alert.baseline, { currencyCode, locale }),
-                      deviation: Math.abs(parseFloat(alert.deviation_percent)).toFixed(1),
+                      deviation: formatAtPrecision(Math.abs(parseFloat(alert.deviation_percent)), 1),
                     },
                   )}
                 </p>
@@ -964,6 +965,7 @@ function AnalyticsContent({
                 />
                 <YAxis
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: t('vehicle.costAxis', { currency: currencySymbol }), angle: -90, position: 'insideLeft', fill: CHART_AXIS }}
                 />
@@ -1239,6 +1241,7 @@ function AnalyticsContent({
                 />
                 <YAxis
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: t('vehicle.costAxis', { currency: currencySymbol }), angle: -90, position: 'insideLeft', fill: CHART_AXIS }}
                 />
@@ -1360,6 +1363,7 @@ function AnalyticsContent({
                 />
                 <YAxis
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: u.consumption.label, angle: -90, position: 'insideLeft', fill: CHART_AXIS }}
                 />
@@ -1474,6 +1478,7 @@ function AnalyticsContent({
                 <YAxis
                   yAxisId="rate"
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: fuelRateLabel(units), angle: -90, position: 'insideLeft', fill: CHART_AXIS }}
                 />
@@ -1481,6 +1486,7 @@ function AnalyticsContent({
                   yAxisId="cost"
                   orientation="right"
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: t('vehicle.costPerHourAxis', { currency: currencySymbol }), angle: 90, position: 'insideRight', fill: CHART_AXIS }}
                 />
@@ -1572,6 +1578,7 @@ function AnalyticsContent({
                 />
                 <YAxis
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: t('vehicle.engineHoursAxis'), angle: -90, position: 'insideLeft', fill: CHART_AXIS }}
                 />
@@ -1584,7 +1591,7 @@ function AnalyticsContent({
                       return (
                         <ChartTooltipBox title={label}>
                           <p className="text-sm text-text-mute">
-                            {t('vehicle.engineHoursReading', { value: value.toFixed(1) })}
+                            {t('vehicle.engineHoursReading', { value: formatAtPrecision(value, 1) })}
                           </p>
                         </ChartTooltipBox>
                       )
@@ -1649,7 +1656,7 @@ function AnalyticsContent({
                 <RechartsBarChart data={propane.monthly_trend}>
                   <CartesianGrid stroke={CHART_GRID} />
                   <XAxis dataKey="month_name" stroke={CHART_AXIS} />
-                  <YAxis stroke={CHART_AXIS} />
+                  <YAxis stroke={CHART_AXIS} tickFormatter={chartNumberTick} />
                   <Tooltip
                     cursor={false}
                     wrapperStyle={{ outline: 'none' }}
@@ -1712,7 +1719,7 @@ function AnalyticsContent({
                 <RechartsBarChart data={spotRental.monthly_trend}>
                   <CartesianGrid stroke={CHART_GRID} />
                   <XAxis dataKey="month_name" stroke={CHART_AXIS} />
-                  <YAxis stroke={CHART_AXIS} />
+                  <YAxis stroke={CHART_AXIS} tickFormatter={chartNumberTick} />
                   <Tooltip
                     cursor={false}
                     wrapperStyle={{ outline: 'none' }}
@@ -1883,6 +1890,7 @@ function AnalyticsContent({
                 <XAxis
                   type="number"
                   stroke={CHART_AXIS}
+                  tickFormatter={chartNumberTick}
                   style={{ fontSize: '12px' }}
                   label={{ value: t('vehicle.totalSpentAxis', { currency: currencySymbol }), position: 'insideBottom', offset: -5, fill: CHART_AXIS }}
                 />

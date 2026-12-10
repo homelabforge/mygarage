@@ -1,5 +1,5 @@
-import { getActiveLocale } from '../constants/i18n'
 import { numberFromField } from './decimalInput'
+import { formatAtPrecision } from './numberFormat'
 
 /**
  * An engine-hours figure as the tire screens show it: one decimal, grouped
@@ -7,11 +7,7 @@ import { numberFromField } from './decimalInput'
  */
 export function formatHours(value: number | string): string {
   const n = typeof value === 'string' ? Number(value) : value
-  const shown = new Intl.NumberFormat(getActiveLocale(), {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(n)
-  return `${shown} hr`
+  return `${formatAtPrecision(n, 1)} hr`
 }
 
 /** An hour meter field as typed, for a payload: blank is null, 0 stays 0, and "812,5" reads in de. */

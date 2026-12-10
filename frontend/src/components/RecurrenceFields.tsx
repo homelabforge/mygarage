@@ -17,7 +17,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
-import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
+import { canonicalFromTypedUnitField, formatAtPrecision, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import { parseOptionalDecimal } from '../utils/decimalInput'
 import { useNumberText } from './ui/useNumberText'
 import type { RecurrenceDraft } from '../types/reminder'
@@ -173,6 +173,6 @@ export function describeDue(
   const parts: string[] = []
   if (due.due_mileage_km != null) parts.push(formatKm(Number(due.due_mileage_km)))
   if (due.due_date) parts.push(formatDate(due.due_date))
-  if (due.due_hours != null) parts.push(t('vehicles:reminderList.dueAtHours', { n: Number(due.due_hours).toFixed(1) }))
+  if (due.due_hours != null) parts.push(t('vehicles:reminderList.dueAtHours', { n: formatAtPrecision(Number(due.due_hours), 1) }))
   return parts.join(` ${t('vehicles:reminderList.or')} `)
 }

@@ -23,6 +23,7 @@
 // temporal dead zone. `import type` is erased, so no cycle exists at runtime.
 import type { UnitSet } from '@/types/units';
 import { cachedCurrencyFormat } from './numberFormatCache';
+import { formatAtPrecision } from './numberFormat';
 
 export type UnitSystem = 'imperial' | 'metric';
 export type GallonStandard = 'us' | 'uk';
@@ -255,21 +256,22 @@ export class UnitFormatter {
 
     // units-exempt(token-branch): volume dispatch inside a volume formatter, same rule as `litersToVolumeUnit`. Not deferred work.
     if (units.volume === 'L') {
-      const primary = `${litersNum.toFixed(2)} L`;
+      const primary = `${formatAtPrecision(litersNum, 2)} L`;
       if (showBoth) {
         // D4b: a litre primary's counterpart gallon comes from the set, since
         // 'L' cannot state a flavour of its own.
         const gallons = litersNum / UnitConverter.LITERS_PER_SECONDARY_GALLON[units.secondary_gallon];
         // The counterpart names its gallon too, so a UK secondary reads 'gal (UK)'.
         const gallonLabel = UnitConverter.VOLUME_UNIT_LABELS[`gal_${units.secondary_gallon}` as const];
-        return `${primary} (${gallons.toFixed(2)} ${gallonLabel})`;
+        return `${primary} (${formatAtPrecision(gallons, 2)} ${gallonLabel})`;
       }
       return primary;
     } else {
-      const gallons = UnitConverter.litersToVolumeUnit(litersNum, units);
-      const primary = `${gallons?.toFixed(2)} ${UnitConverter.VOLUME_UNIT_LABELS[units.volume]}`;
+      // Never null here: litersNum is a number.
+      const gallons = UnitConverter.litersToVolumeUnit(litersNum, units) ?? 0;
+      const primary = `${formatAtPrecision(gallons, 2)} ${UnitConverter.VOLUME_UNIT_LABELS[units.volume]}`;
       if (showBoth) {
-        return `${primary} (${litersNum.toFixed(2)} L)`;
+        return `${primary} (${formatAtPrecision(litersNum, 2)} L)`;
       }
       return primary;
     }
@@ -346,7 +348,7 @@ export class UnitFormatter {
     // No token branch any more: litres come back untouched and the label comes
     // off the shared table, so the UK gallon reads 'gal (UK)'.
     const value = UnitConverter.litersToVolumeUnit(liters, units) ?? 0;
-    return `${value.toFixed(1)} ${UnitConverter.VOLUME_UNIT_LABELS[units.volume]}`;
+    return `${formatAtPrecision(value, 1)} ${UnitConverter.VOLUME_UNIT_LABELS[units.volume]}`;
   }
 
   /**

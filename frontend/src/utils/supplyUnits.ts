@@ -1,6 +1,7 @@
 import type { Supply } from '@/types/supplies'
 
 import { RATE_DIGITS } from './formatUtils'
+import { cachedNumberFormat } from './numberFormatCache'
 import { UnitConverter, type UnitSystem } from './units'
 
 export type SupplyUnitType = 'volume' | 'count'
@@ -115,7 +116,11 @@ export function formatSupplyAmount(canonical: number, unit: SupplyUnit, locale: 
   while (unit !== 'count' && decimals < MAX_AMOUNT_DECIMALS && value !== 0 && Number(value.toFixed(decimals)) === 0) {
     decimals++
   }
-  return value.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  // Same key and options as formatAtPrecision, on the locale passed in.
+  return cachedNumberFormat(`${locale}|${decimals}`, locale, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value)
 }
 
 /** formatSupplyAmount plus the unit label; a count has none. */

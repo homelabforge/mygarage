@@ -37,7 +37,7 @@ import { useUnitFormat } from '../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatHours } from '../utils/hoursFormat'
 import { num } from '../utils/wireNumber'
-import { CHART_AXIS, CHART_GRID, TOOLTIP_CONTENT_STYLE, TOOLTIP_ITEM_STYLE, chartLegendText, chartSeries } from './charts/chartTheme'
+import { CHART_AXIS, CHART_GRID, TOOLTIP_CONTENT_STYLE, TOOLTIP_ITEM_STYLE, chartLegendText, chartNumberTick, chartSeries } from './charts/chartTheme'
 
 type TireAnalytics = components['schemas']['TireAnalyticsSummary']
 type TireReadiness = components['schemas']['TireReadiness']
@@ -347,7 +347,7 @@ export default function TireAnalyticsSection({ vin }: TireAnalyticsSectionProps)
               <CartesianGrid stroke={CHART_GRID} />
               <XAxis dataKey="date" tickFormatter={(v: string) => formatDateForDisplay(v)} stroke={CHART_AXIS} />
               {/* wide enough for "20/32 in" */}
-              <YAxis unit={u.tread.label} stroke={CHART_AXIS} width={68} />
+              <YAxis unit={u.tread.label} stroke={CHART_AXIS} width={68} tickFormatter={chartNumberTick} />
               {/* The rows hold display values, so back to canonical for the same format the table uses. */}
               <Tooltip
                 contentStyle={TOOLTIP_CONTENT_STYLE}

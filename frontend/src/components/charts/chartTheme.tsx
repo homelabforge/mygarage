@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode, SVGProps } from 'react'
+import { toDisplayText } from '@/utils/decimalInput'
 
 // Chart colours as theme tokens. The --color-chart-* steps live in index.css
 // (@theme static, light steps in html.light), so every chart flips with the theme.
@@ -59,6 +60,15 @@ export function categoryColor(category: string): string {
 /** Whether a category has a slot of its own, or folds into Other. */
 export function hasCategorySlot(category: string): boolean {
   return CATEGORY_SLOTS[category] !== undefined
+}
+
+/**
+ * tickFormatter for a numeric axis. Recharts writes `String(value)` by itself,
+ * so a 0.5 tick stayed 0.5 under a comma; this keeps the digits and swaps in
+ * the reader's mark (#332). No grouping, so English ticks don't change.
+ */
+export function chartNumberTick(value: unknown): string {
+  return typeof value === 'number' ? toDisplayText(value) : String(value)
 }
 
 /** contentStyle for Recharts' built-in tooltip. */
