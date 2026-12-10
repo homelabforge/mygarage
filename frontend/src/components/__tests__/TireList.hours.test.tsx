@@ -4,8 +4,9 @@
  * every Save (G4-52) instead of posting '' for a 422. The card shows an
  * hours tire's figures in hours.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const useTiresMock = vi.fn()
 const writeMock = vi.fn()
@@ -400,5 +401,46 @@ describe('Editing a reading follows the axes the vehicle takes (#225)', () => {
     openEditor()
     fireEvent.click(editor().getByText('common:save'))
     expect(updateReading.mock.calls[0][0]).toMatchObject({ odometer_km: 170, engine_hours: 150 })
+  })
+})
+
+// #332 F-4: picking storage hides Add Tire's mount boxes while their text stays
+// in the form. A Number format switch while they're hidden must not bring 1.250
+// back reading as 1250.
+describe('Add Tire: mount readings hidden through a Number format switch', () => {
+  const mutate = vi.fn()
+  beforeEach(() => {
+    mutate.mockReset()
+    writeMock.mockReturnValue({ mutate, isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation and send the same numbers', () => {
+    list([], DUAL)
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.add'))
+    fireEvent.change(field('tire-mount-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(field('tire-mount-hours'), { target: { value: '120.500' } })
+
+    fireEvent.click(dialog().getByText('tireList.inStorage'))
+    expect(field('tire-mount-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    fireEvent.click(dialog().getByText('tireList.positions.FL'))
+
+    expect(field('tire-mount-odometer')).toHaveValue('1,250')
+    expect(field('tire-mount-hours')).toHaveValue('120,500')
+    fireEvent.click(dialog().getByText('common:save'))
+    const payload = mutate.mock.calls[0][0]
+    // 1.25 mi, not 1250.
+    expect(payload.mounted_odometer_km).toBeCloseTo(2.01168)
+    expect(payload.mounted_hours).toBe(120.5)
   })
 })

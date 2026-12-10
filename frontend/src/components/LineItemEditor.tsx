@@ -13,6 +13,7 @@ import RecurrenceFields from './RecurrenceFields'
 import { Badge, Chip, Select, useCombobox, type SelectOption } from './ui'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { readTypedNumber, toInputText } from '../utils/decimalInput'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 // Service suggestions per category. Module scope can't reach `t`, so these are
 // translation-key suffixes under `lineItemEditor.misc.suggestions.*`, resolved
@@ -98,6 +99,8 @@ export default function LineItemEditor({
   // The cost as typed. The item holds the number it reads as (NaN when it
   // doesn't), and ServiceVisitForm's line-item check says so on save.
   const [costText, setCostText] = useState(() => (item.cost == null ? '' : toInputText(item.cost)))
+  // Collapsing the line hides the box while its text stays here.
+  useMarkCarry((move) => setCostText(move))
   const [expanded, setExpanded] = useState(true)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const descriptionWrapRef = useRef<HTMLDivElement>(null)

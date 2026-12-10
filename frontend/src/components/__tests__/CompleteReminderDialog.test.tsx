@@ -310,3 +310,62 @@ describe('CompleteReminderDialog: the seeded hours under either mark', () => {
     })
   }
 })
+
+// #332 F-4: linking a visit hides the odometer and hours, and another mode the
+// cost, while their text stays in the dialog. A Number format switch while
+// they're hidden must not bring typed 1.250 back as 1250.
+describe('CompleteReminderDialog: a box hidden through a Number format switch keeps its number', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const switchToComma = (): void => {
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+  }
+  const pick = (mode: RegExp): void => {
+    fireEvent.click(screen.getByLabelText(mode))
+  }
+
+  it('the odometer, hidden by linking a visit', async () => {
+    renderDialog()
+    fireEvent.change(screen.getByLabelText(/completeReminder\.odometer/), { target: { value: '1.250' } })
+    pick(/completeReminder\.modeLink/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.odometer/)).toHaveValue('1,250')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    // 1.25 mi, not 1250.
+    expect(completeMock.mock.calls[0][0].odometer_km).toBeCloseTo(2.01168, 5)
+  })
+
+  it('the hours, hidden by linking a visit', async () => {
+    renderDialog({ tracksDistance: false, tracksHours: true, currentMileage: null, currentHours: 812.4 })
+    fireEvent.change(screen.getByLabelText(/completeReminder\.hours/), { target: { value: '812.500' } })
+    pick(/completeReminder\.modeLink/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.hours/)).toHaveValue('812,500')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    expect(completeMock.mock.calls[0][0].engine_hours).toBe(812.5)
+  })
+
+  it('the cost, hidden by another mode', async () => {
+    renderDialog()
+    fireEvent.change(screen.getByLabelText(/completeReminder\.cost/), { target: { value: '1.250' } })
+    pick(/completeReminder\.modeMarkOnly/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.cost/)).toHaveValue('1,250')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    expect(completeMock.mock.calls[0][0].cost).toBe(1.25)
+  })
+})

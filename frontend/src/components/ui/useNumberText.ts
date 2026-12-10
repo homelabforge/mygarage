@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { getActiveDecimalMark, onDecimalMarkChange } from '@/constants/i18n'
-import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
+import { carryText, parseDecimalInput, toInputText } from '@/utils/decimalInput'
 
 /** A controlled number box's text, plus a reader for its number. */
 export interface NumberText {
@@ -33,8 +33,9 @@ function codeWrite(n: number | null | undefined, digits: number | undefined): Bo
  * user types, `value()` is the seeded number itself, so an untouched box never
  * depends on the decimal mark. A mark switch rewrites an untouched box in the
  * new notation, the same as a `registerDecimal` box. Typed text is the user's
- * and reads with the live mark, like the box's "Read as" hint. On a mark switch
- * NumberInput hands typed `1.779` back as `1,779`, so it keeps its number.
+ * and reads with the live mark, like the box's "Read as" hint. A mark switch
+ * moves typed `1.779` to `1,779`, so it keeps its number, even while the box is
+ * hidden (NumberInput does the same on screen; the two agree).
  *
  * @param seed The stored number, or null/undefined for an empty box.
  * @param digits Fixed decimals for the seed, like `toFixed`. The seeded number is rounded to match.
@@ -46,11 +47,13 @@ export function useNumberText(seed: number | null | undefined, digits?: number):
   // A layout effect, so a box that mounts in the commit that changes the mark hears it.
   useLayoutEffect(
     () =>
-      onDecimalMarkChange(() => {
-        // Only an untouched box: the user's text stays exactly as they typed it.
+      onDecimalMarkChange((mark, before) => {
         // Same text (a whole number) keeps the same state, so nothing re-renders.
         setBox((now) => {
-          if (now.written === null) return now
+          if (now.written === null) {
+            const text = carryText(now.text, mark, before)
+            return text === now.text ? now : { text, written: null }
+          }
           const next = codeWrite(now.written, digits)
           return next.text === now.text ? now : next
         })

@@ -58,14 +58,27 @@ describe('useNumberText', () => {
     expect(result.current.value()).toBe(1779)
   })
 
-  it('the hook alone never rewrites a typed box on a mark switch (NumberInput hands it the new notation)', () => {
+  it('moves typed text to the new mark itself, so a box hidden through the switch keeps its number', () => {
     const { result } = renderHook(() => useNumberText(1.779))
     // Typed back to the seed's own characters: still the user's text.
     act(() => result.current.setText('1.7799'))
     act(() => result.current.setText('1.779'))
     switchTo('comma')
-    expect(result.current.text).toBe('1.779')
+    expect(result.current.text).toBe('1,779')
+    expect(result.current.value()).toBe(1.779)
+    // Still typed, so a later change reads with the live mark.
+    act(() => result.current.setText('1,78'))
+    expect(result.current.value()).toBe(1.78)
+  })
+
+  it('leaves typed text the old mark read as grouping, so it reads the new way', () => {
+    switchTo('comma')
+    const { result } = renderHook(() => useNumberText(null))
+    act(() => result.current.setText('1.779'))
     expect(result.current.value()).toBe(1779)
+    switchTo('period')
+    expect(result.current.text).toBe('1.779')
+    expect(result.current.value()).toBe(1.779)
   })
 
   it('a change that leaves an untouched box showing its own number keeps the exact number', () => {

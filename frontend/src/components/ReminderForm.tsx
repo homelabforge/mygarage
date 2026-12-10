@@ -40,6 +40,7 @@ import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors, pastBaseline, type DisplayUnit } from '../utils/apiFormErrors'
 import { withUnitSession } from '../contexts/UnitSession'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 type BaselineMode = 'from_now' | 'from_last'
 
@@ -155,6 +156,12 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
     seedUnitField(initialRemainingKm, u.distance),
   )
   const [mileageIntervalText, setMileageIntervalText] = useState(mileageIntervalOrigin.display)
+  // The type and baseline toggles hide these boxes while their text stays here.
+  useMarkCarry((move) => {
+    setLastDoneMileageText(move)
+    setLastDoneHoursText(move)
+    setMileageIntervalText(move)
+  })
 
   // Task 15 (revised) — hours input is always an interval ("engine-hours
   // until due"), mirroring the mileage field above exactly. On edit, reverse-

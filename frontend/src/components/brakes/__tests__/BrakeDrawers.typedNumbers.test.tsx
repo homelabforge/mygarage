@@ -226,3 +226,26 @@ describe('brake drawers: a trailer names its axle when a figure is not a number'
     expect(toastError).toHaveBeenCalledWith('Middle Left · Shoe lining: enter a valid number')
   })
 })
+
+// #332 F-4: the friction toggle hides the new lining boxes while their text
+// stays in the drawer. A Number format switch while they're hidden must not
+// bring 10.500 back reading as 10500.
+describe('Brake job: a new lining hidden through a Number format switch', () => {
+  it('comes back in the new notation and saves the same number', () => {
+    render(<BrakeJobDrawer vin={VIN} overview={OVERVIEW} open onClose={vi.fn()} initialCorners={['FL', 'FR']} />)
+    fireEvent.change(input('brake-job-new-front'), { target: { value: '10.500' } })
+    const friction = input('brake-job-friction')
+    fireEvent.click(friction)
+    expect(input('brake-job-new-front')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    fireEvent.click(friction)
+
+    expect(input('brake-job-new-front')).toHaveValue('10,500')
+    save()
+    expect(jobMock).toHaveBeenCalledTimes(1)
+    const corners = (jobMock.mock.calls[0][0] as { corners: { new_thickness_mm: unknown }[] }).corners
+    expect(corners.map((corner) => corner.new_thickness_mm)).toStrictEqual([10.5, 10.5])
+  })
+})

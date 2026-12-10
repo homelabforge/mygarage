@@ -10,7 +10,7 @@ import type {
 } from 'react-hook-form'
 import Input from './Input'
 import { getActiveDecimalMark, onDecimalMarkChange, type DecimalMark } from '@/constants/i18n'
-import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation } from '@/utils/decimalInput'
+import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation, withOtherMark } from '@/utils/decimalInput'
 import { INVALID_NUMBER } from '@/schemas/shared'
 
 interface NumberInputProps extends Omit<ComponentProps<typeof Input>, 'type' | 'inputMode'> {
@@ -39,15 +39,6 @@ function groupingReading(text: string, mark: DecimalMark): number | null {
   // The ambiguous shape has exactly one separator, so whichever is in the text is it.
   const separator = text.includes(',') ? ',' : '.'
   return mark === separator ? null : result.value
-}
-
-/**
- * The same text with its one separator turned into the other mark: `1.779` is
- * `1,779`. Only for the shape whose reading depends on the mark (one separator,
- * three digits after it), so it's the same number in the other notation.
- */
-function withOtherMark(text: string): string {
-  return text.replace(/[.,]/, separator => (separator === '.' ? ',' : '.'))
 }
 
 /** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */

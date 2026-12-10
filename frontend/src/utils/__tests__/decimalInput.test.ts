@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from 'vitest'
-import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation } from '@/utils/decimalInput'
+import { carryText, isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation } from '@/utils/decimalInput'
 import { setActiveDecimalSeparator, type DecimalMark } from '@/constants/i18n'
 
 // en wrote '.', pl/de/fr write ','; the parser only ever needed the mark.
@@ -190,5 +190,39 @@ describe('toReadersNotation', () => {
   it('leaves text that is not plain decimal alone, whatever the mark', () => {
     setActiveDecimalSeparator('comma')
     for (const text of ['e.g. 1.5', '1.234.567', '—', '']) expect(toReadersNotation(text)).toBe(text)
+  })
+})
+
+describe('carryText', () => {
+  it('moves the one shape whose reading depends on the mark to the new mark', () => {
+    expect(carryText('1.250', ',', '.')).toBe('1,250')
+    expect(carryText('1,250', '.', ',')).toBe('1.250')
+    expect(carryText('-0.125', ',', '.')).toBe('-0,125')
+  })
+
+  it('keeps its number: the carried text reads under the new mark what it read under the old', () => {
+    for (const [text, before, mark] of [
+      ['1.250', '.', ','],
+      ['1,250', ',', '.'],
+      ['999.001', '.', ','],
+    ] as const) {
+      expect(val(carryText(text, mark, before), mark)).toBe(val(text, before))
+    }
+  })
+
+  it('leaves text the old mark read as grouping: its hint was up, so it reads the new way, like on screen', () => {
+    expect(carryText('1,250', ',', '.')).toBe('1,250')
+    expect(carryText('1.250', '.', ',')).toBe('1.250')
+  })
+
+  it('leaves everything that reads the same with either mark', () => {
+    for (const text of ['1.25', '12', '', 'abc', '1.234.567', '1,234.56', '0,5']) {
+      expect(carryText(text, ',', '.')).toBe(text)
+      expect(carryText(text, '.', ',')).toBe(text)
+    }
+  })
+
+  it('changes nothing when the mark is the same', () => {
+    expect(carryText('1.250', '.', '.')).toBe('1.250')
   })
 })

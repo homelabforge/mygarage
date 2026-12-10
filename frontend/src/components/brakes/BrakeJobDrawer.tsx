@@ -22,6 +22,7 @@ import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from '../ti
 import { Button, Chip, Drawer, Field, NumberInput, Textarea, Toggle } from '../ui'
 import { useBrakeText } from './useBrakeText'
 import { withUnitSession } from '../../contexts/UnitSession'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 interface BrakeJobDrawerProps {
   vin: string
@@ -72,6 +73,17 @@ function BrakeJobDrawer({
   const [notes, setNotes] = useState('')
   const [newThickness, setNewThickness] = useState<Partial<Record<BrakeAxleName, string>>>(() =>
     Object.fromEntries(pickable.map((axle) => [axle, toInputText(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
+  )
+  // The friction toggle and the corner picks hide these boxes while their text stays here.
+  useMarkCarry((move) =>
+    setNewThickness((prev) => {
+      const next = { ...prev }
+      for (const axle of pickable) {
+        const text = prev[axle]
+        if (text !== undefined) next[axle] = move(text)
+      }
+      return next
+    })
   )
 
   const axles = pickable.filter((axle) => corners.some((position) => AXLE_OF[position] === axle))

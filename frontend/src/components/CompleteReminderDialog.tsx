@@ -28,6 +28,7 @@ import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { moneyTextError } from '../schemas/shared'
 import type { Reminder, ReminderCompleteRequest } from '../types/reminder'
 import { withUnitSession } from '../contexts/UnitSession'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 type Mode = ReminderCompleteRequest['mode']
 
@@ -75,6 +76,11 @@ function CompleteReminderDialog({
   const [vendorId, setVendorId] = useState<number | undefined>()
   const [costText, setCostText] = useState('')
   const [costError, setCostError] = useState<string | undefined>()
+  // Linking a visit hides the odometer, and the mode the cost, while their text stays here.
+  useMarkCarry((move) => {
+    setOdometerText(move)
+    setCostText(move)
+  })
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const submitting = completeMutation.isPending

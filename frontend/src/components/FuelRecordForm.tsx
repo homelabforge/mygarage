@@ -77,6 +77,7 @@ import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveDecimalMark } from '../constants/i18n'
 import { parseDecimalInput, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 const MORE_DETAILS_KEY = 'fuel_form:more_details_expanded'
 // The form fields inside More details. Closed, the panel unmounts them, so an
@@ -669,6 +670,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [outsideTempDisplay, setOutsideTempDisplay] = useState<string>(
     () => toReadersNotation(unitOrigins.outside_temp_c.display)
   )
+  // Closing More details hides the box while its text stays here.
+  useMarkCarry((move) => setOutsideTempDisplay(move))
   const filledAt = watch('filled_at')
   const isMultiFuel = !!vehicleFuelTypeSecondary
   const obcAvailable = !!filledAt && filledAt.length > 0

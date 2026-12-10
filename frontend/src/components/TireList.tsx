@@ -71,6 +71,7 @@ import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
 import { useTirePositionLabels } from './tires/useTirePositionLabels'
 import { isTrailerLayout, useWheelLayoutText } from './tires/useWheelLayoutText'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 /**
  * The corners a rotation moves.
@@ -365,6 +366,14 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const [editingReading, setEditingReading] = useState<TireReading | null>(null)
   const [addingPeriod, setAddingPeriod] = useState(false)
   const [form, setForm] = useState<TireFormState>(() => seedTireForm(null, null))
+  // Picking storage hides the mount boxes while their text stays in the form.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      mounted_odometer_km: { ...prev.mounted_odometer_km, typed: move(prev.mounted_odometer_km.typed) },
+      mounted_hours: move(prev.mounted_hours),
+    }))
+  )
   const [readingForm, setReadingForm] = useState<ReadingFormState>(emptyReadingForm)
   const refuseUnreadable = useRefuseUnreadableNumbers()
 

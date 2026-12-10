@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { render } from '../../../__tests__/test-utils'
 import type { Vehicle } from '@/types/vehicle'
 
@@ -121,5 +122,31 @@ describe('VehicleRemoveModal as a dialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /modal\.deletePermanently/ }))
     expect(document.activeElement).toBe(screen.getByPlaceholderText('DELETE'))
+  })
+})
+
+// #332 F-4: a reason without a sale hides the price while its text stays in the
+// dialog. A Number format switch while it's hidden must not bring 1.250 back
+// reading as 1250.
+describe('VehicleRemoveModal: the sale price hidden through a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('comes back in the new notation and posts the same number', async () => {
+    openArchiveForm()
+    fireEvent.change(screen.getByLabelText(/modal\.salePrice/), { target: { value: '1.250' } })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Totaled' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Sold' } })
+
+    expect(screen.getByLabelText(/modal\.salePrice/)).toHaveValue('1,250')
+    archive()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect((post.mock.calls[0][1] as { sale_price: unknown }).sale_price).toBe(1.25)
   })
 })

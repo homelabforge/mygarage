@@ -10,7 +10,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import { IMPERIAL_UNITS, METRIC_UNITS } from '../../__tests__/factories'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 import type { UnitSet } from '../../types/units'
 import FuelRecordForm from '../FuelRecordForm'
 import type { FuelRecord } from '../../types/fuel'
@@ -164,5 +164,37 @@ describe('FuelRecordForm: outside temperature is typed text', () => {
     expect(
       await screen.findByText(/^common:validation\.fuel\.outsideTempTooLow\(min=-76\.0 °F/)
     ).toBeInTheDocument()
+  })
+})
+
+// #332 F-4: closing More details hides the box while its text stays in the form.
+// A Number format switch while it's hidden must not bring 21.125 back as 21125.
+describe('FuelRecordForm: the outside temperature hidden through a Number format switch', () => {
+  // Async: the box is still on screen, and the switch back re-validates it.
+  afterEach(async () => {
+    await act(async () => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('comes back in the new notation and saves the same number', async () => {
+    const onSuccess = vi.fn()
+    render(<FuelRecordForm vin={VIN} record={fillUp} onClose={vi.fn()} onSuccess={onSuccess} />)
+    await waitFor(() => expect(temperature()).toBeInTheDocument())
+    const user = userEvent.setup()
+    await user.type(temperature(), '21.125')
+    const moreDetails = screen.getByRole('button', { name: /^fuel\.moreDetails/ })
+    await user.click(moreDetails)
+    expect(screen.queryByLabelText(/fuel\.outsideTemp/)).not.toBeInTheDocument()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    await user.click(moreDetails)
+
+    expect(temperature()).toHaveValue('21,125')
+    await user.click(save())
+    // Until the save settles, so the form's own submit state lands inside the test.
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(putBody().outside_temp_c).toBe(21.125)
   })
 })

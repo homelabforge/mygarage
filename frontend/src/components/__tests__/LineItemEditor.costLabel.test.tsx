@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { render } from '../../__tests__/test-utils'
 import type { ServiceVisitFormLineItem } from '../../types/serviceVisit'
 
@@ -109,5 +110,51 @@ describe('line cost copy (English)', () => {
     expect(at(vehicles, 'serviceList.partsCost')).toBeUndefined()
     expect(at(vehicles, 'serviceList.detail.parts')).toBeUndefined()
     expect(at(en('forms'), 'service.partsSupplies')).toBeUndefined()
+  })
+})
+
+// #332 F-4: collapsing the line hides the cost box while its text stays in the
+// editor. A Number format switch while it's hidden must not bring 1.250 back
+// reading as 1250.
+describe('LineItemEditor: the cost hidden through a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('comes back in the new notation, still the same number', () => {
+    const onChange = vi.fn()
+    render(
+      <LineItemEditor
+        item={item}
+        index={0}
+        partsCost={0}
+        vin="V1"
+        supplies={[]}
+        unitsBySupplyId={new Map()}
+        failedInspections={[]}
+        onChange={onChange}
+        onRemove={vi.fn()}
+        categories={['Maintenance']}
+      />,
+    )
+    const cost = (): HTMLInputElement => screen.getByLabelText('lineItemEditor.costPartsLabor')
+    // The header's chevron button, which has no name of its own.
+    const collapse = (): void => {
+      fireEvent.click(document.querySelector('.border-b button') as HTMLElement)
+    }
+    fireEvent.change(cost(), { target: { value: '1.250' } })
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
+
+    collapse()
+    expect(screen.queryByLabelText('lineItemEditor.costPartsLabor')).not.toBeInTheDocument()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    collapse()
+
+    expect(cost()).toHaveValue('1,250')
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
   })
 })

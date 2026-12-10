@@ -186,6 +186,39 @@ export function toInputText(n: number, digits?: number): string {
   return getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
 }
 
+/**
+ * The same text with its first separator turned into the other mark: `1.779`
+ * is `1,779`. Meant for the shape whose reading depends on the mark (one
+ * separator, three digits after it), where it's the same number in the other notation.
+ */
+export function withOtherMark(text: string): string {
+  return text.replace(/[.,]/, (separator) => (separator === '.' ? ',' : '.'))
+}
+
+/**
+ * Text a box held through a decimal mark switch, moved to the new mark the way
+ * an on-screen box moves it, for text that lives in a form's state where the
+ * box can be hidden. Only one shape reads differently under the two marks: one
+ * separator with three digits after it. Written with the old mark (`1.779`,
+ * read as a decimal) it's rewritten with the new one, so it keeps its number.
+ * Written with the new mark, the old one read it as grouping and showed a
+ * "Read as" hint, so it stays and reads the new way, like on screen. Anything
+ * else reads the same under both and stays as it is.
+ *
+ * @param text The held text.
+ * @param mark The new decimal mark.
+ * @param before The mark it replaced.
+ * @returns The text to hold from now on.
+ */
+export function carryText(text: string, mark: DecimalMark, before: DecimalMark): string {
+  if (mark === before) return text
+  const result = parseDecimalInput(text, before)
+  if (result.kind !== 'value' || !result.ambiguous) return text
+  // The ambiguous shape has exactly one separator, so whichever is in the text is it.
+  const separator = text.includes(',') ? ',' : '.'
+  return separator === before ? withOtherMark(text) : text
+}
+
 /** Plain decimal text, the way code writes a number: an optional minus, digits, at most one dot. */
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
 
