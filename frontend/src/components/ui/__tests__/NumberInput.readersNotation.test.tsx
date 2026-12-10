@@ -441,14 +441,35 @@ describe('D6b: the mark changes with a form open', () => {
     expect(onSubmit).toHaveBeenLastCalledWith(1.234)
   })
 
-  it('(g) a controlled seed that reads the same either way is left alone (guard)', async () => {
-    // Guard: passes on main. Mutation: hand every controlled box a swapped text.
+  it('(g) a controlled seed that reads the same either way moves to the new notation too', async () => {
     const user = userEvent.setup()
     render(<ControlledSeed seed={1.5} />)
     switchTo('comma')
-    expect(screen.getByLabelText('Quantity')).toHaveValue('1.5')
+    expect(screen.getByLabelText('Quantity')).toHaveValue('1,5')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenLastCalledWith(1.5)
+  })
+
+  it.each([1234, -7])('(g) a whole-number seed %d has no mark, so a switch leaves it alone (guard)', async seed => {
+    // Guard: passes on main. Mutation: hand every controlled box a change on a switch.
+    const user = userEvent.setup()
+    render(<ControlledSeed seed={seed} />)
+    switchTo('comma')
+    expect(screen.getByLabelText('Quantity')).toHaveValue(String(seed))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenLastCalledWith(seed)
+  })
+
+  it('(g) typed "12.5" in a controlled box reads the same either way, so a switch leaves it as typed (guard)', async () => {
+    // Guard: passes on main. Mutation: re-notate typed text the way code text is.
+    const user = userEvent.setup()
+    render(<ControlledSeed seed={2} />)
+    await user.clear(screen.getByLabelText('Quantity'))
+    await user.type(screen.getByLabelText('Quantity'), '12.5')
+    switchTo('comma')
+    expect(screen.getByLabelText('Quantity')).toHaveValue('12.5')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenLastCalledWith(12.5)
   })
 
   it('a box that unmounted before the switch is left alone', async () => {

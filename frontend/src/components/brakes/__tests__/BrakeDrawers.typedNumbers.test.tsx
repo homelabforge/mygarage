@@ -66,7 +66,12 @@ beforeEach(() => {
   jobMock.mockReset()
   toastError.mockReset()
 })
-afterEach(() => setActiveLocale('en'))
+// In act: the drawers' seeds move to the new notation when the language resets.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('brake drawers: numbers read in the user language', () => {
   it('de: a 6,5 mm pad saves as 6.5', () => {

@@ -50,6 +50,11 @@ function withOtherMark(text: string): string {
   return text.replace(/[.,]/, separator => (separator === '.' ? ',' : '.'))
 }
 
+/** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */
+function writtenWith(text: string, mark: DecimalMark): boolean {
+  return (mark === '.' ? /^-?\d+\.\d+$/ : /^-?\d+,\d+$/).test(text)
+}
+
 /**
  * The text the user's last change left in each registerDecimal box, or null
  * once code wrote over it. Keyed by element, so a field-array row that moves
@@ -399,10 +404,11 @@ function changeTo(text: string): ChangeEvent<HTMLInputElement> {
  * follows the live mark, unless it says `parsedOnChange`: then it reads with
  * the mark of the last change.
  *
- * On a mark change a box keeps its number. Text that would read differently
- * (`1.779`) goes to a controlled caller as a change to `1,779`, typed or not.
- * Typed text the hint was up for is read the new way instead: a
- * parsedOnChange caller gets a fresh change event for it.
+ * On a mark change a box keeps its number. A controlled caller gets a change
+ * to the new notation for typed text that would read differently (`1.779` to
+ * `1,779`) and for any decimal code put there (a seed). Typed text the hint was
+ * up for is read the new way instead: a parsedOnChange caller gets a fresh
+ * change event for it.
  *
  * A plain decimal placeholder (`45.500`) shows in the reader's notation, so
  * typing the example gives the example.
@@ -478,22 +484,24 @@ export default function NumberInput({
           else if (placeholderMoved()) rerender()
           return
         }
-        const text = typeof was.value === 'string' ? was.value : null
+        const text = typeof was.value === 'string' ? was.value : ''
         const old = was.parsedOnChange && before !== null ? before.mark : previous
-        if (text === null || readText(text, old) === readText(text, mark)) {
-          if (placeholderMoved()) rerender()
-          return
-        }
-        if (before !== null && was.reading !== null) {
+        const moved = readText(text, old) !== readText(text, mark)
+        if (moved && before !== null && was.reading !== null) {
           // The hint was up: this is the switch it asked for, so it reads the new way.
           setTyped({ ...before, mark })
           if (was.parsedOnChange) was.onChange?.(changeOf(before.box))
           return
         }
-        // The same number in the new notation, whether typed or code's.
-        const swapped = withOtherMark(text)
-        if (before !== null) setTyped({ ...before, text: swapped, mark })
-        was.onChange?.(changeTo(swapped))
+        // The same number in the new notation: typed text when its number would move,
+        // and code's text (a seed) always, so a digit typed after the switch reads right.
+        if (moved || (before === null && writtenWith(text, old))) {
+          const swapped = withOtherMark(text)
+          if (before !== null) setTyped({ ...before, text: swapped, mark })
+          was.onChange?.(changeTo(swapped))
+        } else if (placeholderMoved()) {
+          rerender()
+        }
       }),
     []
   )

@@ -78,6 +78,15 @@ describe('SupplyUsedPicker: a Number format switch', () => {
     expect(quantitiesSent()).toEqual([1.235, 2.345])
   })
 
+  it('a seeded 1.23 moves to "1,23" too, so typing a 4 after it gives 1.234, not 1234', () => {
+    // Codex pass 2: 1.23 reads the same under either mark, so it was left as "1.23".
+    render(<Harness initial={[{ supply_id: 1, quantity: 1.23 }]} />)
+    switchTo('comma')
+    expect(quantities()[0]).toHaveValue('1,23')
+    fireEvent.change(quantities()[0], { target: { value: '1,234' } })
+    expect(quantitiesSent()).toEqual([1.234])
+  })
+
   it('two rows typed "1,234" and "2,345" (read as 1234 and 2345) both read again as 1.234 and 2.345', () => {
     render(<Harness initial={[{ supply_id: 1, quantity: 0 }, { supply_id: 2, quantity: 0 }]} />)
     fireEvent.change(quantities()[0], { target: { value: '1,234' } })
