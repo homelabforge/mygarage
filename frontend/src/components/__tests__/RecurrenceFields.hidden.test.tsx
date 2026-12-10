@@ -27,11 +27,18 @@ vi.mock('../../hooks/useUnitPreference', async () => {
 
 const EMPTY: RecurrenceDraft = {}
 
+// Every value the fields send out, so a test can tell a switch sent nothing.
+const sent = vi.fn()
+
 function Form({ tracks }: { tracks: boolean }): React.ReactElement {
   const [value, setValue] = useState<RecurrenceDraft>(EMPTY)
+  const onChange = (next: RecurrenceDraft): void => {
+    sent(next)
+    setValue(next)
+  }
   return (
     <>
-      <RecurrenceFields idPrefix="r" value={value} onChange={setValue} tracksDistance={tracks} tracksHours={tracks} />
+      <RecurrenceFields idPrefix="r" value={value} onChange={onChange} tracksDistance={tracks} tracksHours={tracks} />
       <output>{`${value.interval_km} km, ${value.interval_hours} h`}</output>
     </>
   )
@@ -54,6 +61,7 @@ afterEach(() => {
   act(() => {
     setActiveDecimalSeparator(null)
   })
+  sent.mockClear()
 })
 
 describe('RecurrenceFields: boxes a refresh hid', () => {
@@ -67,6 +75,17 @@ describe('RecurrenceFields: boxes a refresh hid', () => {
     expect(km()).toHaveValue('1,250')
     expect(hours()).toHaveValue('12,5')
     expect(held()).toBe('1.25 km, 12.5 h')
+  })
+
+  it('send nothing out when their numbers read the same after the switch', () => {
+    const view = render(<Form tracks />)
+    fireEvent.change(km() as HTMLInputElement, { target: { value: '1.250' } })
+    fireEvent.change(hours() as HTMLInputElement, { target: { value: '12.5' } })
+    sent.mockClear()
+    hideSwitchShow(view)
+
+    expect(km()).toHaveValue('1,250')
+    expect(sent).not.toHaveBeenCalled()
   })
 
   it('text the hint was up for is read the new way, and its number goes out again', () => {

@@ -14,7 +14,8 @@ import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField, seedUnitField } from '../../utils/unitFormat'
 import { num } from '../../utils/wireNumber'
 import { Button, Drawer, Field, Input } from '../ui'
-import MountEventFields, { type OdometerFieldValue } from './MountEventFields'
+import MountEventFields from './MountEventFields'
+import type { OdometerFieldValue } from '../../utils/odometerField'
 import { withUnitSession } from '../../contexts/UnitSession'
 
 interface MountPeriodEditorProps {

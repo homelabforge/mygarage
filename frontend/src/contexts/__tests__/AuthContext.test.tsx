@@ -593,6 +593,91 @@ describe('AuthContext applySaved', () => {
     act(() => screen.getByText('Apply').click())
     expect(screen.getByTestId('username')).toHaveTextContent('before')
   })
+
+  // #332 review R3-M1: a reload that went out before a save can answer after it,
+  // with what the server held before the save. It mustn't put the old value back.
+  describe('a reload that answers after a save', () => {
+    function Reloader({ saved }: { saved: { id: number; username: string; email: string } }): ReactElement {
+      const { refreshUser } = useAuth()
+      return (
+        <>
+          <Applier saved={saved} />
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    const meCalls = (): number => mockedApi.get.mock.calls.filter((call: unknown[]) => call[0] === '/auth/me').length
+
+    it('keeps the saved field when the reload went out before the save', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+
+      act(() => screen.getByText('Apply').click())
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
+      await act(async () => {
+        answerStale({ data: { id: 1, username: 'before', email: 'stale@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
+      // The rest of the reload still lands.
+      expect(screen.getByTestId('email')).toHaveTextContent('stale@test.com')
+    })
+
+    it("doesn't put one account's save on another account the reload came back as", async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+
+      act(() => screen.getByText('Apply').click())
+      await act(async () => {
+        answerStale({ data: { id: 2, username: 'someone else', email: 'x@test.com', is_admin: false } })
+      })
+
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('someone else'))
+    })
+
+    it('takes what the server says from a reload that went out after the save', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      act(() => screen.getByText('Apply').click())
+      signedInAs(1, 'changed elsewhere')
+      act(() => screen.getByText('Reload').click())
+
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere'))
+    })
+  })
 })
 
 describe('AuthContext refreshPublicSettings', () => {

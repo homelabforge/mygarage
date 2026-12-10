@@ -229,3 +229,33 @@ describe('ServiceVisitForm: numbers read in the user language', () => {
     expect(body.line_items[0].supplies_used).toEqual([{ supply_id: 2, quantity: 1.75 }])
   })
 })
+
+// #332 review F-2: a vehicle type that stops being motorized hides the odometer and
+// hour meter, but the form keeps their text. A Number format switch while they're
+// hidden must not bring 1.200 back reading as 1200.
+describe('ServiceVisitForm: an odometer and hours a vehicle type hid', () => {
+  const form = (vehicleType: string) => (
+    <ServiceVisitForm vin="TEST123" vehicleType={vehicleType as never} onClose={vi.fn()} onSuccess={vi.fn()} />
+  )
+
+  it('come back in the new notation and send the same numbers', async () => {
+    const view = render(form('Car'))
+    type(description(), 'Oil change')
+    type(screen.getByLabelText(/common:mileage/), '1.200')
+    // Read as 1500 with the hint up, so the switch reads it the new way.
+    type(await screen.findByLabelText(/common:engineHours/), '1,500')
+    view.rerender(form('Trailer'))
+    expect(screen.queryByLabelText(/common:mileage/)).toBeNull()
+    expect(screen.queryByLabelText(/common:engineHours/)).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(form('Car'))
+
+    expect(screen.getByLabelText(/common:mileage/)).toHaveValue('1,200')
+    expect(screen.getByLabelText(/common:engineHours/)).toHaveValue('1,500')
+    const body = await submitAndRead()
+    expect(body.odometer_km).toBe(1.2)
+    expect(body.engine_hours).toBe(1.5)
+  })
+})

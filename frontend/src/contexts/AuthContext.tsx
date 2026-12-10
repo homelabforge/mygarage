@@ -208,6 +208,11 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // How many loadUser calls are still out, so a refresh knows whether one of
   // them is going to record the mode.
   const loadsInFlightRef = useRef(0)
+  // Each field a save changed, in the order the saves landed. A reload that went
+  // out before a save can answer after it with what the server held before, so
+  // it takes these on top. See applySaved.
+  const saveOrderRef = useRef(0)
+  const savedFieldsRef = useRef(new Map<keyof User, { order: number; id: number; value: User[keyof User] }>())
   const lastPublicRefreshRef = useRef(0)
   const [householdTimeZone, setHouseholdTimeZoneState] = useState<string | null>(null)
 
@@ -280,8 +285,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }
 
     try {
+      const since = saveOrderRef.current
       const response = await api.get('/auth/me')
-      const loaded: User = response.data
+      const loaded: User = { ...response.data }
+      // A save that landed while this was out wins over what the server sent.
+      for (const [field, saved] of savedFieldsRef.current) {
+        if (saved.order > since && saved.id === loaded.id) Object.assign(loaded, { [field]: saved.value })
+      }
       // Claimed before the check below, so the await can't sneak past it.
       // Sign-in got turned off while this was out, so there's no one to show.
       await adoptUser(analyticsCacheOwner(mode, loaded.id), loaded, gen, () => authModeRef.current !== 'none')
@@ -457,6 +467,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   }, [loadUser])
 
   const applySaved = useCallback((saved: User, field: keyof User) => {
+    savedFieldsRef.current.set(field, { order: ++saveOrderRef.current, id: saved.id, value: saved[field] })
     setUser((current) =>
       current !== null && current.id === saved.id ? { ...current, [field]: saved[field] } : current
     )

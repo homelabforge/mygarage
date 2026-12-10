@@ -29,7 +29,8 @@ import { useUnitPreference } from '../hooks/useUnitPreference'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useLatestMileage } from '../hooks/useLatestMileage'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
-import { readTypedNumber, toInputText } from '../utils/decimalInput'
+import { readTextWith, readTypedNumber, toInputText } from '../utils/decimalInput'
+import { movedTexts, useMarkCarry } from '@/hooks/useMarkCarry'
 import { readNumber } from '../utils/decimalSafe'
 import { supplyDisplayUnit, toCanonical, toDisplay, type SupplyUnit } from '../utils/supplyUnits'
 import { estimateUsageCost } from '../utils/supplyUsageCost'
@@ -555,6 +556,23 @@ function ServiceVisitForm({
     setNumberText((prev) => ({ ...prev, [field]: text }))
     handleFieldChange(field, readTypedNumber(text))
   }
+
+  // A vehicle type that isn't motorized, or one that stops tracking distance or
+  // hours, hides the odometer and hour meter but keeps their text here. So every
+  // box's text moves to the new mark, and a number that reads differently now gets
+  // read again, like a box on screen. The last invoice read holds the text from
+  // before it for Replace to put back, so that moves too.
+  useMarkCarry((move, mark, before) => {
+    setNumberText((prev) => movedTexts(prev, move))
+    for (const field of Object.keys(numberText) as NumericVisitField[]) {
+      const moved = move(numberText[field])
+      if (!Object.is(readTextWith(moved, mark), readTextWith(numberText[field], before))) {
+        handleFieldChange(field, readTextWith(moved, mark))
+      }
+    }
+    const last = lastReadRef.current
+    if (last) lastReadRef.current = { ...last, text: movedTexts(last.text, move) }
+  })
 
   // A repair can only link to an inspection, so links to `ref` go with it.
   const withoutLinksTo = (items: ServiceVisitFormLineItem[], ref: number | undefined): ServiceVisitFormLineItem[] =>

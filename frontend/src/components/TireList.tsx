@@ -62,7 +62,8 @@ import {
 } from './ui'
 import ClickableCard from './ClickableCard'
 import AddPastPeriodDrawer from './tires/AddPastPeriodDrawer'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './tires/MountEventFields'
+import MountEventFields from './tires/MountEventFields'
+import { EMPTY_ODOMETER, type OdometerFieldValue } from '../utils/odometerField'
 import MountPeriodEditor from './tires/MountPeriodEditor'
 import ReadingEditor from './tires/ReadingEditor'
 import TireCsvButtons from './tires/TireCsvButtons'
@@ -375,6 +376,15 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
     }))
   )
   const [readingForm, setReadingForm] = useState<ReadingFormState>(emptyReadingForm)
+  // A refresh that stops tracking distance or hours hides these two boxes, but
+  // their text stays here, so carry it through a mark switch.
+  useMarkCarry((move) =>
+    setReadingForm((prev) => ({
+      ...prev,
+      odometer_km: move(prev.odometer_km),
+      engine_hours: move(prev.engine_hours),
+    }))
+  )
   const refuseUnreadable = useRefuseUnreadableNumbers()
 
   const tires = data?.tires ?? []

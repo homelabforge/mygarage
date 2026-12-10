@@ -1,10 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
-import { setActiveDateFormat } from '../../constants/i18n'
+import { setActiveDateFormat, setActiveDecimalSeparator } from '../../constants/i18n'
 
 // "Read invoice" fills the new visit from the server's draft, and the file is
 // attached to the visit once it's created. Nothing is saved by the read.
@@ -602,6 +602,37 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
     expect(mockedApiPut).toHaveBeenCalledTimes(1)
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 72420.5 })
+  })
+
+  // #332 review F-2: the read keeps the box text from before it, for Replace to put
+  // back. A Number format switch in between must move that text too.
+  describe('a Number format switch between two reads', () => {
+    afterEach(() => {
+      act(() => {
+        setActiveDecimalSeparator(null)
+      })
+    })
+
+    it('Replace puts the typed odometer back in the new notation', async () => {
+      let reads = 0
+      routePosts(() =>
+        Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, odometer_km: null } } })
+      )
+      render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+      fireEvent.change(input('service-odometer'), { target: { value: '1.200' } })
+      const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+      fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+      await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+      expect(input('service-odometer').value).toBe('112625')
+      act(() => {
+        setActiveDecimalSeparator('comma')
+      })
+      await readAgain()
+      await answer('service.invoiceReplace')
+
+      expect(input('service-odometer').value).toBe('1,200')
+      expect(await submitted()).toMatchObject({ odometer_km: 1.2 })
+    })
   })
 
   it('a file unticked stays out while the others attach', async () => {

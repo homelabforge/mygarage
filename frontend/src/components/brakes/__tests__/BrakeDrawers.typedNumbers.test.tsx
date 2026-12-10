@@ -326,8 +326,8 @@ describe('brake drawers: text kept for boxes a refresh hid', () => {
   })
 
   it('Axle setup: an axle set to no brakes still saves its own figures after a switch', async () => {
-    // Its 1.234 mm minimum is kept (and sent) while the boxes are hidden.
-    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234' }, AXLES[1]] as BrakeAxle[]
+    // Its 1.234 mm minimum and 11.234 mm new pad are kept (and sent) while the boxes are hidden.
+    const axles = [{ ...AXLES[0], min_thickness_mm: '1.234', new_thickness_mm: '11.234' }, AXLES[1]] as BrakeAxle[]
     // A trailer's axle can have no brakes.
     render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={vi.fn()} noBrakesAllowed />)
     fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'brakes.none' })[0])
@@ -336,6 +336,24 @@ describe('brake drawers: text kept for boxes a refresh hid', () => {
     save()
 
     await vi.waitFor(() => expect(axleMock).toHaveBeenCalledTimes(1))
-    expect(axleMock.mock.calls[0][0]).toMatchObject({ axle: 'front', brake_type: 'none', min_thickness_mm: 1.234 })
+    expect(axleMock.mock.calls[0][0]).toMatchObject({
+      axle: 'front',
+      brake_type: 'none',
+      min_thickness_mm: 1.234,
+      new_thickness_mm: 11.234,
+    })
+  })
+
+  it('Axle setup: a no-brakes axle with a rotor figure still stored has nothing to save after a switch', async () => {
+    // Its limit box is hidden, but the figure the server still holds is in the box's text.
+    const axles = [{ ...AXLES[0], brake_type: 'none', rotor_min_mm: '21.234' }, AXLES[1]] as BrakeAxle[]
+    const onClose = vi.fn()
+    render(<AxleSetupDrawer vin={VIN} axles={axles} open onClose={onClose} noBrakesAllowed />)
+    expect(input('brake-setup-front-limit')).toBeNull()
+    toComma()
+    save()
+
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(axleMock).not.toHaveBeenCalled()
   })
 })

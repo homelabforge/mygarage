@@ -30,7 +30,8 @@ vi.mock('../../../hooks/useUnitPreference', () => ({
   }),
 }))
 
-import MountEventFields, { EMPTY_ODOMETER } from '../MountEventFields'
+import MountEventFields from '../MountEventFields'
+import { EMPTY_ODOMETER } from '../../../utils/odometerField'
 
 describe('MountEventFields Use buttons', () => {
   it('names each Use after the reading it takes', () => {

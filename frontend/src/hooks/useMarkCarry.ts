@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react'
-import { EMPTY_ODOMETER, type OdometerFieldValue } from '@/components/tires/MountEventFields'
+import { EMPTY_ODOMETER, type OdometerFieldValue } from '@/utils/odometerField'
 import { onDecimalMarkChange, type DecimalMark } from '@/constants/i18n'
 import { carryText } from '@/utils/decimalInput'
 
