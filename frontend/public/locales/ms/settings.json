@@ -236,7 +236,9 @@
     "timeSaved": "Format masa disimpan",
     "timeError": "Gagal menyimpan format masa",
     "dateSaved": "Format tarikh disimpan",
-    "dateError": "Gagal menyimpan format tarikh"
+    "dateError": "Gagal menyimpan format tarikh",
+    "numberSaved": "Format nombor disimpan",
+    "numberError": "Gagal menyimpan format nombor"
   },
   "files": {
     "title": "Pengurusan Fail",
@@ -710,6 +712,9 @@
     "label": "Format Tarikh",
     "monthFirst": "Bulan dahulu (10/24/2026)",
     "dayFirst": "Hari dahulu (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Format Nombor"
   },
   "widgetKeys": {
     "createTitle": "Kunci API Baharu",

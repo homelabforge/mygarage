@@ -236,7 +236,9 @@
     "timeSaved": "Zapisano format czasu",
     "timeError": "Nie udało się zapisać formatu czasu",
     "dateSaved": "Zapisano format daty",
-    "dateError": "Nie udało się zapisać formatu daty"
+    "dateError": "Nie udało się zapisać formatu daty",
+    "numberSaved": "Zapisano format liczb",
+    "numberError": "Nie udało się zapisać formatu liczb"
   },
   "files": {
     "title": "Zarządzanie plikami",
@@ -713,6 +715,9 @@
     "label": "Format daty",
     "monthFirst": "Najpierw miesiąc (10/24/2026)",
     "dayFirst": "Najpierw dzień (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Format liczb"
   },
   "widgetKeys": {
     "createTitle": "Nowy klucz API",

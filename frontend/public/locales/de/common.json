@@ -721,6 +721,7 @@
   "ofMax": "{{value}} von {{max}}",
   "numberInput": {
     "readAs": "Gelesen als {{value}}",
+    "groupingHint": "Gelesen als {{value}}. Dezimalzahl gemeint? Ändere das Zahlenformat in den Schnelleinstellungen.",
     "invalidField": "{{field}}: Gib eine gültige Zahl ein"
   },
   "readingSource": {

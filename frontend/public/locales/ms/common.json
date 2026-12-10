@@ -719,6 +719,7 @@
   "ofMax": "{{value}} daripada {{max}}",
   "numberInput": {
     "readAs": "Dibaca sebagai {{value}}",
+    "groupingHint": "Dibaca sebagai {{value}}. Maksud anda perpuluhan? Tukar Format Nombor dalam Tetapan pantas.",
     "invalidField": "{{field}}: masukkan nombor yang sah"
   },
   "readingSource": {

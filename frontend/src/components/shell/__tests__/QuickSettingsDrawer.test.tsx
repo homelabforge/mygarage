@@ -40,6 +40,7 @@ vi.mock('sonner', () => ({ toast: { error: h.toastError } }))
 // are stand-ins, so this file checks only that the drawer hosts them.
 vi.mock('../../settings/UnitPreferencesCard', () => ({ default: () => <div data-testid="pref-units" /> }))
 vi.mock('../../settings/TimeFormatControl', () => ({ default: () => <div data-testid="pref-time" /> }))
+vi.mock('../../settings/NumberFormatControl', () => ({ default: () => <div data-testid="pref-number" /> }))
 vi.mock('../../settings/LanguageControl', () => ({ default: () => <div data-testid="pref-language" /> }))
 vi.mock('../../settings/CurrencyControl', () => ({ default: () => <div data-testid="pref-currency" /> }))
 
@@ -73,7 +74,7 @@ describe('QuickSettingsDrawer', () => {
     // Loaded lazily, on the drawer's first open.
     await screen.findByTestId('pref-units')
 
-    const order = ['pref-units', 'pref-time', 'pref-language', 'pref-currency'].map((id) =>
+    const order = ['pref-units', 'pref-time', 'pref-number', 'pref-language', 'pref-currency'].map((id) =>
       screen.getByTestId(id),
     )
     order.push(screen.getByRole('link', { name: /about/ }))

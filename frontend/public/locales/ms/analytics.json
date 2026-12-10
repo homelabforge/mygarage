@@ -224,6 +224,7 @@
     "dueToday": "Perlu dibuat hari ini",
     "daysCount": "{{count}} hari",
     "pastMileage": "Melepasi perbatuan",
+    "serviceCostByCategory": "Kos Servis mengikut Kategori",
     "costByServiceType": "Kos mengikut Jenis Servis",
     "other": "Lain-lain",
     "total": "Jumlah",

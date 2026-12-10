@@ -224,6 +224,7 @@
     "dueToday": "Срок сегодня",
     "daysCount": "Дней: {{count}}",
     "pastMileage": "Пробег превышен",
+    "serviceCostByCategory": "Затраты на обслуживание по категориям",
     "costByServiceType": "Затраты по типам работ",
     "other": "Прочее",
     "total": "Итого",

@@ -725,6 +725,7 @@
   "ofMax": "{{value}} из {{max}}",
   "numberInput": {
     "readAs": "Читается как {{value}}",
+    "groupingHint": "Читается как {{value}}. Имели в виду десятичную дробь? Измените формат чисел в быстрых настройках.",
     "invalidField": "{{field}}: введите число"
   },
   "readingSource": {

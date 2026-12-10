@@ -224,6 +224,7 @@
     "dueToday": "Termin dziś",
     "daysCount": "{{count}} dn.",
     "pastMileage": "Przekroczony przebieg",
+    "serviceCostByCategory": "Koszty serwisu według kategorii",
     "costByServiceType": "Koszty według rodzaju serwisu",
     "other": "Inne",
     "total": "Razem",

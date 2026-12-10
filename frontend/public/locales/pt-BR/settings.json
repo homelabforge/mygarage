@@ -236,7 +236,9 @@
     "timeSaved": "Formato de hora salvo",
     "timeError": "Erro ao salvar o formato de hora",
     "dateSaved": "Formato de data salvo",
-    "dateError": "Erro ao salvar o formato de data"
+    "dateError": "Erro ao salvar o formato de data",
+    "numberSaved": "Formato de número salvo",
+    "numberError": "Erro ao salvar o formato de número"
   },
   "files": {
     "title": "Gerenciamento de arquivos",
@@ -712,6 +714,9 @@
     "label": "Formato de data",
     "monthFirst": "Mês primeiro (10/24/2026)",
     "dayFirst": "Dia primeiro (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Formato de número"
   },
   "widgetKeys": {
     "createTitle": "Nova chave API",

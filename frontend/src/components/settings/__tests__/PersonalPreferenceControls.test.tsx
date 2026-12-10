@@ -1,5 +1,5 @@
 /**
- * Time and date format, language, currency and dashboard order: each person's own
+ * Time, date and number format, language, currency and dashboard order: each person's own
  * display choices, now in Quick Settings. With an account they save to it (`PUT /auth/me`); without
  * one (auth mode none) they live in this browser's localStorage. A failed save
  * puts the previous choice back.
@@ -45,10 +45,12 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import api from '@/services/api'
 import TimeFormatControl from '../TimeFormatControl'
 import DateFormatControl from '../DateFormatControl'
+import NumberFormatControl from '../NumberFormatControl'
 import LanguageControl from '../LanguageControl'
 import CurrencyControl from '../CurrencyControl'
 import DashboardSortControl from '../DashboardSortControl'
 import { readSortPick, rememberSortPick } from '@/utils/dashboardSort'
+import { toast } from 'sonner'
 
 const mockedPut = vi.mocked(api.put)
 
@@ -211,6 +213,112 @@ describe('DateFormatControl', () => {
     h.language = 'de'
     const { container } = render(<DateFormatControl />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('NumberFormatControl', () => {
+  // Each choice is labelled with what it looks like.
+  const PERIOD = '1,234.56'
+  const COMMA = '1.234,56'
+
+  it("labels each choice with a sample and presses the language's own mark when nothing is saved", () => {
+    render(<NumberFormatControl />)
+    expect(screen.getByRole('group', { name: 'numberFormat.label' })).toBeInTheDocument()
+    expect(pressed(PERIOD)).toBe('true')
+    expect(pressed(COMMA)).toBe('false')
+  })
+
+  it('presses comma for a language that writes a decimal comma', () => {
+    h.language = 'de'
+    render(<NumberFormatControl />)
+    expect(pressed(COMMA)).toBe('true')
+    expect(pressed(PERIOD)).toBe('false')
+  })
+
+  it('is offered in every language, not just English', () => {
+    h.language = 'fr'
+    render(<NumberFormatControl />)
+    expect(screen.getByRole('group', { name: 'numberFormat.label' })).toBeInTheDocument()
+  })
+
+  it("shows the saved choice over the language's own", () => {
+    h.user = { ...h.user, decimal_separator: 'comma' }
+    render(<NumberFormatControl />)
+    expect(pressed(COMMA)).toBe('true')
+  })
+
+  it('saves the choice to the account', async () => {
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: COMMA }))
+
+    expect(mockedPut).toHaveBeenCalledWith('/auth/me', { decimal_separator: 'comma' })
+    expect(h.refreshUser).toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('preferences.numberSaved')
+    expect(pressed(COMMA)).toBe('true')
+  })
+
+  it('keeps the choice in this browser when there is no account, announced like a real storage event', async () => {
+    h.isAuthenticated = false
+    h.user = null
+    const events: StorageEvent[] = []
+    const listen = (event: Event): void => {
+      events.push(event as StorageEvent)
+    }
+    window.addEventListener('storage', listen)
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: COMMA }))
+    window.removeEventListener('storage', listen)
+
+    expect(localStorage.getItem('decimal_separator')).toBe('comma')
+    expect(mockedPut).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0].key).toBe('decimal_separator')
+    expect(events[0].newValue).toBe('comma')
+    expect(events[0].storageArea).toBe(localStorage)
+    expect(pressed(COMMA)).toBe('true')
+  })
+
+  it('follows a change made elsewhere after its own save', async () => {
+    h.isAuthenticated = false
+    h.user = null
+    render(<NumberFormatControl />)
+    await userEvent.click(screen.getByRole('button', { name: COMMA }))
+    expect(pressed(COMMA)).toBe('true')
+
+    changedElsewhere('decimal_separator', 'period')
+
+    expect(pressed(PERIOD)).toBe('true')
+  })
+
+  it('puts the previous choice back when the save fails', async () => {
+    mockedPut.mockRejectedValue(new Error('down'))
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: COMMA }))
+
+    await waitFor(() => expect(pressed(PERIOD)).toBe('true'))
+    expect(toast.error).toHaveBeenCalledWith('preferences.numberError')
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('holds both choices while a save is in flight', async () => {
+    let finish: () => void = () => {}
+    mockedPut.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: {} })
+        })
+    )
+    render(<NumberFormatControl />)
+
+    await userEvent.click(screen.getByRole('button', { name: COMMA }))
+
+    expect(screen.getByRole('button', { name: COMMA })).toBeDisabled()
+    expect(screen.getByRole('button', { name: PERIOD })).toBeDisabled()
+    await act(async () => finish())
+    await waitFor(() => expect(screen.getByRole('button', { name: PERIOD })).toBeEnabled())
   })
 })
 

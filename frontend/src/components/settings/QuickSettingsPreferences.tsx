@@ -1,6 +1,6 @@
 /**
  * This person's own display preferences, as Quick Settings shows them: units,
- * time and date format, language, currency, and the order the dashboard opens in. Each
+ * time, date and number format, language, currency, and the order the dashboard opens in. Each
  * saves to the account, or to this browser when sign-in is off.
  *
  * Its own module so the drawer can load it lazily: the drawer sits in the
@@ -15,6 +15,7 @@ import DashboardSortControl from './DashboardSortControl'
 import DateFormatControl from './DateFormatControl'
 import InspectionAutoScheduleControl from './InspectionAutoScheduleControl'
 import LanguageControl from './LanguageControl'
+import NumberFormatControl from './NumberFormatControl'
 import TimeFormatControl from './TimeFormatControl'
 import UnitPreferencesCard from './UnitPreferencesCard'
 
@@ -24,6 +25,7 @@ export default function QuickSettingsPreferences(): React.ReactElement {
       <UnitPreferencesCard />
       <TimeFormatControl />
       <DateFormatControl />
+      <NumberFormatControl />
       <LanguageControl />
       <CurrencyControl />
       <CountryControl />
