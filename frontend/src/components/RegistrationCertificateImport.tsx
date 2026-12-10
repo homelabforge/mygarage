@@ -217,6 +217,8 @@ export default function RegistrationCertificateImport({
   const taxes = (fields.taxes ?? {}) as Record<string, string>
   const rows = FIELD_ROWS.filter((name) => fields[name] !== null && fields[name] !== undefined && fields[name] !== '')
   const detectedCountry = asCountryCode(parse?.country)
+  // The AI notice, shared by the banner and its status region so they can't drift.
+  const aiNotice = needsAi || aiMissing ? t('registrationImport.aiNotConfigured') : null
 
   return (
     <div className="space-y-4" data-testid="registration-certificate-import">
@@ -224,7 +226,7 @@ export default function RegistrationCertificateImport({
           live region that's already there; first, because space-y adds a
           margin to every child but the last. */}
       <div role="status" className="sr-only">
-        {(needsAi || aiMissing) && t('registrationImport.aiNotConfigured')}
+        {aiNotice}
       </div>
       <p className="text-sm text-text-mute">
         {aiEnabled ? t('registrationImport.hint') : t('registrationImport.aiNotConfiguredHint')}
@@ -278,10 +280,10 @@ export default function RegistrationCertificateImport({
         </label>
       )}
 
-      {(needsAi || aiMissing) && (
+      {aiNotice && (
         <div className="flex items-start gap-2 rounded-panel border border-warning/40 bg-warning/10 p-3 text-sm text-text">
           <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <span>{t('registrationImport.aiNotConfigured')}</span>
+          <span>{aiNotice}</span>
         </div>
       )}
 

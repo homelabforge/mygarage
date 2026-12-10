@@ -250,20 +250,29 @@ export default function SettingsBackupTab() {
 
   const postgresRestoreDisabled = isPostgresBackupTarget(stats)
 
+  // The restore-pending notice's lines, shared by the banner and its status
+  // region so the two can't drift.
+  const pending = stats?.restore_pending
+  const pendingNotice = pending
+    ? {
+        title: t('backupTab.restorePendingTitle'),
+        source: pending.source_backup ?? t('backupTab.restorePendingUnreadable'),
+        staged: pending.staged_at
+          ? t('backupTab.restorePendingBody', { stagedAt: formatDate(pending.staged_at) })
+          : null,
+      }
+    : null
   // Reads out the restore-pending notice. Every reload swaps the tab for its
   // loading screen, so this sits outside the swap: it's already there when the
   // notice's text arrives, whether on load or after a restore is staged.
-  const pending = stats?.restore_pending
   const withPendingStatus = (body: React.ReactElement): React.ReactElement => (
     <>
       <div role="status" className="sr-only">
-        {pending && (
+        {pendingNotice && (
           <>
-            <p>{t('backupTab.restorePendingTitle')}</p>
-            <p>{pending.source_backup ?? t('backupTab.restorePendingUnreadable')}</p>
-            {pending.staged_at && (
-              <p>{t('backupTab.restorePendingBody', { stagedAt: formatDate(pending.staged_at) })}</p>
-            )}
+            <p>{pendingNotice.title}</p>
+            <p>{pendingNotice.source}</p>
+            {pendingNotice.staged && <p>{pendingNotice.staged}</p>}
           </>
         )}
       </div>
@@ -307,20 +316,14 @@ export default function SettingsBackupTab() {
         </div>
       )}
 
-      {stats?.restore_pending && (
+      {pendingNotice && (
         <div data-testid="restore-pending-notice" className="bg-warning-500/10 border border-warning-500 rounded-lg p-4">
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-warning-500 mt-0.5" />
             <div className="flex-1">
-              <h3 className="text-sm font-medium text-warning-500 mb-1">{t('backupTab.restorePendingTitle')}</h3>
-              <p className="text-sm font-mono text-garage-text">
-                {stats.restore_pending.source_backup ?? t('backupTab.restorePendingUnreadable')}
-              </p>
-              {stats.restore_pending.staged_at && (
-                <p className="text-sm text-garage-text-muted">
-                  {t('backupTab.restorePendingBody', { stagedAt: formatDate(stats.restore_pending.staged_at) })}
-                </p>
-              )}
+              <h3 className="text-sm font-medium text-warning-500 mb-1">{pendingNotice.title}</h3>
+              <p className="text-sm font-mono text-garage-text">{pendingNotice.source}</p>
+              {pendingNotice.staged && <p className="text-sm text-garage-text-muted">{pendingNotice.staged}</p>}
             </div>
             <button onClick={handleCancelRestore} className="btn btn-secondary rounded-lg">
               {t('backupTab.cancelRestore')}

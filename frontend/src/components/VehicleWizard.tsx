@@ -404,6 +404,15 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
     handleFormSubmit(onSubmit)()
   }
 
+  // Step 2's certificate notice, shared by the banner and its status region so
+  // they can't drift.
+  const certificateNotice = certificate
+    ? {
+        checkFields: t('registrationImport.checkFields'),
+        chassisRouted: noVin && chassisFromCertificate ? t('registrationImport.chassisRouted') : null,
+      }
+    : null
+
   return (
     <Drawer
       open
@@ -488,10 +497,10 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
         {/* Reads out step 2's certificate notice, which mounts with the step. Kept
             out here so it's already there when its text arrives. */}
         <div role="status" className="sr-only" data-testid="wizard-certificate-status">
-          {currentStep === 2 && certificate && (
+          {currentStep === 2 && certificateNotice && (
             <>
-              <p>{t('registrationImport.checkFields')}</p>
-              {noVin && chassisFromCertificate && <p>{t('registrationImport.chassisRouted')}</p>}
+              <p>{certificateNotice.checkFields}</p>
+              {certificateNotice.chassisRouted && <p>{certificateNotice.chassisRouted}</p>}
             </>
           )}
         </div>
@@ -588,11 +597,11 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
             <h3 className="text-lg font-semibold text-text mb-4">{t('edit.vehicleDetails')}</h3>
 
             {/* Read out by the status region above the steps. */}
-            {certificate && (
+            {certificateNotice && (
               <div className="rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text">
-                {t('registrationImport.checkFields')}
-                {noVin && chassisFromCertificate && (
-                  <span className="mt-1 block">{t('registrationImport.chassisRouted')}</span>
+                {certificateNotice.checkFields}
+                {certificateNotice.chassisRouted && (
+                  <span className="mt-1 block">{certificateNotice.chassisRouted}</span>
                 )}
               </div>
             )}
