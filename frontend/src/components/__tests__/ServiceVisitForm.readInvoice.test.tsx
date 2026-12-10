@@ -521,6 +521,31 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(category(0).value).toBe('Maintenance')
   })
 
+  // An empty saved visit is the only edit that gets here. Blank, the line follows its stored category.
+  it('on a saved visit with no lines, a read with none leaves a blank line that sends no category', async () => {
+    mockedApiGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith('/attachments') ? { attachments: [] } : { usage_unit: 'distance', secondary_usage_enabled: false },
+      })
+    )
+    const visit = { id: 4, vin: VIN, date: '2026-02-10T00:00:00', odometer_km: null, notes: '', line_items: [] }
+    routePosts(() => Promise.resolve({ data: { ...READ, draft: { ...READ.draft, line_items: [] } } }))
+    render(<ServiceVisitForm vin={VIN} visit={visit as never} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+    fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(category(0).value).toBe('')
+    // The description label is tied to its box. A regex, since the label ends in a required star.
+    fireEvent.change(screen.getByLabelText(/lineItemEditor\.misc\.descriptionLabel/), { target: { value: 'Wiper blades' } })
+
+    await waitFor(() => {
+      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+      expect(mockedApiPut).toHaveBeenCalled()
+    })
+    const lines = (mockedApiPut.mock.calls[0][1] as { line_items: Record<string, unknown>[] }).line_items
+    expect(lines.map((line) => [line.id ?? null, line.category])).toEqual([[null, null]])
+  })
+
   it('a tax typed after a read that had none stays when that read is replaced', async () => {
     let reads = 0
     const noTax = (read: typeof READ) => ({ ...read, draft: { ...read.draft, tax_amount: null } })

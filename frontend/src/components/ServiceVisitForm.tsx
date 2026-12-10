@@ -673,9 +673,12 @@ function ServiceVisitForm({
         !last?.tempIds.has(item.tempId) &&
         (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
     )
-    // A visit keeps one line item. With nothing left it's the starting line again, so Maintenance.
+    // A visit keeps one line item. On a new visit that's the starting line again, so Maintenance.
+    // On an edit the saved visit had no lines, so it's blank and follows the visit.
     const lineItems =
-      kept.length + read.length > 0 ? [...kept, ...read] : [createEmptyLineItem(assignTempId(), 'Maintenance')]
+      kept.length + read.length > 0
+        ? [...kept, ...read]
+        : [createEmptyLineItem(assignTempId(), isEdit ? '' : 'Maintenance')]
     // Added to what the form has when it has lines, to the cent; else the invoice's own.
     const combine = (before: number | undefined, added: number): number =>
       kept.length > 0 ? Math.round(((num(before) ?? 0) + added) * 100) / 100 : added
