@@ -12,6 +12,8 @@ import * as ts from 'typescript'
 // (MountEventFields' odometer and hours) are checked by host instead.
 
 const SRC = resolve(__dirname, '..')
+// SettingNumberInput and SupplyUsedPicker's QuantityInput aren't here: they keep
+// their own text and take a number from their host, so it goes when they do.
 const BOXES = new Set(['NumberInput', 'CurrencyInput', 'TreadField'])
 
 // file|value expression -> the state that holds its text and is carried on a
@@ -54,6 +56,13 @@ const DECIDED: Record<string, Decision> = {
     not: 'a field is a number field for good, the condition is the kind switch',
   },
   'components/tabs/SettingsSystemTab.tsx|autoArchiveDays': { carried: 'autoArchiveDays' },
+  'components/TireList.tsx|form.tread_depth_mm': { carried: 'form' },
+  'components/TireList.tsx|form.pressure_kpa': { carried: 'form' },
+  'components/TireList.tsx|form.min_tread_mm': { carried: 'form' },
+  'components/vehicle-detail/TrailerTowPanel.tsx|form.axle_count': { carried: 'form' },
+  "components/livelink/settings/SensorAlerts.tsx|drafts[key] ?? ''": {
+    not: 'the drafts reseed whenever the readings change, and only the readings can empty the list',
+  },
   'components/WindowStickerUpload.tsx|...reviewBoxProps(key, placeholder)': {
     not: 'the ternary is the field kind, which never changes for a key, and the review stays up once a scan seeds it',
   },
@@ -107,17 +116,36 @@ function attribute(sf: ts.SourceFile, element: Element, name: string): string | 
 
 const OVERLAY = /Drawer|Dialog|Modal/
 
+/** Whether `statement` can return, outside any function inside it. */
+function returns(statement: ts.Node): boolean {
+  if (ts.isReturnStatement(statement)) return true
+  if (ts.isFunctionLike(statement)) return false
+  return ts.forEachChild(statement, (child) => returns(child) || undefined) ?? false
+}
+
+/** Whether an open flag is worked out from data: an expression, or a const set to one. */
+function derived(sf: ts.SourceFile, node: ts.Node, open: string): boolean {
+  if (open === 'true') return false
+  if (!/^\w+$/.test(open)) return true
+  return new RegExp(`\\bconst ${open}\\s*=`).test(component(sf, node))
+}
+
 /**
- * Whether a branch, a `&&`/`||`/`??` right side, or an if/case decides if `node`
- * renders. So does a drawer whose `open` is worked out from data (a refresh can
- * close it and open it again without its open handler); one opened by a plain
- * flag or prop only opens through a handler that seeds it.
+ * Whether a branch, a `&&`/`||`/`??` right side, an if/case, or an early return
+ * above it decides if `node` renders. So does a drawer whose open flag is worked
+ * out from data (a refresh can close it and open it again without its open
+ * handler); one opened by a plain flag or prop only opens through a handler
+ * that seeds it.
  */
 function conditioned(sf: ts.SourceFile, node: ts.Node): boolean {
   for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
     if (ts.isJsxElement(parent) && OVERLAY.test(parent.openingElement.tagName.getText(sf))) {
-      const open = attribute(sf, parent.openingElement, 'open')
-      if (open !== undefined && !/^(\w+|true)$/.test(open)) return true
+      const open = attribute(sf, parent.openingElement, 'open') ?? attribute(sf, parent.openingElement, 'isOpen')
+      if (open !== undefined && derived(sf, parent, open)) return true
+    }
+    if (ts.isBlock(parent) && ts.isFunctionLike(parent.parent)) {
+      const before = parent.statements.slice(0, parent.statements.indexOf(child as ts.Statement))
+      if (before.some((statement) => ts.isIfStatement(statement) && returns(statement))) return true
     }
     if (ts.isConditionalExpression(parent) && child !== parent.condition) return true
     if (
@@ -199,10 +227,25 @@ function isCarried(source: string, state: string, value: string): boolean {
   if (hook.test(source)) return true
   const setter = `set${state[0].toUpperCase()}${state.slice(1)}`
   const field = /^\w+\.(\w+)$/.exec(value)?.[1]
-  const moves = field === undefined ? null : new RegExp(`movedTexts\\(|move\\([\\w.]*\\.${field}(\\.typed)?\\)`)
   return callArguments(source, 'useMarkCarry').some((body) =>
-    callArguments(body, setter).some((argument) => moves === null || moves.test(argument))
+    callArguments(body, setter).some((argument) => field === undefined || movesInto(argument, field))
   )
+}
+
+/** Whether a setter's argument moves every text, or writes `field` from its own moved text. */
+function movesInto(argument: string, field: string): boolean {
+  if (/movedTexts\(/.test(argument)) return true
+  const moved = new RegExp(`move\\([\\w.]*\\.${field}(\\.typed)?\\)`)
+  const sf = ts.createSourceFile('carry.ts', `(${argument})`, ts.ScriptTarget.Latest, true)
+  let found = false
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAssignment(node) && node.name.getText(sf) === field && moved.test(node.initializer.getText(sf))) {
+      found = true
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found
 }
 
 describe('a number box that can be hidden keeps its text on a Number format switch', () => {
@@ -212,8 +255,11 @@ describe('a number box that can be hidden keeps its text on a Number format swit
 
   it('spots one', () => {
     const sample = [
-      'function F() {',
+      'function E() {',
       '  if (mode === "a") return <NumberInput value={early} />',
+      '  return <NumberInput value={afterEarly} />',
+      '}',
+      'function F() {',
       '  return (',
       '    <div>',
       '      {open && (',
@@ -239,12 +285,29 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       '      <Drawer open={drawerOpen}>',
       '        <NumberInput value={flagged} />',
       '      </Drawer>',
+      '      <FormModalWrapper isOpen={worked}>',
+      '        <NumberInput value={viaConst} />',
+      '      </FormModalWrapper>',
       '    </div>',
       '  )',
+      '}',
+      'function G({ shown }) {',
+      '  const [text, setText] = useState("")',
+      '  if (!shown) return null',
+      '  return <NumberInput value={afterReturn} />',
+      '}',
+      'function I() {',
+      '  if (ready) rows.forEach((row) => { return row })',
+      '  return <NumberInput value={callbackReturn} />',
+      '}',
+      'function H() {',
+      '  const worked = picked !== null',
+      '  return <FormModalWrapper isOpen={worked}><NumberInput value={derivedFlag} /></FormModalWrapper>',
       '}',
     ].join('\n')
     expect(conditionedBoxes('f.tsx', sample).map((box) => box.key)).toEqual([
       'f.tsx|early',
+      'f.tsx|afterEarly',
       'f.tsx|text',
       'f.tsx|sameLine',
       'f.tsx|inlineYes',
@@ -253,6 +316,8 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       'f.tsx|texts[row.id]',
       'f.tsx|...boxProps(key)',
       'f.tsx|picked',
+      'f.tsx|afterReturn',
+      'f.tsx|derivedFlag',
     ])
   })
 
@@ -279,6 +344,8 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       'const [all, setAll] = useState(seed)',
       'const [other, setOther] = useState(seed)',
       'useMarkCarry((move) => { setAll((prev) => prev); setOther((prev) => movedTexts(prev, move)) })',
+      'const [box, setBox] = useState(seed)',
+      'useMarkCarry((move) => setBox((prev) => ({ ...prev, b: move(prev.a), a: prev.a })))',
     ].join('\n')
     expect(isCarried(source, 'text', 'text')).toBe(true)
     expect(isCarried(source, 'hours', 'hours.text')).toBe(true)
@@ -288,6 +355,8 @@ describe('a number box that can be hidden keeps its text on a Number format swit
     // movedTexts in the same carry, but for another state.
     expect(isCarried(source, 'all', 'all.x')).toBe(false)
     expect(isCarried(source, 'other', 'other.x')).toBe(true)
+    // a's moved text written into b leaves a as it was.
+    expect(isCarried(source, 'box', 'box.a')).toBe(false)
   })
 
   it('no decision is left over from a box that is gone', () => {

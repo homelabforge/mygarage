@@ -367,10 +367,14 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const [editingReading, setEditingReading] = useState<TireReading | null>(null)
   const [addingPeriod, setAddingPeriod] = useState(false)
   const [form, setForm] = useState<TireFormState>(() => seedTireForm(null, null))
-  // Picking storage hides the mount boxes while their text stays in the form.
+  // Picking storage hides the mount boxes while their text stays in the form, and
+  // the list's early returns would take the whole drawer with them.
   useMarkCarry((move) =>
     setForm((prev) => ({
       ...prev,
+      tread_depth_mm: move(prev.tread_depth_mm),
+      pressure_kpa: move(prev.pressure_kpa),
+      min_tread_mm: move(prev.min_tread_mm),
       mounted_odometer_km: { ...prev.mounted_odometer_km, typed: move(prev.mounted_odometer_km.typed) },
       mounted_hours: move(prev.mounted_hours),
     }))

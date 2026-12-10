@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { onlineManager } from '@tanstack/react-query'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
@@ -570,6 +570,179 @@ describe('AuthContext reads a null /auth/me as nobody', () => {
 
     expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
     expect(screen.getByTestId('username')).toHaveTextContent('none')
+  })
+})
+
+// #332 review R2: the order /auth/me reads answer in, at boot and around a login.
+describe('AuthContext and /auth/me reads that cross', () => {
+  const settings = (mode: string): { data: { settings: { key: string; value: string }[] } } => ({
+    data: { settings: [{ key: 'auth_mode', value: mode }] },
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  // Codex R2-H1: an older boot read that's dropped mustn't end loading while the
+  // newer one is still claiming the offline copies, or a protected page sees
+  // nobody signed in and bounces to /login.
+  it("keeps loading until the newest read's user is set", async () => {
+    // Someone else's copies, so the claim has a sweep to wait on.
+    localStorage.setItem(MARKER, '1')
+    const answers: ((value: unknown) => void)[] = []
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+      return Promise.reject(new Error('Not found'))
+    })
+    // Every committed render's loading and user, so a moment with neither shows up.
+    const seen: string[] = []
+    function Probe(): ReactElement {
+      const { loading, user, refreshUser } = useAuth()
+      useEffect(() => {
+        seen.push(`${loading}|${user?.username ?? 'none'}`)
+      })
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(answers).toHaveLength(1))
+    act(() => screen.getByText('Reload').click())
+    await waitFor(() => expect(answers).toHaveLength(2))
+
+    await act(async () => {
+      answers[1]({ data: { id: 2, username: 'bob', is_admin: false } })
+      answers[0]({ data: { id: 2, username: 'bob', is_admin: false } })
+    })
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('bob'))
+    expect(seen).not.toContain('false|none')
+  })
+
+  // Codex R2-H1: an older read that landed first can still be claiming the
+  // offline copies when a newer one lands. Only the newest gets to set the user.
+  it("doesn't let an older read's user land over a newer one's", async () => {
+    // User 1's copies: the older read (user 2) has a sweep to wait on, the newer doesn't.
+    localStorage.setItem(MARKER, '1')
+    const answers: ((value: unknown) => void)[] = []
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+      return Promise.reject(new Error('Not found'))
+    })
+    function Probe(): ReactElement {
+      const { user, refreshUser } = useAuth()
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(answers).toHaveLength(1))
+    act(() => screen.getByText('Reload').click())
+    await waitFor(() => expect(answers).toHaveLength(2))
+
+    await act(async () => {
+      answers[0]({ data: { id: 2, username: 'bob', is_admin: false } })
+      answers[1]({ data: { id: 1, username: 'alice', is_admin: false } })
+    })
+    await act(async () => {})
+
+    expect(screen.getByTestId('who')).toHaveTextContent('alice')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+  })
+
+  // Codex R2-M1 / Fable F-4: a null read means sign-in got turned off. The
+  // account that was showing goes as soon as the settings say so.
+  it('lets go of the account when a reload finds sign-in turned off', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return Promise.resolve({ data: { id: 1, username: 'alice', email: 'a@test.com', is_admin: true } })
+      return Promise.reject(new Error('Not found'))
+    })
+    function Probe(): ReactElement {
+      const { user, authMode, refreshUser } = useAuth()
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <span data-testid="mode">{authMode}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('alice'))
+    // Sign-in goes off between the reload's settings read and its user read.
+    let off = false
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings(off ? 'none' : 'local'))
+      if (url === '/auth/me') {
+        off = true
+        return Promise.resolve({ data: null })
+      }
+      return Promise.reject(new Error('Not found'))
+    })
+
+    act(() => screen.getByText('Reload').click())
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('none'))
+    expect(screen.getByTestId('mode')).toHaveTextContent('none')
+  })
+
+  // Fable F-3: boot's read can still be out when a form login finishes. Its 401
+  // is about the session before the login, so it can't sign the new one out.
+  it("doesn't sign a fresh login out with boot's late 401", async () => {
+    let rejectBoot: (reason: unknown) => void = () => {}
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((_, reject) => (rejectBoot = reject))
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me'))
+    const bootRejecter = rejectBoot
+    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    vi.mocked(getCSRFToken).mockReturnValue('c')
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/auth/me'
+        ? Promise.resolve({ data: { id: 3, username: 'carol', is_admin: false } })
+        : Promise.resolve(settings('local'))
+    )
+    await act(async () => {
+      screen.getByText('Login').click()
+    })
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('carol'))
+
+    await act(async () => {
+      bootRejecter({ response: { status: 401 } })
+    })
+
+    expect(screen.getByTestId('username')).toHaveTextContent('carol')
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
   })
 })
 

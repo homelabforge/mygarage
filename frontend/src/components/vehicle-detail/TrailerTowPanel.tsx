@@ -13,6 +13,7 @@ import type { TrailerDetails, Vehicle } from '../../types/vehicle'
 import { parseDecimalInput } from '../../utils/decimalInput'
 import { getActiveDecimalMark } from '@/constants/i18n'
 import { identifierValue, vinForDisplay } from '../../utils/vehicleIdentifier'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 interface TrailerTowPanelProps {
   vehicle: Vehicle
@@ -56,6 +57,8 @@ export default function TrailerTowPanel({ vehicle, onVehicleUpdated }: TrailerTo
     axle_count: '',
     tow_vehicle_vin: '',
   })
+  // A reload shows the loading card instead of the drawer, and the axle count stays here.
+  useMarkCarry((move) => setForm((prev) => ({ ...prev, axle_count: move(prev.axle_count) })))
 
   const load = useCallback(async () => {
     setLoading(true)

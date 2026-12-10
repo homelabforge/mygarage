@@ -395,26 +395,31 @@ describe("ServiceVisitForm: an edit and a meter the vehicle doesn't track", () =
         },
       ],
     }) as unknown as ServiceVisit
-  const editWith = async (vehicle: Record<string, unknown>): Promise<Record<string, unknown>> => {
+  // `shows` is the box only this vehicle's answer brings up, so the submit waits for it.
+  const editWith = async (
+    vehicle: Record<string, unknown>,
+    shows: () => HTMLInputElement | null
+  ): Promise<Record<string, unknown>> => {
     vi.clearAllMocks()
     mockedApiPut.mockResolvedValue({ data: {} })
     mockedApiGet.mockResolvedValue({ data: vehicle })
     render(<ServiceVisitForm {...DEFAULT_PROPS} visit={storedVisit()} />)
-    await waitFor(() => expect(odometerInput() ?? engineHoursInput()).toBeInTheDocument())
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    await waitFor(() => expect(shows()).toBeInTheDocument())
     fireEvent.submit(document.querySelector('form') as HTMLFormElement)
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
     return mockedApiPut.mock.calls.at(-1)?.[1] as Record<string, unknown>
   }
 
   it('sends the odometer it shows and leaves the hours out', async () => {
-    const body = await editWith({ usage_unit: 'distance', secondary_usage_enabled: false })
+    const body = await editWith({ usage_unit: 'distance', secondary_usage_enabled: false }, odometerInput)
     expect(engineHoursInput()).toBeNull()
     expect(body).toHaveProperty('odometer_km', 1000)
     expect(body).not.toHaveProperty('engine_hours')
   })
 
   it('sends the hours it shows and leaves the odometer out', async () => {
-    const body = await editWith({ usage_unit: 'hours', secondary_usage_enabled: false })
+    const body = await editWith({ usage_unit: 'hours', secondary_usage_enabled: false }, engineHoursInput)
     expect(odometerInput()).toBeNull()
     expect(body).toHaveProperty('engine_hours', 640.5)
     expect(body).not.toHaveProperty('odometer_km')

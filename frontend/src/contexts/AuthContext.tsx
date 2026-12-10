@@ -214,9 +214,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const saveOrderRef = useRef(0)
   const savedFieldsRef = useRef(new Map<string, { order: number; id: number; field: keyof User; value: User[keyof User] }>())
   // Every /auth/me read gets a place in line when it goes out. One that answers
-  // after a newer one already did is old news.
+  // after a newer one already did is old news. `meSettlingRef` is the newest
+  // answer's work (setting its user), which an older one waits for.
   const meOrderRef = useRef(0)
   const meLandedRef = useRef(0)
+  const meSettlingRef = useRef<Promise<void> | null>(null)
+  // Defined further down, and it calls back in here, so it's reached through this.
+  const refreshPublicSettingsRef = useRef<() => Promise<void>>(async () => {})
   const lastPublicRefreshRef = useRef(0)
   const [householdTimeZone, setHouseholdTimeZoneState] = useState<string | null>(null)
 
@@ -288,25 +292,42 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       return
     }
 
+    const place = ++meOrderRef.current
     try {
-      const place = ++meOrderRef.current
       const since = saveOrderRef.current
       const response = await api.get<User | null>('/auth/me')
-      if (place < meLandedRef.current) return
-      meLandedRef.current = place
-      // Null is sign-in turned off while this was out. The next settings read sorts that out.
-      if (response.data == null) return
-      const loaded: User = { ...response.data }
-      // A save that landed while this was out wins over what the server sent.
-      for (const saved of savedFieldsRef.current.values()) {
-        if (saved.order > since && saved.id === loaded.id) Object.assign(loaded, { [saved.field]: saved.value })
+      // Waits for the newer one's user, so loading can't end with nobody set.
+      if (place < meLandedRef.current) {
+        await meSettlingRef.current
+        return
       }
-      // Claimed before the check below, so the await can't sneak past it.
-      // Sign-in got turned off while this was out, so there's no one to show.
-      await adoptUser(analyticsCacheOwner(mode, loaded.id), loaded, gen, () => authModeRef.current !== 'none')
+      meLandedRef.current = place
+      let settling: Promise<void>
+      if (response.data == null) {
+        // Null is sign-in turned off while this was out. Once the settings say
+        // so, the mode-none path above lets go of the account.
+        settling = refreshPublicSettingsRef.current()
+      } else {
+        const loaded: User = { ...response.data }
+        // A save that landed while this was out wins over what the server sent.
+        for (const saved of savedFieldsRef.current.values()) {
+          if (saved.order > since && saved.id === loaded.id) Object.assign(loaded, { [saved.field]: saved.value })
+        }
+        // Claimed before the check, so the await can't sneak past it. Sign-in got
+        // turned off, or a newer read answered, while it was out: nothing to show.
+        settling = adoptUser(
+          analyticsCacheOwner(mode, loaded.id),
+          loaded,
+          gen,
+          () => authModeRef.current !== 'none' && meLandedRef.current === place,
+        )
+      }
+      meSettlingRef.current = settling
+      await settling
     } catch (error: unknown) {
       const err = error as { response?: { status?: number } }
-      if (err.response?.status === 401) {
+      // A newer read (a form login's, say) answered for a newer session.
+      if (err.response?.status === 401 && place > meLandedRef.current) {
         // Cookie expired or invalid
         setUser(null)
         setToken(null)
@@ -391,6 +412,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }
   }, [applyPublicSettings, loadUserFor, pendingQueryRead, queryClient])
 
+  useEffect(() => {
+    refreshPublicSettingsRef.current = refreshPublicSettings
+  }, [refreshPublicSettings])
+
   // Another client (or a restore) can change the household zone while this
   // tab sits in the background: refetch when the document becomes visible,
   // at most once per 60 seconds (plan 4.5.1).
@@ -450,7 +475,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     // Token state updated for backward compatibility
     setToken(newToken)
 
-    // Load user info — retry once if cookie isn't available yet
+    // Load user info, and retry once if the cookie isn't there yet. It takes a
+    // place in line, so a read from before the login can't answer over it.
+    const place = ++meOrderRef.current
     let loadedUser: User
     try {
       const userResponse = await api.get('/auth/me')
@@ -461,6 +488,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       const userResponse = await api.get('/auth/me')
       loadedUser = userResponse.data
     }
+    meLandedRef.current = Math.max(meLandedRef.current, place)
     // Form login never goes through loadUser, so it claims here.
     await adoptUser(analyticsCacheOwner(authModeRef.current ?? 'local', loadedUser.id), loadedUser, gen)
     return loadedUser
