@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In comma languages, typing `1.000` (a thousand) over a stored `1.0` in vehicle specs or a window sticker review now saves it instead of keeping the old value (#332).
 - Typing text that isn't a number into an insurance premium, a DEF fill level, a spot rental bill's amounts or a new vehicle's year no longer breaks the form (#332).
 - Volumes, hours, file sizes, chart axes and other numbers that ignored your language's decimal mark now use it (#332).
+- Signing in while the app is still loading no longer gets undone by an older session check (#332).
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.

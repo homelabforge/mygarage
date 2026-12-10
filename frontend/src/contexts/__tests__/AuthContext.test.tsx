@@ -27,11 +27,15 @@ vi.mock('../../services/api', () => {
     clearCSRFToken: vi.fn(),
     setApiAuthMode: vi.fn(),
     setAuthStaleHandler: vi.fn(),
+    // AuthContext tags its /auth/me reads and applies the 401 policy itself (#332).
+    AUTH_READ: Symbol('authRead'),
+    SESSION_WRITE_TIMEOUT_MS: 15_000,
+    expireSession: vi.fn(),
   }
 })
 
 // Re-import after mock
-import api, { setCSRFToken, clearCSRFToken, getCSRFToken, setApiAuthMode } from '../../services/api'
+import api, { AUTH_READ, setCSRFToken, clearCSRFToken, getCSRFToken, setApiAuthMode } from '../../services/api'
 import { getHouseholdTimeZone, setHouseholdTimeZone } from '../../constants/i18n'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -220,6 +224,10 @@ describe('AuthContext', () => {
     })
     // Mock getCSRFToken to return the stored token
     vi.mocked(getCSRFToken).mockReturnValue('csrf-abc')
+    // Login reads the settings itself, for the mode (#332)
+    mockedApi.get.mockResolvedValueOnce({
+      data: { settings: [{ key: 'auth_mode', value: 'local' }] },
+    })
     // Mock /auth/me after login
     mockedApi.get.mockResolvedValueOnce({
       data: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
@@ -514,7 +522,8 @@ describe('AuthContext', () => {
 
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/settings/public'))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(mockedApi.get).not.toHaveBeenCalledWith('/auth/me')
+    // By URL: the real call carries a config, so an exact-args check would pass blind.
+    expect(mockedApi.get.mock.calls.map((call: unknown[]) => call[0])).not.toContain('/auth/me')
 
     await act(async () => {
       answerSettings({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
@@ -723,7 +732,7 @@ describe('AuthContext and /auth/me reads that cross', () => {
         <AuthConsumer />
       </AuthProvider>
     )
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me'))
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
     const bootRejecter = rejectBoot
     mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
     vi.mocked(getCSRFToken).mockReturnValue('c')
@@ -1204,10 +1213,11 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     void client.fetchQuery({ ...publicSettingsQuery, staleTime: 0 }).catch(() => {})
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...then a refresh reads the new ones and lands first.
-    answers.push({ rows: NEW })
+    // ...then a refresh reads the new ones and lands first. The mode moved, so
+    // the load it starts takes its own look before acting (#332).
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
     await act(async () => {
@@ -1227,10 +1237,11 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     screen.getByText('reload user').click()
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...then a refresh reads the new ones and lands first.
-    answers.push({ rows: NEW })
+    // ...then a refresh reads the new ones and lands first. The mode moved, so
+    // the load it starts takes its own look before acting (#332).
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
     await act(async () => {
@@ -1241,7 +1252,9 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     expect(meCalls()).toBeGreaterThan(0)
   })
 
-  it('a refreshUser that joins a read older than the last refresh keeps the refresh\'s answer', async () => {
+  // #332: a reload used to join whatever read was out, which could predate a
+  // login. It asks for itself now, and the older read still can't undo it.
+  it("a refreshUser after a refresh asks for itself, and an older read can't undo either", async () => {
     const { client } = await bootOnOld()
 
     // Some page's read goes out with the old settings and stays out...
@@ -1250,16 +1263,17 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     void client.fetchQuery({ ...publicSettingsQuery, staleTime: 0 }).catch(() => {})
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...a refresh reads the new ones and lands...
-    answers.push({ rows: NEW })
+    // ...a refresh reads the new ones and lands, and its load looks again...
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
-    // ...then refreshUser's fetchQuery joins that older read instead of asking.
+    // ...then refreshUser sends its own read instead of joining that older one.
+    answers.push({ rows: NEW })
     screen.getByText('reload user').click()
+    await waitFor(() => expect(publicCalls()).toBe(5))
     await settle()
-    expect(publicCalls()).toBe(3)
 
     await act(async () => {
       older.held?.release()
@@ -1293,8 +1307,9 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     screen.getByText('reload user').click()
     await waitFor(() => expect(meCalls()).toBe(2))
 
-    // ...a refresh finds sign-in off and drops the user...
-    answers.push({ rows: OLD })
+    // ...a refresh finds sign-in off and drops the user (the refresh's read,
+    // then the load's own look before it acts)...
+    answers.push({ rows: OLD }, { rows: OLD })
     screen.getByText('refresh settings').click()
     await waitFor(() =>
       expect(screen.getByTestId('state')).toHaveTextContent('none|none|America/Chicago|US'),
@@ -1378,7 +1393,7 @@ describe('AuthContext claims the offline copies before anyone sees the user', ()
         <Probe />
       </AuthProvider>,
     )
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me'))
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
     expect(localStorage.getItem('vehicle-cache-V1')).toBe('{"owner":1}')
 
     mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })

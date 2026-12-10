@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Car, Lock, AlertCircle, Loader } from 'lucide-react'
 import api, { setCSRFToken } from '../services/api'
-import { useAuth } from '../contexts/AuthContext'
 import { resolvePostLoginRoute } from '../utils/postLoginRedirect'
 import { withBase } from '../utils/basePath'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
@@ -15,7 +14,6 @@ export default function LinkAccount() {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const navigate = useNavigate()
-  const { refreshUser } = useAuth()
   // Read once. The effect below strips the fragment, so a re-read would find nothing.
   const [token] = useState(() => readHashParam('token'))
 
@@ -63,9 +61,6 @@ export default function LinkAccount() {
         setCSRFToken(response.data.csrf_token)
       }
 
-      // Refresh auth context so ProtectedRoute sees the user as authenticated
-      await refreshUser()
-
       // Fetch user to determine mobile redirect target
       let user: { mobile_quick_entry_enabled?: boolean } = {}
       try {
@@ -75,7 +70,9 @@ export default function LinkAccount() {
         // Fall back to dashboard if user fetch fails
       }
 
-      navigate(resolvePostLoginRoute(user), { replace: true })
+      // Full-page load, like OIDCSuccess: the link just set a new session
+      // cookie, and only a fresh boot can't be raced by a read from before it.
+      window.location.href = withBase(resolvePostLoginRoute(user))
     } catch (err) {
       setError(getActionErrorMessage(err, t('linkAccountPage.linkAction')))
     } finally {
