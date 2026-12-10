@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useStatusAnnouncement } from '../../hooks/useStatusAnnouncement'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Dialog } from '../ui'
 
@@ -47,12 +48,16 @@ export default function QuickLoad<T>({ query, title, action, onClose, children }
     onCloseRef.current()
   }, [failed, error, action])
 
+  // The box opens already loading, so it says so through the app's status region;
+  // one that mounts with its text often isn't read out.
+  useStatusAnnouncement(!data && !failed ? t('common:loading') : null)
+
   if (data) return children(data)
   if (failed) return null
   // Closable, since an offline load just sits paused.
   return (
     <Dialog open onClose={onClose} title={title} size="sm" closeLabel={t('common:close')}>
-      <p role="status" className="text-sm text-text-mute">
+      <p className="text-sm text-text-mute">
         {t('common:loading')}
       </p>
     </Dialog>

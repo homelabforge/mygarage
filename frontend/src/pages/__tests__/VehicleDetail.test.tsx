@@ -151,6 +151,8 @@ import { rememberVehicle } from '../../utils/vehicleCache'
 import { IMPERIAL_UNITS, makeUser, makeDetailStats } from '../../__tests__/factories'
 import { withConfirm } from '../../__tests__/confirmHelpers'
 import { installDownloadStubs } from '../../__tests__/downloadStubs'
+import StatusAnnouncer from '../../components/StatusAnnouncer'
+import { announcer } from '../../__tests__/statusAnnouncer'
 import { toast } from 'sonner'
 
 const mockedVehicleService = vi.mocked(vehicleService)
@@ -259,7 +261,27 @@ describe('VehicleDetail', () => {
 
     renderVehicleDetail()
 
-    expect(screen.getByRole('status', { name: 'detail.loading' })).toBeInTheDocument()
+    expect(screen.getByText('detail.loading')).toBeInTheDocument()
+  })
+
+  it('says it is loading through the status region until the vehicle lands', async () => {
+    let resolveVehicle: (vehicle: Vehicle) => void = () => {}
+    mockedVehicleService.get.mockImplementation(
+      () => new Promise<Vehicle>((resolve) => { resolveVehicle = resolve }),
+    )
+    render(<StatusAnnouncer />)
+    const { container } = renderVehicleDetail()
+    const region = announcer()
+    expect(region.textContent).toBe('detail.loading')
+    // The screen keeps its spinner text, but isn't a status region itself.
+    expect(within(container).getByText('detail.loading')).toBeInTheDocument()
+    expect(within(container).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveVehicle(mockVehicle)
+    })
+    expect(await screen.findByText('Test Car')).toBeInTheDocument()
+    expect(region).toBeEmptyDOMElement()
   })
 
   it('renders vehicle info after successful load', async () => {
@@ -657,7 +679,7 @@ describe('VehicleDetail', () => {
       () => new Promise<Vehicle>((resolve) => { resolveVehicle = resolve }),
     )
     renderVehicleDetail('/vehicles/TEST12345678901234?tab=tires')
-    expect(screen.getByRole('status', { name: 'detail.loading' })).toBeInTheDocument()
+    expect(screen.getByText('detail.loading')).toBeInTheDocument()
     // Let the mount effects (the tab param among them) settle with no vehicle.
     await act(async () => {
       await Promise.resolve()
@@ -894,7 +916,7 @@ describe('VehicleDetail', () => {
         : Promise.resolve(noDevice),
     )
     renderAThenB()
-    expect(screen.getByRole('status', { name: 'detail.loading' })).toBeInTheDocument()
+    expect(screen.getByText('detail.loading')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('go B'))
     expect(await screen.findByText('Truck B')).toBeInTheDocument()

@@ -9,7 +9,7 @@
  * and fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
@@ -17,6 +17,7 @@ import { METRIC_UNITS } from '../../__tests__/factories'
 import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 import { deferred } from '../../__tests__/deferred'
 import { readCachedAnalytics } from '../../utils/analyticsCache'
+import { announcer } from '../../__tests__/statusAnnouncer'
 
 vi.mock('recharts', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>
@@ -85,6 +86,7 @@ vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => 'en-US' }))
 
 import api from '../../services/api'
 import Analytics from '../Analytics'
+import StatusAnnouncer from '../../components/StatusAnnouncer'
 
 const mockedApiGet = vi.mocked(api).get
 
@@ -208,7 +210,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     respondWith(baseAnalytics({ distance_unit: 'mi' }))
     renderAt('V1')
 
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByText('vehicle.loading')).toBeInTheDocument()
     expect(await screen.findByText(MI_LINE)).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
 
@@ -216,6 +218,28 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     const paths = requestedPaths()
     expect(paths.filter((p) => p === '/analytics/vehicles/V1')).toHaveLength(1)
     expect(paths.filter((p) => p === '/vehicles/V1')).toHaveLength(0)
+
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
+  })
+
+  it('says it is loading through the status region until the first answer lands', async () => {
+    const answer = deferred<AnalyticsAnswer>()
+    mockedApiGet.mockImplementation((url: string) =>
+      url === '/analytics/vehicles/V1' ? answer.promise : Promise.reject(new Error(`unmocked ${url}`)),
+    )
+    render(<StatusAnnouncer />)
+    const { container } = renderAt('V1')
+    const region = announcer()
+    expect(region.textContent).toBe('vehicle.loadingAria')
+    // The full-page spinner keeps its text, but isn't a status region itself.
+    expect(within(container).getByText('vehicle.loading')).toBeInTheDocument()
+    expect(within(container).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => {
+      answer.resolve({ data: baseAnalytics() })
+    })
+    expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
+    expect(region).toBeEmptyDOMElement()
 
     await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
@@ -256,7 +280,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
     // No full-page spinner left. The anomalies card's own status region stays, empty.
-    expect(screen.queryByRole('status', { name: 'vehicle.loadingAria' })).not.toBeInTheDocument()
+    expect(screen.queryByText('vehicle.loading')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 

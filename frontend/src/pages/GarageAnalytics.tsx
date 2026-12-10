@@ -26,6 +26,7 @@ import { formatCurrencyZero as formatCurrency } from '../utils/formatUtils'
 import { trailingAverage } from '../utils/rollingAverage'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useTimeFormat } from '../hooks/useTimeFormat'
+import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { formatDateTime } from '../utils/parseAPITimestamp'
 import { getActiveDateOrder } from '../constants/i18n'
 import { useAuth } from '../contexts/AuthContext'
@@ -168,10 +169,14 @@ export default function GarageAnalytics() {
     fetchAnalytics()
   }, [t, cacheOwner])
 
+  // The spinner is up from the first render, so it says so through the app's
+  // status region; one that mounts with its text often isn't read out.
+  useStatusAnnouncement(loading ? t('garage.loadingAria') : null)
+
   if (loading) {
     return (
       <div className="container mx-auto px-4 py-8">
-        <div className="flex items-center justify-center py-16" role="status" aria-label={t('garage.loadingAria')}>
+        <div className="flex items-center justify-center py-16">
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
           <span className="sr-only">{t('garage.loading')}</span>
         </div>

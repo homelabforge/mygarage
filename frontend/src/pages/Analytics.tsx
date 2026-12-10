@@ -85,6 +85,7 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useDateLocale } from '../hooks/useDateLocale'
+import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { formatDateForInput } from '@/utils/dateUtils'
 import { getActiveDateLocale, getActiveDateOrder } from '@/constants/i18n'
 
@@ -502,9 +503,13 @@ function AnalyticsContent({
 
   // Only the first load (and a vehicle switch, which remounts) gets the full-page
   // spinner. A window change keeps the page up and shows loading on its own card.
-  if (loading && !analytics) {
+  const fullPageLoading = loading && !analytics
+  // That spinner is up from the first render, so it says so through the app's
+  // status region; one that mounts with its text often isn't read out.
+  useStatusAnnouncement(fullPageLoading ? t('vehicle.loadingAria') : null)
+  if (fullPageLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen" role="status" aria-label={t('vehicle.loadingAria')}>
+      <div className="flex items-center justify-center min-h-screen">
         <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         <span className="sr-only">{t('vehicle.loading')}</span>
       </div>

@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '../../__tests__/test-utils'
+import { act, render, screen, fireEvent, within } from '../../__tests__/test-utils'
+import StatusAnnouncer from '../../components/StatusAnnouncer'
+import { announcer } from '../../__tests__/statusAnnouncer'
+import { deferred } from '../../__tests__/deferred'
 
 const mockGet = vi.fn()
 vi.mock('../../services/api', () => ({
@@ -60,11 +63,24 @@ const SETTINGS_OFF = {
 describe('Dashboard loading/error/retry states', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('shows the loading status region before data resolves', () => {
-    // A never-resolving promise keeps the component in the loading branch.
-    mockGet.mockReturnValue(new Promise(() => {}))
-    render(<Dashboard />)
-    expect(screen.getByRole('status')).toBeInTheDocument()
+  it('says it is loading through the status region until the data lands', async () => {
+    const dashboard = deferred<typeof OK_PAYLOAD>()
+    mockGet.mockImplementation((url: string) =>
+      String(url).includes('settings') ? Promise.resolve(SETTINGS_OFF) : dashboard.promise,
+    )
+    render(<StatusAnnouncer />)
+    const { container } = render(<Dashboard />)
+    const region = announcer()
+    expect(region.textContent).toBe('dashboard.loading')
+    // The screen keeps its spinner text, but isn't a status region itself.
+    expect(within(container).getByText('dashboard.loading')).toBeInTheDocument()
+    expect(within(container).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => {
+      dashboard.resolve(OK_PAYLOAD)
+    })
+    expect(await screen.findByTestId('vehicle-card')).toBeInTheDocument()
+    expect(region).toBeEmptyDOMElement()
   })
 
   it('shows the error state, then recovers when Retry succeeds', async () => {
