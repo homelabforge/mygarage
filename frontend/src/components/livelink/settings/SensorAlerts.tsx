@@ -73,7 +73,8 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
   const headingId = useId()
   const fieldIdPrefix = useId()
   const [drafts, setDrafts] = useState<Drafts>(() => draftsFor(readings))
-  // Fields the user changed. The rest hold the stored number, shown the
+  // Fields the user changed, or a Number format switch handed back in the new
+  // notation (the same number). The rest hold the stored number, shown the
   // reader's way, and it's the stored number that's sent, never their text.
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set())
   const [saveError, setSaveError] = useState<string | null>(null)

@@ -8,9 +8,10 @@
  * exact canonical value it was seeded from rather than a re-conversion of a
  * rounded display.
  *
- * Every field is read when it's typed, in that moment's locale, and the draft
- * keeps the number. So each NumberInput says `parsedOnChange` and its hint
- * keeps that locale too, even if the language changes before the save.
+ * Every field is read when it's typed, in that moment's mark, and the draft
+ * keeps the number. So each NumberInput says `parsedOnChange`: on a Number
+ * format switch it hands the box the same number in the new notation, or reads
+ * text whose "Read as" hint was up the new way.
  */
 
 import { useLayoutEffect, useRef, useState } from 'react'

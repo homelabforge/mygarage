@@ -63,6 +63,7 @@ function SeededForm({ seed }: { seed?: number }): React.JSX.Element {
       <button type="button" onClick={() => setValue('amount', 2.5)}>Fill number</button>
       <button type="button" onClick={() => setValue('amount', '1.779' as never)}>Fill text</button>
       <button type="button" onClick={() => setValue('amount', '45.500' as never)}>Fill padded</button>
+      <button type="button" onClick={() => setValue('amount', '1,234' as never)}>Fill comma text</button>
       <button type="button" onClick={() => reset({ amount: 2.345 })}>Reset</button>
       <button type="submit">Save</button>
     </form>
@@ -470,6 +471,19 @@ describe('D6b: the mark changes with a form open', () => {
     expect(screen.getByLabelText('Quantity')).toHaveValue('12.5')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenLastCalledWith(12.5)
+  })
+
+  it('comma text code wrote under a period ("1,234" = 1234) keeps 1234 after a switch: nobody typed it', async () => {
+    // Fable r2 F-5: only typed text the hint was up for is read the new way.
+    const user = userEvent.setup()
+    render(<SeededForm seed={2.5} />)
+    await user.click(screen.getByRole('button', { name: 'Fill comma text' }))
+    expect(await save(user)).toEqual({ amount: 1234 })
+    switchTo('comma')
+    expect(amount()).toHaveValue('1234')
+    expect(await save(user)).toEqual({ amount: 1234 })
+    await passThrough(user)
+    expect(await save(user)).toEqual({ amount: 1234 })
   })
 
   it('a box that unmounted before the switch is left alone', async () => {

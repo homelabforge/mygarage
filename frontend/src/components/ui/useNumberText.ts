@@ -6,7 +6,7 @@ import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 export interface NumberText {
   /** What the box shows. */
   text: string
-  /** The user's text, from the box's onChange. Once they type, it's theirs. */
+  /** The box's onChange text. Once it's more than the untouched number in today's notation, it's the user's. */
   setText: (text: string) => void
   /** Write a number into the box from code (a reseed, a "Use" button). Null or undefined empties it. */
   write: (n: number | null | undefined) => void

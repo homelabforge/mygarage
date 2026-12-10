@@ -172,4 +172,18 @@ describe('Log Reading on a Number format switch', () => {
     expect(sent.pressure_kpa).toBeCloseTo(32.125 * 6.894757, 1)
     expect(sent.odometer_km).toBeCloseTo(12.345 * 1.609344, 2)
   })
+
+  it('Add Tire: typed pressure "32.125" and mount odometer "12.345" both move to comma notation', () => {
+    // Three corners taken, so the form opens on the free one and shows its mount odometer.
+    list([tire(1, 'FL'), tire(2, 'FR'), tire(3, 'RL')])
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.add'))
+    fireEvent.change(field('tire-pressure'), { target: { value: '32.125' } })
+    fireEvent.change(field('tire-mount-odometer'), { target: { value: '12.345' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(field('tire-pressure').value).toBe('32,125')
+    expect(field('tire-mount-odometer').value).toBe('12,345')
+  })
 })

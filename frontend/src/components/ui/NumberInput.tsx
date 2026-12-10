@@ -203,6 +203,12 @@ function listenForMarkChanges(): void {
         box.value = String(mine.raw)
       } else if (readText(text, mark) === lastRead.get(box)) {
         readWith.set(box, mark)
+      } else if (userText.get(box) !== text) {
+        // Code's text nobody typed (comma text from setValue): the number it stood for, written
+        // again. Blank and unreadable text read the same either way, so this one is a number.
+        const held = lastRead.get(box)
+        if (typeof held === 'number') box.value = String(held)
+        readWith.set(box, mark)
       } else if (groupingReading(text, old) !== null) {
         reread()
       } else {
