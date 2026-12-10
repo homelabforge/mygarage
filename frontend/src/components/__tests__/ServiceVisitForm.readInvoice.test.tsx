@@ -554,10 +554,11 @@ describe('ServiceVisitForm: read invoice', () => {
     // The description label is tied to its box. A regex, since the label ends in a required star.
     fireEvent.change(screen.getByLabelText(/lineItemEditor\.misc\.descriptionLabel/), { target: { value: 'Wiper blades' } })
 
-    await waitFor(() => {
-      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
-      expect(mockedApiPut).toHaveBeenCalled()
-    })
+    // An edit refuses to save until it's hydrated, and the update button says when that is. Then one submit.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common:update' })).toBeEnabled())
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut).toHaveBeenCalledTimes(1)
     const lines = (mockedApiPut.mock.calls[0][1] as { line_items: Record<string, unknown>[] }).line_items
     expect(lines.map((line) => [line.id ?? null, line.category])).toEqual([[null, null]])
   })
