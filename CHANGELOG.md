@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
 - A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
-- A new line on a service visit starts as Maintenance instead of no category.
+- A new service visit's first line starts as Maintenance, and a line you add copies the category of the one above it.
 
 ### Fixed
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
