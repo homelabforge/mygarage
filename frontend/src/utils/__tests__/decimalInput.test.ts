@@ -1,12 +1,14 @@
-import { describe, it, expect } from 'vitest'
-import { parseDecimalInput, localeDecimalSeparator } from '@/utils/decimalInput'
+import { afterEach, describe, it, expect } from 'vitest'
+import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
+import { setActiveDecimalSeparator, type DecimalMark } from '@/constants/i18n'
 
-const val = (raw: string, locale = 'en-US'): number | string => {
-  const r = parseDecimalInput(raw, locale)
+// en wrote '.', pl/de/fr write ','; the parser only ever needed the mark.
+const val = (raw: string, mark: DecimalMark = '.'): number | string => {
+  const r = parseDecimalInput(raw, mark)
   return r.kind === 'value' ? r.value : r.kind
 }
-const amb = (raw: string, locale = 'en-US'): boolean => {
-  const r = parseDecimalInput(raw, locale)
+const amb = (raw: string, mark: DecimalMark = '.'): boolean => {
+  const r = parseDecimalInput(raw, mark)
   return r.kind === 'value' && r.ambiguous
 }
 
@@ -38,12 +40,27 @@ describe('parseDecimalInput', () => {
     expect(val('1,23,456')).toBe('invalid')
   })
 
-  it('resolves the three-digit ambiguity by locale and FLAGS it', () => {
-    expect(val('1,234', 'en-US')).toBe(1234)
-    expect(val('1,234', 'pl-PL')).toBe(1.234)
-    expect(val('12.345', 'de-DE')).toBe(12345)
-    expect(amb('1,234', 'en-US')).toBe(true)
-    expect(amb('12,345', 'pl-PL')).toBe(true)
+  it('resolves the three-digit ambiguity by the decimal mark and FLAGS it', () => {
+    expect(val('1,234', '.')).toBe(1234)
+    expect(val('1,234', ',')).toBe(1.234)
+    expect(val('12.345', ',')).toBe(12345)
+    expect(val('1.234', '.')).toBe(1.234)
+    expect(amb('1,234', '.')).toBe(true)
+    expect(amb('12,345', ',')).toBe(true)
+  })
+
+  it('flags the ambiguous shape whichever reading the mark picked (#332)', () => {
+    // Both readings were valid, so the hint and the box agree it was a choice.
+    expect(parseDecimalInput('1,234', ',')).toStrictEqual({ kind: 'value', value: 1.234, ambiguous: true })
+    expect(parseDecimalInput('1,234', '.')).toStrictEqual({ kind: 'value', value: 1234, ambiguous: true })
+    expect(parseDecimalInput('1.234', ',')).toStrictEqual({ kind: 'value', value: 1234, ambiguous: true })
+    expect(parseDecimalInput('1.779', ',')).toStrictEqual({ kind: 'value', value: 1779, ambiguous: true })
+  })
+
+  it('reads every unambiguous shape the same under either mark', () => {
+    for (const raw of ['528,25', '528.25', '1.234,56', '1,234.56', '1,234,567', '1.234.567', '1,23', '12345,678', '.5', '1,']) {
+      expect(val(raw, ',')).toBe(val(raw, '.'))
+    }
   })
 
   it('is NOT ambiguous when only one reading is well formed', () => {
@@ -93,10 +110,53 @@ describe('parseDecimalInput', () => {
   })
 })
 
-describe('localeDecimalSeparator', () => {
-  it('derives the separator from Intl, not a hardcoded table', () => {
-    expect(localeDecimalSeparator('en-US')).toBe('.')
-    expect(localeDecimalSeparator('pl-PL')).toBe(',')
-    expect(localeDecimalSeparator('de-DE')).toBe(',')
+describe('toInputText', () => {
+  afterEach(() => setActiveDecimalSeparator(null))
+
+  it('writes a number the way the reader types it, with no grouping', () => {
+    expect(toInputText(1.779)).toBe('1.779')
+    expect(toInputText(47318.5)).toBe('47318.5')
+    setActiveDecimalSeparator('comma')
+    expect(toInputText(1.779)).toBe('1,779')
+    expect(toInputText(47318.5)).toBe('47318,5')
+    expect(toInputText(-0.5)).toBe('-0,5')
+    expect(toInputText(2026)).toBe('2026')
+  })
+
+  it('fixes the decimals when asked', () => {
+    expect(toInputText(12.3, 2)).toBe('12.30')
+    expect(toInputText(0.125, 1)).toBe(Number(0.125).toFixed(1))
+    setActiveDecimalSeparator('comma')
+    expect(toInputText(12.3, 2)).toBe('12,30')
+    expect(toInputText(7, 0)).toBe('7')
+  })
+
+  it('drops the binary noise a computed seed carries', () => {
+    expect(toInputText(0.58 * 100)).toBe('58')
+    expect(toInputText(0.1 + 0.2)).toBe('0.3')
+    setActiveDecimalSeparator('comma')
+    expect(toInputText(0.1 + 0.2)).toBe('0,3')
+  })
+
+  it('leaves exponent forms alone, since neither mark reads them back', () => {
+    setActiveDecimalSeparator('comma')
+    expect(toInputText(1.5e-7)).toBe('1.5e-7')
+    expect(toInputText(1e21)).toBe('1e+21')
+  })
+
+  it('reads back as the number it wrote, under either mark', () => {
+    const values = [0, 1, -1, 0.5, 1.779, 47.318, 1234.5678, 0.001, 99999.999, -12.75, 0.1 + 0.2, 57.99999999999999]
+    for (const separator of ['period', 'comma'] as const) {
+      setActiveDecimalSeparator(separator)
+      const mark: DecimalMark = separator === 'comma' ? ',' : '.'
+      for (const n of values) {
+        const back = parseDecimalInput(toInputText(n), mark)
+        expect(back.kind === 'value' && back.value).toBe(Number(n.toPrecision(15)))
+        for (const digits of [0, 1, 2, 3]) {
+          const fixed = parseDecimalInput(toInputText(n, digits), mark)
+          expect(fixed.kind === 'value' && fixed.value).toBe(Number(n.toFixed(digits)))
+        }
+      }
+    }
   })
 })

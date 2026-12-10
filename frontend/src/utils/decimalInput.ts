@@ -14,8 +14,7 @@
  * input on save.
  */
 
-import { getActiveLocale } from '@/constants/i18n'
-import { localeDecimalMark } from './numberFormatCache'
+import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
 
 export type DecimalParseResult =
   | { kind: 'empty' }
@@ -38,11 +37,19 @@ const NON_NUMERIC = /[^\d.,+-]/g
 const groupingWellFormed = (parts: string[]): boolean =>
   parts[0] !== '' && parts[0].length <= 3 && parts.slice(1).every(p => p.length === 3)
 
-// Moved to numberFormatCache, the one place that builds Intl formatters. The
-// old name stays until the parser takes a mark instead of a locale (#332).
-export { localeDecimalMark as localeDecimalSeparator }
-
-export function parseDecimalInput(raw: string, locale: string): DecimalParseResult {
+/**
+ * Read what someone typed into a number box.
+ *
+ * Only one shape needs to know the reader's decimal mark: one separator with
+ * exactly three digits after it ("1,234"), which is a decimal or a thousands
+ * group depending on who typed it. Everything else reads the same either way.
+ *
+ * @param raw The box's text.
+ * @param mark The reader's decimal mark (`getActiveDecimalMark()`).
+ * @returns The number, or why there isn't one. `ambiguous` means both readings
+ *   were valid and the mark picked one.
+ */
+export function parseDecimalInput(raw: string, mark: DecimalMark): DecimalParseResult {
   if (typeof raw !== 'string') return { kind: 'invalid' }
 
   const trimmed = raw.trim()
@@ -102,8 +109,7 @@ export function parseDecimalInput(raw: string, locale: string): DecimalParseResu
       if (groupingReadingValid) {
         // Both readings are legal, so this is the ambiguous shape.
         ambiguous = true
-        normalized =
-          localeDecimalMark(locale) === separator ? parts.join('.') : parts.join('')
+        normalized = mark === separator ? parts.join('.') : parts.join('')
       } else {
         normalized = parts.join('.')
       }
@@ -126,7 +132,7 @@ export function parseDecimalInput(raw: string, locale: string): DecimalParseResu
  * calls `parseDecimalInput` itself.
  */
 export function parseOptionalDecimal(raw: string): number | undefined {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  const result = parseDecimalInput(raw, getActiveDecimalMark())
   return result.kind === 'value' ? result.value : undefined
 }
 
@@ -136,7 +142,7 @@ export function parseOptionalDecimal(raw: string): number | undefined {
  * instead of the entry quietly going away.
  */
 export function readTypedNumber(raw: string): number | undefined {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  const result = parseDecimalInput(raw, getActiveDecimalMark())
   if (result.kind === 'empty') return undefined
   return result.kind === 'value' ? result.value : Number.NaN
 }
@@ -147,7 +153,7 @@ export function readTypedNumber(raw: string): number | undefined {
  * before the save or that text quietly saves as blank.
  */
 export function numberFromField(raw: string): number | null {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  const result = parseDecimalInput(raw, getActiveDecimalMark())
   return result.kind === 'value' ? result.value : null
 }
 
@@ -157,6 +163,25 @@ export type LabelledNumberText = readonly [label: string, text: string | false]
 /** The label of the first box holding text that isn't a number. Blank is fine. */
 export function firstUnreadable(fields: readonly LabelledNumberText[]): string | undefined {
   return fields.find(
-    ([, text]) => text !== false && parseDecimalInput(text, getActiveLocale()).kind === 'invalid'
+    ([, text]) => text !== false && parseDecimalInput(text, getActiveDecimalMark()).kind === 'invalid'
   )?.[0]
+}
+
+/**
+ * A number as the reader would type it into a box: their decimal mark, no
+ * grouping. Code writes boxes with this so a German edit form shows `1,779`
+ * and reads it back as 1.779, not 1779.
+ *
+ * Without `digits` it rounds to 15 significant digits first, so a computed
+ * seed shows `58` rather than `57.99999999999999`. Exponent forms (`1.5e-7`)
+ * come back as `String(n)`: no box holds one and neither mark reads it back.
+ *
+ * @param n The number.
+ * @param digits Fixed decimals, like `toFixed`.
+ * @returns The box text.
+ */
+export function toInputText(n: number, digits?: number): string {
+  const text = digits === undefined ? String(Number(n.toPrecision(15))) : n.toFixed(digits)
+  if (/e/i.test(text)) return String(n)
+  return getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
 }

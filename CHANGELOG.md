@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - On a phone, opening a form no longer opens the date picker or the keyboard by itself; on iOS the picker opened off the side of the screen (#332).
+- The "Read as" hint under a number box shows the number it read without separators, and says where to change the decimal mark (#332).
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.

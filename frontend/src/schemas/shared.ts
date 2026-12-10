@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { TFunction } from 'i18next'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import type { UnitSet } from '@/types/units'
 import { parseDecimalInput } from '@/utils/decimalInput'
 import { priceOverCanonicalMax, type PriceBasis } from '@/utils/decimalSafe'
@@ -310,7 +310,7 @@ export const moneyError = (t: TFunction, value: unknown): string | undefined => 
  * isn't a number is invalid rather than dropped.
  */
 export const moneyTextError = (t: TFunction, raw: string): string | undefined => {
-  const parsed = parseDecimalInput(raw, getActiveLocale())
+  const parsed = parseDecimalInput(raw, getActiveDecimalMark())
   if (parsed.kind === 'empty') return undefined
   return moneyError(t, parsed.kind === 'value' ? parsed.value : INVALID_NUMBER)
 }

@@ -54,7 +54,7 @@ describe('TreadField: the read-as hint agrees with the gauge reading', () => {
     setActiveLocale('de')
     render(<Harness />)
     fireEvent.change(field(), { target: { value: '1.346' } })
-    // 1346, grouped the German way.
-    expect(readAs()).toBe('Read as 1.346')
+    // 1346, as a plain integer so it can't look like what was typed.
+    expect(readAs()).toBe('Read as 1346. Meant a decimal? Change Number format in Quick settings.')
   })
 })

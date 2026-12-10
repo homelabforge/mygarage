@@ -9,9 +9,8 @@ import type {
   UseFormRegisterReturn,
 } from 'react-hook-form'
 import Input from './Input'
-import { getActiveLocale } from '@/constants/i18n'
-import { localeDecimalSeparator, parseDecimalInput } from '@/utils/decimalInput'
-import { formatAtPrecision } from '@/utils/unitFormat'
+import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
+import { parseDecimalInput } from '@/utils/decimalInput'
 import { INVALID_NUMBER } from '@/schemas/shared'
 
 interface NumberInputProps extends Omit<ComponentProps<typeof Input>, 'type' | 'inputMode'> {
@@ -19,7 +18,7 @@ interface NumberInputProps extends Omit<ComponentProps<typeof Input>, 'type' | '
   ambiguityHint?: string
   /**
    * A controlled caller that parses each change and keeps the number, instead
-   * of parsing its text at save. The hint then reads in the locale of that change.
+   * of parsing its text at save. The hint then reads with the decimal mark of that change.
    */
   parsedOnChange?: boolean
 }
@@ -29,16 +28,16 @@ export const OVERWRITE_CHECK_MS = 250
 
 /**
  * The value the user's text was read as, but only when that's the 1000x
- * reading: one separator and three digits after it, and this locale writes its
- * decimal point with the other character, so it was taken as grouping.
+ * reading: one separator and three digits after it, and the reader's decimal
+ * mark is the other character, so it was taken as grouping.
  */
-function groupingReading(text: string, locale: string): number | null {
-  const result = parseDecimalInput(text, locale)
+function groupingReading(text: string, mark: DecimalMark): number | null {
+  const result = parseDecimalInput(text, mark)
   // Zero reads the same either way, so there's nothing to warn about.
   if (result.kind !== 'value' || !result.ambiguous || result.value === 0) return null
   // The ambiguous shape has exactly one separator, so whichever is in the text is it.
   const separator = text.includes(',') ? ',' : '.'
-  return localeDecimalSeparator(locale) === separator ? null : result.value
+  return mark === separator ? null : result.value
 }
 
 /**
@@ -50,6 +49,9 @@ const userText = new WeakMap<HTMLInputElement, string | null>()
 
 /** Per form (keyed on `register`, stable for a form's life): the box each field name is in now. */
 const boxes = new WeakMap<object, Map<string, HTMLInputElement>>()
+
+/** The decimal mark each registerDecimal box's text was last read with, for its hint. */
+const readWith = new WeakMap<HTMLInputElement, DecimalMark>()
 
 /** The unreadable text each box last held, so a moved row keeps its own. */
 const unreadableText = new WeakMap<HTMLInputElement, string>()
@@ -123,8 +125,8 @@ function guardAgainstSymbol(box: HTMLInputElement): void {
  * A number the form writes (defaultValues, reset, setValue) lands in the box as
  * `String(n)`, JS notation, so "1.234" in de is 1.234, not what a German typed.
  * So the box remembers what the user's last change event left in it. Text that
- * isn't that was written by code and reads back as a JS number, in any
- * language; text that is reads in the user's locale. Blurring an untouched
+ * isn't that was written by code and reads back as a JS number, whatever the
+ * decimal mark; text that is reads with the reader's mark. Blurring an untouched
  * edit field can't turn a 1.799 price into 1799.
  */
 export function registerDecimal<T extends FieldValues>(
@@ -154,14 +156,16 @@ export function registerDecimal<T extends FieldValues>(
         const written = Number(text)
         if (text !== '' && String(written) === text) return written
       }
-      const result = parseDecimalInput(text, getActiveLocale())
+      const mark = getActiveDecimalMark()
+      if (box !== undefined) readWith.set(box, mark)
+      const result = parseDecimalInput(text, mark)
       if (result.kind === 'invalid') {
         if (box !== undefined) unreadableText.set(box, text)
         return INVALID_NUMBER
       }
       if (box !== undefined) unreadableText.delete(box)
       if (result.kind === 'empty') return undefined
-      // RHF keeps this until the next change or blur, read in the locale of that moment.
+      // RHF keeps this until the next change or blur, read with the mark of that moment.
       // NumberInput's hint stamps the same moments so it reads the text the same way.
       return result.value
     },
@@ -216,11 +220,11 @@ function codeWroteOver(box: HTMLInputElement, typed: string): boolean | null {
  * It keys off the typed text, so a default nobody touched stays quiet.
  *
  * The hint reads the text the way its owner does. A registerDecimal field is
- * parsed by RHF on change and blur and cached, so a language switch after
- * typing doesn't move it: the hint keeps the locale of that last change or
- * blur. A controlled caller holds the text and parses it at save (or render)
- * in whatever language is active, so its hint follows the active language,
- * unless it says `parsedOnChange`, which reads like registerDecimal minus the blur.
+ * parsed by RHF on change and blur and cached, so a mark change after typing
+ * doesn't move it: the hint keeps the mark that box was last read with. A
+ * controlled caller holds the text and parses it at save (or render) with
+ * whatever mark is active, so its hint follows the live mark, unless it says
+ * `parsedOnChange`, which reads like registerDecimal minus the blur.
  */
 export default function NumberInput({
   mono = true,
@@ -234,36 +238,42 @@ export default function NumberInput({
 }: NumberInputProps) {
   const { t } = useTranslation('common')
   const fallbackId = useId()
-  // What was typed, and the locale it was typed (or last blurred) under.
-  const [typed, setTyped] = useState<{ text: string; locale: string } | null>(null)
+  // What was typed, the box it's in, and the mark it was typed (or last blurred) under.
+  const [typed, setTyped] = useState<{ text: string; mark: DecimalMark; box: HTMLInputElement } | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const controlled = rest.value !== undefined
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
     // Grabbed from the event so the caller's ref (RHF's register) goes through untouched.
     inputRef.current = event.currentTarget
-    setTyped({ text: event.currentTarget.value, locale: getActiveLocale() })
+    setTyped({ text: event.currentTarget.value, mark: getActiveDecimalMark(), box: event.currentTarget })
     onChange?.(event)
   }
 
   const handleBlur = (event: FocusEvent<HTMLInputElement>): void => {
-    // RHF re-reads the box on blur too, so restamp with the locale it'll use.
+    // RHF re-reads the box on blur too, so restamp with the mark it'll use.
     if (!controlled) {
-      const locale = getActiveLocale()
-      setTyped(prev => (prev === null || prev.locale === locale ? prev : { ...prev, locale }))
+      const mark = getActiveDecimalMark()
+      setTyped(prev => (prev === null || prev.mark === mark ? prev : { ...prev, mark }))
     }
     onBlur?.(event)
   }
 
   // A controlled caller's value wins, but only while it's still what was typed.
   const current = typed !== null && (!controlled || rest.value === typed.text) ? typed : null
-  // RHF (or a parsedOnChange caller) already parsed it under the stamp; anyone else parses in today's language.
-  const reading = current?.text
-    ? groupingReading(current.text, controlled && !parsedOnChange ? getActiveLocale() : current.locale)
-    : null
+  // RHF (or a parsedOnChange caller) already parsed it under the stamp; anyone else parses with today's mark.
+  const mark = !current
+    ? null
+    : controlled
+      ? parsedOnChange
+        ? current.mark
+        : getActiveDecimalMark()
+      : (readWith.get(current.box) ?? current.mark)
+  const reading = current?.text && mark !== null ? groupingReading(current.text, mark) : null
+  // A plain integer, so the hint can't look like the "1,234" that was typed.
   const hint =
     ambiguityHint ??
-    (reading === null ? undefined : t('numberInput.readAs', { value: formatAtPrecision(reading, 0) }))
+    (reading === null ? undefined : t('numberInput.groupingHint', { value: String(reading) }))
   const hintId = hint ? `${id ?? fallbackId}-ambiguity` : undefined
 
   // Forms write fields too (reset, a recalculated cost), and RHF's setValue

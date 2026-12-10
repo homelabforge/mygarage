@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useUnitFormat } from '../../hooks/useUnitFormat'
-import { getActiveLocale } from '../../constants/i18n'
+import { getActiveDecimalMark, getActiveLocale } from '../../constants/i18n'
 import { parseDecimalInput } from '../../utils/decimalInput'
 import { gaugeDecimal, thirtySecondsFromDecimalInches } from '../../utils/treadEntry'
 import { Field, NumberInput } from '../ui'
@@ -49,7 +49,7 @@ export default function TreadField({
   // The box's own "Read as" hint would read a German 0.346 as 346. A /32 field
   // reads it as gauge inches, so say that instead, and only where the two differ.
   const gauge = u.tread.unit === 'in32' ? gaugeDecimal(value) : null
-  const plain = gauge === null ? null : parseDecimalInput(value, getActiveLocale())
+  const plain = gauge === null ? null : parseDecimalInput(value, getActiveDecimalMark())
   const gaugeReadAs =
     gauge !== null && plain?.kind === 'value' && plain.value !== gauge
       ? t('common:numberInput.readAs', {

@@ -11,7 +11,7 @@ import {
 } from '../utils/apiFormErrors'
 import { parseDecimalInput } from '../utils/decimalInput'
 import { moneyTextError } from '../schemas/shared'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import { Checkbox, Drawer } from './ui'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -303,7 +303,7 @@ function WindowStickerUpload({
         problems[key] = problem
         continue
       }
-      const parsed = parseDecimalInput(typed[key], getActiveLocale())
+      const parsed = parseDecimalInput(typed[key], getActiveDecimalMark())
       const value = parsed.kind === 'value' ? parsed.value : null
       if (value !== num(stored[key])) changes[key] = value
     }
@@ -311,7 +311,7 @@ function WindowStickerUpload({
       // Compared as a quantity: 7.84 L/100 km shows as 30.0 mpg, and 30.0 mpg
       // converted back would not be 7.84.
       if (unitFieldUnchanged(typed[key], origins[key])) continue
-      const parsed = parseDecimalInput(typed[key], getActiveLocale())
+      const parsed = parseDecimalInput(typed[key], getActiveDecimalMark())
       if (parsed.kind === 'invalid') {
         problems[key] = invalid
         continue

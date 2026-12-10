@@ -264,14 +264,14 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
   const hintFor = (id: string): HTMLElement | null => {
     const input = document.getElementById(id) as HTMLInputElement
     const ids = (input.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
-    return ids.map(d => document.getElementById(d)).find(el => el?.textContent === 'numberInput.readAs') ?? null
+    return ids.map(d => document.getElementById(d)).find(el => el?.textContent === 'numberInput.groupingHint') ?? null
   }
 
   it('en "1,234" in the volume shows the hint, linked by aria-describedby, with no change to the form', () => {
     render(<DEFRecordForm {...DEFAULT_PROPS} />)
-    expect(screen.queryByText('numberInput.readAs')).toBeNull()
+    expect(screen.queryByText('numberInput.groupingHint')).toBeNull()
     fireEvent.change(document.getElementById('liters') as HTMLInputElement, { target: { value: '1,234' } })
-    const hint = screen.getByText('numberInput.readAs')
+    const hint = screen.getByText('numberInput.groupingHint')
     expect(hintFor('liters')).toBe(hint)
   })
 
@@ -285,7 +285,7 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
     await waitFor(() => expect(cost.value).toBe('10'))
     // setValue fires no event and no render here, so NumberInput notices on its next check.
     // The timeout follows the interval, so slowing the check can't make this flaky.
-    await waitFor(() => expect(screen.queryByText('numberInput.readAs')).toBeNull(), {
+    await waitFor(() => expect(screen.queryByText('numberInput.groupingHint')).toBeNull(), {
       timeout: OVERWRITE_CHECK_MS * 4,
     })
   })

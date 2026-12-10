@@ -16,9 +16,15 @@ import type { ApplyPackPreview } from '../../types/reminder'
 
 // Keys stay keys, except the hint, which gets its shipped en words so the number in it can be read.
 vi.mock('react-i18next', async () => {
-  const en = (await import('@/locales/en/common.json')).default as { numberInput: { readAs: string } }
-  const t = (key: string, opts?: Record<string, unknown>): string =>
-    key === 'numberInput.readAs' ? en.numberInput.readAs.replace('{{value}}', String(opts?.value)) : key
+  const en = (await import('@/locales/en/common.json')).default as {
+    numberInput: Record<'readAs' | 'groupingHint', string>
+  }
+  const t = (key: string, opts?: Record<string, unknown>): string => {
+    const name = key.replace(/^numberInput\./, '') as 'readAs' | 'groupingHint'
+    return key.startsWith('numberInput.') && name in en.numberInput
+      ? en.numberInput[name].replace('{{value}}', String(opts?.value))
+      : key
+  }
   const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
   return {
     useTranslation: () => ({ t, i18n }),
@@ -112,7 +118,7 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
   it('en: "1,234" km is 1234, as the hint says, not dropped as unreadable', async () => {
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1,234' } })
-    expect(screen.getByText('Read as 1,234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_km).toBe(1234)
   })
 
@@ -120,7 +126,7 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     setActiveLocale('de')
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
-    expect(screen.getByText('Read as 1.234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_km).toBe(1234)
   })
 
@@ -129,7 +135,7 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
-    expect(screen.getByText('Read as 1,234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_km).toBe(1234)
   })
 
@@ -137,7 +143,7 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     render(<Harness />)
     fireEvent.change(months(), { target: { value: '1,234' } })
     fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1.234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_months).toBe(1234)
   })
 

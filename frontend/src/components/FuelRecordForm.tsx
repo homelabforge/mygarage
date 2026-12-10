@@ -73,7 +73,7 @@ import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
-import { getActiveLocale } from '../constants/i18n'
+import { getActiveDecimalMark } from '../constants/i18n'
 import { parseDecimalInput } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 
@@ -2089,7 +2089,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       // Re-typing the seeded reading isn't an edit of the quantity,
                       // so it hands back the stored Celsius, not a round trip.
                       const next =
-                        parseDecimalInput(raw, getActiveLocale()).kind === 'invalid'
+                        parseDecimalInput(raw, getActiveDecimalMark()).kind === 'invalid'
                           ? INVALID_NUMBER
                           : (canonicalFromTypedUnitField(raw, unitOrigins.outside_temp_c, u.temperature) ?? undefined)
                       setValue('outside_temp_c', next as unknown as number, { shouldValidate: true })

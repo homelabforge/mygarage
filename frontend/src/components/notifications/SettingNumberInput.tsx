@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NumberInput } from '@/components/ui'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark, getActiveLocale } from '@/constants/i18n'
 import { parseDecimalInput } from '@/utils/decimalInput'
 
 interface SettingNumberInputProps {
@@ -67,7 +67,7 @@ export function SettingNumberInput({
   const stored = storedNumber(value)
   const text =
     typed ?? (stored === null ? value : new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 20 }).format(stored))
-  const parsed = typed === null ? null : parseDecimalInput(typed, locale)
+  const parsed = typed === null ? null : parseDecimalInput(typed, getActiveDecimalMark())
   const reading = typed === null ? stored : parsed?.kind === 'value' ? parsed.value : null
   const n =
     reading !== null && (!integer || Number.isInteger(reading)) && reading >= min && reading <= max ? reading : null

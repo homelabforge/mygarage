@@ -47,7 +47,7 @@
  * component and has no `useTranslation`.
  */
 
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark, getActiveLocale } from '@/constants/i18n'
 import { cachedCurrencyFormat, cachedNumberFormat } from './numberFormatCache'
 import { UNIT_QUANTITIES, type UnitQuantity, type UnitSet } from '@/types/units'
 import { adapterFor, counterpartFor, type UnitAdapter, type UnitToken } from './unitAdapters'
@@ -798,7 +798,7 @@ export function canonicalFromTypedUnitField(
   quantity: QuantityFormat
 ): number | null {
   if (typed === origin.display) return origin.canonical
-  const parsed = parseDecimalInput(typed, getActiveLocale())
+  const parsed = parseDecimalInput(typed, getActiveDecimalMark())
   if (parsed.kind !== 'value') return null
   // Hand the parsed number on, so an untouched value spelled differently still keeps its origin.
   return canonicalFromUnitField(parsed.value, origin, quantity)

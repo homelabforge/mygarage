@@ -9,7 +9,7 @@ import { countryOptions } from '../../constants/countries'
 import { useLanguageLocale } from '../../hooks/useLanguageLocale'
 import { str, emptyToNull } from '../../utils/formUtils'
 import type { Vehicle, VehicleUpdate } from '../../types/vehicle'
-import { getActiveLocale } from '../../constants/i18n'
+import { getActiveDecimalMark } from '../../constants/i18n'
 import { parseDecimalInput } from '../../utils/decimalInput'
 import { INVALID_NUMBER } from '../../schemas/shared'
 import { makeVehicleWholeNumberFields } from '../../schemas/vehicle'
@@ -282,7 +282,7 @@ export default function VehicleFieldsDrawer({
         continue
       }
       // Read in the user's language, then the edit form's own year/doors/cylinders rule.
-      const parsed = parseDecimalInput(current, getActiveLocale())
+      const parsed = parseDecimalInput(current, getActiveDecimalMark())
       const typed = parsed.kind === 'value' ? parsed.value : parsed.kind === 'invalid' ? INVALID_NUMBER : null
       const checked = wholeNumbers[f.key as WholeNumberKey].safeParse(typed)
       if (checked.success) payload[f.key] = checked.data ?? null

@@ -222,7 +222,7 @@ describe('SensorAlerts', () => {
     type('Level: Low', '1,234')
 
     // This file's i18n mock only knows settings, so the common hint reads as its key.
-    const hint = screen.getByText('numberInput.readAs')
+    const hint = screen.getByText('numberInput.groupingHint')
     const input = field('Level: Low')
     expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(hint.id)
     // Inside a <label> it joins the label's text, and inside the 5rem box it wraps to nothing.
@@ -238,7 +238,7 @@ describe('SensorAlerts', () => {
 
     const input = field('Level: Low')
     expect(Array.from(input.labels ?? []).map((l) => l.textContent)).toEqual(['Low'])
-    expect(screen.queryByRole('textbox', { name: /numberInput\.readAs/ })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: /numberInput\.groupingHint/ })).toBeNull()
   })
 })
 
