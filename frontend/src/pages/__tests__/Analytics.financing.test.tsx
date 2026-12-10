@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { MonthlyCostSummary, VehicleAnalytics } from '../../types/analytics'
 import { setActiveDateFormat } from '../../constants/i18n'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 
 const captured = vi.hoisted(() => ({
   barCharts: [] as unknown[],
@@ -264,7 +264,7 @@ describe('Analytics — financing in the monthly cost trend', () => {
     const series = screen.getAllByTestId('bar-series').map((el) => el.textContent)
     expect(series).toContain('vehicle.categoryFinancing')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('feeds the chart the per-month financing amount so the bars add up to the row totals', async () => {
@@ -280,7 +280,7 @@ describe('Analytics — financing in the monthly cost trend', () => {
     const feb = monthly!.find((m) => m.month.startsWith('Feb'))
     expect(feb).toMatchObject({ Fuel: 60, Financing: 450 })
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('omits the Financing series entirely when there is no financing', async () => {
@@ -291,7 +291,7 @@ describe('Analytics — financing in the monthly cost trend', () => {
     const series = screen.getAllByTestId('bar-series').map((el) => el.textContent)
     expect(series).not.toContain('vehicle.categoryFinancing')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('names financing in the monthly list row, like DEF and spot rental', async () => {
@@ -304,7 +304,7 @@ describe('Analytics — financing in the monthly cost trend', () => {
     expect(totals.some((el) => el.className.includes('font-bold'))).toBe(true)
     expect(screen.getByText(/vehicle\.monthFinancingSuffix \(\$450\.00\)/)).toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('does not add a financing suffix to months without financing', async () => {
@@ -314,7 +314,7 @@ describe('Analytics — financing in the monthly cost trend', () => {
     await screen.findAllByText('$60.00')
     expect(screen.getAllByText(/vehicle\.monthFinancingSuffix/)).toHaveLength(1)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -343,7 +343,7 @@ describe('Analytics — financing in the CSV export', () => {
     expect(csv).toMatch(/"February","2026","0\.00","60\.00","0\.00","450\.00","60\.00"/)
     expect(csv).toContain('"Total Financing","$450.00"')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -365,7 +365,7 @@ describe('Analytics — the cost trend line skips financing-only months', () => 
     // Windowing over the padded rows gives Mar, Apr, May -> (300 + 500) / 2 = 400.
     expect(trendLine()?.find((m) => m.month.startsWith('May'))?.rollingAvg3m).toBe(300)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('leaves lease-only months off the trend line', async () => {
@@ -375,7 +375,7 @@ describe('Analytics — the cost trend line skips financing-only months', () => 
     await screen.findByText('vehicle.costTrendsTitle')
     expect(trendLine()?.map((m) => m.month)).toEqual(['Jan 2026', 'Mar 2026', 'May 2026'])
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('hides the trend chart when the vehicle only has financing', async () => {
@@ -386,7 +386,7 @@ describe('Analytics — the cost trend line skips financing-only months', () => 
     expect(screen.queryByText('vehicle.costTrendsTitle')).not.toBeInTheDocument()
     expect(trendLine()).toBeUndefined()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -404,7 +404,7 @@ describe('Analytics — PDF export', () => {
       expect(url.pathname).toBe('/api/analytics/vehicles/V1/export')
       expect(url.searchParams.get('date_format')).toBe('dmy')
 
-      await sideFetchesFailed('vendor', 'seasonal', 'tire')
+      await sideFetchesFailed(...FULL_PAGE_LOAD)
     } finally {
       setActiveDateFormat('mdy')
       open.mockRestore()
@@ -556,7 +556,7 @@ describe('Analytics: stacked segments get a 2px gap in their panel colour', () =
       expect(bars[k], k).toEqual(['var(--color-bg)', '2'])
     }
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -581,7 +581,7 @@ describe('Analytics: the cost trend key matches its lines', () => {
     // the three keys are tellable apart
     expect(dashes.size).toBe(3)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -606,7 +606,7 @@ describe('Analytics: service cost by category', () => {
     const costBreakdown = screen.getByText('vehicle.costByServiceType')
     expect(card.compareDocumentPosition(costBreakdown) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('hides the card for a cached copy without the field', async () => {
@@ -619,6 +619,6 @@ describe('Analytics: service cost by category', () => {
     await screen.findByText('vehicle.costByServiceType')
     expect(screen.queryByText('vehicle.serviceCostByCategory')).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })

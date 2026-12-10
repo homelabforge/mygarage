@@ -14,7 +14,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 import { deferred } from '../../__tests__/deferred'
 import { readCachedAnalytics } from '../../utils/analyticsCache'
 
@@ -217,7 +217,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(paths.filter((p) => p === '/analytics/vehicles/V1')).toHaveLength(1)
     expect(paths.filter((p) => p === '/vehicles/V1')).toHaveLength(0)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('a vehicle with no unit follows the account', async () => {
@@ -227,7 +227,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('offline, the cached copy scopes the page from its own distance_unit', async () => {
@@ -243,7 +243,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(screen.getByText('vehicle.offlineCached')).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('offline, a cached copy from before the field existed reads in account units', async () => {
@@ -260,7 +260,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it("A's late response never sets B's unit", async () => {
@@ -354,7 +354,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(localStorage.getItem('analytics-cache-1-V1')).not.toBeNull()
     expect(localStorage.getItem('analytics-cache-V1')).toBeNull()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it("another account on the same browser doesn't get it", async () => {
@@ -428,7 +428,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
 
     // The page stays up through the range change, so the tire section loads once.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('the cached banner stays while a refetch is out', async () => {
@@ -452,7 +452,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     })
     expect(screen.queryByText(/vehicle\.offlineCached/)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it("a stale answer for an older window doesn't clear the cached banner", async () => {
@@ -482,6 +482,6 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(screen.getByText(KM_LINE)).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics, AnomalyAlert } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 import { deferred, type Deferred } from '../../__tests__/deferred'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -188,7 +188,7 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     expect(screen.queryByText(/Spending in August 2025 was/)).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('$')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('formats the anomaly figures in the configured currency', async () => {
@@ -203,7 +203,7 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     expect(sentence.textContent).toMatch(/3400/)
     expect(sentence.textContent).toMatch(/1028/)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('picks the above/below variant from the sign and interpolates an absolute deviation', async () => {
@@ -219,7 +219,7 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     expect(below.textContent).toMatch(/"deviation":"88\.3"/)
     expect(below.textContent).not.toMatch(/-88/)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('localises the month heading and translates the severity chip', async () => {
@@ -235,7 +235,7 @@ describe('Analytics — spending anomalies (issue #131)', () => {
     expect(screen.getByText(/^vehicle\.severity\.critical/)).toBeInTheDocument()
     expect(screen.queryByText('critical')).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -274,7 +274,7 @@ describe('Analytics: changing the anomalies window', () => {
     expect(status).toBeEmptyDOMElement()
 
     // One tire line: the tire section never remounted.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('the custom date boxes stay put while their window loads', async () => {
@@ -300,7 +300,7 @@ describe('Analytics: changing the anomalies window', () => {
     expect(await screen.findByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
     expect(screen.getByLabelText('vehicle.anomalyStart')).toHaveValue('2025-01-01')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('a slow answer for an older window never replaces a newer one', async () => {
@@ -321,7 +321,7 @@ describe('Analytics: changing the anomalies window', () => {
     expect(screen.getByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
     expect(anomalyListOf(/vehicle\.anomalyBelow/)).toHaveAttribute('aria-busy', 'false')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('an older window failing while the newest is out sets no error and keeps the list busy', async () => {
@@ -345,6 +345,6 @@ describe('Analytics: changing the anomalies window', () => {
     })
     expect(await screen.findByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
