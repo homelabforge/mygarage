@@ -148,7 +148,7 @@ describe('ServiceVisitForm — the odometer follows units.distance', () => {
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
 
     fireEvent.change(field('service-odometer'), { target: { value: '50000' } })
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.submit(drawerForm())
@@ -199,7 +199,7 @@ describe('ServiceVisitForm — the reminder interval LineItemEditor writes', () 
     render(<ServiceVisitForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
 
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.click(document.getElementById('reminder-0') as HTMLInputElement)

@@ -73,10 +73,12 @@ interface ServiceVisitFormProps {
   onSuccess: () => void
 }
 
+// A line you add starts as Maintenance, so a new visit splits its cost right.
+// Lines loaded from a saved visit don't come through here; they keep theirs, blank too.
 const createEmptyLineItem = (tempId: number): ServiceVisitFormLineItem => ({
   tempId,
   description: '',
-  category: '',
+  category: 'Maintenance',
   maintenance_type: undefined,
   cost: undefined,
   notes: '',

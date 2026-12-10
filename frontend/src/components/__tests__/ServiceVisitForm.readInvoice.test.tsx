@@ -266,7 +266,9 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
   }
 
-  const submitted = async (): Promise<Record<string, unknown> & { line_items: { description: string; cost?: number }[] }> => {
+  const submitted = async (): Promise<
+    Record<string, unknown> & { line_items: { description: string; cost?: number; category?: string }[] }
+  > => {
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
     await waitFor(() =>
       expect(mockedApiPost).toHaveBeenCalledWith(`/vehicles/${VIN}/service-visits`, expect.anything())
@@ -356,7 +358,7 @@ describe('ServiceVisitForm: read invoice', () => {
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
     await readWith()
     // Typed while the model reads: the read lands on this, not on the form it started from.
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.change(input('tax-amount'), { target: { value: '10' } })
@@ -471,7 +473,28 @@ describe('ServiceVisitForm: read invoice', () => {
     await answer('service.invoiceReplace')
     expect(screen.queryByDisplayValue('Water Pump')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('Fit pump')).not.toBeInTheDocument()
-    expect(screen.getAllByPlaceholderText('lineItemEditor.misc.selectCategoryFirst')).toHaveLength(1)
+    expect(screen.getAllByPlaceholderText('lineItemEditor.misc.typeOrSelect')).toHaveLength(1)
+  })
+
+  // The draft has no category, so a read line is a new line like any other.
+  it("a read's lines start as Maintenance", async () => {
+    await firstRead()
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category])).toEqual([
+      ['Water Pump', 'Maintenance'],
+      ['Fit pump', 'Maintenance'],
+    ])
+  })
+
+  it('the blank line a Replace with no lines leaves starts as Maintenance', async () => {
+    let reads = 0
+    routePosts(() => Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, line_items: [] } } }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    const [label] = screen.getAllByText('lineItemEditor.misc.categoryLabel')
+    expect(label.parentElement?.querySelector('select')?.value).toBe('Maintenance')
   })
 
   it('a tax typed after a read that had none stays when that read is replaced', async () => {
@@ -527,7 +550,7 @@ describe('ServiceVisitForm: read invoice', () => {
     let resolveRead: (value: unknown) => void = () => {}
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
     await readWith()
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.change(input('tax-amount'), { target: { value: 'abc' } })
@@ -695,7 +718,7 @@ describe('ServiceVisitForm: attach on create', () => {
     const pdf = new File(['%PDF-1.4'], 'oil-change.pdf', { type: 'application/pdf' })
     await userEvent.setup().upload(screen.getByLabelText('pendingAttachments.add'), pdf)
     expect((document.getElementById('attach-file-0') as HTMLInputElement).checked).toBe(true)
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
@@ -720,7 +743,7 @@ describe('ServiceVisitForm: attach on create', () => {
       new File(['%PDF-1.4'], 'invoice.pdf', { type: 'application/pdf' }),
       new File(['png'], 'old-part.png', { type: 'image/png' }),
     ])
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)

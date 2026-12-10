@@ -73,7 +73,7 @@ const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelect
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
 // By placeholder and by the box under the label text, so the parsing cases go
 // red on main for the parsing and not for the missing label wiring.
-const description = () => screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst')
+const description = () => screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect')
 const cost = () =>
   screen.getByText('lineItemEditor.costPartsLabor').parentElement?.querySelector('input') as HTMLInputElement
 

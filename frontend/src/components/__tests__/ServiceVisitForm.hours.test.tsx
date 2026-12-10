@@ -90,7 +90,7 @@ const engineHoursInput = () => document.getElementById('service-engine-hours') a
 // test can satisfy the "every line item needs a description" gate the same
 // way ServiceVisitForm.supplies.test.tsx does.
 function fillRequiredDescription() {
-  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
     target: { value: 'Oil change' },
   })
 }
