@@ -121,16 +121,13 @@ const found = <T extends Element>(el: T | null | undefined): T => {
   return el
 }
 
-// The editor's labels aren't tied to their controls, so each one is found under its label.
+// The category label isn't tied to its select, so the select is found under its label.
 const category = (index: number): HTMLSelectElement =>
   found(screen.getAllByText('lineItemEditor.misc.categoryLabel')[index].parentElement?.querySelector('select'))
 
+// The description label is tied to its box. A regex, since the label ends in a required star.
 const description = (index: number): HTMLInputElement =>
-  found(
-    screen
-      .getAllByText('lineItemEditor.misc.descriptionLabel')[index]
-      .parentElement?.querySelector<HTMLInputElement>('input[type="text"]')
-  )
+  screen.getAllByLabelText(/lineItemEditor\.misc\.descriptionLabel/)[index] as HTMLInputElement
 
 const addLine = (): void => {
   fireEvent.click(screen.getByRole('button', { name: 'service.addItem' }))
