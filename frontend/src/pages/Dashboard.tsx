@@ -20,6 +20,7 @@ import { isSettingOn } from '../utils/settingSwitch'
 import type { PublicSetting } from '../utils/publicUnitDefaults'
 import { publicSettingsQuery } from '../hooks/queries/usePublicSettings'
 import { useDashboardSortOrder } from '../hooks/useDashboardSort'
+import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { DASHBOARD_SORT_OPTIONS, type DashboardSort } from '../constants/dashboardSort'
 
 // One class for all three card grids. min() lets a card shrink below 340 on a
@@ -107,6 +108,10 @@ export default function Dashboard() {
   useEffect(() => {
     loadDashboard()
   }, [location.key, loadDashboard])
+
+  // The spinner is up from the first render, so it says so through the app's
+  // status region; one that mounts with its text often isn't read out.
+  useStatusAnnouncement(loading ? t('dashboard.loading') : null)
 
   const handleVehicleCreated = () => {
     loadDashboard()
@@ -223,7 +228,7 @@ export default function Dashboard() {
         />
 
         {loading ? (
-          <div className="flex items-center justify-center py-16" role="status" aria-label={t('dashboard.loading')}>
+          <div className="flex items-center justify-center py-16">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-[color:var(--accent-solid)] border-t-transparent" />
             <span className="sr-only">{t('dashboard.loading')}</span>
           </div>

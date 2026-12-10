@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installDownloadStubs } from '../../__tests__/downloadStubs'
 import type { ReactNode } from 'react'
 
@@ -92,6 +92,9 @@ vi.mock('react-i18next', () => {
 import api from '../../services/api'
 import { toast } from 'sonner'
 import GarageAnalytics from '../GarageAnalytics'
+import StatusAnnouncer from '../../components/StatusAnnouncer'
+import { announcer } from '../../__tests__/statusAnnouncer'
+import { deferred } from '../../__tests__/deferred'
 import { setActiveDateFormat, setHouseholdTimeZone } from '../../constants/i18n'
 
 const mockedGet = vi.mocked(api).get
@@ -142,6 +145,26 @@ beforeEach(() => {
   captured.tooltips = {}
   mockedGet.mockReset()
   mockedGet.mockResolvedValue({ data: GARAGE })
+})
+
+describe('GarageAnalytics: loading', () => {
+  it('says it is loading through the status region until the answer lands', async () => {
+    const answer = deferred<{ data: typeof GARAGE }>()
+    mockedGet.mockReturnValue(answer.promise)
+    render(<StatusAnnouncer />)
+    const { container } = render(<GarageAnalytics />)
+    const region = announcer()
+    expect(region.textContent).toBe('garage.loadingAria')
+    // The screen keeps its spinner text, but isn't a status region itself.
+    expect(within(container).getByText('garage.loading')).toBeInTheDocument()
+    expect(within(container).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => {
+      answer.resolve({ data: GARAGE })
+    })
+    expect(await screen.findByText('$13,200.00')).toBeInTheDocument()
+    expect(region).toBeEmptyDOMElement()
+  })
 })
 
 describe('GarageAnalytics — Cost by Category donut + sidebar', () => {

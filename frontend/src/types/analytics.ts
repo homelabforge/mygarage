@@ -16,6 +16,7 @@ export type HoursAccumulatedDataPoint = components['schemas']['HoursAccumulatedD
 export type ServiceHistoryItem = components['schemas']['ServiceHistoryItem']
 export type MaintenancePrediction = components['schemas']['MaintenancePrediction']
 export type CostAnalysis = components['schemas']['CostAnalysis']
+export type ServiceCategoryCost = components['schemas']['ServiceCategoryCost']
 export type CostProjection = components['schemas']['CostProjection']
 export type FuelEfficiencyAlert = components['schemas']['FuelEfficiencyAlert']
 export type AnomalyAlert = components['schemas']['AnomalyAlert']

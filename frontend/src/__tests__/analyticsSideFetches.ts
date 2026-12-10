@@ -5,6 +5,9 @@ import { silenceConsoleError } from './actWarningGuard'
 /** The analytics page's side fetches, by the word its failure log uses. */
 export type SideFetch = 'vendor' | 'seasonal' | 'tire'
 
+/** What one mount of the page fetches on the side. */
+export const FULL_PAGE_LOAD = ['vendor', 'seasonal', 'tire'] as const satisfies readonly SideFetch[]
+
 /** Any other line a test expects the page to log, spelled out in full. */
 export interface OtherLine {
   other: string

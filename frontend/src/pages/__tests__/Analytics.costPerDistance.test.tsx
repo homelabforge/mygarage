@@ -36,7 +36,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { stubDownloads, type DownloadRecord } from '../../__tests__/downloadStubs'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
@@ -164,6 +164,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       total_financing_cost: '0.00',
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {
@@ -256,7 +257,7 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     // And the collapse really does disagree, so the case is not a coincidence.
     expect(binarySystemFor(LITRES_MILES.volume)).toBe('metric')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('★ a mi VEHICLE on a km ACCOUNT keeps the rate on the account (#172)', async () => {
@@ -275,7 +276,7 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.queryByText('vehicle.costPerDistance (1,000 mi)')).not.toBeInTheDocument()
     expect(screen.queryByText('$32.19')).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('★ the MIRROR, gallons with kilometres, reads its cost per 100 KILOMETRES', async () => {
@@ -293,7 +294,7 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.queryByText('$32.19')).not.toBeInTheDocument()
     expect(binarySystemFor(GALLONS_KM.volume)).toBe('imperial')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('leaves both uniform accounts exactly where they were', async () => {
@@ -315,7 +316,7 @@ describe('Analytics — the cost-per-distance card follows units.distance', () =
     expect(screen.getByText('$32.19')).toBeInTheDocument()
 
     // Two pages, so each side fetch failed twice.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD, ...FULL_PAGE_LOAD)
   })
 })
 
@@ -361,7 +362,7 @@ describe('Analytics — the DEF-analysis avg-cost caption names the reader\'s vo
     expect(screen.getByText('$1.00')).toBeInTheDocument()
 
     // Two pages, so each side fetch failed twice.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD, ...FULL_PAGE_LOAD)
   })
 })
 
@@ -404,7 +405,7 @@ describe('Analytics — the CSV export carries the same denominator the card doe
     expect(csv).not.toContain('vehicle.costPerDistance (100 km)')
     expect(csv).not.toContain('$2.00')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('the MIRROR exports per 100 km, so the row is not a fixed string', async () => {
@@ -420,6 +421,6 @@ describe('Analytics — the CSV export carries the same denominator the card doe
     expect(csv).toContain('"vehicle.costPerDistance (100 km)","$2.00"')
     expect(csv).not.toContain('$32.19')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })

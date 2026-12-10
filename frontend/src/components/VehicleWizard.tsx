@@ -404,6 +404,15 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
     handleFormSubmit(onSubmit)()
   }
 
+  // Step 2's certificate notice, shared by the banner and its status region so
+  // they can't drift.
+  const certificateNotice = certificate
+    ? {
+        checkFields: t('registrationImport.checkFields'),
+        chassisRouted: noVin && chassisFromCertificate ? t('registrationImport.chassisRouted') : null,
+      }
+    : null
+
   return (
     <Drawer
       open
@@ -485,6 +494,17 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
 
       {/* Content */}
       <div className="mt-6">
+        {/* Reads out step 2's certificate notice, which mounts with the step. Kept
+            out here so it's already there when its text arrives. */}
+        <div role="status" className="sr-only" data-testid="wizard-certificate-status">
+          {currentStep === 2 && certificateNotice && (
+            <>
+              <p>{certificateNotice.checkFields}</p>
+              {certificateNotice.chassisRouted && <p>{certificateNotice.chassisRouted}</p>}
+            </>
+          )}
+        </div>
+
         {error && (
           <div className="mb-4 p-4 bg-danger/10 border border-danger rounded-control text-danger">
             {error}
@@ -576,14 +596,12 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
           <div className="space-y-6">
             <h3 className="text-lg font-semibold text-text mb-4">{t('edit.vehicleDetails')}</h3>
 
-            {certificate && (
-              <div
-                role="status"
-                className="rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text"
-              >
-                {t('registrationImport.checkFields')}
-                {noVin && chassisFromCertificate && (
-                  <span className="mt-1 block">{t('registrationImport.chassisRouted')}</span>
+            {/* Read out by the status region above the steps. */}
+            {certificateNotice && (
+              <div className="rounded-panel border border-(--accent-fg)/40 bg-(--accent-fg)/10 p-3 text-sm text-text">
+                {certificateNotice.checkFields}
+                {certificateNotice.chassisRouted && (
+                  <span className="mt-1 block">{certificateNotice.chassisRouted}</span>
                 )}
               </div>
             )}

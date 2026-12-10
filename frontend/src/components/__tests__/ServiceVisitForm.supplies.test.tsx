@@ -106,7 +106,7 @@ const DEFAULT_PROPS = {
 }
 
 function fillRequiredDescription() {
-  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
     target: { value: 'Oil change' },
   })
 }

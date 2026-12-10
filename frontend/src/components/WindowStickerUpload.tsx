@@ -422,17 +422,25 @@ function WindowStickerUpload({
           </div>
         )}
 
-        {success && (
-          <div role="status" className="bg-success-500/10 border border-success-500 rounded-lg p-3">
+        {/* One banner for both: whatever sets one clears the other. Always
+            mounted, so its text lands in a live region that's already there,
+            and sr-only while empty so it takes no room (it's never the last child). */}
+        <div
+          role="status"
+          className={
+            success
+              ? 'bg-success-500/10 border border-success-500 rounded-lg p-3'
+              : notice
+                ? 'bg-warning-500/10 border border-warning-500 rounded-lg p-3'
+                : 'sr-only'
+          }
+        >
+          {success ? (
             <p className="text-sm text-success-500">{success}</p>
-          </div>
-        )}
-
-        {notice && (
-          <div role="status" className="bg-warning-500/10 border border-warning-500 rounded-lg p-3">
+          ) : notice ? (
             <p className="text-sm text-warning-500">{notice}</p>
-          </div>
-        )}
+          ) : null}
+        </div>
 
         {!seed && !stickersOn && (
           <>

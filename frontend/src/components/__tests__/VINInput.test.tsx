@@ -149,6 +149,31 @@ describe('VINInput — European VINs (#211)', () => {
     expect(screen.getByText('vinInput.fieldWmiCountry')).toBeInTheDocument()
   })
 
+  it('says a partial decode in a status region that was there before it', async () => {
+    vi.mocked(vinService.decode).mockResolvedValue({
+      vin: 'VF1RFB00X56123456',
+      make: 'Renault',
+      model: null,
+      year: null,
+      region: 'EU',
+      decode_quality: 'partial',
+      notes: ['eu_vin_no_model'],
+    })
+    render(<VINInput value="VF1RFB00X56123456" onChange={vi.fn()} onDecode={vi.fn()} />)
+    // Empty and waiting, so the notice's text lands in a live region that's already there.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    fireEvent.click(screen.getByRole('button', { name: /vinInput.decode/ }))
+
+    const notice = await screen.findByTestId('vin-partial-decode')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('vinInput.euPartial')
+    expect(status).toHaveTextContent('vinInput.notes.eu_vin_no_model')
+    // Said once: the visible notice isn't a region of its own.
+    expect(notice).not.toHaveAttribute('role')
+  })
+
   it('shows nothing extra on a full decode', async () => {
     vi.mocked(vinService.decode).mockResolvedValue({
       vin: '1HGBH41JXMN109186',

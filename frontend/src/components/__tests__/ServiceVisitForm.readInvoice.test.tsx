@@ -93,6 +93,10 @@ const READ = {
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement
 
+// The category label isn't tied to its select, so the select is found under its label.
+const category = (index: number): HTMLSelectElement =>
+  screen.getAllByText('lineItemEditor.misc.categoryLabel')[index].parentElement?.querySelector('select') as HTMLSelectElement
+
 // Every read answers `read()`; the create answers id 42.
 const routePosts = (read: () => Promise<unknown>): void => {
   mockedApiPost.mockImplementation((url: string) => {
@@ -266,7 +270,9 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
   }
 
-  const submitted = async (): Promise<Record<string, unknown> & { line_items: { description: string; cost?: number }[] }> => {
+  const submitted = async (): Promise<
+    Record<string, unknown> & { line_items: { description: string; cost?: number; category?: string }[] }
+  > => {
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
     await waitFor(() =>
       expect(mockedApiPost).toHaveBeenCalledWith(`/vehicles/${VIN}/service-visits`, expect.anything())
@@ -356,7 +362,7 @@ describe('ServiceVisitForm: read invoice', () => {
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
     await readWith()
     // Typed while the model reads: the read lands on this, not on the form it started from.
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.change(input('tax-amount'), { target: { value: '10' } })
@@ -471,7 +477,90 @@ describe('ServiceVisitForm: read invoice', () => {
     await answer('service.invoiceReplace')
     expect(screen.queryByDisplayValue('Water Pump')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('Fit pump')).not.toBeInTheDocument()
-    expect(screen.getAllByPlaceholderText('lineItemEditor.misc.selectCategoryFirst')).toHaveLength(1)
+    expect(screen.getAllByPlaceholderText('lineItemEditor.misc.typeOrSelect')).toHaveLength(1)
+  })
+
+  // Blank, so they follow the visit: a collision repair's labour isn't Maintenance.
+  it("a read's lines come in blank, and only the one set to Collision sends a category", async () => {
+    await firstRead()
+    expect([category(0).value, category(1).value]).toEqual(['', ''])
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
+
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Water Pump', 'Collision'],
+      ['Fit pump', null],
+    ])
+  })
+
+  // Only a description, a cost or an id keeps the starting line. A category alone doesn't.
+  it('a starting line with only its category changed still goes when a read lands', async () => {
+    render(<ServiceVisitForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const picker = await screen.findByTestId('service-invoice-file')
+    fireEvent.change(category(0), { target: { value: 'Collision' } })
+    fireEvent.change(picker, { target: { files: [new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })] } })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(screen.getAllByText('lineItemEditor.misc.categoryLabel').map((_, i) => category(i).value)).toEqual(['', ''])
+
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Water Pump', null],
+      ['Fit pump', null],
+    ])
+  })
+
+  it("a line typed into before the read keeps its Maintenance, and the read's lines come in blank", async () => {
+    let resolveRead: (value: unknown) => void = () => {}
+    routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
+    await readWith()
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
+      target: { value: 'Oil change' },
+    })
+    resolveRead({ data: READ })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+
+    const created = await submitted()
+    expect(created.line_items.map((l) => [l.description, l.category ?? null])).toEqual([
+      ['Oil change', 'Maintenance'],
+      ['Water Pump', null],
+      ['Fit pump', null],
+    ])
+  })
+
+  it('the blank line a Replace with no lines leaves starts as Maintenance', async () => {
+    let reads = 0
+    routePosts(() => Promise.resolve({ data: reads++ === 0 ? READ : { ...READ_AGAIN, draft: { ...READ_AGAIN.draft, line_items: [] } } }))
+    await readWith()
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    await readAgain()
+    await answer('service.invoiceReplace')
+    expect(category(0).value).toBe('Maintenance')
+  })
+
+  // An empty saved visit is the plainest edit that gets here. Blank, the line follows its stored category.
+  it('on a saved visit with no lines, a read with none leaves a blank line that sends no category', async () => {
+    mockedApiGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith('/attachments') ? { attachments: [] } : { usage_unit: 'distance', secondary_usage_enabled: false },
+      })
+    )
+    const visit = { id: 4, vin: VIN, date: '2026-02-10T00:00:00', odometer_km: null, notes: '', line_items: [] }
+    routePosts(() => Promise.resolve({ data: { ...READ, draft: { ...READ.draft, line_items: [] } } }))
+    render(<ServiceVisitForm vin={VIN} visit={visit as never} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
+    fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+    expect(category(0).value).toBe('')
+    // The description label is tied to its box. A regex, since the label ends in a required star.
+    fireEvent.change(screen.getByLabelText(/lineItemEditor\.misc\.descriptionLabel/), { target: { value: 'Wiper blades' } })
+
+    // An edit refuses to save until it's hydrated, and the update button says when that is. Then one submit.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common:update' })).toBeEnabled())
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut).toHaveBeenCalledTimes(1)
+    const lines = (mockedApiPut.mock.calls[0][1] as { line_items: Record<string, unknown>[] }).line_items
+    expect(lines.map((line) => [line.id ?? null, line.category])).toEqual([[null, null]])
   })
 
   it('a tax typed after a read that had none stays when that read is replaced', async () => {
@@ -507,10 +596,11 @@ describe('ServiceVisitForm: read invoice', () => {
     await answer('service.invoiceReplace')
     expect(input('service-odometer').value).toBe('45000')
 
-    await waitFor(() => {
-      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
-      expect(mockedApiPut).toHaveBeenCalled()
-    })
+    // An edit refuses to save until it's hydrated, and the update button says when that is. Then one submit.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common:update' })).toBeEnabled())
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    expect(mockedApiPut).toHaveBeenCalledTimes(1)
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ odometer_km: 72420.5 })
   })
 
@@ -527,7 +617,7 @@ describe('ServiceVisitForm: read invoice', () => {
     let resolveRead: (value: unknown) => void = () => {}
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
     await readWith()
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.change(input('tax-amount'), { target: { value: 'abc' } })
@@ -695,7 +785,7 @@ describe('ServiceVisitForm: attach on create', () => {
     const pdf = new File(['%PDF-1.4'], 'oil-change.pdf', { type: 'application/pdf' })
     await userEvent.setup().upload(screen.getByLabelText('pendingAttachments.add'), pdf)
     expect((document.getElementById('attach-file-0') as HTMLInputElement).checked).toBe(true)
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
@@ -720,7 +810,7 @@ describe('ServiceVisitForm: attach on create', () => {
       new File(['%PDF-1.4'], 'invoice.pdf', { type: 'application/pdf' }),
       new File(['png'], 'old-part.png', { type: 'image/png' }),
     ])
-    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+    fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
       target: { value: 'Oil change' },
     })
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)

@@ -73,10 +73,15 @@ interface ServiceVisitFormProps {
   onSuccess: () => void
 }
 
-const createEmptyLineItem = (tempId: number): ServiceVisitFormLineItem => ({
+// The caller picks the category: Maintenance for a new visit's first line, the one above's for an
+// added line, blank for an invoice's lines so they follow the visit. Saved lines skip this and keep theirs.
+const createEmptyLineItem = (
+  tempId: number,
+  category: ServiceVisitFormLineItem['category']
+): ServiceVisitFormLineItem => ({
   tempId,
   description: '',
-  category: '',
+  category,
   maintenance_type: undefined,
   cost: undefined,
   notes: '',
@@ -318,7 +323,7 @@ function ServiceVisitForm({
       }
     }
 
-    const initialLineItem = createEmptyLineItem(-1)
+    const initialLineItem = createEmptyLineItem(-1, 'Maintenance')
 
     return {
       vendor_id: undefined,
@@ -574,10 +579,14 @@ function ServiceVisitForm({
 
   const handleAddLineItem = () => {
     const tempId = assignTempId()
-    setFormData((prev) => ({
-      ...prev,
-      line_items: [...prev.line_items, createEmptyLineItem(tempId)],
-    }))
+    setFormData((prev) => {
+      // Copies the last line, blank too. A saved visit can load with no lines; then it's blank and follows the visit.
+      const above = prev.line_items.at(-1)
+      return {
+        ...prev,
+        line_items: [...prev.line_items, createEmptyLineItem(tempId, above ? above.category : '')],
+      }
+    })
   }
 
   const handleRemoveLineItem = (index: number) => {
@@ -601,9 +610,8 @@ function ServiceVisitForm({
   const handleAddRepairFromInspection = (inspectionIndex: number) => {
     const inspection = formData.line_items[inspectionIndex]
     const tempId = assignTempId()
-    const repairItem = createEmptyLineItem(tempId)
+    const repairItem = createEmptyLineItem(tempId, inspection.category)
     repairItem.description = `Repair: ${inspection.description}`
-    repairItem.category = inspection.category
     // Reference by id if saved, tempId if unsaved
     repairItem.triggered_by_inspection_id = inspection.id ?? inspection.tempId
     setFormData((prev) => ({
@@ -655,7 +663,7 @@ function ServiceVisitForm({
     const baseOrigin = last?.origin ?? odometerOrigin
     const baseRefOn = last?.invoiceRefOn ?? refsOn.invoice_number
     const read = (draft.line_items ?? []).map((line) => ({
-      ...createEmptyLineItem(assignTempId()),
+      ...createEmptyLineItem(assignTempId(), ''),
       description: line.description,
       cost: num(line.cost),
       notes: line.notes ?? '',
@@ -665,8 +673,12 @@ function ServiceVisitForm({
         !last?.tempIds.has(item.tempId) &&
         (item.id !== undefined || item.description.trim() !== '' || item.cost != null)
     )
-    // A visit keeps one line item: a blank one when nothing is left.
-    const lineItems = kept.length + read.length > 0 ? [...kept, ...read] : [createEmptyLineItem(assignTempId())]
+    // A visit keeps one line item. On a new visit that's the starting line again, so Maintenance.
+    // On an edit it's blank, so it follows the visit's stored category.
+    const lineItems =
+      kept.length + read.length > 0
+        ? [...kept, ...read]
+        : [createEmptyLineItem(assignTempId(), isEdit ? '' : 'Maintenance')]
     // Added to what the form has when it has lines, to the cent; else the invoice's own.
     const combine = (before: number | undefined, added: number): number =>
       kept.length > 0 ? Math.round(((num(before) ?? 0) + added) * 100) / 100 : added

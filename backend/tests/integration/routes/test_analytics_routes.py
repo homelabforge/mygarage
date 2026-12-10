@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -17,6 +18,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.constants.service_vocab import ServiceCategory
 from app.models import (
     FuelRecord,
     ServiceLineItem,
@@ -966,3 +968,149 @@ class TestGarageMonthlyTrendWindow:
 
         assert Decimal(august["insurance"]) > 0
         assert Decimal(august["total"]) == Decimal("40.00")
+
+
+def _visit(
+    vin: str,
+    on: date,
+    category: ServiceCategory,
+    *lines: tuple[str, ServiceCategory],
+    tax: str | None = None,
+    misc_fees: str | None = None,
+) -> ServiceVisit:
+    """A visit with (cost, category) lines, plus any tax or misc fees."""
+    visit = ServiceVisit(
+        vin=vin,
+        date=on,
+        service_category=category,
+        tax_amount=Decimal(tax) if tax else None,
+        misc_fees=Decimal(misc_fees) if misc_fees else None,
+    )
+    for cost, line_category in lines:
+        visit.line_items.append(
+            ServiceLineItem(
+                description=f"{line_category} work", cost=Decimal(cost), category=line_category
+            )
+        )
+    return visit
+
+
+def _mixed_visits(vin: str) -> list[ServiceVisit]:
+    """A splits 31.00 over two categories, B has no lines, C is all Collision."""
+    return [
+        _visit(
+            vin,
+            date(2026, 1, 10),
+            "Maintenance",
+            ("10.00", "Maintenance"),
+            ("20.00", "Upgrades"),
+            tax="1.00",
+        ),
+        _visit(vin, date(2026, 2, 10), "Upgrades", misc_fees="15.00"),
+        _visit(vin, date(2026, 3, 10), "Collision", ("200.00", "Collision")),
+    ]
+
+
+async def _cost_analysis(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict[str, Any]:
+    response = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["cost_analysis"]
+
+
+def _breakdown(cost: dict[str, Any]) -> list[tuple[str, Decimal]]:
+    return [(r["category"], Decimal(str(r["amount"]))) for r in cost["service_category_breakdown"]]
+
+
+async def _garage_row(client: AsyncClient, vin: str, headers: dict[str, str]) -> dict[str, Any]:
+    response = await client.get("/api/analytics/garage", headers=headers)
+    assert response.status_code == 200, response.text
+    return next(r for r in response.json()["cost_by_vehicle"] if r["vin"] == vin)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestServiceCategorySplit:
+    """A visit's cost splits by its lines' categories, on the vehicle and in the garage."""
+
+    async def test_the_vehicle_breakdown_splits_a_mixed_visit(
+        self, client: AsyncClient, test_sessionmaker, isolated_owner
+    ):
+        vin, headers = await isolated_owner()
+        await _seed(test_sessionmaker, *_mixed_visits(vin))
+
+        cost = await _cost_analysis(client, vin, headers)
+
+        assert _breakdown(cost) == [
+            ("Maintenance", Decimal("10.34")),
+            ("Upgrades", Decimal("35.66")),
+            ("Collision", Decimal("200.00")),
+        ]
+        assert sum(amount for _, amount in _breakdown(cost)) == Decimal(
+            str(cost["total_service_cost"])
+        )
+
+    async def test_the_garage_row_matches_the_vehicle_breakdown(
+        self, client: AsyncClient, test_sessionmaker, isolated_owner
+    ):
+        vin, headers = await isolated_owner()
+        await _seed(test_sessionmaker, *_mixed_visits(vin))
+
+        row = await _garage_row(client, vin, headers)
+
+        assert Decimal(str(row["total_maintenance"])) == Decimal("10.34")
+        assert Decimal(str(row["total_upgrades"])) == Decimal("35.66")
+        assert Decimal(str(row["total_collision"])) == Decimal("200.00")
+        assert Decimal(str(row["total_cost"])) == Decimal("246.00")
+
+    async def test_a_negative_amount_stays_in_the_breakdown(
+        self, client: AsyncClient, test_sessionmaker, isolated_owner
+    ):
+        vin, headers = await isolated_owner()
+        # An old import: the schemas refuse a negative cost, the ORM doesn't.
+        await _seed(
+            test_sessionmaker,
+            _visit(
+                vin,
+                date(2026, 1, 10),
+                "Maintenance",
+                ("10.00", "Maintenance"),
+                ("-10.00", "Upgrades"),
+                tax="5.00",
+            ),
+        )
+
+        cost = await _cost_analysis(client, vin, headers)
+        breakdown = _breakdown(cost)
+        row = await _garage_row(client, vin, headers)
+
+        assert breakdown == [("Maintenance", Decimal("15.00")), ("Upgrades", Decimal("-10.00"))]
+        assert (
+            sum(amount for _, amount in breakdown)
+            == Decimal(str(cost["total_service_cost"]))
+            == Decimal("5.00")
+        )
+        assert Decimal(str(row["total_maintenance"])) == Decimal("15.00")
+        assert Decimal(str(row["total_upgrades"])) == Decimal("-10.00")
+        assert Decimal(str(row["total_cost"])) == Decimal("5.00")
+
+    async def test_a_single_category_vehicle_is_unchanged(
+        self, client: AsyncClient, test_sessionmaker, isolated_owner
+    ):
+        vin, headers = await isolated_owner()
+        await _seed(
+            test_sessionmaker,
+            _visit(
+                vin,
+                date(2026, 1, 10),
+                "Maintenance",
+                ("49.99", "Maintenance"),
+                ("0.00", "Maintenance"),
+                tax="4.01",
+            ),
+        )
+
+        cost = await _cost_analysis(client, vin, headers)
+        row = await _garage_row(client, vin, headers)
+
+        assert _breakdown(cost) == [("Maintenance", Decimal("54.00"))]
+        assert Decimal(str(row["total_maintenance"])) == Decimal("54.00")

@@ -107,7 +107,7 @@ const drawerForm = (): HTMLFormElement =>
 
 /** The line item needs a description, or its own check fires first. */
 const describeTheWork = () =>
-  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.selectCategoryFirst'), {
+  fireEvent.change(screen.getByPlaceholderText('lineItemEditor.misc.typeOrSelect'), {
     target: { value: 'Oil change' },
   })
 

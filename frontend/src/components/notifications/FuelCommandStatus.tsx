@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Chip } from '@/components/ui'
 import type { Tone } from '@/components/ui/types'
-import { useTelegramFuelStatus } from '@/hooks/queries/useTelegramFuelStatus'
+import { useTelegramFuelStatus, type TelegramFuelStatus } from '@/hooks/queries/useTelegramFuelStatus'
 
 const TONE: Record<string, Tone> = {
   listening: 'success',
@@ -13,17 +13,17 @@ const TONE: Record<string, Tone> = {
 }
 
 /** Whether MyGarage is fetching fuel commands from Telegram, and why not. */
-export function FuelCommandStatus(): ReactElement | null {
+export function FuelCommandStatus(): ReactElement {
   const { t } = useTranslation('settings')
   const { data, isError } = useTelegramFuelStatus()
   // TanStack keeps the last good `data` after a failed refetch. Logout clears
   // the cache, but a refetch refused mid-session (a role change) still has to
   // hide what an admin was shown.
-  if (!data || isError) return null
+  const status = data && !isError ? data : null
 
   // Literal keys, so the i18n gate can check each one.
-  const errorText = (): string => {
-    switch (data.error_code) {
+  const errorText = (code: TelegramFuelStatus['error_code']): string => {
+    switch (code) {
       case 'bot_token_rejected':
         return t('telegram.fuel.status.botTokenRejected')
       case 'conflict':
@@ -38,8 +38,8 @@ export function FuelCommandStatus(): ReactElement | null {
         return t('telegram.fuel.status.unexpected')
     }
   }
-  const text = (): string => {
-    switch (data.state) {
+  const text = (shown: TelegramFuelStatus): string => {
+    switch (shown.state) {
       case 'listening':
         return t('telegram.fuel.status.listening')
       case 'starting':
@@ -47,14 +47,26 @@ export function FuelCommandStatus(): ReactElement | null {
       case 'off':
         return t('telegram.fuel.status.off')
       default:
-        return errorText()
+        return errorText(shown.error_code)
     }
   }
+  const label = status ? text(status) : null
+  const detail = status?.state === 'error' && status.description ? status.description : null
 
   return (
-    <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-garage-text-muted">
-      <Chip tone={TONE[data.state] ?? 'muted'}>{text()}</Chip>
-      {data.state === 'error' && data.description ? <span>{data.description}</span> : null}
+    // Always mounted, so a status that comes back after a failed poll lands in a
+    // live region that's already there. sr-only while empty so it takes no room;
+    // it sits mid-list in a space-y parent.
+    <p
+      role="status"
+      className={status ? 'flex flex-wrap items-center gap-2 text-sm text-garage-text-muted' : 'sr-only'}
+    >
+      {status && (
+        <>
+          <Chip tone={TONE[status.state] ?? 'muted'}>{label}</Chip>
+          {detail ? <span>{detail}</span> : null}
+        </>
+      )}
     </p>
   )
 }

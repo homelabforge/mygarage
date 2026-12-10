@@ -96,6 +96,25 @@ describe('NoMovementSignalNotice', () => {
     expect(notice()).toBeNull()
   })
 
+  it('says it in a status region that was there before it, as when a linked device starts to count', () => {
+    // The drawers reload their device list after a link and stay open, so the
+    // notice can turn up mid-drawer. Same node before and after, or it isn't
+    // read out.
+    const { rerender } = render(<NoMovementSignalNotice devices={[device({ movement_unreadable: false })]} />)
+    const region = screen.getByRole('status')
+    expect(region).toBeEmptyDOMElement()
+    expect(region).toHaveClass('sr-only')
+
+    rerender(<NoMovementSignalNotice devices={[device({ movement_unreadable: true })]} />)
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toHaveTextContent('modal.livelink.noMovementSignal')
+    expect(region).not.toHaveClass('sr-only')
+
+    rerender(<NoMovementSignalNotice devices={[device({ movement_unreadable: false })]} />)
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+  })
+
   it('renders the same output twice for the same input', () => {
     const devices = [device({ movement_unreadable: true })]
     const first = render(<NoMovementSignalNotice devices={devices} />).container.innerHTML

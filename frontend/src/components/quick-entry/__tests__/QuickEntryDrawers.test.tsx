@@ -5,7 +5,7 @@
  * offline load just sits paused.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentType } from 'react'
 import { toast } from 'sonner'
@@ -49,6 +49,8 @@ vi.mock('../../brakes/LogBrakeMeasurementsDrawer', () => ({
 
 import QuickTireCheck from '../QuickTireCheck'
 import QuickBrakeLog from '../QuickBrakeLog'
+import StatusAnnouncer from '../../StatusAnnouncer'
+import { announcer } from '../../../__tests__/statusAnnouncer'
 
 const VIN = 'VIN00000000000001'
 
@@ -89,17 +91,50 @@ beforeEach(() => {
 describe.each(CASES)('Quick Entry $name', ({ Component, loaded, title, action }) => {
   const mount = () => {
     const onClose = vi.fn()
-    render(<Component vin={VIN} onClose={onClose} />)
+    render(
+      <>
+        <Component vin={VIN} onClose={onClose} />
+        <StatusAnnouncer />
+      </>,
+    )
     return onClose
   }
 
   it('shows a loading box while it loads', () => {
     const onClose = mount()
 
-    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('common:loading')
+    const dialog = screen.getByRole('dialog', { name: title })
+    expect(within(dialog).getByText('common:loading')).toBeInTheDocument()
     expect(screen.queryByText(/^drawer:/)).not.toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('says it is loading through the status region, and nothing once the drawer opens', () => {
+    const onClose = vi.fn()
+    const tree = () => (
+      <>
+        <Component vin={VIN} onClose={onClose} />
+        <StatusAnnouncer />
+      </>
+    )
+    const { rerender } = render(tree())
+    const region = announcer()
+    expect(region.textContent).toBe('common:loading')
+    // The box opens already loading, so it isn't a status region itself.
+    expect(within(screen.getByRole('dialog', { name: title })).queryByRole('status')).not.toBeInTheDocument()
+
+    h.query = { data: loaded, error: null, isError: false, isFetching: false }
+    rerender(tree())
+    expect(screen.getByText(`drawer:${VIN}:2:true`)).toBeInTheDocument()
+    expect(announcer()).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+  })
+
+  it('describes the loading box with its loading line, for screen readers that keep to the dialog', () => {
+    // Safari + VoiceOver can stick to an aria-modal dialog and skip the app-wide
+    // region, but a dialog's description is read on the way in.
+    mount()
+    expect(screen.getByRole('dialog', { name: title })).toHaveAccessibleDescription('common:loading')
   })
 
   it('lets a slow load be closed', async () => {
@@ -117,7 +152,8 @@ describe.each(CASES)('Quick Entry $name', ({ Component, loaded, title, action })
     expect(h.asked.every((vin) => vin === VIN)).toBe(true)
     expect(h.asked.length).toBeGreaterThan(0)
     expect(screen.getByText(`drawer:${VIN}:2:true`)).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByText('common:loading')).not.toBeInTheDocument()
+    expect(announcer()).toBeEmptyDOMElement()
 
     // Closing the drawer closes the entry.
     fireEvent.click(screen.getByText('close-drawer'))
@@ -153,7 +189,8 @@ describe.each(CASES)('Quick Entry $name', ({ Component, loaded, title, action })
     h.query = { data: undefined, error: new Error('boom'), isError: true, isFetching: true }
     const onClose = mount()
 
-    expect(screen.getByRole('status')).toHaveTextContent('common:loading')
+    expect(within(screen.getByRole('dialog', { name: title })).getByText('common:loading')).toBeInTheDocument()
+    expect(announcer().textContent).toBe('common:loading')
     expect(toast.error).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })

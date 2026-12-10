@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The home-screen shortcuts are Fuel, Tire Check, Odometer and Service. Engine Hours left them: Quick Entry offers it to vehicles with an hour meter.
 - With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
 - Trailers, fifth wheels and travel trailers get tire tracking, plus brake tracking when they have brakes, on single, tandem or triple axles set from the trailer's Axles and Brake Type.
+- The vehicle Analytics page shows service spending by category, Upgrades included.
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
@@ -51,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fuel receipt upload takes a PDF or a JPEG, PNG, WebP, HEIC, GIF, BMP or TIFF image whatever its file name, says so when it gets anything else, and says when a photo is too large to read.
 - A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
+- A new service visit's first line starts as Maintenance, and a line you add copies the category of the one above it.
 
 ### Fixed
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
@@ -110,7 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - EV charges saved per volume move to per kWh in migration 168 when they have no price, or when their own cost or two of the vehicle's other charges prove the price, restoring one the form divided by the gallon; the rest are left as they are.
 - A range-extender's fuel record shows the linked station's pump prices, as a petrol car's does.
 - Fuel, DEF and odometer forms take a reading up to the server's 99,999,999 km (the same distance in miles), and one past it says the limit in your unit.
-- The annual cost summary PDF counts each visit once: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
+- The annual cost summary PDF counts a visit once in each row it paid into: Collision and Upgrades visits were also in the Service & Maintenance row, so the grand total counted them twice.
+- Completing a reminder into an existing visit, or adding or deleting a single line item through the API, now updates the visit's category, but only when every line on it has one.
+- A service visit with lines in different categories now splits its cost by each line's category (a line with no category counts under its visit's) in analytics, the garage page and the annual cost summary, instead of counting it all under one.
+- Editing a service visit keeps an imported visit's category (one none of its lines has) while a line with no category is left on it, and otherwise picks it from the lines as before.
+- Changing the spending anomalies window no longer reloads the whole Analytics page.
+- Screen readers now announce loading and status messages that used to appear silently.
 
 ## [3.11.3] - 2026-11-23
 

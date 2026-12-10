@@ -76,6 +76,7 @@ import { keyForFilename, vinForDisplay } from '../utils/vehicleIdentifier'
 import AdvancedStatistics from '../components/AdvancedStatistics'
 import AnalyticsHelpModal from '../components/AnalyticsHelpModal'
 import TireAnalyticsSection from '../components/TireAnalyticsSection'
+import ServiceCategoryBreakdown from '../components/ServiceCategoryBreakdown'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_BG, CHART_GAP_SURFACE, CHART_GRID, ChartTooltipBox, categoryColor, chartLegendText, chartSeries, pieLabelText } from '../components/charts/chartTheme'
 import ExportMenu from '../components/ExportMenu'
 import { Badge } from '../components/ui'
@@ -84,6 +85,7 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useDateLocale } from '../hooks/useDateLocale'
+import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { formatDateForInput } from '@/utils/dateUtils'
 import { getActiveDateLocale, getActiveDateOrder } from '@/constants/i18n'
 
@@ -205,6 +207,10 @@ function AnalyticsContent({
   const hasPropane = analytics?.vehicle_type &&
     ['RV', 'FifthWheel', 'TravelTrailer'].includes(analytics.vehicle_type)
 
+  // Numbers each analytics request. Only the newest one gets to touch state, so
+  // a slow answer for an older window can't land on top of a newer one.
+  const requestSeq = useRef(0)
+
   const fetchAnalytics = useCallback(async () => {
     if (!vin) return
 
@@ -213,23 +219,28 @@ function AnalyticsContent({
     // a date input and never evicted any of them. This cache exists for the
     // offline fallback below, so the default window is the only one worth keeping.
     const isDefaultWindow = anomalyRange === DEFAULT_ANOMALY_RANGE
+    const seq = ++requestSeq.current
+    const isLatest = (): boolean => seq === requestSeq.current
 
     try {
       setLoading(true)
       setError(null)
-      setFromCache(false)
+      // fromCache stays put: the cached copy is still on screen until an answer replaces it.
       const params: Record<string, string> = { anomaly_range: anomalyRange }
       if (anomalyRange === 'custom') {
         if (anomalyStart) params.anomaly_start = anomalyStart
         if (anomalyEnd) params.anomaly_end = anomalyEnd
       }
       const response = await api.get(`/analytics/vehicles/${vin}`, { params })
+      if (!isLatest()) return
       const data: VehicleAnalytics = response.data
       setAnalytics(data)
+      setFromCache(false)
       onDistanceUnit({ vin, unit: data.distance_unit ?? null })
       if (isDefaultWindow) rememberAnalytics(cacheOwner, vin, data)
       setError(null)
     } catch (error) {
+      if (!isLatest()) return
       if (!navigator.onLine) {
         // Junk in storage reads as no copy, so it lands on the error panel.
         const cached = readCachedAnalytics(cacheOwner, vin)
@@ -246,12 +257,18 @@ function AnalyticsContent({
       }
       setError(getActionErrorMessage(error, t('vehicle.loadAction')))
     } finally {
-      setLoading(false)
+      // A stale request leaves loading to the newest one.
+      if (isLatest()) setLoading(false)
     }
   }, [vin, t, anomalyRange, anomalyStart, anomalyEnd, onDistanceUnit, cacheOwner])
 
   useEffect(() => {
     fetchAnalytics()
+    // Leaving the page or the window makes whatever's still out stale. Without
+    // this, A then B then A let the first A's late answer set A's unit and cache.
+    return () => {
+      requestSeq.current += 1
+    }
   }, [fetchAnalytics])
 
   const fetchVendorAnalytics = useCallback(async () => {
@@ -484,9 +501,15 @@ function AnalyticsContent({
     return <Badge className="uppercase">{label}</Badge>
   }
 
-  if (loading) {
+  // Only the first load (and a vehicle switch, which remounts) gets the full-page
+  // spinner. A window change keeps the page up and shows loading on its own card.
+  const fullPageLoading = loading && !analytics
+  // That spinner is up from the first render, so it says so through the app's
+  // status region; one that mounts with its text often isn't read out.
+  useStatusAnnouncement(fullPageLoading ? t('vehicle.loadingAria') : null)
+  if (fullPageLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen" role="status" aria-label={t('vehicle.loadingAria')}>
+      <div className="flex items-center justify-center min-h-screen">
         <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         <span className="sr-only">{t('vehicle.loading')}</span>
       </div>
@@ -647,6 +670,16 @@ function AnalyticsContent({
             <div className="flex items-center gap-2">
               <h3 className="text-lg font-semibold text-garage-text">{t('vehicle.spendingAnomalies')}</h3>
               <AlertTriangle className="w-5 h-5 text-garage-text-muted" />
+              {/* Always mounted, so the loading line lands in a live region that's
+                  already there. Some screen readers skip one that mounts with its text. */}
+              <div role="status" className="flex items-center">
+                {loading && (
+                  <>
+                    <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                    <span className="sr-only">{t('vehicle.loading')}</span>
+                  </>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="anomaly-range" className="text-sm text-garage-text-muted">
@@ -697,10 +730,12 @@ function AnalyticsContent({
               </div>
             </div>
           )}
-          {(!cost_analysis.anomalies || cost_analysis.anomalies.length === 0) && (
-            <p className="text-sm text-garage-text-muted">{t('vehicle.noAnomalies')}</p>
-          )}
-          <div className="space-y-3">
+          {/* Only the list is busy. The spinner's status sits outside it, or a
+              screen reader could hold it back until the list is done. */}
+          <div className="space-y-3" aria-busy={loading}>
+            {(!cost_analysis.anomalies || cost_analysis.anomalies.length === 0) && (
+              <p className="text-sm text-garage-text-muted">{t('vehicle.noAnomalies')}</p>
+            )}
             {cost_analysis.anomalies?.map((alert, idx) => (
               <div
                 key={`${alert.month}-${idx}`}
@@ -1087,6 +1122,9 @@ function AnalyticsContent({
           </div>
         </div>
       )}
+
+      {/* Service Cost by Category */}
+      <ServiceCategoryBreakdown rows={cost_analysis.service_category_breakdown} />
 
       {/* Cost Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">

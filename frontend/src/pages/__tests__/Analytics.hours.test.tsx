@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { afterEach } from 'vitest'
 import type { VehicleAnalytics, HoursEconomyDataPoint, HoursAccumulatedDataPoint } from '../../types/analytics'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M4 (recharts component-boundary mock, mirrors LiveLinkChartsTab.test.tsx):
@@ -125,6 +125,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       total_financing_cost: '0.00',
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {
@@ -232,7 +233,7 @@ describe('Analytics — hours efficiency chart (Task 17)', () => {
       { date: 'Jul 2', lPerHr: null, displayFuelRate: null, costPerHr: 0 },
     ])
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('converts l_per_hr to the reader\'s own volume per hour for the displayed series (canonical lPerHr stays in L/hr)', async () => {
@@ -256,7 +257,7 @@ describe('Analytics — hours efficiency chart (Task 17)', () => {
     expect(data[0].displayFuelRate).toBe(1.00385379896)
     expect(data[1].displayFuelRate).toBeNull() // null point stays null, not 0
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -272,7 +273,7 @@ describe('Analytics — hours accumulated chart (Task 17)', () => {
       { date: 'Jul 1', engineHours: 812.4 },
     ])
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -295,7 +296,7 @@ describe('Analytics — hours chart gating (Task 17)', () => {
       { date: 'Jul 1', lPer100km: 8, displayFuelEconomy: 8, odometer_km: 1000 },
     ])
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('shows both hours charts (dual) for a vehicle tracking both distance and hours', async () => {
@@ -313,7 +314,7 @@ describe('Analytics — hours chart gating (Task 17)', () => {
     expect(findChartData('lPerHr')).toHaveLength(2)
     expect(findChartData('engineHours')).toHaveLength(2)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('shows only the hours charts (pure-hours vehicle, no distance fuel-economy data)', async () => {
@@ -329,7 +330,7 @@ describe('Analytics — hours chart gating (Task 17)', () => {
 
     expect(screen.queryByText('vehicle.fuelEconomyTrendTitle')).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -343,7 +344,7 @@ describe('Analytics: a vehicle type the app does not recognise', () => {
     expect(screen.getByText('vehicle.avgFuelEconomy')).toBeInTheDocument()
     expect(screen.getByText('vehicle.fuelEfficiencyAlerts')).toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -373,7 +374,7 @@ describe('Analytics — the plotted series follow the resolved tokens, like thei
       { date: 'Jul 1', lPer100km: 8, displayFuelEconomy: 29.4018229167, odometer_km: 1000 },
     ])
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('★ plots the rate series in the account\'s volume unit', async () => {
@@ -395,7 +396,7 @@ describe('Analytics — the plotted series follow the resolved tokens, like thei
     expect(data[0].lPerHr).toBe(3.8)
     expect(data[0].displayFuelRate).toBe(1.00385379896)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
 
@@ -428,6 +429,6 @@ describe('Analytics — the cost per hour is a rate', () => {
     expect(shown).toContain('¥170.50')
     expect(shown).not.toContain('¥171')
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })

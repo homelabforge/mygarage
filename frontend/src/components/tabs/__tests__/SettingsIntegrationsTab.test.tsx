@@ -434,6 +434,19 @@ describe('the NHTSA card', () => {
 
     expect(await besideButton(button).findByText('integrations.nhtsaTestSuccess')).toBeInTheDocument()
   })
+
+  it('says the result in a status region that was there before it', async () => {
+    renderTab()
+    const button = await screen.findByRole('button', { name: 'integrations.testNHTSA' })
+    // Empty and waiting, so the result lands in a live region that's already there.
+    const status = besideButton(button).getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(status).toHaveTextContent('integrations.nhtsaTestSuccess'))
+    expect(besideButton(button).getByRole('status')).toBe(status)
+  })
 })
 
 // AutoRef, the European VIN decoder (#219 takeover).

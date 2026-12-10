@@ -57,6 +57,8 @@ _TRAILER_KEY = "QRPTSVC0000000002"
 _TRAILER_SERIAL = "TRL-7"
 # A car of its own for the one-row-per-visit check, so the seed's totals stay put.
 _ONCE_VIN = "RPTSVC00000000003"
+# Another for the mixed-visit checks.
+_SPLIT_VIN = "RPTSVC00000000004"
 _VENDOR_A = "RptSvc Garage A"
 _VENDOR_B = "RptSvc Body Shop B"
 
@@ -326,7 +328,7 @@ async def _seed(db: AsyncSession) -> dict[str, str]:
 
 async def _cleanup(db: AsyncSession) -> None:
     """Child-first, so teardown doesn't lean on the FK pragma."""
-    vins = (_VIN, _TRAILER_KEY, _ONCE_VIN)
+    vins = (_VIN, _TRAILER_KEY, _ONCE_VIN, _SPLIT_VIN)
     visit_ids = (
         (await db.execute(select(ServiceVisit.id).where(ServiceVisit.vin.in_(vins))))
         .scalars()
@@ -510,6 +512,46 @@ class TestSaleHistoryPdf:
         ]
 
 
+async def _add_car(db: AsyncSession, vin: str, name: str, *visits: ServiceVisit) -> None:
+    """A 2020 car under the seeded owner, with its visits."""
+    owner = (await db.execute(select(User).where(User.username == _OWNER))).scalar_one()
+    db.add(
+        Vehicle(
+            vin=vin,
+            user_id=owner.id,
+            nickname=f"{name} Car",
+            vehicle_type="Car",
+            year=2020,
+            make=name,
+            model="Car",
+        )
+    )
+    db.add_all(visits)
+    await db.commit()
+
+
+def _visit(
+    vin: str, category: str, total: str, lines: list[tuple[str, str]], **fields: Any
+) -> ServiceVisit:
+    """A 2025-06-01 visit with one line per (category, cost).
+
+    `total` is what a real write would cache, since every write recomputes it from the parts.
+    """
+    return ServiceVisit(
+        vin=vin,
+        date=date(2025, 6, 1),
+        service_category=category,
+        total_cost=Decimal(total),
+        line_items=[
+            ServiceLineItem(
+                description=f"{line_category} work", category=line_category, cost=Decimal(cost)
+            )
+            for line_category, cost in lines
+        ],
+        **fields,
+    )
+
+
 class TestCostSummaryPdf:
     async def test_motorized_year(
         self, client: AsyncClient, seeded: dict[str, str], pdf_calls: list, frozen_clock: None
@@ -596,32 +638,14 @@ class TestCostSummaryPdf:
     ) -> None:
         """$100 maintenance + $40 upgrades + $60 collision prints $200, not $300:
         the service row used to sum every visit, Collision and Upgrades included."""
-        owner = (await db_session.execute(select(User).where(User.username == _OWNER))).scalar_one()
-        db_session.add(
-            Vehicle(
-                vin=_ONCE_VIN,
-                user_id=owner.id,
-                nickname="Once Car",
-                vehicle_type="Car",
-                year=2020,
-                make="Once",
-                model="Car",
-            )
+        await _add_car(
+            db_session,
+            _ONCE_VIN,
+            "Once",
+            _visit(_ONCE_VIN, "Maintenance", "100.00", [("Maintenance", "100.00")]),
+            _visit(_ONCE_VIN, "Upgrades", "40.00", [("Upgrades", "40.00")]),
+            _visit(_ONCE_VIN, "Collision", "60.00", [("Collision", "60.00")]),
         )
-        for category, cost in (
-            ("Maintenance", "100.00"),
-            ("Upgrades", "40.00"),
-            ("Collision", "60.00"),
-        ):
-            db_session.add(
-                ServiceVisit(
-                    vin=_ONCE_VIN,
-                    date=date(2025, 6, 1),
-                    service_category=category,
-                    total_cost=Decimal(cost),
-                )
-            )
-        await db_session.commit()
 
         response = await _get(client, seeded, f"{_ONCE_VIN}/reports/cost-summary-pdf", year=2025)
 
@@ -640,6 +664,335 @@ class TestCostSummaryPdf:
             "Upgrades", "1", "$40.00", "$40.00",
             "Grand Total:", "$200.00",
         ]  # fmt: skip
+
+    async def test_a_mixed_visit_splits_across_rows(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """$10 of maintenance and $20 of upgrades on one visit land in both rows.
+        The $1 tax spreads by cost and the stray cent goes on the maintenance line."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "31.00",
+                [("Maintenance", "10.00"), ("Upgrades", "20.00")],
+                tax_amount=Decimal("1.00"),
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("10.34"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.66"))
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (0, 0)
+
+    async def test_a_single_row_visit_keeps_its_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """An old CSV import cached 20.01 for two 10.01 lines. All of it is service,
+        so the row prints the stored 20.01, as it always did, not the 20.02 of its parts."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "20.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.01"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+
+    async def test_a_costless_line_elsewhere_keeps_the_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 upgrades line puts no money in the upgrades row, so the visit is still
+        one row's and keeps its stored total there."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "20.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01"), ("Upgrades", "0.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.01"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+
+    async def test_a_single_row_visit_with_no_stored_total_adds_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """No stored total adds nothing to its row, as the old SQL sum skipped it. It
+        still counts."""
+        visit = _visit(_SPLIT_VIN, "Maintenance", "0.00", [("Maintenance", "25.00")])
+        visit.total_cost = None
+        await _add_car(db_session, _SPLIT_VIN, "Split", visit)
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, 0)
+
+    async def test_a_mixed_visit_splits_its_parts_not_its_stored_total(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A visit in two rows adds its split, even with a stored total a cent off."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "40.01",
+                [("Maintenance", "10.01"), ("Maintenance", "10.01"), ("Upgrades", "20.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("20.02"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.00"))
+
+    async def test_a_visit_whose_lines_moved_rows_adds_its_parts(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """An old import left Collision on a visit whose lines are all Upgrades, and
+        cached 20.01 for its two 10.01 lines. It moved rows, so it reads its parts, the
+        20.02 Analytics shows, not the stored total."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Collision",
+                "20.01",
+                [("Upgrades", "10.01"), ("Upgrades", "10.01")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("20.02"))
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (0, 0)
+
+    async def test_a_costless_line_in_the_visits_category_gets_no_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 LED line on an Upgrades visit doesn't take the stray tax cent, so the
+        visit counts in the service row only, with all $31.00 there."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Upgrades",
+                "31.00",
+                [("Upgrades", "0.00"), ("Maintenance", "10.00"), ("Maintenance", "20.00")],
+                tax_amount=Decimal("1.00"),
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (0, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("31.00"))
+
+    async def test_one_visit_counts_once_in_the_service_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """Maintenance, Inspection and Detailing all print as service, so a visit
+        with one of each is one visit there, not three."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "60.00",
+                [("Maintenance", "20.00"), ("Inspection", "20.00"), ("Detailing", "20.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("60.00"))
+
+    async def test_a_costless_line_adds_nothing_to_another_rows_count(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 upgrades line on a maintenance visit doesn't make it an upgrade visit,
+        or the upgrades average drops from $300 to $200."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(_SPLIT_VIN, "Upgrades", "300.00", [("Upgrades", "300.00")]),
+            _visit(_SPLIT_VIN, "Upgrades", "300.00", [("Upgrades", "300.00")]),
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "50.00",
+                [("Maintenance", "50.00"), ("Upgrades", "0.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (2, Decimal("600.00"))
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("50.00"))
+
+    async def test_a_zero_visit_counts_where_its_lines_are(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 visit whose only line is Upgrades counts as an upgrade, even with
+        a stale Maintenance left on the visit. Lines win."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(_SPLIT_VIN, "Maintenance", "0.00", [("Upgrades", "0.00")]),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (0, 0)
+
+    async def test_a_zero_visit_with_mixed_lines_counts_under_its_own_category(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """$0 lines that disagree can't pick a row, so the visit's own category does."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Collision",
+                "0.00",
+                [("Maintenance", "0.00"), ("Upgrades", "0.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["upgrade_count"]) == (0, 0)
+
+    async def test_a_zero_lineless_visit_counts_in_its_own_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """A $0 Collision visit with no lines still counts once, as a collision."""
+        await _add_car(db_session, _SPLIT_VIN, "Split", _visit(_SPLIT_VIN, "Collision", "0.00", []))
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["collision_count"], cost_data["collision_total"]) == (1, 0)
+        assert (cost_data["service_count"], cost_data["service_total"]) == (0, 0)
+
+    async def test_a_negative_line_still_counts_in_its_row(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        seeded: dict[str, str],
+        pdf_calls: list,
+    ) -> None:
+        """The schemas refuse a negative cost but an old import can hold one, so it
+        goes straight in here. Non-zero counts, whatever the sign."""
+        await _add_car(
+            db_session,
+            _SPLIT_VIN,
+            "Split",
+            _visit(
+                _SPLIT_VIN,
+                "Maintenance",
+                "40.00",
+                [("Maintenance", "50.00"), ("Upgrades", "-10.00")],
+            ),
+        )
+
+        await _get(client, seeded, f"{_SPLIT_VIN}/reports/cost-summary-pdf", year=2025)
+
+        cost_data = pdf_calls[1][1]["cost_data"]
+        assert (cost_data["service_count"], cost_data["service_total"]) == (1, Decimal("50.00"))
+        assert (cost_data["upgrade_count"], cost_data["upgrade_total"]) == (1, Decimal("-10.00"))
 
 
 class TestTaxDeductionPdf:

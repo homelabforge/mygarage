@@ -88,6 +88,7 @@ import VehicleFieldsDrawer, { type VehicleCardKey } from '../components/vehicle-
 import VehicleEditDrawer from '../components/vehicle-detail/VehicleEditDrawer'
 import TorqueSourceModal from '../components/modals/TorqueSourceModal'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
+import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { useAuth } from '../contexts/AuthContext'
 import { fillUpKind, vehicleLogKinds } from '../utils/vehicleLogKinds'
 import { VehicleUnitScope } from '../contexts/VehicleUnitScope'
@@ -636,9 +637,13 @@ function VehicleDetailPage() {
     if (activeSubTabHidden && firstVisibleSubTab) setActiveSubTab(firstVisibleSubTab)
   }, [activeSubTabHidden, firstVisibleSubTab])
 
+  // Up from the first render, and again on every reload, so it says so through
+  // the app's status region; one that mounts with its text often isn't read out.
+  useStatusAnnouncement(loading ? t('detail.loading') : null)
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen" role="status" aria-label={t('detail.loading')}>
+      <div className="flex items-center justify-center min-h-screen">
         <div className="h-12 w-12 rounded-full border-4 border-[color:var(--accent-solid)] border-t-transparent animate-spin" />
         <span className="sr-only">{t('detail.loading')}</span>
       </div>

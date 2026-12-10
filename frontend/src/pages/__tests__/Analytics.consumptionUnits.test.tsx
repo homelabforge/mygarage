@@ -32,7 +32,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { silenceSideFetchLogs } from '@/__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '@/__tests__/analyticsSideFetches'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode, ReactElement } from 'react'
@@ -188,6 +188,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       // captured YAxis / Line / Tooltip below belongs to a chart under test.
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {
@@ -332,7 +333,7 @@ async function mountWith(units: UnitSet): Promise<void> {
   mockAnalyticsResponse(baseAnalytics())
   renderAnalytics()
   await waitFor(() => expect(screen.getByText('Economy dropped')).toBeInTheDocument())
-  await sideFetchesFailed('vendor', 'seasonal', 'tire')
+  await sideFetchesFailed(...FULL_PAGE_LOAD)
 }
 
 // The fixture fails all three side fetches, and mountWith checks the page logged them.

@@ -57,6 +57,7 @@ from app.schemas.analytics import (
     PeriodComparison,
     SeasonalAnalysis,
     SeasonalAnalyticsSummary,
+    ServiceCategoryCost,
     ServiceHistoryItem,
     ServiceTypeCostBreakdown,
     TireAnalyticsSummary,
@@ -355,6 +356,14 @@ async def get_cost_analysis(
     )
     total_cost = total_service_cost + total_fuel_cost + total_def_cost + total_spot_rental_cost
 
+    # A mixed visit splits by its lines. Zero categories stay off the list, a
+    # negative one from an old import stays on it.
+    service_category_breakdown = [
+        ServiceCategoryCost(category=category, amount=amount)
+        for category, amount in analytics_service.category_totals(service_visits).items()
+        if amount != 0
+    ]
+
     # Use pandas for monthly aggregation (one row per visit)
     df = analytics_service.visits_to_dataframe(
         service_visits,
@@ -502,6 +511,7 @@ async def get_cost_analysis(
         trend_direction=trend_direction,
         monthly_breakdown=monthly_breakdown,
         service_type_breakdown=service_type_breakdown,
+        service_category_breakdown=service_category_breakdown,
         anomalies=anomalies,
     )
 
@@ -1370,29 +1380,13 @@ async def get_garage_analytics(
         fuel_records = [r for r in vehicle.fuel_records if r.cost is not None]
         fuel_records.sort(key=lambda r: r.date)
 
-        # Calculate vehicle totals by service category using visit-level costs
-        vehicle_maintenance = Decimal("0.00")
-        vehicle_upgrades = Decimal("0.00")
-        vehicle_inspection = Decimal("0.00")
-        vehicle_collision = Decimal("0.00")
-        vehicle_detailing = Decimal("0.00")
-
-        for visit in service_visits:
-            cost = visit.calculated_total_cost
-            if cost is not None:
-                category = visit.service_category or "Maintenance"
-                if category == "Maintenance":
-                    vehicle_maintenance += cost
-                elif category == "Upgrades":
-                    vehicle_upgrades += cost
-                elif category == "Inspection":
-                    vehicle_inspection += cost
-                elif category == "Collision":
-                    vehicle_collision += cost
-                elif category == "Detailing":
-                    vehicle_detailing += cost
-                else:
-                    vehicle_maintenance += cost
+        # Same split as the vehicle page, so a mixed visit lands in each of its categories.
+        by_category = analytics_service.category_totals(service_visits)
+        vehicle_maintenance = by_category["Maintenance"]
+        vehicle_upgrades = by_category["Upgrades"]
+        vehicle_inspection = by_category["Inspection"]
+        vehicle_collision = by_category["Collision"]
+        vehicle_detailing = by_category["Detailing"]
 
         # Already filtered; the repeat narrows `cost` for pyright.
         vehicle_fuel = sum((r.cost for r in fuel_records if r.cost is not None), Decimal("0.00"))

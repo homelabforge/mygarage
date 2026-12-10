@@ -10,17 +10,19 @@ import csv
 from datetime import date
 from decimal import Decimal
 from io import BytesIO, StringIO
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import Select, extract, func, or_, select
+from sqlalchemy import Select, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.service_vocab import ServiceCategory
 from app.models import (
     FuelRecord as FuelRecordModel,
 )
 from app.models.service_visit import ServiceVisit
 from app.models.vehicle import Vehicle
 from app.schemas.vehicle import NON_MOTORIZED_VEHICLE_TYPES
+from app.services.analytics_service import split_visit_cost, visit_category
 from app.services.service_visit_service import service_visit_cost_load_options
 from app.utils.csv_emission import ODOMETER_COLUMN, VOLUME_COLUMN, cell_for, token_for
 from app.utils.csv_safe import sanitize_csv_row
@@ -34,6 +36,22 @@ from app.utils.csv_units import (
 from app.utils.pdf_generator import PDFReportGenerator
 from app.utils.render_context import RenderContext
 from app.utils.vehicle_key import IDENTIFIER_LABELS, display_identifier
+
+type _SummaryRow = Literal["service", "collision", "upgrade"]
+
+
+def _summary_row(category: ServiceCategory) -> _SummaryRow:
+    """Which cost summary row a category prints in.
+
+    Collision and Upgrades get rows of their own, everything else is service.
+    """
+    match category:
+        case "Collision":
+            return "collision"
+        case "Upgrades":
+            return "upgrade"
+        case _:
+            return "service"
 
 
 def _service_visits_query(vin: str) -> Select[ServiceVisit]:
@@ -172,7 +190,11 @@ async def cost_summary_pdf(
     gen: PDFReportGenerator,
     year: int,
 ) -> BytesIO:
-    """Annual cost summary PDF: service, fuel, collision and upgrade totals for `year`."""
+    """Annual cost summary PDF: service, fuel, collision and upgrade totals for `year`.
+
+    A visit with lines in several categories splits across the rows by line. One
+    whose money all lands in its own category's row adds its stored total there.
+    """
     vin = vehicle.vin
     is_motorized = vehicle.vehicle_type not in NON_MOTORIZED_VEHICLE_TYPES
 
@@ -188,31 +210,47 @@ async def cost_summary_pdf(
         "vehicle_type": vehicle.vehicle_type,
     }
 
-    # Query cost data for the year
-    cost_data: dict[str, Any] = {}
-
-    # total_cost caches calculated_total_cost (every visit write and import
-    # recomputes it), so summing it in SQL matches what the history PDF shows.
-    # Collision and Upgrades get their own rows, so they stay out of this one or
-    # the grand total counts them twice. NOT IN skips a NULL category, so a
-    # visit with none is let in by name.
-    service_result = await db.execute(
-        select(
-            func.count(ServiceVisit.id).label("count"),
-            func.sum(ServiceVisit.total_cost).label("total"),
-        )
-        .where(ServiceVisit.vin == vin)
-        .where(
-            or_(
-                ServiceVisit.service_category.is_(None),
-                ServiceVisit.service_category.not_in(("Collision", "Upgrades")),
+    # Split each visit by line category, so a mixed visit lands in every row it
+    # paid into. A visit counts in a row only if it put money there.
+    visits = (
+        (
+            await db.execute(
+                _service_visits_query(vin).where(extract("year", ServiceVisit.date) == year)
             )
         )
-        .where(extract("year", ServiceVisit.date) == year)
+        .scalars()
+        .all()
     )
-    service_stats = service_result.first()
-    cost_data["service_count"] = (service_stats.count or 0) if service_stats else 0
-    cost_data["service_total"] = (service_stats.total or 0) if service_stats else 0
+    counts: dict[_SummaryRow, int] = {"service": 0, "collision": 0, "upgrade": 0}
+    totals: dict[_SummaryRow, Decimal] = dict.fromkeys(counts, Decimal("0.00"))
+    for visit in visits:
+        shares = split_visit_cost(visit)
+        paid: dict[_SummaryRow, Decimal] = dict.fromkeys(counts, Decimal("0.00"))
+        for share in shares:
+            paid[_summary_row(share.category)] += share.amount
+        rows: list[_SummaryRow] = [row for row, amount in paid.items() if amount != 0]
+        if not rows:
+            # A $0 visit still counts once: where its lines are if they agree,
+            # else under the visit's own category.
+            categories: set[ServiceCategory] = {share.category for share in shares}
+            only = categories.pop() if len(categories) == 1 else visit_category(visit)
+            rows.append(_summary_row(only))
+        for row in rows:
+            counts[row] += 1
+        own_row = _summary_row(visit_category(visit))
+        if rows == [own_row]:
+            # All in its own category's row: its stored total, like the old SQL sum. An
+            # old import can cache a total a cent off its parts, and that shouldn't move.
+            # One whose lines moved it to another row reads its parts, as Analytics does.
+            totals[own_row] += visit.total_cost or Decimal("0.00")
+        else:
+            for row, amount in paid.items():
+                totals[row] += amount
+
+    cost_data: dict[str, Any] = {
+        "service_count": counts["service"],
+        "service_total": totals["service"],
+    }
 
     # Fuel records - only for motorized vehicles
     if is_motorized:
@@ -231,33 +269,10 @@ async def cost_summary_pdf(
         cost_data["fuel_count"] = 0
         cost_data["fuel_total"] = 0
 
-    # Collision visits (service_category='Collision')
-    collision_result = await db.execute(
-        select(
-            func.count(ServiceVisit.id).label("count"),
-            func.sum(ServiceVisit.total_cost).label("total"),
-        )
-        .where(ServiceVisit.vin == vin)
-        .where(ServiceVisit.service_category == "Collision")
-        .where(extract("year", ServiceVisit.date) == year)
-    )
-    collision_stats = collision_result.first()
-    cost_data["collision_count"] = (collision_stats.count or 0) if collision_stats else 0
-    cost_data["collision_total"] = (collision_stats.total or 0) if collision_stats else 0
-
-    # Upgrade visits (service_category='Upgrades')
-    upgrade_result = await db.execute(
-        select(
-            func.count(ServiceVisit.id).label("count"),
-            func.sum(ServiceVisit.total_cost).label("total"),
-        )
-        .where(ServiceVisit.vin == vin)
-        .where(ServiceVisit.service_category == "Upgrades")
-        .where(extract("year", ServiceVisit.date) == year)
-    )
-    upgrade_stats = upgrade_result.first()
-    cost_data["upgrade_count"] = (upgrade_stats.count or 0) if upgrade_stats else 0
-    cost_data["upgrade_total"] = (upgrade_stats.total or 0) if upgrade_stats else 0
+    cost_data["collision_count"] = counts["collision"]
+    cost_data["collision_total"] = totals["collision"]
+    cost_data["upgrade_count"] = counts["upgrade"]
+    cost_data["upgrade_total"] = totals["upgrade"]
 
     return gen.generate_cost_summary_pdf(vehicle_info, cost_data, year)
 

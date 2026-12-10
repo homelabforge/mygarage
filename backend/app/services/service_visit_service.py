@@ -2,7 +2,7 @@
 
 import datetime as dt
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, Exists, func, or_, select
@@ -63,6 +63,14 @@ _KEPT_WHEN_OMITTED = (
     "inspection_result",
     "inspection_severity",
 )
+
+
+def _any_line_inherits(categories: Iterable[str | None]) -> bool:
+    """Whether any line has no category the visit's CHECK takes (blank, or an old value).
+
+    The split counts such a line under its visit's category, whatever that is.
+    """
+    return any(not is_service_category(category) for category in categories)
 
 
 def _bought_between(
@@ -345,8 +353,19 @@ class ServiceVisitService:
         Every line item gets a ``maintenance_type``: the one given, else the
         classifier's (which declines rather than guesses).
         """
-        # Auto-derive service_category from first line item's category
-        first_cat = next((i.category for i in visit_data.line_items if i.category), None)
+        # The first categorized line's category, unless a blank line holds the one
+        # the request sent. A blank line counts under its visit's, so that one stays.
+        requested = visit_data.service_category
+        service_category: ServiceCategory | None
+        if is_service_category(requested) and _any_line_inherits(
+            i.category for i in visit_data.line_items
+        ):
+            service_category = requested
+        else:
+            first_cat: ServiceCategory | None = next(
+                (i.category for i in visit_data.line_items if i.category), None
+            )
+            service_category = first_cat or requested
 
         visit = ServiceVisit(
             vin=vin,
@@ -360,7 +379,7 @@ class ServiceVisitService:
             shop_supplies=visit_data.shop_supplies,
             misc_fees=visit_data.misc_fees,
             notes=visit_data.notes,
-            service_category=first_cat or visit_data.service_category,
+            service_category=service_category,
             insurance_claim_number=visit_data.insurance_claim_number,
             invoice_number=visit_data.invoice_number,
             po_number=visit_data.po_number,
@@ -467,6 +486,33 @@ class ServiceVisitService:
         await self.price_unsettled_on_visit(visit_id)
         return await self._recompute_visit_total(visit_id)
 
+    @staticmethod
+    def rederive_service_category(visit: ServiceVisit) -> None:
+        """Bring the stored category back in line with the lines after one is added or deleted.
+
+        Covers a single add, a delete, and a reminder completed into the visit
+        (which adds its line). While any line is blank or unknown it never
+        changes, whatever it is, NULL and unknown included: the split counts
+        that line under its visit's category, so moving the category would move
+        its money. Otherwise a valid stored category stays while a line carries
+        it, so none of these undoes the pick a full update made from its
+        request's order. Else it's the first valid line category in id order,
+        and with none it's left alone. Needs ``line_items`` loaded, as
+        ``price_and_recompute_visit_total`` returns it. No flush, no commit.
+        """
+        held = visit.service_category
+        lines = visit.line_items
+        if _any_line_inherits(item.category for item in lines):
+            return
+        if is_service_category(held) and any(item.category == held for item in lines):
+            return
+        for item in lines:
+            # Every line's valid by now, so this takes the first. The check just
+            # narrows the type for pyright.
+            if is_service_category(item.category):
+                visit.service_category = item.category
+                return
+
     async def update_service_visit(
         self,
         vin: str,
@@ -501,6 +547,8 @@ class ServiceVisitService:
             visit = await self.get_service_visit(vin, visit_id, current_user)
             old_date = visit.date
             linked_before = [item.recall_id for item in visit.line_items]
+            # The lines' categories as they came in, before this request touches any.
+            categories_before = {item.category for item in visit.line_items}
 
             update_data = visit_data.model_dump(exclude_unset=True)
 
@@ -648,10 +696,10 @@ class ServiceVisitService:
                 # drops the links to it even from repairs that didn't send one.
                 # Not visit.line_items: that still holds the deleted rows and
                 # never got the new ones.
-                drop_stray_links(
-                    [existing[i] for i in submitted_ids if i in existing]
-                    + [li for _, li in new_items]
-                )
+                kept_items = [existing[i] for i in submitted_ids if i in existing] + [
+                    li for _, li in new_items
+                ]
+                drop_stray_links(kept_items)
 
                 for item_data, line_item in new_items:
                     await self._sync_line_item_supplies(
@@ -662,8 +710,15 @@ class ServiceVisitService:
                             self.db, vin, line_item, visit, item_data.reminder
                         )
 
-                # From the items' categories as they are now, kept or sent.
-                if effective_cats:
+                # From the items' categories as they are now, kept or sent. A blank line
+                # holds the visit's category only if no line had it coming in, like an
+                # import's. Edit the line it came from and it's picked again.
+                held = visit.service_category
+                if effective_cats and not (
+                    is_service_category(held)
+                    and _any_line_inherits(item.category for item in kept_items)
+                    and held not in categories_before
+                ):
                     visit.service_category = effective_cats[0]
             elif visit.date != old_date:
                 # A new date is a new repair date for every recall it links (D12).
@@ -917,7 +972,8 @@ class ServiceVisitService:
                 )
 
             # Recompute total_cost (denormalized cache)
-            await self.price_and_recompute_visit_total(visit.id)
+            visit = await self.price_and_recompute_visit_total(visit.id)
+            self.rederive_service_category(visit)
 
             # Same commit as the item (G5a-07).
             await maintenance_service.reconcile_vehicle_unlocked(self.db, vin)
@@ -1007,7 +1063,8 @@ class ServiceVisitService:
             await self.db.flush()
 
             # Recompute total_cost (denormalized cache)
-            await self.price_and_recompute_visit_total(visit_id)
+            visit = await self.price_and_recompute_visit_total(visit_id)
+            self.rederive_service_category(visit)
 
             # Same commit as the delete (G5a-07).
             await maintenance_service.reconcile_vehicle_unlocked(self.db, vin)

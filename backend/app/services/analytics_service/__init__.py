@@ -4,6 +4,13 @@ from app.services.analytics_service.aggregation import (
     calculate_monthly_aggregation,
     calculate_rolling_averages,
 )
+from app.services.analytics_service.categories import (
+    SERVICE_CATEGORY_ORDER,
+    CostShare,
+    category_totals,
+    split_visit_cost,
+    visit_category,
+)
 from app.services.analytics_service.costs import calculate_spot_rental_costs
 from app.services.analytics_service.dataframes import visits_to_dataframe
 from app.services.analytics_service.fuel import (
@@ -22,6 +29,8 @@ from app.services.analytics_service.trends import (
 )
 
 __all__ = [
+    "SERVICE_CATEGORY_ORDER",
+    "CostShare",
     "calculate_fuel_economy_with_pandas",
     "calculate_hours_economy_with_pandas",
     "calculate_monthly_aggregation",
@@ -31,7 +40,10 @@ __all__ = [
     "calculate_spot_rental_costs",
     "calculate_trend_direction",
     "calculate_vendor_analysis",
+    "category_totals",
     "compare_time_periods",
     "detect_anomalies",
+    "split_visit_cost",
+    "visit_category",
     "visits_to_dataframe",
 ]

@@ -9,12 +9,15 @@
  * and fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
-import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { FULL_PAGE_LOAD, silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { deferred } from '../../__tests__/deferred'
+import { readCachedAnalytics } from '../../utils/analyticsCache'
+import { announcer } from '../../__tests__/statusAnnouncer'
 
 vi.mock('recharts', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>
@@ -83,6 +86,7 @@ vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => 'en-US' }))
 
 import api from '../../services/api'
 import Analytics from '../Analytics'
+import StatusAnnouncer from '../../components/StatusAnnouncer'
 
 const mockedApiGet = vi.mocked(api).get
 
@@ -117,6 +121,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
       total_financing_cost: '0.00',
       monthly_breakdown: [],
       service_type_breakdown: [],
+      service_category_breakdown: [],
       anomalies: [],
     },
     cost_projection: {
@@ -171,12 +176,15 @@ function renderAt(vin: string): ReturnType<typeof render> {
   return render(
     <MemoryRouter initialEntries={[`/vehicles/${vin}/analytics`]}>
       <Link to="/vehicles/B/analytics">go to B</Link>
+      <Link to="/vehicles/V1/analytics">go to V1</Link>
       <Routes>
         <Route path="/vehicles/:vin/analytics" element={<Analytics />} />
       </Routes>
     </MemoryRouter>,
   )
 }
+
+type AnalyticsAnswer = { data: VehicleAnalytics }
 
 function setOnline(value: boolean): void {
   Object.defineProperty(navigator, 'onLine', { value, configurable: true })
@@ -202,7 +210,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     respondWith(baseAnalytics({ distance_unit: 'mi' }))
     renderAt('V1')
 
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByText('vehicle.loading')).toBeInTheDocument()
     expect(await screen.findByText(MI_LINE)).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
 
@@ -211,7 +219,29 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(paths.filter((p) => p === '/analytics/vehicles/V1')).toHaveLength(1)
     expect(paths.filter((p) => p === '/vehicles/V1')).toHaveLength(0)
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
+  })
+
+  it('says it is loading through the status region until the first answer lands', async () => {
+    const answer = deferred<AnalyticsAnswer>()
+    mockedApiGet.mockImplementation((url: string) =>
+      url === '/analytics/vehicles/V1' ? answer.promise : Promise.reject(new Error(`unmocked ${url}`)),
+    )
+    render(<StatusAnnouncer />)
+    const { container } = renderAt('V1')
+    const region = announcer()
+    expect(region.textContent).toBe('vehicle.loadingAria')
+    // The full-page spinner keeps its text, but isn't a status region itself.
+    expect(within(container).getByText('vehicle.loading')).toBeInTheDocument()
+    expect(within(container).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => {
+      answer.resolve({ data: baseAnalytics() })
+    })
+    expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
+    expect(region).toBeEmptyDOMElement()
+
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('a vehicle with no unit follows the account', async () => {
@@ -221,7 +251,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('offline, the cached copy scopes the page from its own distance_unit', async () => {
@@ -237,7 +267,7 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(screen.getByText('vehicle.offlineCached')).toBeInTheDocument()
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it('offline, a cached copy from before the field existed reads in account units', async () => {
@@ -249,10 +279,12 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     renderAt('V1')
 
     expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // No full-page spinner left. The anomalies card's own status region stays, empty.
+    expect(screen.queryByText('vehicle.loading')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it("A's late response never sets B's unit", async () => {
@@ -292,6 +324,42 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     // A's page asked for its vendors and seasonal before the switch, and never got to tires.
     await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire')
   })
+
+  it('a late answer for a page we already left sets neither the unit nor the cache', async () => {
+    // A (V1) is km. Its first page's request is still out when we go to B and
+    // back, and then it answers mi. That answer belongs to a page that's gone.
+    const firstA = deferred<AnalyticsAnswer>()
+    let aRequests = 0
+    mockedApiGet.mockImplementation((url: string) => {
+      if (url === '/analytics/vehicles/V1') {
+        aRequests += 1
+        return aRequests === 1 ? firstA.promise : Promise.resolve({ data: baseAnalytics({ distance_unit: 'km' }) })
+      }
+      if (url === '/analytics/vehicles/B') {
+        return Promise.resolve({ data: baseAnalytics({ vin: 'B', distance_unit: 'mi' }) })
+      }
+      return Promise.reject(new Error(`unmocked ${url}`))
+    })
+    renderAt('V1')
+
+    fireEvent.click(screen.getByText('go to B'))
+    expect(await screen.findByText(MI_LINE)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('go to V1'))
+    expect(await screen.findByText(KM_LINE)).toBeInTheDocument()
+    expect(aRequests).toBe(2)
+    expect(readCachedAnalytics('1', 'V1')?.distance_unit).toBe('km')
+
+    await act(async () => {
+      firstA.resolve({ data: baseAnalytics({ distance_unit: 'mi' }) })
+    })
+    expect(screen.getByText(KM_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
+    // The second A's snapshot stays.
+    expect(readCachedAnalytics('1', 'V1')?.distance_unit).not.toBe('mi')
+
+    // The first A page never got to tires; B and the second A both did.
+    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
+  })
 })
 
 describe('Analytics: the offline copy belongs to one account', () => {
@@ -310,7 +378,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(localStorage.getItem('analytics-cache-1-V1')).not.toBeNull()
     expect(localStorage.getItem('analytics-cache-V1')).toBeNull()
 
-    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
   it("another account on the same browser doesn't get it", async () => {
@@ -383,7 +451,61 @@ describe('Analytics: the offline copy belongs to one account', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
 
-    // The range change reloads the page, so the tire section loads twice.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'tire')
+    // The page stays up through the range change, so the tire section loads once.
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
+  })
+
+  it('the cached banner stays while a refetch is out', async () => {
+    goOffline()
+    localStorage.setItem('analytics-cache-1-V1', JSON.stringify({ timestamp: Date.now(), data: baseAnalytics() }))
+    renderAt('V1')
+    expect(await screen.findByText('vehicle.offlineCached')).toBeInTheDocument()
+
+    const refetch = deferred<AnalyticsAnswer>()
+    mockedApiGet.mockImplementation((url: string) =>
+      url === '/analytics/vehicles/V1' ? refetch.promise : Promise.reject(new Error(`unmocked ${url}`)),
+    )
+    fireEvent.change(screen.getByLabelText('vehicle.anomalyRange'), { target: { value: '3m' } })
+    // Still the cached copy on screen, so still the banner (now naming its window).
+    expect(screen.getByText(/vehicle\.offlineCached/)).toBeInTheDocument()
+
+    // Back online, a fresh answer replaces the copy and the banner goes.
+    setOnline(true)
+    await act(async () => {
+      refetch.resolve({ data: baseAnalytics() })
+    })
+    expect(screen.queryByText(/vehicle\.offlineCached/)).not.toBeInTheDocument()
+
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
+  })
+
+  it("a stale answer for an older window doesn't clear the cached banner", async () => {
+    goOffline()
+    localStorage.setItem('analytics-cache-1-V1', JSON.stringify({ timestamp: Date.now(), data: baseAnalytics() }))
+    renderAt('V1')
+    expect(await screen.findByText('vehicle.offlineCached')).toBeInTheDocument()
+
+    // 3m is slow, 6m fails offline and falls back to the cached copy.
+    const slow = deferred<AnalyticsAnswer>()
+    mockedApiGet.mockImplementation((url: string, config?: { params?: unknown }) => {
+      const range = (config?.params as { anomaly_range?: string } | undefined)?.anomaly_range
+      if (url === '/analytics/vehicles/V1' && range === '3m') return slow.promise
+      return Promise.reject(new Error(`unmocked ${url} ${range ?? ''}`))
+    })
+    const select = screen.getByLabelText('vehicle.anomalyRange')
+    fireEvent.change(select, { target: { value: '3m' } })
+    fireEvent.change(select, { target: { value: '6m' } })
+    // The card's status empties once 6m has landed on the cached copy.
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement())
+
+    // 3m answers fresh, but 6m is the window on screen, so the cached copy and its banner stay.
+    await act(async () => {
+      slow.resolve({ data: baseAnalytics({ distance_unit: 'mi' }) })
+    })
+    expect(screen.getByText(/vehicle\.offlineCached/)).toBeInTheDocument()
+    expect(screen.getByText(KM_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
+
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 })
