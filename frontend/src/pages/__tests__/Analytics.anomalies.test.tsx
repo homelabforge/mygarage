@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import type { VehicleAnalytics, AnomalyAlert } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
 import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { deferred, type Deferred } from '../../__tests__/deferred'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Issue #131 regression: the vehicle Analytics page rendered `alert.message`,
@@ -136,34 +137,22 @@ function renderPage(): void {
   )
 }
 
+/** Fails the three side fetches, which the page logs and carries on from. Null for any other path. */
+function failSideFetch(url: string): Promise<never> | null {
+  if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
+  if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
+  if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+  return null
+}
+
 function renderWith(anomalies: AnomalyAlert[]): void {
-  mockedApiGet.mockImplementation((url: string) => {
-    if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
-    if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
-    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
-    return Promise.resolve({ data: analyticsWith(anomalies) })
-  })
+  mockedApiGet.mockImplementation(
+    (url: string) => failSideFetch(url) ?? Promise.resolve({ data: analyticsWith(anomalies) }),
+  )
   renderPage()
 }
 
 type AnalyticsAnswer = { data: VehicleAnalytics }
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-  reject: (reason: unknown) => void
-}
-
-/** A promise the test settles by hand, so a window's request can still be out. */
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
 
 /**
  * Answers the analytics request by its anomaly_range, so each window can be
@@ -171,13 +160,17 @@ function deferred<T>(): Deferred<T> {
  */
 function respondByRange(answers: Partial<Record<string, () => Promise<AnalyticsAnswer>>>): void {
   mockedApiGet.mockImplementation((url: string, config?: { params?: unknown }) => {
-    if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
-    if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
-    if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+    const sideFetch = failSideFetch(url)
+    if (sideFetch) return sideFetch
     const range = (config?.params as { anomaly_range?: string } | undefined)?.anomaly_range ?? ''
     const answer = answers[range]
     return answer ? answer() : Promise.reject(new Error(`no answer for window ${range}`))
   })
+}
+
+/** The anomaly list, found from one of its sentences. It's the part that carries aria-busy. */
+function anomalyListOf(sentence: RegExp): Element | null {
+  return screen.getByText(sentence).closest('[aria-busy]')
 }
 
 // The fixture fails all three side fetches, and each test checks the page logged them.
@@ -257,19 +250,22 @@ describe('Analytics: changing the anomalies window', () => {
 
     await screen.findByText(/vehicle\.anomalyAbove/)
     const select = screen.getByLabelText('vehicle.anomalyRange')
+    const list = anomalyListOf(/vehicle\.anomalyAbove/)
     fireEvent.change(select, { target: { value: '3m' } })
     expect(screen.getByLabelText('vehicle.anomalyRange')).toBe(select) // never unmounted
     expect(screen.getByText(/vehicle\.anomalyAbove/)).toBeInTheDocument()
-    const card = select.closest('[aria-busy]')
-    expect(card).toHaveAttribute('aria-busy', 'true')
-    // The card's own spinner, not the full-page one.
-    expect(card).toContainElement(screen.getByRole('status'))
+    expect(list).toHaveAttribute('aria-busy', 'true')
+    // The card's own spinner by its heading, not the full-page one. It sits
+    // outside the busy list, or a screen reader could hold it back.
+    const status = screen.getByRole('status')
+    expect(screen.getByText('vehicle.spendingAnomalies').parentElement).toContainElement(status)
+    expect(status.closest('[aria-busy="true"]')).toBeNull()
 
     await act(async () => {
       pending.resolve({ data: analyticsWith([BELOW]) })
     })
     expect(await screen.findByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
-    expect(card).toHaveAttribute('aria-busy', 'false')
+    expect(list).toHaveAttribute('aria-busy', 'false')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
     // One tire line: the tire section never remounted.
@@ -296,6 +292,9 @@ describe('Analytics: changing the anomalies window', () => {
     await act(async () => {
       for (const answer of customs) answer.resolve({ data: analyticsWith([BELOW]) })
     })
+    expect(await screen.findByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
+    expect(screen.getByLabelText('vehicle.anomalyStart')).toHaveValue('2025-01-01')
+
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
 
@@ -315,7 +314,7 @@ describe('Analytics: changing the anomalies window', () => {
     })
     expect(screen.queryByText(/vehicle\.anomalyAbove/)).not.toBeInTheDocument()
     expect(screen.getByText(/vehicle\.anomalyBelow/)).toBeInTheDocument()
-    expect(select.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'false')
+    expect(anomalyListOf(/vehicle\.anomalyBelow/)).toHaveAttribute('aria-busy', 'false')
 
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
@@ -334,7 +333,7 @@ describe('Analytics: changing the anomalies window', () => {
       older.reject(new Error('boom'))
     })
     expect(screen.getByLabelText('vehicle.anomalyRange')).toBe(select) // no error panel
-    expect(select.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true')
+    expect(anomalyListOf(/vehicle\.anomalyAbove/)).toHaveAttribute('aria-busy', 'true')
 
     await act(async () => {
       newest.resolve({ data: analyticsWith([BELOW]) })

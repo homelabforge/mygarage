@@ -660,7 +660,7 @@ function AnalyticsContent({
         )}
 
         {/* Spending Anomaly Alerts */}
-        <div className="bg-garage-surface border border-garage-border rounded-lg p-6" aria-busy={loading}>
+        <div className="bg-garage-surface border border-garage-border rounded-lg p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
             <div className="flex items-center gap-2">
               <h3 className="text-lg font-semibold text-garage-text">{t('vehicle.spendingAnomalies')}</h3>
@@ -721,10 +721,12 @@ function AnalyticsContent({
               </div>
             </div>
           )}
-          {(!cost_analysis.anomalies || cost_analysis.anomalies.length === 0) && (
-            <p className="text-sm text-garage-text-muted">{t('vehicle.noAnomalies')}</p>
-          )}
-          <div className="space-y-3">
+          {/* Only the list is busy. The spinner's status sits outside it, or a
+              screen reader could hold it back until the list is done. */}
+          <div className="space-y-3" aria-busy={loading}>
+            {(!cost_analysis.anomalies || cost_analysis.anomalies.length === 0) && (
+              <p className="text-sm text-garage-text-muted">{t('vehicle.noAnomalies')}</p>
+            )}
             {cost_analysis.anomalies?.map((alert, idx) => (
               <div
                 key={`${alert.month}-${idx}`}

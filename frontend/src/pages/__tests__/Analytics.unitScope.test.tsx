@@ -9,12 +9,13 @@
  * and fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { VehicleAnalytics } from '../../types/analytics'
 import { METRIC_UNITS } from '../../__tests__/factories'
 import { silenceSideFetchLogs } from '../../__tests__/analyticsSideFetches'
+import { deferred } from '../../__tests__/deferred'
 import { readCachedAnalytics } from '../../utils/analyticsCache'
 
 vi.mock('recharts', () => {
@@ -182,17 +183,6 @@ function renderAt(vin: string): ReturnType<typeof render> {
 }
 
 type AnalyticsAnswer = { data: VehicleAnalytics }
-
-/** A promise the test settles by hand, so a request can still be out after the page moves on. */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
 
 function setOnline(value: boolean): void {
   Object.defineProperty(navigator, 'onLine', { value, configurable: true })
@@ -459,6 +449,36 @@ describe('Analytics: the offline copy belongs to one account', () => {
       refetch.resolve({ data: baseAnalytics() })
     })
     expect(screen.queryByText(/vehicle\.offlineCached/)).not.toBeInTheDocument()
+
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+  })
+
+  it("a stale answer for an older window doesn't clear the cached banner", async () => {
+    goOffline()
+    localStorage.setItem('analytics-cache-1-V1', JSON.stringify({ timestamp: Date.now(), data: baseAnalytics() }))
+    renderAt('V1')
+    expect(await screen.findByText('vehicle.offlineCached')).toBeInTheDocument()
+
+    // 3m is slow, 6m fails offline and falls back to the cached copy.
+    const slow = deferred<AnalyticsAnswer>()
+    mockedApiGet.mockImplementation((url: string, config?: { params?: unknown }) => {
+      const range = (config?.params as { anomaly_range?: string } | undefined)?.anomaly_range
+      if (url === '/analytics/vehicles/V1' && range === '3m') return slow.promise
+      return Promise.reject(new Error(`unmocked ${url} ${range ?? ''}`))
+    })
+    const select = screen.getByLabelText('vehicle.anomalyRange')
+    fireEvent.change(select, { target: { value: '3m' } })
+    fireEvent.change(select, { target: { value: '6m' } })
+    // The card's spinner goes once 6m has landed on the cached copy.
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+
+    // 3m answers fresh, but 6m is the window on screen, so the cached copy and its banner stay.
+    await act(async () => {
+      slow.resolve({ data: baseAnalytics({ distance_unit: 'mi' }) })
+    })
+    expect(screen.getByText(/vehicle\.offlineCached/)).toBeInTheDocument()
+    expect(screen.getByText(KM_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
     await sideFetchesFailed('vendor', 'seasonal', 'tire')
   })
