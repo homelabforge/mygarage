@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from 'vitest'
-import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
+import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation } from '@/utils/decimalInput'
 import { setActiveDecimalSeparator, type DecimalMark } from '@/constants/i18n'
 
 // en wrote '.', pl/de/fr write ','; the parser only ever needed the mark.
@@ -158,5 +158,37 @@ describe('toInputText', () => {
         }
       }
     }
+  })
+})
+
+describe('isPlainDecimal', () => {
+  it('is the text code writes for a number: digits, an optional minus, at most one dot', () => {
+    for (const text of ['0', '72420', '45.500', '-3', '-0.125']) expect(isPlainDecimal(text)).toBe(true)
+  })
+
+  it('is not grouped text, a comma, a sign alone, or anything else', () => {
+    for (const text of ['', '1,5', '1.234.5', '1 234', '.5', '5.', '+5', '-', '1e5', 'e.g. 1.5', '—']) {
+      expect(isPlainDecimal(text)).toBe(false)
+    }
+  })
+})
+
+describe('toReadersNotation', () => {
+  afterEach(() => setActiveDecimalSeparator(null))
+
+  it('swaps the dot for a comma reader and keeps every digit', () => {
+    setActiveDecimalSeparator('comma')
+    expect(toReadersNotation('45.500')).toBe('45,500')
+    expect(toReadersNotation('-0.125')).toBe('-0,125')
+    expect(toReadersNotation('72420')).toBe('72420')
+  })
+
+  it('leaves text for a period reader as it is', () => {
+    expect(toReadersNotation('45.500')).toBe('45.500')
+  })
+
+  it('leaves text that is not plain decimal alone, whatever the mark', () => {
+    setActiveDecimalSeparator('comma')
+    for (const text of ['e.g. 1.5', '1.234.567', '—', '']) expect(toReadersNotation(text)).toBe(text)
   })
 })

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import { setActiveLocale } from '@/constants/i18n'
 import ServiceVisitForm from '../ServiceVisitForm'
@@ -104,7 +104,12 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('ServiceVisitForm: numbers read in the user language', () => {
   it('finds the line-item description and cost by their labels', async () => {

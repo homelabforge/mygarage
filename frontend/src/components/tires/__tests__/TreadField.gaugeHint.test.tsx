@@ -5,7 +5,7 @@
  * Strings come from the en bundle so the hint's number shows.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { useState, type ReactElement } from 'react'
 
 import { IMPERIAL_UNITS } from '../../../__tests__/factories'
@@ -31,7 +31,12 @@ function Harness(): ReactElement {
 const field = (): HTMLInputElement => document.getElementById('tread') as HTMLInputElement
 const readAs = (): string | null => document.getElementById('tread-ambiguity')?.textContent ?? null
 
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('TreadField: the read-as hint agrees with the gauge reading', () => {
   it('de: 0.346 says it reads as 0,346, not 346', () => {

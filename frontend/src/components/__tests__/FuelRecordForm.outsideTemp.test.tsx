@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import { IMPERIAL_UNITS, METRIC_UNITS } from '../../__tests__/factories'
@@ -87,7 +87,12 @@ beforeEach(() => {
   localStorage.setItem('fuel_form:more_details_expanded', '1')
 })
 
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('FuelRecordForm: outside temperature is typed text', () => {
   it('de: 21,5 degrees saves 21.5', async () => {

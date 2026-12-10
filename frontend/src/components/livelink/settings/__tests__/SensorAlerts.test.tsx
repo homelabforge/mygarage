@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 import type { DeviceReading } from '@/types/livelink'
 import { setActiveLocale } from '@/constants/i18n'
@@ -243,7 +243,12 @@ describe('SensorAlerts', () => {
 })
 
 describe('SensorAlerts: a stored line in a comma-decimal language', () => {
-  afterEach(() => setActiveLocale('en'))
+  // Still on screen here, and a language switch re-renders its number boxes.
+  afterEach(() => {
+    act(() => {
+      setActiveLocale('en')
+    })
+  })
 
   const STORED: DeviceReading[] = [
     reading({ param_key: LEVEL, display_name: 'Tank 1 level', warning_min: 12.345, alert_lines: ['low'] }),

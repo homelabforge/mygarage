@@ -185,3 +185,20 @@ export function toInputText(n: number, digits?: number): string {
   if (/e/i.test(text)) return String(n)
   return getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
 }
+
+/** Plain decimal text, the way code writes a number: an optional minus, digits, at most one dot. */
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
+
+/** Whether `text` is plain decimal notation (`45.500`, `-3`, `72420`): no grouping, no comma. */
+export function isPlainDecimal(text: string): boolean {
+  return PLAIN_DECIMAL.test(text)
+}
+
+/**
+ * Plain decimal text written the reader's way, digits kept: a `45.500` example
+ * reads `45,500` to someone who types a comma, since typing `45.500` would
+ * give them 45500. Anything else (a dash, "e.g. 5") comes back as it is.
+ */
+export function toReadersNotation(text: string): string {
+  return isPlainDecimal(text) && getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
+}

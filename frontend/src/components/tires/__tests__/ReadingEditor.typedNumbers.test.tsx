@@ -4,7 +4,7 @@
  * "32,5" psi read as blank and the pressure was dropped on save.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 import { IMPERIAL_UNITS } from '../../../__tests__/factories'
 import { setActiveLocale } from '@/constants/i18n'
@@ -66,7 +66,12 @@ beforeEach(() => {
   mutate.mockReset()
   toastError.mockReset()
 })
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('ReadingEditor: numbers read in the user language', () => {
   it('de: a 32,5 psi pressure saves as 32.5 psi in kPa', () => {

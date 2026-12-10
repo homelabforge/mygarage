@@ -3,14 +3,14 @@
  *
  * RecurrenceFields reads each box when it's typed and keeps the number, so the
  * distance box has to read locale text the way NumberInput does ("1,234" in en
- * is 1234; Number() made it NaN and the interval was dropped), and the hint has to keep the locale of that typing after a
- * language switch, because the saved number does.
+ * is 1234; Number() made it NaN and the interval was dropped). A language switch
+ * that moves a typed number reads the box again, so the hint and the save still agree.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import { setActiveLocale } from '@/constants/i18n'
 import type { ApplyPackPreview } from '../../types/reminder'
 
@@ -112,7 +112,12 @@ beforeEach(() => {
   previewMock.mockReturnValue({ data: preview, isLoading: false, error: null })
   applyMock.mockResolvedValue([])
 })
-afterEach(() => setActiveLocale('en'))
+// The dialog is still on screen here, and a switch re-reads its boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('ApplyPackDialog: a typed interval in the user language', () => {
   it('en: "1,234" km is 1234, as the hint says, not dropped as unreadable', async () => {
@@ -130,28 +135,31 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     expect((await applied()).interval_km).toBe(1234)
   })
 
-  it('de -> en: the distance hint still names the 1234 that gets saved', async () => {
+  it('de -> en: distance typed "1.234" is read again in English: the hint goes and 1.234 is saved', async () => {
     setActiveLocale('de')
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
-    expect((await applied()).interval_km).toBe(1234)
-  })
-
-  it('en -> de: months typed "1,234" were read as 1234, and the hint keeps saying so', async () => {
-    render(<Harness />)
-    fireEvent.change(months(), { target: { value: '1,234' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
-    expect((await applied()).interval_months).toBe(1234)
-  })
-
-  it('en -> de: distance typed "1.234" was read as 1.234, so no hint appears and 1.234 is saved', async () => {
-    render(<Harness />)
-    fireEvent.change(distance(), { target: { value: '1.234' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
     expect(screen.queryByText(/^Read as/)).toBeNull()
     expect((await applied()).interval_km).toBe(1.234)
+  })
+
+  it('en -> de: months typed "1,234" are read again in German: the hint goes and 1.234 rounds to 1', async () => {
+    render(<Harness />)
+    fireEvent.change(months(), { target: { value: '1,234' } })
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect((await applied()).interval_months).toBe(1)
+  })
+
+  it('en -> de: distance typed "1.234" is read again in German: the hint says 1234 and 1234 is saved', async () => {
+    render(<Harness />)
+    fireEvent.change(distance(), { target: { value: '1.234' } })
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    expect((await applied()).interval_km).toBe(1234)
   })
 })

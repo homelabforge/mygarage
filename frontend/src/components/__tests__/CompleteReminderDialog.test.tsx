@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import type { Reminder } from '../../types/reminder'
 import { setActiveLocale } from '@/constants/i18n'
 
@@ -247,7 +247,12 @@ describe('CompleteReminderDialog: the visit cost', () => {
 })
 
 describe('CompleteReminderDialog: the odometer reads the user language', () => {
-  afterEach(() => setActiveLocale('en'))
+  // Still on screen here, and a language switch re-renders its number boxes.
+  afterEach(() => {
+    act(() => {
+      setActiveLocale('en')
+    })
+  })
 
   it('en: "88,900" mi is 88,900 miles, not dropped as unreadable', async () => {
     renderDialog()

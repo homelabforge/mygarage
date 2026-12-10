@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
@@ -35,6 +35,14 @@ const onSubmit = vi.fn()
 // an earlier test's leftover call — see task-5-report.md addendum for the
 // concrete case this masked.
 beforeEach(() => onSubmit.mockClear())
+
+/** Back to English with no chosen mark. Boxes are still on screen here, and a switch re-renders them. */
+function resetNumberFormat(): void {
+  act(() => {
+    setActiveDecimalSeparator(null)
+    setActiveLocale('en')
+  })
+}
 
 function Harness(): React.JSX.Element {
   const { register, handleSubmit } = useForm<Values>()
@@ -84,7 +92,7 @@ describe('NumberInput', () => {
     await user.type(screen.getByLabelText('Amount'), '1,234')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenCalledWith({ amount: 1.234 })
-    setActiveLocale('en')
+    resetNumberFormat()
   })
 
   it('passes a numeric default through untouched, without re-parsing it as locale text', async () => {
@@ -108,7 +116,7 @@ describe('NumberInput', () => {
       await user.click(screen.getByRole('button', { name: 'Save' }))
       expect(onSubmit).toHaveBeenCalledWith({ amount: 1.234 })
     } finally {
-      setActiveLocale('en')
+      resetNumberFormat()
     }
   })
 
@@ -129,7 +137,7 @@ describe('NumberInput', () => {
 })
 
 describe('NumberInput ambiguity hint (D4)', () => {
-  afterEach(() => setActiveLocale('en'))
+  afterEach(resetNumberFormat)
 
   /** The hint paragraph, found by the id the input points at, so "no hint" can't pass by finding nothing. */
   const hintOf = (input: HTMLElement): HTMLElement | null => {
@@ -216,12 +224,12 @@ describe('NumberInput ambiguity hint (D4)', () => {
     expect(onSubmit).toHaveBeenCalledWith({ amount: 1234 })
   })
 
-  it('an edit-mode numeric default shows nothing until the user types (guard)', async () => {
+  it('an edit-mode default shows nothing until the user types (guard)', async () => {
     // Guard: passes on main, where nothing ever showed. Mutation: seed the text from the DOM value at mount.
-    // de reads the box's "1.234" as grouping, so keying off the box instead of the typing would speak up.
-    setActiveLocale('de')
+    // A number goes in the reader's notation, which never reads as grouping, so this default is text
+    // the form writes as it is: en reads the box's "1,234" as grouping, and keying off the box would speak up.
     function EditHarness(): React.JSX.Element {
-      const { register } = useForm<Values>({ defaultValues: { amount: 1.234 } })
+      const { register } = useForm<Values>({ defaultValues: { amount: '1,234' as never } })
       return (
         <>
           <label htmlFor="amount">Amount</label>
@@ -231,7 +239,7 @@ describe('NumberInput ambiguity hint (D4)', () => {
     }
     render(<EditHarness />)
     const input = screen.getByLabelText('Amount')
-    expect(input).toHaveValue('1.234')
+    expect(input).toHaveValue('1,234')
     expect(screen.queryByText(/^Read as/)).toBeNull()
   })
 
@@ -368,10 +376,7 @@ describe('NumberInput ambiguity hint (D4)', () => {
 })
 
 describe('NumberInput with a chosen decimal mark (#332)', () => {
-  afterEach(() => {
-    setActiveDecimalSeparator(null)
-    setActiveLocale('en')
-  })
+  afterEach(resetNumberFormat)
 
   const hint = (n: number): string =>
     `Read as ${n}. Meant a decimal? Change Number format in Quick settings.`
@@ -437,8 +442,8 @@ describe('NumberInput with a chosen decimal mark (#332)', () => {
   })
 })
 
-describe('NumberInput hint across a language switch (R1-M1)', () => {
-  afterEach(() => setActiveLocale('en'))
+describe('NumberInput across a language switch (D6b)', () => {
+  afterEach(resetNumberFormat)
 
   // In the app i18n.ts moves the active locale first, then useTranslation re-renders.
   // The mocked hook here never re-renders, so the switch buttons re-render the form instead.
@@ -464,32 +469,32 @@ describe('NumberInput hint across a language switch (R1-M1)', () => {
     )
   }
 
-  it('en -> de: "1.234" was read as 1.234, so no grouping hint appears and 1.234 is saved', async () => {
+  it('en -> de: typed "1.234" is read again in German, so the hint says 1234 and 1234 is saved', async () => {
     const user = userEvent.setup()
     render(<Switchable />)
     await user.type(screen.getByLabelText('Amount'), '1.234')
     expect(screen.queryByText(/^Read as/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount')).toHaveValue('1.234')
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1.234 })
+    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1234 })
   })
 
-  it('de -> en: "1.234" was read as 1234, so the hint keeps saying so and 1234 is saved', async () => {
+  it('de -> en: typed "1.234" is read again in English, so the hint goes and 1.234 is saved', async () => {
     setActiveLocale('de')
     const user = userEvent.setup()
     render(<Switchable />)
     await user.type(screen.getByLabelText('Amount'), '1.234')
     expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'English' }))
-    // Same number, now written the English way.
-    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    expect(screen.queryByText(/^Read as/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1234 })
+    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1.234 })
   })
 
-  it('a blur after the switch re-reads the box in the new language, and the hint follows (guard)', async () => {
-    // Guard: passes on main. Mutation: don't restamp the locale on blur.
+  it('a blur after the switch changes nothing more: the box was already read in the new language (guard)', async () => {
+    // Guard: passes on main. Mutation: restamp the hint on blur with a mark the box wasn't read with.
     setActiveLocale('de')
     const user = userEvent.setup()
     render(<Switchable />)
@@ -530,7 +535,7 @@ describe('NumberInput hint across a language switch (R1-M1)', () => {
 })
 
 describe('NumberInput: a number the form wrote stays that number (seeded decimal)', () => {
-  afterEach(() => setActiveLocale('en'))
+  afterEach(resetNumberFormat)
 
   interface Seeded { amount?: number | typeof INVALID_NUMBER }
 
@@ -570,7 +575,7 @@ describe('NumberInput: a number the form wrote stays that number (seeded decimal
     const user = userEvent.setup()
     render(<SeededForm />)
     await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(screen.getByLabelText('Amount')).toHaveValue('2.345')
+    expect(screen.getByLabelText('Amount')).toHaveValue('2,345')
     await passThrough(user)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenLastCalledWith({ amount: 2.345 })
@@ -612,7 +617,7 @@ describe('NumberInput: a number the form wrote stays that number (seeded decimal
 })
 
 describe('NumberInput: what the form wrote vs what the user typed, at the edges', () => {
-  afterEach(() => setActiveLocale('en'))
+  afterEach(resetNumberFormat)
 
   interface Edge { amount?: number | typeof INVALID_NUMBER }
 
@@ -642,29 +647,31 @@ describe('NumberInput: what the form wrote vs what the user typed, at the edges'
     expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1234 })
   })
 
-  it('de: a code write of the same text the user typed takes the hint down, and saves the written number', async () => {
-    setActiveLocale('de')
+  it('en: a code write of the very characters the user typed still takes the hint down', async () => {
+    // A number goes in the reader's notation, so it can't match a grouping reading the user typed.
+    // Text the form writes as it is can, and the hint keys off typed text, so it goes.
     function Filled(): React.JSX.Element {
       const { register, handleSubmit, setValue } = useForm<Edge>()
       return (
         <form onSubmit={handleSubmit(v => onSubmit(v))}>
           <label htmlFor="amount">Amount</label>
           <NumberInput id="amount" {...registerDecimal(register, 'amount')} />
-          <button type="button" onClick={() => setValue('amount', 1.234)}>Fill</button>
+          <button type="button" onClick={() => setValue('amount', '1,234' as never)}>Fill</button>
           <button type="submit">Save</button>
         </form>
       )
     }
     const user = userEvent.setup()
     render(<Filled />)
-    await user.type(screen.getByLabelText('Amount'), '1.234')
+    await user.type(screen.getByLabelText('Amount'), '1,234')
     await user.tab()
     expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Fill' }))
+    expect(screen.getByLabelText('Amount')).toHaveValue('1,234')
     // setValue fires no event here, so the hint goes on the next overwrite check.
     await waitFor(() => expect(screen.queryByText(/^Read as/)).toBeNull(), { timeout: OVERWRITE_CHECK_MS * 4 })
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1.234 })
+    expect(onSubmit).toHaveBeenLastCalledWith({ amount: 1234 })
   })
 
   it('de: a field-array row that moves up keeps its own number through a blur', async () => {
@@ -690,7 +697,7 @@ describe('NumberInput: what the form wrote vs what the user typed, at the edges'
     render(<Rows />)
     await user.click(screen.getByRole('button', { name: 'Remove 0' }))
     const input = screen.getByLabelText('Row 0')
-    expect(input).toHaveValue('2.345')
+    expect(input).toHaveValue('2,345')
     await user.click(input)
     await user.tab()
     expect(screen.queryByText(/^Read as/)).toBeNull()
@@ -729,7 +736,7 @@ describe('NumberInput: what the form wrote vs what the user typed, at the edges'
 })
 
 describe('NumberInput: field-array rows carry their own text when they move', () => {
-  afterEach(() => setActiveLocale('en'))
+  afterEach(resetNumberFormat)
 
   interface Rows { rows: { amt?: number | typeof INVALID_NUMBER }[] }
 

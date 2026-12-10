@@ -1,10 +1,10 @@
 /**
  * Editing a fill-up in a comma-decimal language and tabbing through the price
- * must save the price it opened with. RHF writes a seeded 1.799 into the box as
- * "1.799", and a blur used to re-read that in German as 1799.
+ * must save the price it opened with. A seeded 1.799 used to go in the box as
+ * "1.799", and a blur re-read that in German as 1799. It shows as "1,799" now.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import { setActiveLocale } from '@/constants/i18n'
@@ -53,9 +53,9 @@ const fillUp = {
 const price = () => document.getElementById('price_per_unit') as HTMLInputElement
 
 /** Open the fill-up, tab through the price without typing, save, and hand back the PUT body. */
-async function tabThroughPriceAndSave(): Promise<Record<string, unknown>> {
+async function tabThroughPriceAndSave(shown: string): Promise<Record<string, unknown>> {
   render(<FuelRecordForm vin={VIN} record={fillUp} onClose={vi.fn()} onSuccess={vi.fn()} />)
-  await waitFor(() => expect(price()).toHaveValue('1.799'))
+  await waitFor(() => expect(price()).toHaveValue(shown))
   const user = userEvent.setup()
   await user.click(price())
   await user.tab()
@@ -72,18 +72,23 @@ beforeEach(() => {
   )
   localStorage.clear()
 })
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('FuelRecordForm: the seeded price survives a pass through the field', () => {
   it('de: a 1.799 EUR/L fill-up still saves 1.799, not 1799', async () => {
     setActiveLocale('de')
-    const body = await tabThroughPriceAndSave()
+    const body = await tabThroughPriceAndSave('1,799')
     expect(body.price_per_unit).toBe(1.799)
   })
 
   it('en: the same fill-up saves 1.799 (guard)', async () => {
     // Guard: passes on main, where en reads the dot as a decimal anyway.
-    const body = await tabThroughPriceAndSave()
+    const body = await tabThroughPriceAndSave('1.799')
     expect(body.price_per_unit).toBe(1.799)
   })
 })
