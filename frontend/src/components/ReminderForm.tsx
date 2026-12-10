@@ -40,7 +40,7 @@ import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors, pastBaseline, type DisplayUnit } from '../utils/apiFormErrors'
 import { withUnitSession } from '../contexts/UnitSession'
-import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 type BaselineMode = 'from_now' | 'from_last'
 
@@ -138,8 +138,9 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
   const [dueDate, setDueDate] = useState(reminder?.due_date ?? '')
   const [mileageMode, setMileageMode] = useState<BaselineMode>('from_now')
   const [hoursMode, setHoursMode] = useState<BaselineMode>('from_now')
-  const [lastDoneMileageText, setLastDoneMileageText] = useState('')
-  const [lastDoneHoursText, setLastDoneHoursText] = useState('')
+  // The type and baseline toggles hide these boxes while their text stays here.
+  const [lastDoneMileageText, setLastDoneMileageText] = useCarriedText()
+  const [lastDoneHoursText, setLastDoneHoursText] = useCarriedText()
 
   // For edits: reverse-compute the remaining interval from the absolute
   // canonical km target. Kept in CANONICAL km, because it is what the origin
@@ -155,13 +156,7 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
   const [mileageIntervalOrigin] = useState<UnitFieldOrigin>(() =>
     seedUnitField(initialRemainingKm, u.distance),
   )
-  const [mileageIntervalText, setMileageIntervalText] = useState(mileageIntervalOrigin.display)
-  // The type and baseline toggles hide these boxes while their text stays here.
-  useMarkCarry((move) => {
-    setLastDoneMileageText(move)
-    setLastDoneHoursText(move)
-    setMileageIntervalText(move)
-  })
+  const [mileageIntervalText, setMileageIntervalText] = useCarriedText(mileageIntervalOrigin.display)
 
   // Task 15 (revised) — hours input is always an interval ("engine-hours
   // until due"), mirroring the mileage field above exactly. On edit, reverse-

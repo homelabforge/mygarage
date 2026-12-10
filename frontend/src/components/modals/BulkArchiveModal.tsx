@@ -10,7 +10,7 @@ import api from '@/services/api'
 import { Button, Dialog, NumberInput, Select } from '@/components/ui'
 import { moneyTextError } from '@/schemas/shared'
 import { parseOptionalDecimal } from '@/utils/decimalInput'
-import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 type ArchiveReason = 'Sold' | 'Totaled' | 'Gifted' | 'Trade-in' | 'Other'
 
@@ -29,9 +29,8 @@ export default function BulkArchiveModal({ isOpen, vins, onClose, onConfirm }: B
   const descriptionId = useId()
   const [loading, setLoading] = useState(false)
   const [archiveReason, setArchiveReason] = useState<ArchiveReason>('Sold')
-  const [salePrice, setSalePrice] = useState('')
   // A reason without a sale hides the box while its text stays here.
-  useMarkCarry((move) => setSalePrice(move))
+  const [salePrice, setSalePrice] = useCarriedText()
   const [salePriceError, setSalePriceError] = useState<string | undefined>()
   const [saleDate, setSaleDate] = useState('')
   const [notes, setNotes] = useState('')

@@ -28,7 +28,7 @@ import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { moneyTextError } from '../schemas/shared'
 import type { Reminder, ReminderCompleteRequest } from '../types/reminder'
 import { withUnitSession } from '../contexts/UnitSession'
-import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 type Mode = ReminderCompleteRequest['mode']
 
@@ -70,17 +70,13 @@ function CompleteReminderDialog({
 
   const [completedDate, setCompletedDate] = useState(formatDateForInput())
   const [odometerOrigin] = useState<UnitFieldOrigin>(() => seedUnitField(currentMileage ?? null, u.distance))
-  const [odometerText, setOdometerText] = useState(odometerOrigin.display)
+  // Linking a visit hides the odometer, and the mode the cost, while their text stays here.
+  const [odometerText, setOdometerText] = useCarriedText(odometerOrigin.display)
   const hours = useNumberText(currentHours)
   const [visitId, setVisitId] = useState<string>('')
   const [vendorId, setVendorId] = useState<number | undefined>()
-  const [costText, setCostText] = useState('')
+  const [costText, setCostText] = useCarriedText()
   const [costError, setCostError] = useState<string | undefined>()
-  // Linking a visit hides the odometer, and the mode the cost, while their text stays here.
-  useMarkCarry((move) => {
-    setOdometerText(move)
-    setCostText(move)
-  })
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const submitting = completeMutation.isPending
