@@ -395,7 +395,8 @@ describe("ServiceVisitForm: an edit and a meter the vehicle doesn't track", () =
         },
       ],
     }) as unknown as ServiceVisit
-  // `shows` is the box only this vehicle's answer brings up, so the submit waits for it.
+  // The submit waits for the vehicle to be asked for, then for `shows`. The
+  // odometer shows before the answer lands, so that wait only gates the hours case.
   const editWith = async (
     vehicle: Record<string, unknown>,
     shows: () => HTMLInputElement | null
@@ -404,7 +405,7 @@ describe("ServiceVisitForm: an edit and a meter the vehicle doesn't track", () =
     mockedApiPut.mockResolvedValue({ data: {} })
     mockedApiGet.mockResolvedValue({ data: vehicle })
     render(<ServiceVisitForm {...DEFAULT_PROPS} visit={storedVisit()} />)
-    await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+    await waitFor(() => expect(mockedApiGet).toHaveBeenCalledWith(`/vehicles/${DEFAULT_PROPS.vin}`))
     await waitFor(() => expect(shows()).toBeInTheDocument())
     fireEvent.submit(document.querySelector('form') as HTMLFormElement)
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())

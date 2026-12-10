@@ -10,6 +10,10 @@ import * as ts from 'typescript'
 // a condition in its own file, and each one needs a call below. A new one fails
 // here until somebody decides. Boxes in a child component that its parent hides
 // (MountEventFields' odometer and hours) are checked by host instead.
+//
+// What it can't see: a render helper declared above an early return (the return
+// isn't above the box in any block the box sits in), and a box whose text lives
+// in a parent and comes down through a child other than MountEventFields.
 
 const SRC = resolve(__dirname, '..')
 // SettingNumberInput and SupplyUsedPicker's QuantityInput aren't here: they keep
@@ -60,6 +64,22 @@ const DECIDED: Record<string, Decision> = {
   'components/TireList.tsx|form.pressure_kpa': { carried: 'form' },
   'components/TireList.tsx|form.min_tread_mm': { carried: 'form' },
   'components/vehicle-detail/TrailerTowPanel.tsx|form.axle_count': { carried: 'form' },
+  'components/brakes/BrakeEditors.tsx|values[name]': { carried: 'values' },
+  'components/tires/ReadingEditor.tsx|form.tread_depth_mm': {
+    not: 'its one host mounts it open and unmounts it to close, so the text goes with the drawer',
+  },
+  'components/tires/ReadingEditor.tsx|form.pressure_kpa': {
+    not: 'its one host mounts it open and unmounts it to close, so the text goes with the drawer',
+  },
+  'components/modals/ExternalVehicleModal.tsx|yearText': { not: 'opening reseeds it, and years are whole numbers' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.purchase_price': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.sold_price': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.msrp_base': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.msrp_options': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.destination_charge': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/PricingDrawer.tsx|form.msrp_total': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/VehicleSpecsPanel.tsx|form.oil_capacity': { not: 'opening reseeds the whole form' },
+  'components/vehicle-detail/VehicleSpecsPanel.tsx|form.lug_nut_torque': { not: 'opening reseeds the whole form' },
   "components/livelink/settings/SensorAlerts.tsx|drafts[key] ?? ''": {
     not: 'the drafts reseed whenever the readings change, and only the readings can empty the list',
   },
@@ -123,25 +143,17 @@ function returns(statement: ts.Node): boolean {
   return ts.forEachChild(statement, (child) => returns(child) || undefined) ?? false
 }
 
-/** Whether an open flag is worked out from data: an expression, or a const set to one. */
-function derived(sf: ts.SourceFile, node: ts.Node, open: string): boolean {
-  if (open === 'true') return false
-  if (!/^\w+$/.test(open)) return true
-  return new RegExp(`\\bconst ${open}\\s*=`).test(component(sf, node))
-}
-
 /**
- * Whether a branch, a `&&`/`||`/`??` right side, an if/case, or an early return
- * above it decides if `node` renders. So does a drawer whose open flag is worked
- * out from data (a refresh can close it and open it again without its open
- * handler); one opened by a plain flag or prop only opens through a handler
- * that seeds it.
+ * Whether a branch, a `&&`/`||`/`??` right side, an if/case, an early return
+ * above it, or a drawer or modal that can close decides if `node` renders. A
+ * closed drawer drops its boxes, and not every one refills its text on open
+ * (TrailerTowPanel's Cancel keeps it).
  */
 function conditioned(sf: ts.SourceFile, node: ts.Node): boolean {
   for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
     if (ts.isJsxElement(parent) && OVERLAY.test(parent.openingElement.tagName.getText(sf))) {
       const open = attribute(sf, parent.openingElement, 'open') ?? attribute(sf, parent.openingElement, 'isOpen')
-      if (open !== undefined && derived(sf, parent, open)) return true
+      if (open !== undefined && open !== 'true') return true
     }
     if (ts.isBlock(parent) && ts.isFunctionLike(parent.parent)) {
       const before = parent.statements.slice(0, parent.statements.indexOf(child as ts.Statement))
@@ -232,15 +244,35 @@ function isCarried(source: string, state: string, value: string): boolean {
   )
 }
 
-/** Whether a setter's argument moves every text, or writes `field` from its own moved text. */
+/**
+ * Whether a setter's argument moves every text, or sets `field` to its own moved
+ * text: `field: move(prev.field)`, or `field: { ...prev.field, typed:
+ * move(prev.field.typed) }`. Nothing else around the move, so `prev.field ||
+ * move(prev.field)` doesn't count.
+ */
 function movesInto(argument: string, field: string): boolean {
   if (/movedTexts\(/.test(argument)) return true
-  const moved = new RegExp(`move\\([\\w.]*\\.${field}(\\.typed)?\\)`)
   const sf = ts.createSourceFile('carry.ts', `(${argument})`, ts.ScriptTarget.Latest, true)
+  const isMoveOf = (node: ts.Expression, path: RegExp): boolean =>
+    ts.isCallExpression(node) &&
+    node.expression.getText(sf) === 'move' &&
+    node.arguments.length === 1 &&
+    path.test(node.arguments[0].getText(sf))
+  const own = new RegExp(`^[\\w.]*\\.${field}$`)
+  const typed = new RegExp(`^[\\w.]*\\.${field}\\.typed$`)
   let found = false
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(sf) === field && moved.test(node.initializer.getText(sf))) {
-      found = true
+    if (ts.isPropertyAssignment(node) && node.name.getText(sf) === field) {
+      const value = node.initializer
+      if (
+        isMoveOf(value, own) ||
+        (ts.isObjectLiteralExpression(value) &&
+          value.properties.some(
+            (prop) => ts.isPropertyAssignment(prop) && prop.name.getText(sf) === 'typed' && isMoveOf(prop.initializer, typed)
+          ))
+      ) {
+        found = true
+      }
     }
     ts.forEachChild(node, visit)
   }
@@ -288,6 +320,12 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       '      <FormModalWrapper isOpen={worked}>',
       '        <NumberInput value={viaConst} />',
       '      </FormModalWrapper>',
+      '      <Drawer open>',
+      '        <NumberInput value={alwaysOpen} />',
+      '      </Drawer>',
+      '      <Drawer open={true}>',
+      '        <NumberInput value={literalTrue} />',
+      '      </Drawer>',
       '    </div>',
       '  )',
       '}',
@@ -316,6 +354,8 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       'f.tsx|texts[row.id]',
       'f.tsx|...boxProps(key)',
       'f.tsx|picked',
+      'f.tsx|flagged',
+      'f.tsx|viaConst',
       'f.tsx|afterReturn',
       'f.tsx|derivedFlag',
     ])
@@ -346,6 +386,12 @@ describe('a number box that can be hidden keeps its text on a Number format swit
       'useMarkCarry((move) => { setAll((prev) => prev); setOther((prev) => movedTexts(prev, move)) })',
       'const [box, setBox] = useState(seed)',
       'useMarkCarry((move) => setBox((prev) => ({ ...prev, b: move(prev.a), a: prev.a })))',
+      'const [either, setEither] = useState(seed)',
+      'useMarkCarry((move) => setEither((prev) => ({ ...prev, a: prev.a || move(prev.a) })))',
+      'const [meter, setMeter] = useState(seed)',
+      'useMarkCarry((move) => setMeter((prev) => ({ ...prev, m: { ...prev.m, typed: move(prev.m.typed) } })))',
+      'const [loose2, setLoose2] = useState(seed)',
+      'useMarkCarry((move) => setLoose2((prev) => ({ ...prev, m: { ...prev.m, typed: prev.m.typed ?? move(prev.m.typed) } })))',
     ].join('\n')
     expect(isCarried(source, 'text', 'text')).toBe(true)
     expect(isCarried(source, 'hours', 'hours.text')).toBe(true)
@@ -357,6 +403,10 @@ describe('a number box that can be hidden keeps its text on a Number format swit
     expect(isCarried(source, 'other', 'other.x')).toBe(true)
     // a's moved text written into b leaves a as it was.
     expect(isCarried(source, 'box', 'box.a')).toBe(false)
+    // Only kept when the old text is empty, so a typed one never moves.
+    expect(isCarried(source, 'either', 'either.a')).toBe(false)
+    expect(isCarried(source, 'meter', 'meter.m')).toBe(true)
+    expect(isCarried(source, 'loose2', 'loose2.m')).toBe(false)
   })
 
   it('no decision is left over from a box that is gone', () => {

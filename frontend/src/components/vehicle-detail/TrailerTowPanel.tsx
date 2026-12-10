@@ -57,7 +57,7 @@ export default function TrailerTowPanel({ vehicle, onVehicleUpdated }: TrailerTo
     axle_count: '',
     tow_vehicle_vin: '',
   })
-  // A reload shows the loading card instead of the drawer, and the axle count stays here.
+  // Cancel closes the drawer with the axle count still here, and Edit doesn't reseed it.
   useMarkCarry((move) => setForm((prev) => ({ ...prev, axle_count: move(prev.axle_count) })))
 
   const load = useCallback(async () => {
