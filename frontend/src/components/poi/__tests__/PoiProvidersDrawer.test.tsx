@@ -123,6 +123,23 @@ describe('PoiProvidersDrawer', () => {
     expect(await screen.findByText('integrations.providerRemoved')).toBeInTheDocument()
   })
 
+  it('says a removal in a status region that was there before it', async () => {
+    renderDrawer()
+    await screen.findByText('TomTom Places API')
+    // Empty and waiting (and out of the layout), so the note lands in a live
+    // region that's already there.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+    expect(status).toHaveClass('sr-only')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'integrationsTab.remove' })[0])
+    await answerConfirm('confirm', 'integrationsTab.confirmRemoveProvider')
+
+    await waitFor(() => expect(status).toHaveTextContent('integrations.providerRemoved'))
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).not.toHaveClass('sr-only')
+  })
+
   it('opens again without the last visit\'s note', async () => {
     const { rerender } = render(<PoiProvidersDrawer open onClose={vi.fn()} />, { wrapper: withConfirm })
     await screen.findByText('TomTom Places API')

@@ -83,14 +83,16 @@ export default function PoiProvidersDrawer({ open, onClose }: Props): ReactEleme
         <div className="space-y-4">
           <p className="text-sm text-text-mute">{t('integrations.shopFinderDesc')}</p>
 
-          {message ? (
-            <p
-              role={message.type === 'error' ? 'alert' : 'status'}
-              className={`text-sm ${message.type === 'error' ? 'text-danger' : 'text-success'}`}
-            >
+          {message?.type === 'error' ? (
+            <p role="alert" className="text-sm text-danger">
               {message.text}
             </p>
           ) : null}
+          {/* Always mounted, so a success lands in a live region that's already
+              there. sr-only while empty so it takes no room; the table follows. */}
+          <p role="status" className={message?.type === 'success' ? 'text-sm text-success' : 'sr-only'}>
+            {message?.type === 'success' ? message.text : null}
+          </p>
 
           <table className="w-full text-sm">
             <thead>

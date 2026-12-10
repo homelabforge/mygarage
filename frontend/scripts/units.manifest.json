@@ -2597,8 +2597,8 @@
     {
       "path": "src/components/poi/PoiProvidersDrawer.tsx",
       "disposition": "no unit behaviour",
-      "digest": "e52ca9edd76c07f856e51e56c1a1a5df44e9602eceb422ccfa5f30e53a7b1fc8",
-      "reason": "no unit behaviour: Find POI's search providers sidecar (2026-09-22, moved from Settings > Integrations > Shop Finder). A table of provider names, an enabled chip and API call counts (usage/limit, dimensionless), with add/edit/remove. No quantity is shown or converted. 2026-11-24 (ui-primitives): provider remove asks through useConfirm (the app's own alertdialog) instead of the browser confirm, and its handler is async now. Same message key, same request after a yes. No unit behaviour moved."
+      "digest": "095abf94d5834e8534eecb13130f3764e0956b49deca2b811e8e206630e46a3d",
+      "reason": "no unit behaviour: Find POI's search providers sidecar (2026-09-22, moved from Settings > Integrations > Shop Finder). A table of provider names, an enabled chip and API call counts (usage/limit, dimensionless), with add/edit/remove. No quantity is shown or converted. 2026-11-24 (ui-primitives): provider remove asks through useConfirm (the app's own alertdialog) instead of the browser confirm, and its handler is async now. Same message key, same request after a yes. No unit behaviour moved. 2026-12-09 (#325 Task 10): the success note is an always-mounted role=status p, sr-only while empty, and an error is its own role=alert p. Markup only; no unit behaviour."
     },
     {
       "path": "src/components/quick-entry/QuickBrakeLog.tsx",
