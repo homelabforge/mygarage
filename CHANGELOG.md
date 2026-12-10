@@ -117,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A service visit with lines in different categories now splits its cost by each line's category (a line with no category counts under its visit's) in analytics, the garage page and the annual cost summary, instead of counting it all under one.
 - A service line with no category keeps its cost under its visit's category when another line on that visit is added, deleted or edited.
 - Changing the spending anomalies window no longer reloads the whole Analytics page.
+- Screen readers now announce loading and status messages that used to appear silently.
 
 ## [3.11.3] - 2026-11-23
 
