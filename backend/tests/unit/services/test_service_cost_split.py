@@ -126,7 +126,7 @@ def all_zero_bases_visit() -> ServiceVisit:
     return make_visit("Upgrades", line("Maintenance", "0.00"), line("Upgrades", None), misc="5.00")
 
 
-def zero_anchor_visit() -> ServiceVisit:
+def zero_line_in_category_visit() -> ServiceVisit:
     return make_visit(
         "Maintenance",
         line("Maintenance", "0.00"),
@@ -134,6 +134,11 @@ def zero_anchor_visit() -> ServiceVisit:
         line("Upgrades", "1.00"),
         tax="0.01",
     )
+
+
+def penny_lines_visit() -> ServiceVisit:
+    # Each line's share is exactly 0.005, so half-up would round every one up.
+    return make_visit("Maintenance", *(line("Maintenance", "0.01") for _ in range(6)), tax="0.03")
 
 
 def costless_category_line_visit() -> ServiceVisit:
@@ -210,7 +215,8 @@ ALL_VISITS = [
     unpriced_supply_visit,
     all_fees_visit,
     all_zero_bases_visit,
-    zero_anchor_visit,
+    zero_line_in_category_visit,
+    penny_lines_visit,
     costless_category_line_visit,
     lineless_upgrades_visit,
     lineless_zero_visit,
@@ -288,9 +294,19 @@ def test_all_zero_bases_put_the_extras_on_the_anchor() -> None:
 
 
 def test_no_line_ends_up_negative() -> None:
+    # Half-up rounds each 0.005 share up, hands out 0.06 of a 0.03 tax and leaves the
+    # anchor at -0.01, though it costs something. Rounded down, it takes the 3 cents.
+    v = penny_lines_visit()
+    assert amounts(v) == [
+        ("Maintenance", Decimal("0.04")),
+        *[("Maintenance", Decimal("0.01"))] * 5,
+    ]
+
+
+def test_extras_round_down_and_the_stray_cent_goes_to_a_paying_line() -> None:
     # Half-up would hand out 0.01 + 0.01, a cent too many. Rounded down, the stray
     # cent goes to the first line that costs something, not the $0 one.
-    v = zero_anchor_visit()
+    v = zero_line_in_category_visit()
     assert amounts(v) == [
         ("Maintenance", Decimal("0.00")),
         ("Upgrades", Decimal("1.01")),
@@ -366,7 +382,7 @@ def test_zero_amounts_keep_their_cents() -> None:
 
 
 def test_shares_carry_their_line_ids_in_line_order() -> None:
-    assert [s.line_item_id for s in split_visit_cost(zero_anchor_visit())] == [1, 2, 3]
+    assert [s.line_item_id for s in split_visit_cost(zero_line_in_category_visit())] == [1, 2, 3]
 
 
 @pytest.mark.parametrize(
