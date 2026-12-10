@@ -55,6 +55,19 @@ describe('DEFRecordForm — structure', () => {
     }
   })
 
+  it('★ unreadable text in the fill level hides the bar instead of crashing the form (#332)', () => {
+    render(<DEFRecordForm {...DEFAULT_PROPS} />)
+    const fill = document.getElementById('fill_level') as HTMLInputElement
+    const bar = (): Element | null => document.querySelector('.transition-all.rounded-full')
+
+    fireEvent.change(fill, { target: { value: '60' } })
+    expect(bar()).toHaveStyle({ width: '60%' })
+
+    fireEvent.change(fill, { target: { value: 'abc' } })
+    expect(fill.value).toBe('abc')
+    expect(bar()).toBeNull()
+  })
+
   it('a fill-level preset sets the numeric fill_level input (fails if the preset buttons lose their onClick)', () => {
     render(<DEFRecordForm {...DEFAULT_PROPS} />)
     // FILL_LEVEL_PRESETS "1/2" → value 50

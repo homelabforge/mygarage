@@ -168,6 +168,9 @@ function DEFRecordForm({
     setValue('cost', parseFloat((litersNum * priceNum).toFixed(2)))
   })
 
+  // What the level bar draws. Unreadable text is a Symbol, which throws in any arithmetic.
+  const fillLevel = readNumber(watch('fill_level'))
+
   const onSubmit = async (data: DefRecordFormData) => {
     setError(null)
 
@@ -303,14 +306,14 @@ function DEFRecordForm({
                 />
               </div>
               <span className="text-sm text-text-mute">%</span>
-              {watch('fill_level') !== undefined && !isNaN(watch('fill_level') ?? NaN) && (
+              {fillLevel !== undefined && (
                 <div className="flex-1 h-4 rounded-full border border-border bg-surface-2 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
-                      (watch('fill_level') ?? 0) > 50 ? 'bg-success' :
-                      (watch('fill_level') ?? 0) > 25 ? 'bg-warning' : 'bg-danger'
+                      fillLevel > 50 ? 'bg-success' :
+                      fillLevel > 25 ? 'bg-warning' : 'bg-danger'
                     }`}
-                    style={{ width: `${Math.min(100, Math.max(0, watch('fill_level') ?? 0))}%` }}
+                    style={{ width: `${Math.min(100, Math.max(0, fillLevel))}%` }}
                   />
                 </div>
               )}

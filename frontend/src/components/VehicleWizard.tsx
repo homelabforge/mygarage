@@ -22,6 +22,7 @@ import type { VINDecodeResponse } from '../types/vin'
 import type { VehicleCreate } from '../types/vehicle'
 import { FUEL_TYPE_VALUES, FUEL_TYPE_LABELS, type FuelType } from '../constants/fuel'
 import { getActionErrorMessage, isReadTimedOut } from '../utils/httpErrorHandler'
+import { readNumber } from '../utils/decimalSafe'
 import vehicleService from '../services/vehicleService'
 import { makeVehicleEditSchema, vehicleTypeOptions, defaultUsageUnitForType, type VehicleEditFormData } from '../schemas/vehicle'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -114,7 +115,8 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   const fillNickname = (): void => {
     const current = getValues('nickname')
     if (current && current !== autoNickname.current) return
-    const next = `${getValues('year') || ''} ${getValues('make') || ''} ${getValues('model') || ''}`.trim()
+    // Unreadable text in the year box is a Symbol, which throws in a template string.
+    const next = `${readNumber(getValues('year')) || ''} ${getValues('make') || ''} ${getValues('model') || ''}`.trim()
     autoNickname.current = next
     setValue('nickname', next)
   }
@@ -240,7 +242,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
       setValue('fuel_type', fuelType as FuelType)
     }
     const firstRegistration = text('first_registration_date')
-    if (firstRegistration && !getValues('year')) {
+    if (firstRegistration && !readNumber(getValues('year'))) {
       setValue('year', Number(firstRegistration.slice(0, 4)))
     }
     fillNickname()

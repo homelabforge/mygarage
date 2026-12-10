@@ -219,6 +219,29 @@ describe('VehicleWizard: every label names its control', () => {
   })
 })
 
+describe('VehicleWizard: unreadable text in the year (#332)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedVinService.validate.mockResolvedValue({ valid: true, vin: TEST_VIN })
+    mockedVinService.exists.mockResolvedValue(false)
+  })
+
+  it('★ a decode that brings no year still names the vehicle instead of throwing', async () => {
+    mockedVinService.decode.mockResolvedValue({ vin: TEST_VIN, year: null, make: 'Ford', model: 'Escape' } as never)
+    await goToStep2()
+    fireEvent.change(screen.getByLabelText('wizard.year'), { target: { value: 'abc' } })
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
+
+    const decodeButton = await screen.findByRole('button', { name: 'vinInput.decode' })
+    await waitFor(() => expect(decodeButton).not.toBeDisabled())
+    fireEvent.click(decodeButton)
+    await waitFor(() => expect(mockedVinService.decode).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('button', { name: 'wizard.next' }))
+
+    expect(await screen.findByPlaceholderText('wizard.misc.nicknamePlaceholder')).toHaveValue('Ford Escape')
+  })
+})
+
 // The certificate import (#211): its hook reads the public settings through
 // react-query, which the shared render does not provide; the service is the
 // seam the wizard talks to.
@@ -291,6 +314,20 @@ describe('VehicleWizard — registration certificate (#211)', () => {
     expect(screen.getByLabelText('wizard.fuelType')).toHaveValue('gasoline')
     // No country resolves here (no account, no instance default): the hint is absent.
     expect(registrationCertificateService.parse).toHaveBeenCalledWith(file, undefined, null)
+  })
+
+  it('★ a certificate fills the year over unreadable text in it (#332)', async () => {
+    vi.mocked(registrationCertificateService.parse).mockResolvedValue(PARSE as never)
+    await goToStep2()
+    fireEvent.change(screen.getByLabelText('wizard.year'), { target: { value: 'abc' } })
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
+
+    const file = new File(['%PDF-1.4'], 'carte-grise.pdf', { type: 'application/pdf' })
+    fireEvent.change(screen.getByTestId('registration-certificate-file'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
+
+    expect(await screen.findAllByText('registrationImport.checkFields')).toHaveLength(2)
+    expect(screen.getByPlaceholderText('wizard.misc.nicknamePlaceholder')).toHaveValue('2023 RENAULT CLIO')
   })
 
   it('says to check the fields in a status region that was there before step 2', async () => {
