@@ -130,6 +130,13 @@ describe.each(CASES)('Quick Entry $name', ({ Component, loaded, title, action })
     expect(region).toBeEmptyDOMElement()
   })
 
+  it('describes the loading box with its loading line, for screen readers that keep to the dialog', () => {
+    // Safari + VoiceOver can stick to an aria-modal dialog and skip the app-wide
+    // region, but a dialog's description is read on the way in.
+    mount()
+    expect(screen.getByRole('dialog', { name: title })).toHaveAccessibleDescription('common:loading')
+  })
+
   it('lets a slow load be closed', async () => {
     const onClose = mount()
 

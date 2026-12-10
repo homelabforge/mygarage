@@ -2609,8 +2609,8 @@
     {
       "path": "src/components/quick-entry/QuickLoad.tsx",
       "disposition": "no unit behaviour",
-      "digest": "3a4837bfdcc70283f4fba2fe70f88316ec5365e6a7fc1d5b40b941fe37cc528f",
-      "reason": "New (2026-12-07, quick entry T7): Quick Entry's load-then-open for the tire check and brake log. Takes a query result, shows a closable loading Dialog (common:loading), toasts a failed load through getActionErrorMessage and closes, then renders the caller's drawer on the data. Generic over the data; it reads, formats and converts no quantity and names no unit. 2026-12-09 (#325 Task 10): the loading box says it is loading through useStatusAnnouncement and its text drops role=status. Screen-reader text only; no unit behaviour."
+      "digest": "a2c80c8328df0274347c84298334747772bd0e2908bae0f76c39a53f72e12bb7",
+      "reason": "New (2026-12-07, quick entry T7): Quick Entry's load-then-open for the tire check and brake log. Takes a query result, shows a closable loading Dialog (common:loading), toasts a failed load through getActionErrorMessage and closes, then renders the caller's drawer on the data. Generic over the data; it reads, formats and converts no quantity and names no unit. 2026-12-09 (#325 Task 10): the loading box says it is loading through useStatusAnnouncement and its text drops role=status. Screen-reader text only; no unit behaviour. 2026-12-09 (#325 Task 10): review fix, the loading line is also the dialog's aria-describedby. Screen-reader wiring only; no unit behaviour."
     },
     {
       "path": "src/components/quick-entry/QuickTireCheck.tsx",

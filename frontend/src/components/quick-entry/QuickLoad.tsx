@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -51,13 +51,16 @@ export default function QuickLoad<T>({ query, title, action, onClose, children }
   // The box opens already loading, so it says so through the app's status region;
   // one that mounts with its text often isn't read out.
   useStatusAnnouncement(!data && !failed ? t('common:loading') : null)
+  // Also the box's description: Safari + VoiceOver can keep to the dialog and
+  // miss the app-wide region, but it reads the description on the way in.
+  const loadingId = useId()
 
   if (data) return children(data)
   if (failed) return null
   // Closable, since an offline load just sits paused.
   return (
-    <Dialog open onClose={onClose} title={title} size="sm" closeLabel={t('common:close')}>
-      <p className="text-sm text-text-mute">
+    <Dialog open onClose={onClose} title={title} size="sm" closeLabel={t('common:close')} describedBy={loadingId}>
+      <p id={loadingId} className="text-sm text-text-mute">
         {t('common:loading')}
       </p>
     </Dialog>
