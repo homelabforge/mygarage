@@ -25,27 +25,33 @@ interface Props {
   devices: LiveLinkDevice[]
 }
 
-export default function NoMovementSignalNotice({ devices }: Props): React.ReactElement | null {
+export default function NoMovementSignalNotice({ devices }: Props): React.ReactElement {
   const { t } = useTranslation('forms')
 
   const affected = devices.filter((device) => device.movement_unreadable)
 
-  if (affected.length === 0) return null
-
   return (
+    // Always mounted: linking a device reloads the list with the drawer still
+    // open, so the notice can show up mid-drawer and has to land in a live region
+    // that's already there. sr-only while empty so it takes no room; a sibling
+    // always follows it.
     <div
       role="status"
-      className="flex gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3"
+      className={affected.length > 0 ? 'flex gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3' : 'sr-only'}
     >
-      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-      <div className="text-sm">
-        <p className="font-medium text-garage-text">{t('modal.livelink.noMovementSignal')}</p>
-        <p className="mt-1 text-garage-text-muted">
-          {t('modal.livelink.noMovementSignalDesc', {
-            devices: affected.map((device) => device.label || device.device_id).join(', '),
-          })}
-        </p>
-      </div>
+      {affected.length > 0 && (
+        <>
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+          <div className="text-sm">
+            <p className="font-medium text-garage-text">{t('modal.livelink.noMovementSignal')}</p>
+            <p className="mt-1 text-garage-text-muted">
+              {t('modal.livelink.noMovementSignalDesc', {
+                devices: affected.map((device) => device.label || device.device_id).join(', '),
+              })}
+            </p>
+          </div>
+        </>
+      )}
     </div>
   )
 }

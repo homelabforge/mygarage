@@ -2248,8 +2248,8 @@
     {
       "path": "src/components/livelink/NoMovementSignalNotice.tsx",
       "disposition": "no unit behaviour",
-      "digest": "c23ff956da11cf278a0da6c8523ca7b7799ef42bce4bbfbebb6e954c53386852",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan (every unit stem, token, quantity name and canonical field suffix, case-insensitive, NO word boundary). Hits are 'length' inside Array.prototype.length and 'speed'/'odomet' inside the module DOCSTRING, which explains that a device reporting no recognisable speed or odometer records no drives. It renders no quantity at all, only device names, and makes no unit decision. It no longer performs any comparison: the epoch-millisecond cutoff the previous disposition described was removed when the backend took over deciding which devices are unreadable, so the component is now a filter on one boolean."
+      "digest": "12d0bc800631e3cc2a964957a067471b61ab38c8f923bd054d9b425654043a83",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan (every unit stem, token, quantity name and canonical field suffix, case-insensitive, NO word boundary). Hits are 'length' inside Array.prototype.length and 'speed'/'odomet' inside the module DOCSTRING, which explains that a device reporting no recognisable speed or odometer records no drives. It renders no quantity at all, only device names, and makes no unit decision. It no longer performs any comparison: the epoch-millisecond cutoff the previous disposition described was removed when the backend took over deciding which devices are unreadable, so the component is now a filter on one boolean. 2026-12-09 (#325 Task 10): its role=status element is now always mounted, sr-only while no device is affected, so a notice that turns up after a device is linked lands in a live region that is already there. Screen-reader structure only; no unit behaviour."
     },
     {
       "path": "src/components/livelink/TankCard.tsx",
