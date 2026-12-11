@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
@@ -19,6 +19,7 @@ import { useThemeSync } from './hooks/useThemeSync'
 import { useDateFormatSync } from './hooks/useDateFormatSync'
 import { useDecimalSeparatorSync } from './hooks/useDecimalSeparatorSync'
 import { basePath } from './utils/basePath'
+import { lazyChunk } from './utils/chunkLoadError'
 import { queryClient } from './lib/queryClient'
 
 // Eager load login/register for instant access
@@ -28,27 +29,27 @@ import OIDCSuccess from './pages/OIDCSuccess'
 import LinkAccount from './pages/LinkAccount'
 
 // Lazy load all other pages for performance
-const MobileQuickEntryGate = lazy(() => import('./components/MobileQuickEntryGate'))
-const QuickEntry = lazy(() => import('./pages/QuickEntry'))
-const Dashboard = lazy(() => import('./pages/Dashboard'))
-const AddressBook = lazy(() => import('./pages/AddressBook'))
-const Supplies = lazy(() => import('./pages/Supplies'))
-const Insurance = lazy(() => import('./pages/Insurance'))
-const POIFinder = lazy(() => import('./pages/POIFinder'))
-const Calendar = lazy(() => import('./pages/Calendar'))
-const VehicleDetail = lazy(() => import('./pages/VehicleDetail'))
-const WindowStickerTest = lazy(() => import('./pages/WindowStickerTest'))
-const Analytics = lazy(() => import('./pages/Analytics'))
-const GarageAnalytics = lazy(() => import('./pages/GarageAnalytics'))
-const Settings = lazy(() => import('./pages/Settings'))
-const About = lazy(() => import('./pages/About'))
+const MobileQuickEntryGate = lazyChunk(() => import('./components/MobileQuickEntryGate'))
+const QuickEntry = lazyChunk(() => import('./pages/QuickEntry'))
+const Dashboard = lazyChunk(() => import('./pages/Dashboard'))
+const AddressBook = lazyChunk(() => import('./pages/AddressBook'))
+const Supplies = lazyChunk(() => import('./pages/Supplies'))
+const Insurance = lazyChunk(() => import('./pages/Insurance'))
+const POIFinder = lazyChunk(() => import('./pages/POIFinder'))
+const Calendar = lazyChunk(() => import('./pages/Calendar'))
+const VehicleDetail = lazyChunk(() => import('./pages/VehicleDetail'))
+const WindowStickerTest = lazyChunk(() => import('./pages/WindowStickerTest'))
+const Analytics = lazyChunk(() => import('./pages/Analytics'))
+const GarageAnalytics = lazyChunk(() => import('./pages/GarageAnalytics'))
+const Settings = lazyChunk(() => import('./pages/Settings'))
+const About = lazyChunk(() => import('./pages/About'))
 
 // Dev-only primitive gallery. `import.meta.env.DEV` is statically replaced at
 // build time, so Rollup drops this chunk entirely from production bundles —
 // while validate-reachability.ts, which reads import specifiers as text, still
 // walks into it. That combination is what lets ALLOWLIST stay empty.
 const UIGallery = import.meta.env.DEV
-  ? lazy(() => import('./components/ui/gallery/Gallery'))
+  ? lazyChunk(() => import('./components/ui/gallery/Gallery'))
   : null
 // Loading component
 const LoadingFallback = () => (

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Calendar } from 'lucide-react'
 import { Card, CardHeader, Mono } from '../ui'
@@ -21,9 +21,11 @@ import VehicleSpecsPanel from './VehicleSpecsPanel'
 import GarageAssistantPanel from './GarageAssistantPanel'
 import { identifierLabel, identifierValue } from '../../utils/vehicleIdentifier'
 import { chosenWheelLayout, useWheelLayoutText } from '../tires/useWheelLayoutText'
+import ChunkBoundary from '../ChunkBoundary'
+import { lazyChunk } from '../../utils/chunkLoadError'
 
 // Lazy-load map component — keeps Leaflet's ~150KB out of the main bundle
-const LastLocationMap = lazy(() => import('../maps/LastLocationMap'))
+const LastLocationMap = lazyChunk(() => import('../maps/LastLocationMap'))
 
 interface VehicleOverviewTabProps {
   vin: string
@@ -229,9 +231,11 @@ export default function VehicleOverviewTab({
       {lastLocation != null && (
         <Card breakInside>
           <CardHeader title={t('detail.lastLocation')} />
-          <Suspense fallback={<div className="h-[220px] rounded-panel bg-surface-2 animate-pulse" />}>
-            <LastLocationMap latitude={lastLocation.latitude} longitude={lastLocation.longitude} />
-          </Suspense>
+          <ChunkBoundary part="map">
+            <Suspense fallback={<div className="h-[220px] rounded-panel bg-surface-2 animate-pulse" />}>
+              <LastLocationMap latitude={lastLocation.latitude} longitude={lastLocation.longitude} />
+            </Suspense>
+          </ChunkBoundary>
           <p className="mt-3 text-sm text-text-mute">
             {t('detail.lastLocationSeenAt', { time: formatDateTime(lastLocation.timestamp, timeFormat) })}
           </p>

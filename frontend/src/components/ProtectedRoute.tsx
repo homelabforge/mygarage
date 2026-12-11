@@ -3,13 +3,19 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { Loader } from 'lucide-react'
+import PageErrorBoundary from './PageErrorBoundary'
+import { markQuickEntryVisited } from '../utils/quickEntryFirst'
 
 export default function ProtectedRoute() {
   const { t } = useTranslation('common')
-  const { isAuthenticated, loading, authMode } = useAuth()
+  const { isAuthenticated, loading, authMode, user } = useAuth()
   // The spinner is up from the first render, so it says so through the app's
   // status region; one that mounts with its text often isn't read out.
   useStatusAnnouncement(loading ? t('protectedRoute.loadingAriaLabel') : null)
+
+  // The message's way out when Quick Entry's code couldn't load: Quick Entry
+  // never marked this session, so the gate would send "/" straight back.
+  const goHome = (): void => markQuickEntryVisited(user?.id)
 
   // Show loading spinner while checking auth status
   if (loading) {
@@ -25,7 +31,11 @@ export default function ProtectedRoute() {
 
   // If auth mode is 'none', allow access without authentication
   if (authMode === 'none') {
-    return <Outlet />
+    return (
+      <PageErrorBoundary onHome={goHome}>
+        <Outlet />
+      </PageErrorBoundary>
+    )
   }
 
   // If auth is required and user is not authenticated, redirect to login
@@ -34,5 +44,9 @@ export default function ProtectedRoute() {
   }
 
   // User is authenticated or auth is disabled
-  return <Outlet />
+  return (
+    <PageErrorBoundary onHome={goHome}>
+      <Outlet />
+    </PageErrorBoundary>
+  )
 }

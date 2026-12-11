@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Offline, a page not yet saved on the device says it needs a connection, keeping the nav, and opens by itself once the server answers again. A map or Quick settings' preferences say the same in place and offer a reload once the server answers. They used to show the error screen.
+
 ## [3.12.0] - 2026-12-11
 
 ### Upgrade note
