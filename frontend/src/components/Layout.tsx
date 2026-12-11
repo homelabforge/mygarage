@@ -2,6 +2,7 @@ import { Outlet } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAppVersion } from '../hooks/useAppVersion'
 import OfflineBanner from './OfflineBanner'
+import PageErrorBoundary from './PageErrorBoundary'
 import TopNav from './shell/TopNav'
 import MobileTabBar from './shell/MobileTabBar'
 
@@ -21,7 +22,9 @@ export default function Layout() {
       <TopNav />
       <OfflineBanner />
       <main className="flex-1">
-        <Outlet />
+        <PageErrorBoundary>
+          <Outlet />
+        </PageErrorBoundary>
       </main>
       <MobileTabBar />
       <footer className="hidden border-t border-border bg-surface py-4 md:block">

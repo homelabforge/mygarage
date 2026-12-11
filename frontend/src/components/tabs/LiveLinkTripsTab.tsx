@@ -5,7 +5,7 @@
  * last-location card.
  */
 
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useEffect, useCallback, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Clock, MapPin, Calendar, RefreshCw, Route, Map as MapIcon } from 'lucide-react'
@@ -18,9 +18,11 @@ import { formatAPITimestamp, formatTime } from '@/utils/parseAPITimestamp'
 import { formatDuration } from '@/utils/durationFormat'
 import { Card, Toggle, Mono, EmptyState } from '../ui'
 import { getActiveDateLocale } from '@/constants/i18n'
+import ChunkBoundary from '@/components/ChunkBoundary'
+import { lazyChunk } from '@/utils/chunkLoadError'
 
 // Lazy-load map component — keeps Leaflet's ~150KB out of the main bundle
-const TripRouteMap = lazy(() => import('@/components/maps/TripRouteMap'))
+const TripRouteMap = lazyChunk(() => import('@/components/maps/TripRouteMap'))
 
 interface LiveLinkTripsTabProps {
   vin: string
@@ -183,9 +185,11 @@ export default function LiveLinkTripsTab({ vin }: LiveLinkTripsTabProps) {
           ) : tripPoints.length === 0 ? (
             <EmptyState icon={MapIcon} size="sm" title={t('livelink.trips.mapEmpty')} />
           ) : (
-            <Suspense fallback={<div className="h-[400px] bg-surface-2 rounded-card animate-pulse" />}>
-              <TripRouteMap points={tripPoints} />
-            </Suspense>
+            <ChunkBoundary part="map">
+              <Suspense fallback={<div className="h-[400px] bg-surface-2 rounded-card animate-pulse" />}>
+                <TripRouteMap points={tripPoints} />
+              </Suspense>
+            </ChunkBoundary>
           )}
         </Card>
       )}

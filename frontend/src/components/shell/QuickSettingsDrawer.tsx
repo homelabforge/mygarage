@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Info, LogOut, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -8,10 +8,12 @@ import { useAccent } from '../../contexts/AccentContext'
 import { useAuth } from '../../contexts/AuthContext'
 import { ACCENTS, ACCENT_KEYS, type AccentKey } from '../../constants/accents'
 import api from '../../services/api'
+import ChunkBoundary from '../ChunkBoundary'
+import { lazyChunk } from '../../utils/chunkLoadError'
 
 // Loaded on the drawer's first open (a closed Drawer mounts no children), so
 // its unit code stays out of the main bundle.
-const QuickSettingsPreferences = lazy(() => import('../settings/QuickSettingsPreferences'))
+const QuickSettingsPreferences = lazyChunk(() => import('../settings/QuickSettingsPreferences'))
 
 interface QuickSettingsDrawerProps {
   className?: string
@@ -107,9 +109,11 @@ export default function QuickSettingsDrawer({ className = '' }: QuickSettingsDra
             </div>
           </div>
 
-          <Suspense fallback={null}>
-            <QuickSettingsPreferences />
-          </Suspense>
+          <ChunkBoundary part="preferences">
+            <Suspense fallback={null}>
+              <QuickSettingsPreferences />
+            </Suspense>
+          </ChunkBoundary>
 
           <Link to="/about" onClick={() => setOpen(false)} className={ROW}>
             <Info aria-hidden="true" className="h-4 w-4" />

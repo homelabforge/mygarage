@@ -483,6 +483,15 @@
   "offlineBanner": {
     "message": "You’re offline. Data shown may be from the last saved session."
   },
+  "pageOffline": {
+    "title": "This page isn’t available offline",
+    "description": "It isn’t saved on this device yet, so it needs a connection. It opens by itself when you’re back online.",
+    "home": "Go to the dashboard",
+    "map": "The map needs a connection.",
+    "preferences": "Your preferences need a connection.",
+    "reload": "Reload",
+    "backOnline": "You’re back online."
+  },
   "leafletMap": {
     "yourLocation": "Your location"
   },

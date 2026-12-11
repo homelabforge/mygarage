@@ -1,7 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import ChunkBoundary from './ChunkBoundary'
+import { lazyChunk } from '../utils/chunkLoadError'
 
 // Lazy-load map component
-const LeafletMap = lazy(() => import('./maps/LeafletMap'))
+const LeafletMap = lazyChunk(() => import('./maps/LeafletMap'))
 
 interface POIResult {
   business_name: string
@@ -24,14 +26,16 @@ interface Props {
 export default function MapDisplay({ pois, userLocation, radiusMeters, onMarkerClick }: Props) {
   return (
     <div className="mb-6">
-      <Suspense fallback={<div className="h-[400px] bg-zinc-800 rounded-lg animate-pulse" />}>
-        <LeafletMap
-          pois={pois}
-          userLocation={userLocation}
-          radiusMeters={radiusMeters}
-          onMarkerClick={onMarkerClick}
-        />
-      </Suspense>
+      <ChunkBoundary part="map">
+        <Suspense fallback={<div className="h-[400px] bg-zinc-800 rounded-lg animate-pulse" />}>
+          <LeafletMap
+            pois={pois}
+            userLocation={userLocation}
+            radiusMeters={radiusMeters}
+            onMarkerClick={onMarkerClick}
+          />
+        </Suspense>
+      </ChunkBoundary>
     </div>
   )
 }
