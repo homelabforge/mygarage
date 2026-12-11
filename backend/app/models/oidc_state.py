@@ -27,7 +27,7 @@ class OIDCState(Base):
     code_verifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     redirect_uri: Mapped[str] = mapped_column(String(512), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), nullable=False
+        DateTime, server_default=func.now(), default=utc_now, nullable=False
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 

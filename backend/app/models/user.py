@@ -154,11 +154,12 @@ class User(Base):
     family_dashboard_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), nullable=False
+        DateTime, server_default=func.now(), default=utc_now, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),
+        default=utc_now,
         onupdate=utc_now,
         nullable=False,
     )

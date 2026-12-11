@@ -69,6 +69,7 @@ For a second or two on the first page load after updating, the old release's ser
 - Volumes, hours, file sizes, chart axes and other numbers that ignored your language's decimal mark now use it (#332).
 - Signing in while the app is still loading no longer gets undone by an older session check (#332).
 - One account's data can no longer show for another after a switch: the service worker keeps no copies of account data (#332).
+- Adding a user, creating the first admin and a new SSO user's first sign-in work again on databases created before March 2026, which failed on a missing `created_at`.
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.
