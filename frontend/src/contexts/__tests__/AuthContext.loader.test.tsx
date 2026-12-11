@@ -966,8 +966,10 @@ describe('one loader decides who is signed in', () => {
   })
 
   // Fable F-3: with Cache Storage stuck for good, the login's own claim
-  // waited on it forever, B's cookie live and the form spinning.
-  it('P21b: a Cache Storage that never answers still lets the login behind a logout finish', async () => {
+  // waited on it forever, B's cookie live and the form spinning. Codex R3-H1:
+  // going ahead after a while signed B in over A's cached responses, which the
+  // service worker hands out on a network blip. So the login gives up and says why.
+  it("P21b: a Cache Storage that never answers fails the login behind a logout, never signing B in over A's cache", async () => {
     await bootAs(A)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -987,11 +989,36 @@ describe('one loader decides who is signed in', () => {
         await vi.advanceTimersByTimeAsync(15_000)
       })
 
-      // red (13b697ba)
-      await waitFor(() => expect(login.state).toBe('resolved'))
+      // red (19a13e4e)
+      await waitFor(() => expect(login.state).toBe('rejected'))
+      expect(String((login.error as Error).message)).toMatch(/offline data/)
       expect(logout.value).toBe(true)
-      expect(state()).toBe('false|2')
-      expect(localStorage.getItem(MARKER)).toBe('2')
+      expect(state()).toBe('false|none')
+      expect(localStorage.getItem(MARKER)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Codex R3-H1 at boot: B's cookie, A's copies still marked, and a sweep
+  // that never finishes. B doesn't go up over them, and loading still ends.
+  it("P27: a boot whose claim can't clear the last account's copies shows nobody and ends loading", async () => {
+    localStorage.setItem(MARKER, '1')
+    holding = true
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      always('GET /settings/public', settings('local'))
+      answer('GET /auth/me', { data: B })
+      boot()
+      await waitFor(() => expect(sweeps).toHaveLength(1))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+
+      // red (19a13e4e)
+      await waitFor(() => expect(state()).toBe('false|none'))
+      expect(localStorage.getItem(MARKER)).toBeNull()
+      expect(seen).not.toContain('false|2')
     } finally {
       vi.useRealTimers()
     }

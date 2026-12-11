@@ -17,6 +17,7 @@ import { readPublicUnitDefaults, type PublicSetting } from '../utils/publicUnitD
 import { readPublicDefaultCountry } from '../utils/publicCountryDefault'
 import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
+import { tSafe } from '../utils/httpErrorHandler'
 import { claimOfflineData, forgetOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
 import { tokenAccount } from '../utils/tokenAccount'
@@ -123,6 +124,13 @@ const statusOf = (error: unknown): number | undefined =>
 // A login that ends with nobody signed in. No message, so Login.tsx shows its
 // generic banner instead of whatever text this would carry.
 const nobodySignedIn = (): Error => new Error()
+
+// Cache Storage stuck with the last account's responses still in it. Nobody
+// goes up over those, since the service worker hands them out on a network blip.
+const offlineDataStuck = (): Error =>
+  new Error(
+    tSafe('auth.offlineDataStuck', "The last account's offline data in this browser couldn't be cleared. Try again in a moment."),
+  )
 
 export function AuthProvider({ children }: { children: ReactNode}) {
   const [user, setUser] = useState<User | null>(null)
@@ -240,7 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const adoptUser = useCallback(
     async (owner: AnalyticsCacheOwner, next: User | null, since: number, current: () => boolean): Promise<boolean> => {
       if (!current()) return false
-      await claimOfflineData(owner, current)
+      if (!(await claimOfflineData(owner, current))) throw offlineDataStuck()
       if (!current()) return false
       // Another account's pages are still in memory. Drop them before anyone
       // renders. The public settings aren't anyone's, and a mode switch just wrote them.

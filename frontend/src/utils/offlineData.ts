@@ -20,8 +20,8 @@ const RUNTIME_CACHE_PREFIX = 'mygarage-runtime-'
 
 const OWNER_KEY = 'offline-data-owner'
 
-// How long a sign-in waits on a sweep that's stuck. Cache Storage can hang,
-// and the sweep keeps going after this anyway.
+// How long a sign-in waits on a sweep that's stuck. Cache Storage can hang.
+// The sweep keeps going after this, but the claim has failed by then.
 const SWEEP_WAIT_MS = 15_000
 
 function readOwner(): string | null {
@@ -87,20 +87,23 @@ export interface ForgetOptions {
 /**
  * Drop every offline copy of account data: the localStorage copies first, in
  * one synchronous pass, then the service worker's `/api/` responses. Never throws.
+ *
+ * @returns False when `waitAtMost` ran out with the sweep still out, else true.
  */
-export async function forgetOfflineData({ untilClaimed = false, waitAtMost }: ForgetOptions = {}): Promise<void> {
+export async function forgetOfflineData({ untilClaimed = false, waitAtMost }: ForgetOptions = {}): Promise<boolean> {
   // Before any await, so a tab closed mid-logout still loses them.
   forgetStoredCopies()
-  const sweep = forgetCachedResponses(untilClaimed)
+  const sweep = forgetCachedResponses(untilClaimed).then(() => true)
   if (waitAtMost === undefined) return sweep
   let bound: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([
+  const finished = await Promise.race([
     sweep,
-    new Promise<void>((resolve) => {
-      bound = setTimeout(resolve, waitAtMost)
+    new Promise<boolean>((resolve) => {
+      bound = setTimeout(() => resolve(false), waitAtMost)
     }),
   ])
   clearTimeout(bound)
+  return finished
 }
 
 /**
@@ -110,20 +113,28 @@ export async function forgetOfflineData({ untilClaimed = false, waitAtMost }: Fo
  * @param owner From `analyticsCacheOwner`; null does nothing.
  * @param stillCurrent Asked after the sweep. False skips the marker, since a
  *   logout may have landed while the sweep was out.
+ * @returns False when the last owner's copies couldn't be cleared in time, and
+ *   then the user mustn't go up: the service worker hands those out offline.
  */
 export async function claimOfflineData(
   owner: AnalyticsCacheOwner,
   stillCurrent: () => boolean = () => true,
-): Promise<void> {
-  if (owner === null) return
-  if (readOwner() !== owner) await forgetOfflineData({ waitAtMost: SWEEP_WAIT_MS })
+): Promise<boolean> {
+  if (owner === null) return true
+  if (readOwner() !== owner) {
+    // Nobody's while the sweep's out, so one that outlives this claim stops
+    // at the next claim instead of eating that account's cache.
+    releaseOfflineData()
+    if (!(await forgetOfflineData({ untilClaimed: true, waitAtMost: SWEEP_WAIT_MS }))) return false
+  }
   // Whatever ended this claim gets to decide the marker, not us.
-  if (!stillCurrent()) return
+  if (!stillCurrent()) return true
   try {
     localStorage.setItem(OWNER_KEY, owner)
   } catch {
     // No marker means the next claim wipes again, which is the safe side.
   }
+  return true
 }
 
 /** Forget whose the copies are, so the next sign-in wipes whatever's left. */

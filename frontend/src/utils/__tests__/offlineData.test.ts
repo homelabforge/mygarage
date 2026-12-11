@@ -112,7 +112,7 @@ describe('forgetOfflineData', () => {
 
   it('resolves with no CacheStorage at all', async () => {
     vi.stubGlobal('caches', undefined)
-    await expect(forgetOfflineData()).resolves.toBeUndefined()
+    await expect(forgetOfflineData()).resolves.toBe(true)
     for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
   })
 
@@ -156,7 +156,7 @@ describe('forgetOfflineData', () => {
     })
 
     // Pins out a single try around both passes, where a storage failure skips the caches.
-    await expect(forgetOfflineData()).resolves.toBeUndefined()
+    await expect(forgetOfflineData()).resolves.toBe(true)
     expect(byName.get('mygarage-runtime-x')!.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`])
   })
 })
@@ -174,7 +174,7 @@ describe('claimOfflineData', () => {
 
   it('wipes the data for a different owner', async () => {
     localStorage.setItem(MARKER, '1')
-    await claimOfflineData('2')
+    await expect(claimOfflineData('2')).resolves.toBe(true)
 
     for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
     expect(byName.get('mygarage-runtime-x')!.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`])
@@ -207,31 +207,60 @@ describe('claimOfflineData', () => {
   })
 
   // Fable F-3: a Cache Storage that never answers held the sign-in forever.
-  it('waits for a stuck sweep only so long, and the sweep still finishes', async () => {
+  // Codex R3-H1: but going ahead anyway left the last account's responses for
+  // the service worker to hand out. So it gives up and says so.
+  it('gives up on a stuck sweep after a while, leaves no marker, and the sweep still finishes', async () => {
     let answerKeys: () => void = () => {}
     const runtime = byName.get('mygarage-runtime-x')!
+    localStorage.setItem(MARKER, '1')
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => (answerKeys = () => resolve(['mygarage-runtime-x']))),
+      open: (): Promise<FakeCache> => Promise.resolve(runtime),
+    })
+    vi.useFakeTimers()
+    let claimed: boolean | undefined
+    try {
+      void claimOfflineData('2').then((result) => {
+        claimed = result
+      })
+      await vi.advanceTimersByTimeAsync(15_000)
+
+      // red (19a13e4e)
+      expect(claimed).toBe(false)
+      expect(localStorage.getItem(MARKER)).toBeNull()
+      for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    // Nobody's claimed since, so the sweep carries on once Cache Storage wakes up.
+    answerKeys()
+    await vi.waitFor(() => expect(runtime.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`]))
+  })
+
+  // Codex R3-M1: and a sweep that outlives its claim stops at the next one,
+  // since what's cached by then is that account's.
+  it("stops a timed-out claim's sweep once a newer claim lands", async () => {
+    let answerKeys: () => void = () => {}
+    const runtime = byName.get('mygarage-runtime-x')!
+    localStorage.setItem(MARKER, '1')
     vi.stubGlobal('caches', {
       keys: (): Promise<string[]> => new Promise((resolve) => (answerKeys = () => resolve(['mygarage-runtime-x']))),
       open: (): Promise<FakeCache> => Promise.resolve(runtime),
     })
     vi.useFakeTimers()
     try {
-      let claimed = false
-      void claimOfflineData('1').then(() => {
-        claimed = true
-      })
+      void claimOfflineData('2')
       await vi.advanceTimersByTimeAsync(15_000)
-
-      expect(claimed).toBe(true)
-      expect(localStorage.getItem(MARKER)).toBe('1')
-      for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
     } finally {
       vi.useRealTimers()
     }
-    // The sweep carries on behind the claim, so the last account's
-    // responses still go once Cache Storage wakes up.
+    localStorage.setItem(MARKER, '3')
     answerKeys()
-    await vi.waitFor(() => expect(runtime.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`]))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // red (19a13e4e)
+    expect(runtime.urls()).toContain(`${ORIGIN}/api/vehicles`)
+    expect(localStorage.getItem(MARKER)).toBe('3')
   })
 
   it('leaves the data and the marker alone with nobody to claim for', async () => {
