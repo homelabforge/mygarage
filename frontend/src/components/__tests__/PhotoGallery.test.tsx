@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { ReactElement } from 'react'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
 import { fireEvent } from '@testing-library/react'
 import type { Photo } from '../../types/photo'
@@ -12,7 +13,17 @@ vi.mock('../../services/vehicleService', () => ({
 }))
 vi.mock('../../hooks/useOnlineStatus', () => ({ useOnlineStatus: () => true }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// Whose offline data the gallery rendered for, and whose it is now (#332).
+// `current` is one function for the whole file, like the real context's.
+const owner = vi.hoisted(() => {
+  const o = { rendered: '1' as string | null, live: '1' as string | null, current: () => o.live }
+  return o
+})
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ offlineOwner: owner.rendered, currentOwner: owner.current }),
+}))
 
+import { act } from '@testing-library/react'
 import { toast } from 'sonner'
 import PhotoGallery from '../PhotoGallery'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
@@ -28,8 +39,137 @@ const PROPS = { vin: 'V1', onAddClick }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // Reset too: a test that queues answers mustn't hand its leftovers on.
+  listPhotos.mockReset()
   listPhotos.mockResolvedValue({ photos: [photo], total: 1 })
   localStorage.clear()
+  localStorage.setItem('offline-data-owner', '1')
+  owner.rendered = '1'
+  owner.live = '1'
+})
+
+/** Run `body` with the browser offline. */
+async function offline(body: () => Promise<void>): Promise<void> {
+  const before = navigator.onLine
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+  try {
+    await body()
+  } finally {
+    Object.defineProperty(navigator, 'onLine', { value: before, configurable: true })
+  }
+}
+
+// #332: the gallery's offline copy is filed under the account it was loaded for.
+describe('PhotoGallery offline copy', () => {
+  it('files the loaded photos under the signed-in account', async () => {
+    render(<PhotoGallery {...PROPS} />)
+    await screen.findByText('Front view')
+
+    expect(JSON.parse(localStorage.getItem('photos-cache-1-V1')!).photos).toEqual([photo])
+    expect(localStorage.getItem('photos-cache-V1')).toBeNull()
+  })
+
+  it("offline, shows this account's copy", async () => {
+    localStorage.setItem('photos-cache-1-V1', JSON.stringify({ timestamp: 1, photos: [mainPhoto] }))
+    listPhotos.mockRejectedValue(new Error('Network Error'))
+
+    await offline(async () => {
+      render(<PhotoGallery {...PROPS} />)
+      expect(await screen.findByText('Hero shot')).toBeInTheDocument()
+    })
+  })
+
+  it('offline, ignores a copy saved before copies were filed by account', async () => {
+    localStorage.setItem('photos-cache-V1', JSON.stringify({ timestamp: 1, photos: [mainPhoto] }))
+    listPhotos.mockRejectedValue(new Error('Network Error'))
+
+    await offline(async () => {
+      render(<PhotoGallery {...PROPS} />)
+      await waitFor(() => expect(listPhotos).toHaveBeenCalled())
+      await act(async () => {})
+    })
+    expect(screen.queryByText('Hero shot')).not.toBeInTheDocument()
+  })
+
+  it('a list that answers after another account took over is neither shown nor kept', async () => {
+    let answer!: (v: { photos: Photo[]; total: number }) => void
+    listPhotos.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    render(<PhotoGallery {...PROPS} />)
+
+    owner.live = '2'
+    localStorage.setItem('offline-data-owner', '2')
+    await act(async () => answer({ photos: [photo], total: 1 }))
+
+    expect(screen.queryByText('Front view')).not.toBeInTheDocument()
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('photos-cache'))).toEqual([])
+  })
+
+  /** Account 2 takes over this tab's offline data. */
+  function switchToAccount2(): void {
+    owner.rendered = '2'
+    owner.live = '2'
+    localStorage.setItem('offline-data-owner', '2')
+  }
+
+  // The gallery is memoized, and the mocked useAuth isn't a real context, so a
+  // fresh callback stands in for the context change that re-renders it.
+  const forAccount2 = (): ReactElement => <PhotoGallery vin="V1" onAddClick={() => {}} />
+
+  it("a list for the last account that answers after account 2's isn't shown", async () => {
+    let answerForAccount1!: (v: { photos: Photo[]; total: number }) => void
+    listPhotos
+      .mockReturnValueOnce(new Promise((resolve) => { answerForAccount1 = resolve }))
+      .mockResolvedValueOnce({ photos: [mainPhoto], total: 1 })
+    const { rerender } = render(<PhotoGallery {...PROPS} />)
+    switchToAccount2()
+    rerender(forAccount2())
+    expect(await screen.findByText('Hero shot')).toBeInTheDocument()
+
+    await act(async () => answerForAccount1({ photos: [photo], total: 1 }))
+    expect(screen.queryByText('Front view')).not.toBeInTheDocument()
+    expect(screen.getByText('Hero shot')).toBeInTheDocument()
+  })
+
+  it("a failed list for the last account that answers after account 2's shows no error", async () => {
+    let failForAccount1!: (error: unknown) => void
+    listPhotos
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { failForAccount1 = reject }))
+      .mockResolvedValueOnce({ photos: [mainPhoto], total: 1 })
+    const { rerender } = render(<PhotoGallery {...PROPS} />)
+    switchToAccount2()
+    rerender(forAccount2())
+    expect(await screen.findByText('Hero shot')).toBeInTheDocument()
+
+    await act(async () => failForAccount1(new Error('Network Error')))
+    expect(screen.queryByText(/photoGallery\.misc\.loadAction/)).not.toBeInTheDocument()
+  })
+
+  it("a dropped list leaves the spinner to account 2's", async () => {
+    let answerForAccount1!: (v: { photos: Photo[]; total: number }) => void
+    let answerForAccount2!: (v: { photos: Photo[]; total: number }) => void
+    listPhotos
+      .mockReturnValueOnce(new Promise((resolve) => { answerForAccount1 = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { answerForAccount2 = resolve }))
+    const { rerender } = render(<PhotoGallery {...PROPS} />)
+    switchToAccount2()
+    rerender(forAccount2())
+    await waitFor(() => expect(listPhotos).toHaveBeenCalledTimes(2))
+
+    await act(async () => answerForAccount1({ photos: [photo], total: 1 }))
+    expect(screen.getByText('photoGallery.loading')).toBeInTheDocument()
+
+    await act(async () => answerForAccount2({ photos: [mainPhoto], total: 1 }))
+    expect(await screen.findByText('Hero shot')).toBeInTheDocument()
+  })
+
+  it('a list that loads while another tab holds the marker is shown but not kept', async () => {
+    // Another tab signed in as account 2; this one hasn't heard yet.
+    localStorage.setItem('offline-data-owner', '2')
+    render(<PhotoGallery {...PROPS} />)
+
+    expect(await screen.findByText('Front view')).toBeInTheDocument()
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('photos-cache'))).toEqual([])
+  })
 })
 
 describe('PhotoGallery — rendering + row actions', () => {

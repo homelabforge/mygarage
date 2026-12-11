@@ -23,7 +23,7 @@ import {
 import { NON_MOTORIZED_TYPES } from '../schemas/vehicle'
 import { UnitFormatter } from '../utils/units'
 import { withBase } from '../utils/basePath'
-import { analyticsCacheOwner, readCachedAnalytics, rememberAnalytics } from '../utils/analyticsCache'
+import { readCachedAnalytics, rememberAnalytics } from '../utils/analyticsCache'
 import { useAuth } from '../contexts/AuthContext'
 import {
   ArrowLeft,
@@ -171,8 +171,8 @@ function AnalyticsContent({
   const { currencyCode, locale } = useCurrencyPreference()
   const currencySymbol = useCurrencySymbol()
   const dateLocale = useDateLocale()
-  const { user, authMode } = useAuth()
-  const cacheOwner = analyticsCacheOwner(authMode, user?.id)
+  // Whose copies these are: the context's, so it never disagrees with a late answer's check (#332).
+  const { offlineOwner: cacheOwner } = useAuth()
   const [analytics, setAnalytics] = useState<VehicleAnalytics | null>(null)
   const [vendorAnalytics, setVendorAnalytics] = useState<VendorAnalyticsSummary | null>(null)
   const [seasonalAnalytics, setSeasonalAnalytics] = useState<SeasonalAnalyticsSummary | null>(null)

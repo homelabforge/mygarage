@@ -60,7 +60,9 @@ vi.mock('../../hooks/useCurrencyPreference', () => ({
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '12h' }) }))
 vi.mock('../../components/GarageAnalyticsHelpDrawer', () => ({ default: () => null }))
 // The offline copy is filed by account, so a test can switch who's signed in.
-const auth = vi.hoisted(() => ({ value: { user: { id: 1 } as { id: number } | null, authMode: 'local' } }))
+const auth = vi.hoisted(() => ({
+  value: { user: { id: 1 } as { id: number } | null, authMode: 'local', offlineOwner: '1' as string | null },
+}))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.value }))
 vi.mock('../../components/ExportMenu', () => ({
   default: ({ onExportPDF, onExportCSV }: { onExportPDF: () => void; onExportCSV: () => void }) => (
@@ -139,7 +141,9 @@ const GARAGE = {
 }
 
 beforeEach(() => {
-  auth.value = { user: { id: 1 }, authMode: 'local' }
+  auth.value = { user: { id: 1 }, authMode: 'local', offlineOwner: '1' }
+  // Copies are only kept while the marker names their account (#332).
+  localStorage.setItem('offline-data-owner', '1')
   captured.barCharts = []
   captured.pies = []
   captured.tooltips = {}
@@ -666,6 +670,7 @@ describe('GarageAnalytics offline: the cached copy stays with its account', () =
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('offline-data-owner', '1')
     mockedGet.mockRejectedValue(new Error('offline'))
     setOnline(false)
   })
@@ -692,7 +697,7 @@ describe('GarageAnalytics offline: the cached copy stays with its account', () =
     again.unmount()
 
     // Pins out the old unscoped key: owner 2 on the same browser got owner 1's garage.
-    auth.value = { user: { id: 2 }, authMode: 'local' }
+    auth.value = { user: { id: 2 }, authMode: 'local', offlineOwner: '2' }
     render(<GarageAnalytics />)
     expect(await screen.findByText('garage.empty.title')).toBeInTheDocument()
     expect(screen.queryByText('$13,200.00')).not.toBeInTheDocument()

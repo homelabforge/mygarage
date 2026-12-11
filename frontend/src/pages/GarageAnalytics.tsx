@@ -30,7 +30,7 @@ import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { formatDateTime } from '../utils/parseAPITimestamp'
 import { getActiveDateOrder } from '../constants/i18n'
 import { useAuth } from '../contexts/AuthContext'
-import { analyticsCacheOwner, readCachedGarageAnalytics, rememberGarageAnalytics } from '../utils/analyticsCache'
+import { readCachedGarageAnalytics, rememberGarageAnalytics } from '../utils/analyticsCache'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_SURFACE, CHART_OTHER, ChartTooltipBox, categoryColor, chartLegendText, hasCategorySlot } from '../components/charts/chartTheme'
 
 // Running-cost total for one month: service, fuel and DEF. Financing has its
@@ -49,8 +49,8 @@ export default function GarageAnalytics() {
   const { t } = useTranslation('analytics')
   const { currencyCode, locale } = useCurrencyPreference()
   const { timeFormat } = useTimeFormat()
-  const { user, authMode } = useAuth()
-  const cacheOwner = analyticsCacheOwner(authMode, user?.id)
+  // Whose copies these are: the context's, so it never disagrees with a late answer's check (#332).
+  const { offlineOwner: cacheOwner } = useAuth()
   const [analytics, setAnalytics] = useState<GarageAnalytics | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

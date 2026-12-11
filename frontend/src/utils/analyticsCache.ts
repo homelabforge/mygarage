@@ -10,6 +10,7 @@
  */
 
 import type { GarageAnalytics, VehicleAnalytics } from '../types/analytics'
+import { ownsOfflineData } from './offlineData'
 
 const PREFIX = 'analytics-cache-'
 const GARAGE_PREFIX = 'garage-analytics-cache-'
@@ -39,7 +40,9 @@ const keyFor = (owner: string, vin: string): string => `${PREFIX}${owner}-${vin}
  * @param data The analytics to remember.
  */
 export function rememberAnalytics(owner: AnalyticsCacheOwner, vin: string, data: VehicleAnalytics): void {
-  if (owner === null) return
+  // Only while the marker still names the owner: an answer that lands after
+  // someone else signed in, here or in another tab, may be theirs (#332).
+  if (owner === null || !ownsOfflineData(owner)) return
   try {
     localStorage.setItem(keyFor(owner, vin), JSON.stringify({ timestamp: Date.now(), data }))
   } catch {
@@ -78,7 +81,8 @@ const garageKeyFor = (owner: string): string => `${GARAGE_PREFIX}${owner}`
  * @param data The garage analytics to remember.
  */
 export function rememberGarageAnalytics(owner: AnalyticsCacheOwner, data: GarageAnalytics): void {
-  if (owner === null) return
+  // Same rule as rememberAnalytics.
+  if (owner === null || !ownsOfflineData(owner)) return
   try {
     localStorage.setItem(garageKeyFor(owner), JSON.stringify({ timestamp: Date.now(), data }))
   } catch {

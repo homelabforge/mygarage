@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 - A new service visit's first line starts as Maintenance, and a line you add copies the category of the one above it.
+- Offline, only vehicle detail, analytics and photos show saved data; the dashboard and lists need a connection (#332).
 
 ### Fixed
 - On a phone, opening a form no longer opens the date picker or the keyboard by itself; on iOS the picker opened off the side of the screen (#332).
@@ -63,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typing text that isn't a number into an insurance premium, a DEF fill level, a spot rental bill's amounts or a new vehicle's year no longer breaks the form (#332).
 - Volumes, hours, file sizes, chart axes and other numbers that ignored your language's decimal mark now use it (#332).
 - Signing in while the app is still loading no longer gets undone by an older session check (#332).
+- One account's data can no longer show for another after a switch: the service worker keeps no copies of account data (#332).
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.

@@ -17,8 +17,7 @@ import { readPublicUnitDefaults, type PublicSetting } from '../utils/publicUnitD
 import { readPublicDefaultCountry } from '../utils/publicCountryDefault'
 import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
-import { tSafe } from '../utils/httpErrorHandler'
-import { claimOfflineData, forgetOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
+import { claimOfflineData, forgetOfflineData, ownsOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
 import { tokenAccount } from '../utils/tokenAccount'
 
@@ -102,6 +101,15 @@ interface AuthContextType {
    * it.
    */
   householdTimeZone: string | null
+  /**
+   * Whose data is showing right now, as `analyticsCacheOwner` names it, read
+   * live. A late callback checks it against the owner it started under and
+   * drops its result if they differ. The page may be gone by then, so a value
+   * from its last render would be stale (#332).
+   */
+  currentOwner: () => AnalyticsCacheOwner
+  /** The same owner as state, for a page's render: what its offline copies are filed under. */
+  offlineOwner: AnalyticsCacheOwner
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -124,13 +132,6 @@ const statusOf = (error: unknown): number | undefined =>
 // A login that ends with nobody signed in. No message, so Login.tsx shows its
 // generic banner instead of whatever text this would carry.
 const nobodySignedIn = (): Error => new Error()
-
-// Cache Storage stuck with the last account's responses still in it. Nobody
-// goes up over those, since the service worker hands them out on a network blip.
-const offlineDataStuck = (): Error =>
-  new Error(
-    tSafe('auth.offlineDataStuck', "The last account's offline data in this browser couldn't be cleared. Try again in a moment."),
-  )
 
 export function AuthProvider({ children }: { children: ReactNode}) {
   const [user, setUser] = useState<User | null>(null)
@@ -160,6 +161,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const sessionWriteRef = useRef<Promise<void>>(Promise.resolve())
   // Whose data the query cache holds, so a different account can't read it.
   const cacheOwnerRef = useRef<AnalyticsCacheOwner>(null)
+  // The owner of what's published (null with nobody up), for currentOwner(),
+  // and the same as state for renders. Set together, always.
+  const ownerRef = useRef<AnalyticsCacheOwner>(null)
+  const [offlineOwner, setOfflineOwner] = useState<AnalyticsCacheOwner>(null)
   // A second click on Sign out joins the first instead of posting again.
   const logoutInFlightRef = useRef<Promise<boolean> | null>(null)
   // The mode the client last loaded, so a background refresh can spot a change.
@@ -236,8 +241,12 @@ export function AuthProvider({ children }: { children: ReactNode}) {
 
   const clearIdentity = useCallback((): void => {
     publishedRef.current = null
+    ownerRef.current = null
+    setOfflineOwner(null)
     setUser(null)
   }, [])
+
+  const currentOwner = useCallback((): AnalyticsCacheOwner => ownerRef.current, [])
 
   // Every place a user gets set goes through here, so the offline copies are
   // claimed for that account before any page can read them. (applySaved only
@@ -248,7 +257,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const adoptUser = useCallback(
     async (owner: AnalyticsCacheOwner, next: User | null, since: number, current: () => boolean): Promise<boolean> => {
       if (!current()) return false
-      if (!(await claimOfflineData(owner, current))) throw offlineDataStuck()
+      await claimOfflineData(owner, current)
       if (!current()) return false
       // Another account's pages are still in memory. Drop them before anyone
       // renders. The public settings aren't anyone's, and a mode switch just wrote them.
@@ -265,6 +274,8 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         }
       }
       publishedRef.current = shown
+      ownerRef.current = owner
+      setOfflineOwner(owner)
       setUser(shown)
       return true
     },
@@ -560,9 +571,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         releaseOfflineData()
         queryClient.clear()
         cacheOwnerRef.current = null
-        // Bounded, since it holds the cookie queue. One that finishes late stops
-        // once the next account's claimed the copies, so it can't eat theirs.
-        await forgetOfflineData({ untilClaimed: true, waitAtMost: SESSION_WRITE_TIMEOUT_MS })
+        // Not awaited: it holds the cookie queue otherwise, and only an older
+        // service worker gives it anything to wait on.
+        forgetOfflineData()
         return true
       } finally {
         op.end()
@@ -615,11 +626,15 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     try {
       account = tokenAccount(response.data?.access_token)
       // The browser holds this account's cookie now, so another account on
-      // screen is wrong from here on, whatever happens next. Other tabs follow
-      // the marker.
+      // screen is wrong from here on, whatever happens next.
       const before = publishedRef.current
-      if (before !== null && account !== null && before.id !== account) {
-        clearIdentity()
+      if (before !== null && account !== null && before.id !== account) clearIdentity()
+      // Nothing answered under this cookie may be filed as whoever the marker
+      // named, so it goes unless it names this account already, whoever this
+      // tab had up. Other tabs follow it.
+      // Not with sign-in off: the copies there are the open instance's, the
+      // same whoever signs in.
+      if (authModeRef.current !== 'none' && (account === null || !ownsOfflineData(String(account)))) {
         releaseOfflineData()
       }
       if (csrfFailure) throw csrfFailure
@@ -717,6 +732,8 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     applySaved,
     refreshPublicSettings,
     householdTimeZone,
+    currentOwner,
+    offlineOwner,
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

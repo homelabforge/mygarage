@@ -135,7 +135,7 @@ function VehicleDetailPage() {
   const { t } = useTranslation('vehicles')
   const { vin } = useParams<{ vin: string }>()
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { isAdmin, offlineOwner, currentOwner } = useAuth()
   const [searchParams] = useSearchParams()
   const [vehicle, setVehicle] = useState<Vehicle | null>(null)
   const [loading, setLoading] = useState(true)
@@ -177,15 +177,20 @@ function VehicleDetailPage() {
     setLoading(true)
     setError(null)
     setFromCache(false)
+    // Another account took over while this was out: the answer isn't for
+    // this page anymore, and the reload the switch fires owns the spinner (#332).
+    const stale = (): boolean => currentOwner() !== offlineOwner
 
     try {
       const data = await vehicleService.get(vin)
+      if (stale()) return null
       setVehicle(data)
-      rememberVehicle(vin, data)
+      rememberVehicle(offlineOwner, vin, data)
       return data
     } catch (error) {
+      if (stale()) return null
       if (!navigator.onLine) {
-        const cached = readCachedVehicle(vin)
+        const cached = readCachedVehicle(offlineOwner, vin)
         if (cached) {
           setVehicle(cached)
           setFromCache(true)
@@ -193,12 +198,12 @@ function VehicleDetailPage() {
         }
         // Absent or unreadable: an unreadable copy would fail the same way
         // next time, so it goes.
-        forgetCachedVehicle(vin)
+        forgetCachedVehicle(offlineOwner, vin)
       }
       setError(getActionErrorMessage(error, tRef.current('detail.misc.loadAction')))
       return null
     } finally {
-      setLoading(false)
+      if (!stale()) setLoading(false)
     }
     // `t` intentionally excluded: react-i18next's mock (and some real setups)
     // hand back a fresh function identity per render. Depending on it here
@@ -206,7 +211,7 @@ function VehicleDetailPage() {
     // page — on every unrelated state update (e.g. a tab click), which is
     // both wasteful and, under jsdom, indistinguishable from a real remount
     // for any test asserting exact side-effect call counts (P5 Task 4).
-  }, [vin])
+  }, [vin, offlineOwner, currentOwner])
 
   useEffect(() => {
     loadVehicle()
@@ -221,16 +226,19 @@ function VehicleDetailPage() {
    */
   const handleVehicleUpdated = useCallback(
     (updated: Vehicle) => {
+      // A save that answers after another account took over belongs to the
+      // last one: its row stays out of this account's caches (#332).
+      if (currentOwner() !== offlineOwner) return
       setVehicle(updated)
       if (vin) {
-        rememberVehicle(vin, updated)
+        rememberVehicle(offlineOwner, vin, updated)
         // The forms that read the row through the query cache see the save (B9).
         queryClient.setQueryData(vehicleQueryKey(vin), updated)
         invalidateVehicleWriteViews(queryClient, vin)
       }
       syncQuickEntryVehicle(updated)
     },
-    [vin, syncQuickEntryVehicle, queryClient]
+    [vin, syncQuickEntryVehicle, queryClient, currentOwner, offlineOwner]
   )
 
   /**

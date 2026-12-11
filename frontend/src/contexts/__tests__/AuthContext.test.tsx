@@ -34,12 +34,23 @@ vi.mock('../../services/api', () => {
   }
 })
 
+// Which service worker is in charge. This release's keeps no account data;
+// a test that needs a claim or a logout to sweep Cache Storage plays an older one.
+vi.mock('../../utils/swCapability', () => ({ controllerKeepsNoAccountData: vi.fn(() => Promise.resolve(true)) }))
+
 // Re-import after mock
+import { controllerKeepsNoAccountData } from '../../utils/swCapability'
 import api, { AUTH_READ, setCSRFToken, clearCSRFToken, getCSRFToken, setApiAuthMode } from '../../services/api'
 import { getHouseholdTimeZone, setHouseholdTimeZone } from '../../constants/i18n'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockedApi = api as any
+
+// Back to this release's worker before each test: a test playing an older one
+// sets it itself, and clearAllMocks keeps implementations.
+beforeEach(() => {
+  vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(true)
+})
 
 // Whose offline copies these are (utils/offlineData.ts).
 const MARKER = 'offline-data-owner'
@@ -1528,6 +1539,8 @@ describe('AuthContext keeps one account from landing on another', () => {
 
   it('a refresh whose claim is still out when logout lands signs nobody back in', async () => {
     await bootAsAlice()
+    // An older worker in charge, so the claims sweep its cached answers.
+    vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(false)
     const sweeps: (() => void)[] = []
     vi.stubGlobal('caches', {
       keys: (): Promise<string[]> => new Promise((resolve) => sweeps.push(() => resolve([]))),
@@ -1625,6 +1638,8 @@ describe('AuthContext keeps one account from landing on another', () => {
   })
 
   it("a sign-in-off load that lands after sign-in came back on doesn't drop the user", async () => {
+    // An older worker in charge, so the claims sweep its cached answers.
+    vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(false)
     // Each claim's cache sweep waits on its own answer, so the order can be picked.
     const sweeps: (() => void)[] = []
     vi.stubGlobal('caches', {

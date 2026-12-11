@@ -22,7 +22,13 @@ vi.mock('../../services/api', () => ({
   expireSession: vi.fn(),
 }))
 
+// Which service worker is in charge (utils/swCapability.ts). This release's
+// keeps no account data, so a claim never touches Cache Storage; a probe that
+// needs a claim to sweep plays an older one.
+vi.mock('../../utils/swCapability', () => ({ controllerKeepsNoAccountData: vi.fn() }))
+
 import api, { clearCSRFToken, expireSession, getCSRFToken, setApiAuthMode, setCSRFToken } from '../../services/api'
+import { controllerKeepsNoAccountData } from '../../utils/swCapability'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockedApi = api as any
@@ -115,6 +121,7 @@ function Probe(): ReactElement {
   const value = useAuth()
   const line = `${value.loading}|${value.user?.id ?? 'none'}`
   const withMode = `${value.loading}|${value.authMode}|${value.user?.id ?? 'none'}`
+  const owners = `${value.offlineOwner}|${value.currentOwner()}`
   useEffect(() => {
     latest.auth = value
     seen.push(line)
@@ -125,6 +132,7 @@ function Probe(): ReactElement {
       <span data-testid="state">{line}</span>
       <span data-testid="mode">{value.authMode}</span>
       <span data-testid="decimal">{String(value.user?.decimal_separator ?? 'null')}</span>
+      <span data-testid="owner">{owners}</span>
     </>
   )
 }
@@ -177,6 +185,15 @@ let holding = false
 let lateCaches: string[] = []
 let cacheDeletes: string[] = []
 
+// An older worker in charge, so a claim for someone new sweeps its cached
+// answers, and every sweep waits for the test.
+function holdClaims(): void {
+  vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(false)
+  holding = true
+}
+
+const owner = (): string | null => screen.getByTestId('owner').textContent
+
 async function bootAs(user: typeof A): Promise<void> {
   always('GET /settings/public', settings('local'))
   answer('GET /auth/me', { data: user })
@@ -200,6 +217,7 @@ beforeEach(() => {
   holding = false
   lateCaches = []
   cacheDeletes = []
+  vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(true)
   mockedApi.get.mockImplementation((url: string, config?: unknown) => respond(`GET ${url}`, config))
   mockedApi.post.mockImplementation((url: string, _body?: unknown, config?: unknown) => respond(`POST ${url}`, config))
   vi.mocked(setCSRFToken).mockImplementation((token: string) => {
@@ -255,7 +273,7 @@ describe('one loader decides who is signed in', () => {
   // R-2: a dropped older read ended loading while the newest was still claiming.
   it('P2: an older load whose claim finishes first never shows nobody', async () => {
     localStorage.setItem(MARKER, '9')
-    holding = true
+    holdClaims()
     always('GET /settings/public', settings('local'))
     answer('GET /auth/me', { data: A }, { data: A })
     boot()
@@ -280,7 +298,7 @@ describe('one loader decides who is signed in', () => {
   // loading with nobody set.
   it('P3: boot answering while a login is still claiming never shows nobody', async () => {
     localStorage.setItem(MARKER, '9')
-    holding = true
+    holdClaims()
     always('GET /settings/public', settings('local'))
     answer('GET /auth/me', 'hold', { data: A })
     answer('POST /auth/login', loginReply(1))
@@ -324,7 +342,7 @@ describe('one loader decides who is signed in', () => {
   // R-8: a failing older read ended loading while the newest was mid-claim.
   it('P5: an older read failing while the newest claims never shows nobody', async () => {
     localStorage.setItem(MARKER, '9')
-    holding = true
+    holdClaims()
     always('GET /settings/public', settings('local'))
     answer('GET /auth/me', 'hold', 'hold')
     boot()
@@ -531,7 +549,7 @@ describe('one loader decides who is signed in', () => {
   it('P12: a save that lands while a reload is claiming survives it', async () => {
     await bootAs(A)
     localStorage.setItem(MARKER, '9')
-    holding = true
+    holdClaims()
     answer('GET /auth/me', { data: A })
     act(() => void auth().refreshUser())
     await waitFor(() => expect(sweeps).toHaveLength(1))
@@ -548,7 +566,7 @@ describe('one loader decides who is signed in', () => {
   it("P12: another account's reload never takes that save", async () => {
     await bootAs(A)
     localStorage.setItem(MARKER, '9')
-    holding = true
+    holdClaims()
     answer('GET /auth/me', { data: { ...B, decimal_separator: null } })
     act(() => void auth().refreshUser())
     await waitFor(() => expect(sweeps).toHaveLength(1))
@@ -928,100 +946,114 @@ describe('one loader decides who is signed in', () => {
   })
 
   // Codex R1-M3: logout's Cache Storage sweep sat inside the cookie queue with
-  // no bound, so a login behind it never sent its POST.
-  it('P21: a logout whose cache sweep hangs still lets a queued login through', async () => {
+  // no bound, so a login behind it never sent its POST. #332 offline-cache
+  // plan: logout doesn't wait on the sweep at all now.
+  it('P21: a logout whose cache sweep hangs lets a queued login straight through', async () => {
+    await bootAs(A)
+    holdClaims()
+    answer('POST /auth/logout', { data: {} })
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', { data: B })
+    const logout = track(() => auth().logout())
+    await waitFor(() => expect(sweeps).toHaveLength(1))
+    holding = false
+    const login = track(() => auth().login('bob', 'pw'))
+
+    // red (983fdd2b): the login waited out the logout's 15 s bound.
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(logout.value).toBe(true)
+    expect(state()).toBe('false|2')
+
+    // Codex R2-M3: the logout's sweep wakes up after B's claim. What's
+    // cached now is B's, so it deletes nothing.
+    lateCaches = ['mygarage-runtime-x']
+    await act(async () => sweeps.shift()?.())
+    await settle()
+    expect(cacheDeletes).toEqual([])
+  })
+
+  // Fable F-3, then Codex R3-H1: with Cache Storage stuck for good under an
+  // older worker, the login's own claim can't clear A's cached answers. Its
+  // bound runs out and B goes up anyway: accepted for the seconds an older
+  // worker stays in charge after an upgrade (offline-cache plan, residuals).
+  it('P21b: under an older worker, a Cache Storage that never answers holds the login 15 s, then signs B in', async () => {
     await bootAs(A)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      holding = true
+      holdClaims()
       answer('POST /auth/logout', { data: {} })
       answer('POST /auth/login', loginReply(2))
       answer('GET /auth/me', { data: B })
       const logout = track(() => auth().logout())
       await waitFor(() => expect(sweeps).toHaveLength(1))
-      holding = false
       const login = track(() => auth().login('bob', 'pw'))
+      // B's claim sweeps too, and that one's stuck as well.
+      await waitFor(() => expect(sweeps).toHaveLength(2))
       await settle()
-      expect(count('POST /auth/login')).toBe(0)
+      expect(login.state).toBe('pending')
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000)
       })
 
-      // red
+      // red (983fdd2b): it gave up and rejected.
       await waitFor(() => expect(login.state).toBe('resolved'))
       expect(logout.value).toBe(true)
       expect(state()).toBe('false|2')
-
-      // Codex R2-M3: the logout's sweep wakes up after B's claim. What's
-      // cached now is B's, so it deletes nothing.
-      lateCaches = ['mygarage-runtime-x']
-      await act(async () => sweeps.shift()?.())
-      await settle()
-      // red (13b697ba)
-      expect(cacheDeletes).toEqual([])
+      expect(localStorage.getItem(MARKER)).toBe('2')
     } finally {
       vi.useRealTimers()
     }
   })
 
-  // Fable F-3: with Cache Storage stuck for good, the login's own claim
-  // waited on it forever, B's cookie live and the form spinning. Codex R3-H1:
-  // going ahead after a while signed B in over A's cached responses, which the
-  // service worker hands out on a network blip. So the login gives up and says why.
-  it("P21b: a Cache Storage that never answers fails the login behind a logout, never signing B in over A's cache", async () => {
-    await bootAs(A)
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      holding = true
-      answer('POST /auth/logout', { data: {} })
-      answer('POST /auth/login', loginReply(2))
-      answer('GET /auth/me', { data: B })
-      const logout = track(() => auth().logout())
-      await waitFor(() => expect(sweeps).toHaveLength(1))
-      const login = track(() => auth().login('bob', 'pw'))
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15_000)
-      })
-      // B's claim sweeps too, and that one's stuck as well.
-      await waitFor(() => expect(sweeps).toHaveLength(2))
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15_000)
-      })
-
-      // red (19a13e4e)
-      await waitFor(() => expect(login.state).toBe('rejected'))
-      expect(String((login.error as Error).message)).toMatch(/offline data/)
-      expect(logout.value).toBe(true)
-      expect(state()).toBe('false|none')
-      expect(localStorage.getItem(MARKER)).toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  // Codex R3-H1 at boot: B's cookie, A's copies still marked, and a sweep
-  // that never finishes. B doesn't go up over them, and loading still ends.
-  it("P27: a boot whose claim can't clear the last account's copies shows nobody and ends loading", async () => {
+  // The same at boot: B's cookie, A's copies still marked, an older worker
+  // and a sweep that never finishes. Loading ends with B after the bound.
+  it("P27: a boot whose claim can't clear the last account's cached answers shows B once the bound runs out", async () => {
     localStorage.setItem(MARKER, '1')
-    holding = true
+    holdClaims()
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       always('GET /settings/public', settings('local'))
       answer('GET /auth/me', { data: B })
       boot()
       await waitFor(() => expect(sweeps).toHaveLength(1))
+      await settle()
+      expect(seen).not.toContain('false|2')
+
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000)
       })
 
-      // red (19a13e4e)
-      await waitFor(() => expect(state()).toBe('false|none'))
-      expect(localStorage.getItem(MARKER)).toBeNull()
-      expect(seen).not.toContain('false|2')
+      // red (983fdd2b): nobody, and the marker gone.
+      await waitFor(() => expect(state()).toBe('false|2'))
+      expect(localStorage.getItem(MARKER)).toBe('2')
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // #332 offline-cache plan: this release's worker keeps no account data, so
+  // nothing about signing in waits on Cache Storage.
+  it('P28: with this release\'s worker in charge, a Cache Storage that never answers holds nothing up', async () => {
+    localStorage.setItem(MARKER, '1')
+    holding = true
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { data: B })
+    answer('POST /auth/logout', { data: {} })
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', { data: A })
+
+    // red (983fdd2b): boot's claim waited on the sweep.
+    boot()
+    await waitFor(() => expect(state()).toBe('false|2'))
+    const logout = track(() => auth().logout())
+    await waitFor(() => expect(logout.state).toBe('resolved'))
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+
+    expect(state()).toBe('false|1')
+    expect(sweeps).toEqual([])
+    expect(localStorage.getItem(MARKER)).toBe('1')
   })
 
   // Fable F-1: the mode went up before the user, and ProtectedRoute sends an
@@ -1200,5 +1232,137 @@ describe('one loader decides who is signed in', () => {
     expect(state()).toBe('false|none')
     expect(screen.getByTestId('mode')).toHaveTextContent('none')
     expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
+  })
+
+  // #332 offline-cache plan, D4: a login releases the marker when its POST
+  // answers unless it names this login's account already, whoever this tab had
+  // up. Taking another account off screen is its own rule.
+  it('P29: signing in as B over A, with the marker already on B, takes A down and keeps the marker', async () => {
+    await bootAs(A)
+    // Another tab signed in as B, and this one hasn't heard yet.
+    localStorage.setItem(MARKER, '2')
+    localStorage.setItem('vehicle-cache-2-VIN1', 'b-copy')
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', 'hold')
+    const login = track(() => auth().login('bob', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+
+    expect(state()).toMatch(/\|none$/)
+    // red (983fdd2b): a different account up here released it.
+    expect(localStorage.getItem(MARKER)).toBe('2')
+
+    await act(async () => own.resolve(B))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(state()).toBe('false|2')
+    // B's claim found its own marker, so B's copies stay.
+    expect(localStorage.getItem('vehicle-cache-2-VIN1')).toBe('b-copy')
+  })
+
+  it("P30: a login whose token won't decode releases the marker, even with nobody up", async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { error: UNAUTHORIZED })
+    localStorage.setItem(MARKER, '1')
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    answer('POST /auth/login', { data: { access_token: 'not-a-jwt', csrf_token: 'csrf-x' } })
+    answer('GET /auth/me', 'hold')
+    const login = track(() => auth().login('who', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+
+    // red (983fdd2b): nobody was up here, so nothing released it.
+    expect(localStorage.getItem(MARKER)).toBeNull()
+
+    await act(async () => own.resolve(B))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(localStorage.getItem(MARKER)).toBe('2')
+  })
+
+  it('P31: a login with nobody up releases a marker that names someone else', async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { error: UNAUTHORIZED })
+    localStorage.setItem(MARKER, '1')
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', 'hold')
+    const login = track(() => auth().login('bob', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+
+    // red (983fdd2b)
+    expect(localStorage.getItem(MARKER)).toBeNull()
+
+    await act(async () => own.resolve(B))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(localStorage.getItem(MARKER)).toBe('2')
+  })
+
+  // Preservation (Fable confirm F-4): green on 983fdd2b too. With sign-in off
+  // the copies are the open instance's, the same for whoever signs in.
+  it("P32: a form login with sign-in off keeps the open instance's copies", async () => {
+    always('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(localStorage.getItem(MARKER)).toBe('local'))
+    await settle()
+    localStorage.setItem('vehicle-cache-local-VIN1', 'open-copy')
+    answer('POST /auth/login', loginReply(1))
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).not.toBe('pending'))
+    await settle()
+
+    // A release on the POST would have sent the claim after it through a wipe.
+    expect(localStorage.getItem(MARKER)).toBe('local')
+    expect(localStorage.getItem('vehicle-cache-local-VIN1')).toBe('open-copy')
+  })
+
+  // D4: the pages read whose copies they are from the context. The value and
+  // the live getter follow every adopt, a switch taking the last account down,
+  // and a logout.
+  it('P33: offlineOwner and currentOwner follow sign-in, a switch and logout', async () => {
+    await bootAs(A)
+    // red (983fdd2b): neither existed.
+    expect(owner()).toBe('1|1')
+
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', 'hold')
+    const login = track(() => auth().login('bob', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+    expect(owner()).toBe('null|null')
+    await act(async () => own.resolve(B))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(owner()).toBe('2|2')
+
+    answer('POST /auth/logout', { data: {} })
+    const logout = track(() => auth().logout())
+    await waitFor(() => expect(logout.state).toBe('resolved'))
+    expect(owner()).toBe('null|null')
+  })
+
+  it("P33b: with sign-in off the owner is 'local'", async () => {
+    always('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(owner()).toBe('local|local'))
+  })
+
+  it('P33c: a boot that finds nobody signed in has no owner', async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { error: UNAUTHORIZED })
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    expect(owner()).toBe('null|null')
+  })
+
+  // Preservation: green on 983fdd2b. P26 with the body missing outright.
+  it('P26b: a login whose POST answers with no data at all rejects and loading still ends', async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { error: UNAUTHORIZED })
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    answer('POST /auth/login', { data: undefined })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+    expect(state()).toBe('false|none')
   })
 })

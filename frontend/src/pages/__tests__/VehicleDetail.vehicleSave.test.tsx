@@ -23,6 +23,18 @@ const writer = vi.hoisted(() => ({
   next: { distance_unit: 'mi', nickname: 'Test Car' } as Partial<Vehicle>,
 }))
 
+// Whose offline data this render was for, and whose it is now. A test flips
+// `live` to play an account switch the page hasn't caught up with yet (#332).
+// `current` is one function for the whole file, like the real context's.
+const owner = vi.hoisted(() => {
+  const o = { rendered: '1' as string | null, live: '1' as string | null, current: () => o.live }
+  return o
+})
+
+// The equipment drawer's save callback from the last render, for a test that
+// fires it after the page has gone.
+const lastSave = vi.hoisted(() => ({ onUpdated: null as ((v: unknown) => void) | null }))
+
 type WriterProps = {
   vehicle: Record<string, unknown>
   onUpdated?: (v: unknown) => void
@@ -36,9 +48,10 @@ type StickerProps = { hasExistingSticker?: boolean; onClose: (uploaded: boolean)
 const sticker = vi.hoisted(() => ({ props: null as StickerProps | null }))
 
 vi.mock('../../components/vehicle-detail/EquipmentDrawer', () => ({
-  default: (p: WriterProps) => (
-    <button onClick={() => p.onUpdated?.({ ...p.vehicle, ...writer.next })}>save-equipment</button>
-  ),
+  default: (p: WriterProps) => {
+    lastSave.onUpdated = p.onUpdated ?? null
+    return <button onClick={() => p.onUpdated?.({ ...p.vehicle, ...writer.next })}>save-equipment</button>
+  },
 }))
 vi.mock('../../components/vehicle-detail/PricingDrawer', () => ({
   default: (p: WriterProps) => (
@@ -157,6 +170,8 @@ vi.mock('../../contexts/AuthContext', () => ({
     householdTimeZone: null,
     refreshUser: vi.fn(),
     refreshPublicSettings: vi.fn(),
+    offlineOwner: owner.rendered,
+    currentOwner: owner.current,
   })),
 }))
 
@@ -205,22 +220,36 @@ const qeRow = (vin: string): QuickEntryVehicle => ({
   brakes_tracked: true,
 })
 
-function renderPage(client: QueryClient, path = `/vehicles/${VIN}`) {
-  return render(
+function pageTree(client: QueryClient, path = `/vehicles/${VIN}`) {
+  return (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/vehicles/:vin" element={<VehicleDetail />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
-    { wrapper: withConfirm },
+    </QueryClientProvider>
   )
+}
+
+function renderPage(client: QueryClient, path = `/vehicles/${VIN}`) {
+  return render(pageTree(client, path), { wrapper: withConfirm })
+}
+
+/** Account 2 takes over this tab's offline data. */
+function switchToAccount2(): void {
+  owner.rendered = '2'
+  owner.live = '2'
+  localStorage.setItem('offline-data-owner', '2')
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  localStorage.setItem('offline-data-owner', '1')
+  owner.rendered = '1'
+  owner.live = '1'
+  lastSave.onUpdated = null
   sticker.props = null
   writer.next = { distance_unit: 'mi', nickname: 'Test Car' }
   vi.mocked(vehicleService.get).mockResolvedValue(vehicle)
@@ -246,7 +275,7 @@ describe('one save handler for every vehicle writer', () => {
 
       fireEvent.click(await screen.findByText(`save-${name}`))
 
-      await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+      await waitFor(() => expect(readCachedVehicle('1', VIN)?.distance_unit).toBe('mi'))
       const rows = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])!
       expect(rows.find((r) => r.vin === VIN)?.distance_unit).toBe('mi')
       expect(rows.find((r) => r.vin === 'OTHERVIN000000001')?.distance_unit).toBeNull()
@@ -263,7 +292,7 @@ describe('one save handler for every vehicle writer', () => {
 
     fireEvent.click(await screen.findByText('save-fields'))
 
-    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    await waitFor(() => expect(readCachedVehicle('1', VIN)?.distance_unit).toBe('mi'))
     const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
     expect([row.wheel_layout, row.effective_wheel_layout]).toEqual(['none', 'none'])
   })
@@ -286,7 +315,7 @@ describe('one save handler for every vehicle writer', () => {
 
     fireEvent.click(await screen.findByText('save-fields'))
 
-    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    await waitFor(() => expect(readCachedVehicle('1', VIN)?.distance_unit).toBe('mi'))
     const row = client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0]
     expect(row.brakes_tracked).toBe(false)
   })
@@ -297,7 +326,7 @@ describe('one save handler for every vehicle writer', () => {
 
     fireEvent.click(await screen.findByText('save-edit'))
 
-    await waitFor(() => expect(readCachedVehicle(VIN)?.distance_unit).toBe('mi'))
+    await waitFor(() => expect(readCachedVehicle('1', VIN)?.distance_unit).toBe('mi'))
     expect(client.getQueryData(['quickEntryVehicles'])).toBeUndefined()
   })
 })
@@ -323,7 +352,7 @@ describe('a unit change repaints the page in place', () => {
 
     writer.next = { distance_unit: 'mi', nickname: 'Renamed' }
     fireEvent.click(screen.getByText('save-edit'))
-    await waitFor(() => expect(readCachedVehicle(VIN)?.nickname).toBe('Renamed'))
+    await waitFor(() => expect(readCachedVehicle('1', VIN)?.nickname).toBe('Renamed'))
     expect(screen.getByTestId('probe-count')).toHaveTextContent('1')
   })
 
@@ -416,7 +445,7 @@ describe('every vehicle save refreshes the reminders and the hero', () => {
 
     fireEvent.click(await screen.findByText('save-fields'))
 
-    await waitFor(() => expect(readCachedVehicle(VIN)).toMatchObject(next))
+    await waitFor(() => expect(readCachedVehicle('1', VIN)).toMatchObject(next))
     return invalidate
   }
 
@@ -502,7 +531,7 @@ describe('a registration certificate import is a vehicle save too', () => {
     // The Quick Entry row, the query cache and the offline copy all get the new row.
     expect(client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0].effective_wheel_layout).toBe('four')
     expect(client.getQueryData<Vehicle>(vehicleQueryKey(VIN))?.vehicle_type).toBe('Car')
-    expect(readCachedVehicle(VIN)?.vehicle_type).toBe('Car')
+    expect(readCachedVehicle('1', VIN)?.vehicle_type).toBe('Car')
   })
 
   it('a Car whose inspection deadline the certificate moves', async () => {
@@ -536,5 +565,101 @@ describe('a registration certificate import is a vehicle save too', () => {
     for (const key of ['reminders', 'vehicleDetailStats']) {
       expect(invalidate).not.toHaveBeenCalledWith({ queryKey: [key, VIN] })
     }
+  })
+})
+
+// #332: the page's offline copy and query cache belong to one account. A load
+// or a save that answers after another account took over must not land.
+describe('a vehicle answer that lands after an account switch', () => {
+  it('a save that answers after the page left for another account changes nothing', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'], [qeRow(VIN)])
+    const { unmount } = renderPage(client)
+    await screen.findByText('save-equipment')
+    const save = lastSave.onUpdated!
+
+    // Account 1's save is still out when the page goes and account 2 signs in.
+    unmount()
+    switchToAccount2()
+    act(() => save({ ...vehicle, distance_unit: 'mi' }))
+
+    expect(client.getQueryData(vehicleQueryKey(VIN))).toBeUndefined()
+    expect(client.getQueryData<QuickEntryVehicle[]>(['quickEntryVehicles'])![0].distance_unit).toBeNull()
+    expect(localStorage.getItem(`vehicle-cache-2-${VIN}`)).toBeNull()
+  })
+
+  it('a load for the last account that answers after the switch is never shown', async () => {
+    let answerForAccount1!: (v: Vehicle) => void
+    let answerForAccount2!: (v: Vehicle) => void
+    vi.mocked(vehicleService.get)
+      .mockReturnValueOnce(new Promise<Vehicle>((resolve) => { answerForAccount1 = resolve }))
+      .mockReturnValueOnce(new Promise<Vehicle>((resolve) => { answerForAccount2 = resolve }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = renderPage(client)
+
+    switchToAccount2()
+    rerender(pageTree(client))
+    await waitFor(() => expect(vehicleService.get).toHaveBeenCalledTimes(2))
+
+    // The dropped answer leaves the spinner to account 2's load.
+    await act(async () => answerForAccount1({ ...vehicle, nickname: 'First Car' }))
+    expect(screen.getByText('detail.loading')).toBeInTheDocument()
+    expect(screen.queryByText('First Car')).not.toBeInTheDocument()
+
+    await act(async () => answerForAccount2({ ...vehicle, nickname: 'Second Car' }))
+    expect(await screen.findByText('Second Car')).toBeInTheDocument()
+    expect(screen.queryByText('First Car')).not.toBeInTheDocument()
+    expect(readCachedVehicle('2', VIN)?.nickname).toBe('Second Car')
+  })
+
+  it("a load for the last account that answers after account 2's never replaces it", async () => {
+    let answerForAccount1!: (v: Vehicle) => void
+    vi.mocked(vehicleService.get)
+      .mockReturnValueOnce(new Promise<Vehicle>((resolve) => { answerForAccount1 = resolve }))
+      .mockResolvedValueOnce({ ...vehicle, nickname: 'Second Car' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = renderPage(client)
+
+    switchToAccount2()
+    rerender(pageTree(client))
+    expect(await screen.findByText('Second Car')).toBeInTheDocument()
+
+    await act(async () => answerForAccount1({ ...vehicle, nickname: 'First Car' }))
+    expect(screen.queryByText('First Car')).not.toBeInTheDocument()
+    expect(screen.getByText('Second Car')).toBeInTheDocument()
+  })
+
+  it("a failed load for the last account that answers after the switch doesn't show its error", async () => {
+    let failForAccount1!: (error: unknown) => void
+    vi.mocked(vehicleService.get)
+      .mockReturnValueOnce(new Promise<Vehicle>((_resolve, reject) => { failForAccount1 = reject }))
+      .mockResolvedValueOnce({ ...vehicle, nickname: 'Second Car' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = renderPage(client)
+
+    switchToAccount2()
+    rerender(pageTree(client))
+    expect(await screen.findByText('Second Car')).toBeInTheDocument()
+
+    await act(async () => failForAccount1(new Error('Network Error')))
+    expect(screen.getByText('Second Car')).toBeInTheDocument()
+    expect(screen.queryByText(/detail\.misc\.loadAction/)).not.toBeInTheDocument()
+  })
+
+  // A tab whose sign-in check never named anybody has no offline owner, and
+  // the page still has to work. The loading and saving were fine on 983fdd2b;
+  // the copy is what changed.
+  it('with no offline owner the page still loads and saves, and keeps no copy', async () => {
+    owner.rendered = null
+    owner.live = null
+    localStorage.removeItem('offline-data-owner')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderPage(client)
+
+    fireEvent.click(await screen.findByText('save-equipment'))
+
+    await waitFor(() => expect(client.getQueryData<Vehicle>(vehicleQueryKey(VIN))?.distance_unit).toBe('mi'))
+    // red (983fdd2b): it kept one under the VIN alone, for whoever came next.
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('vehicle-cache'))).toEqual([])
   })
 })

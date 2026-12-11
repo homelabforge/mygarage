@@ -175,6 +175,51 @@ test.describe('Subpath hosting (/mygarage)', () => {
       expect(scope, 'SW scope should be prefixed').toMatch(new RegExp(`${PREFIX}/$`))
     })
 
+    // #332: the worker keeps no account data, so one account's answers can't
+    // be handed to another on a network blip, and it says so when asked.
+    test('the service worker keeps no account data, and says so', async ({ page }) => {
+      await page.goto('.')
+      await page.waitForFunction(
+        async () => !!(await navigator.serviceWorker.getRegistration())?.active,
+        null,
+        { timeout: 20000 },
+      )
+      // Reload so the worker controls the page and sees the dashboard's API calls.
+      await page.reload()
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, {
+        timeout: 20000,
+      })
+      await expect(
+        page.getByText(`${TEST_VEHICLE.year} ${TEST_VEHICLE.make} ${TEST_VEHICLE.model}`),
+      ).toBeVisible({ timeout: 15000 })
+      await page.waitForLoadState('networkidle')
+
+      const answer = await page.evaluate(
+        () =>
+          new Promise<unknown>((resolve) => {
+            const channel = new MessageChannel()
+            channel.port1.onmessage = (event: MessageEvent): void => resolve(event.data)
+            navigator.serviceWorker.controller?.postMessage({ type: 'MYGARAGE_CAPABILITIES' }, [
+              channel.port2,
+            ])
+            setTimeout(() => resolve('no answer'), 5000)
+          }),
+      )
+      expect(answer).toEqual({ accountData: false })
+
+      const cachedApi = await page.evaluate(async () => {
+        const found: string[] = []
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name)
+          for (const request of await cache.keys()) {
+            if (new URL(request.url).pathname.includes('/api/')) found.push(request.url)
+          }
+        }
+        return found
+      })
+      expect(cachedApi).toEqual([])
+    })
+
     test('manifest + start_url resolve under the prefix', async ({ page, request }) => {
       await page.goto('.')
 
