@@ -89,7 +89,6 @@ vi.mock('../../hooks/useOnlineStatus', () => ({
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: vi.fn(() => ({
     user: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
-    token: null,
     isAuthenticated: true,
     isAdmin: false,
     loading: false,
@@ -101,7 +100,6 @@ vi.mock('../../contexts/AuthContext', () => ({
     applySaved: vi.fn(),
     refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-    setAuthToken: vi.fn(),
   })),
 }))
 

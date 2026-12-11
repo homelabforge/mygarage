@@ -20,6 +20,10 @@ const RUNTIME_CACHE_PREFIX = 'mygarage-runtime-'
 
 const OWNER_KEY = 'offline-data-owner'
 
+// How long a sign-in waits on a sweep that's stuck. Cache Storage can hang,
+// and the sweep keeps going after this anyway.
+const SWEEP_WAIT_MS = 15_000
+
 function readOwner(): string | null {
   try {
     return localStorage.getItem(OWNER_KEY)
@@ -49,7 +53,7 @@ function forgetStoredCopies(): void {
   }
 }
 
-async function forgetCachedResponses(): Promise<void> {
+async function forgetCachedResponses(untilClaimed: boolean): Promise<void> {
   try {
     // Not there in an insecure context or an old browser.
     if (typeof caches === 'undefined') return
@@ -60,6 +64,8 @@ async function forgetCachedResponses(): Promise<void> {
           const cache = await caches.open(name)
           const requests = await cache.keys()
           const api = requests.filter((request) => new URL(request.url).pathname.includes('/api/'))
+          // Someone signed in while this was out, so what's cached now is theirs.
+          if (untilClaimed && readOwner() !== null) return
           await Promise.all(api.map((request) => cache.delete(request)))
         } catch {
           // One cache we can't open shouldn't stop the others.
@@ -71,14 +77,30 @@ async function forgetCachedResponses(): Promise<void> {
   }
 }
 
+export interface ForgetOptions {
+  /** Leave the cached responses alone once someone claims the copies. For a logout, whose sweep can run late. */
+  untilClaimed?: boolean
+  /** Resolve after this many ms even if the sweep's still out. It keeps going. */
+  waitAtMost?: number
+}
+
 /**
  * Drop every offline copy of account data: the localStorage copies first, in
  * one synchronous pass, then the service worker's `/api/` responses. Never throws.
  */
-export async function forgetOfflineData(): Promise<void> {
+export async function forgetOfflineData({ untilClaimed = false, waitAtMost }: ForgetOptions = {}): Promise<void> {
   // Before any await, so a tab closed mid-logout still loses them.
   forgetStoredCopies()
-  await forgetCachedResponses()
+  const sweep = forgetCachedResponses(untilClaimed)
+  if (waitAtMost === undefined) return sweep
+  let bound: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    sweep,
+    new Promise<void>((resolve) => {
+      bound = setTimeout(resolve, waitAtMost)
+    }),
+  ])
+  clearTimeout(bound)
 }
 
 /**
@@ -94,7 +116,7 @@ export async function claimOfflineData(
   stillCurrent: () => boolean = () => true,
 ): Promise<void> {
   if (owner === null) return
-  if (readOwner() !== owner) await forgetOfflineData()
+  if (readOwner() !== owner) await forgetOfflineData({ waitAtMost: SWEEP_WAIT_MS })
   // Whatever ended this claim gets to decide the marker, not us.
   if (!stillCurrent()) return
   try {

@@ -124,7 +124,6 @@ vi.mock('../../hooks/useUnitPreference', () => {
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: vi.fn(() => ({
     user: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
-    token: null,
     isAuthenticated: true,
     isAdmin: false,
     loading: false,
@@ -134,7 +133,6 @@ vi.mock('../../contexts/AuthContext', () => ({
     logout: vi.fn(),
     refreshUser: vi.fn(), applySaved: vi.fn(), refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-    setAuthToken: vi.fn(),
   })),
 }))
 
@@ -803,7 +801,6 @@ describe('VehicleDetail', () => {
   it('shows Transfer button only for admin users', async () => {
     mockedUseAuth.mockReturnValue({
       user: makeUser({ id: 1, username: 'admin', email: 'admin@test.com', is_admin: true }),
-      token: null,
       isAuthenticated: true,
       isAdmin: true,
       loading: false,
@@ -816,7 +813,6 @@ describe('VehicleDetail', () => {
       logout: vi.fn(),
       refreshUser: vi.fn(), applySaved: vi.fn(), refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-      setAuthToken: vi.fn(),
     })
 
     renderVehicleDetail()

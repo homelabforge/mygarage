@@ -116,6 +116,40 @@ describe('forgetOfflineData', () => {
     for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
   })
 
+  // Codex R2-M3: a logout sweep that ran late deleted the next account's
+  // fresh responses. Once someone's claimed the copies they're theirs.
+  it('stops deleting once someone claims the copies, when asked to', async () => {
+    let answerKeys: () => void = () => {}
+    const runtime = byName.get('mygarage-runtime-x')!
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => (answerKeys = () => resolve(['mygarage-runtime-x']))),
+      open: (): Promise<FakeCache> => Promise.resolve(runtime),
+    })
+    const sweep = forgetOfflineData({ untilClaimed: true })
+    localStorage.setItem(MARKER, '2')
+    answerKeys()
+    await sweep
+
+    expect(runtime.urls()).toContain(`${ORIGIN}/api/vehicles`)
+  })
+
+  it('deletes even after a claim when not asked to stop', async () => {
+    let answerKeys: () => void = () => {}
+    const runtime = byName.get('mygarage-runtime-x')!
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => (answerKeys = () => resolve(['mygarage-runtime-x']))),
+      open: (): Promise<FakeCache> => Promise.resolve(runtime),
+    })
+    const sweep = forgetOfflineData()
+    localStorage.setItem(MARKER, '2')
+    answerKeys()
+    await sweep
+
+    // Pins out a stop that's on for every caller: a claim's own sweep must
+    // still take the last account's responses.
+    expect(runtime.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`])
+  })
+
   it('still clears the service worker cache when localStorage throws', async () => {
     vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
       throw new Error('blocked')
@@ -170,6 +204,34 @@ describe('claimOfflineData', () => {
     // Pins out a claim that only asks before its sweep, or never asks.
     for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
     expect(localStorage.getItem(MARKER)).toBeNull()
+  })
+
+  // Fable F-3: a Cache Storage that never answers held the sign-in forever.
+  it('waits for a stuck sweep only so long, and the sweep still finishes', async () => {
+    let answerKeys: () => void = () => {}
+    const runtime = byName.get('mygarage-runtime-x')!
+    vi.stubGlobal('caches', {
+      keys: (): Promise<string[]> => new Promise((resolve) => (answerKeys = () => resolve(['mygarage-runtime-x']))),
+      open: (): Promise<FakeCache> => Promise.resolve(runtime),
+    })
+    vi.useFakeTimers()
+    try {
+      let claimed = false
+      void claimOfflineData('1').then(() => {
+        claimed = true
+      })
+      await vi.advanceTimersByTimeAsync(15_000)
+
+      expect(claimed).toBe(true)
+      expect(localStorage.getItem(MARKER)).toBe('1')
+      for (const key of COPIES) expect(localStorage.getItem(key)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    // The sweep carries on behind the claim, so the last account's
+    // responses still go once Cache Storage wakes up.
+    answerKeys()
+    await vi.waitFor(() => expect(runtime.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`]))
   })
 
   it('leaves the data and the marker alone with nobody to claim for', async () => {

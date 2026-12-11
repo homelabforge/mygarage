@@ -32,7 +32,6 @@ type User = components['schemas']['UserResponse']
 
 interface AuthContextType {
   user: User | null
-  token: string | null
   isAuthenticated: boolean
   isAdmin: boolean
   loading: boolean
@@ -102,7 +101,6 @@ interface AuthContextType {
    * it.
    */
   householdTimeZone: string | null
-  setAuthToken: (token: string) => void
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -128,7 +126,6 @@ const nobodySignedIn = (): Error => new Error()
 
 export function AuthProvider({ children }: { children: ReactNode}) {
   const [user, setUser] = useState<User | null>(null)
-  const [token, setToken] = useState<string | null>(null) // Token state kept for backward compatibility
   const [loading, setLoading] = useState(true)
   const [authMode, setAuthMode] = useState<string>('none')
   const [defaultUnitPrefs, setDefaultUnitPrefs] = useState<UnitSet | null>(null)
@@ -232,7 +229,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const clearIdentity = useCallback((): void => {
     publishedRef.current = null
     setUser(null)
-    setToken(null)
   }, [])
 
   // Every place a user gets set goes through here, so the offline copies are
@@ -261,7 +257,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         }
       }
       publishedRef.current = shown
-      if (shown === null) setToken(null)
       setUser(shown)
       return true
     },
@@ -382,12 +377,21 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // sign-in off, so a null rereads the settings and tries once more inside this
   // same operation (never a nested load, which used to end up waiting on
   // itself). Resolves with who it set (null for nobody), or undefined when it
-  // set nothing. A failed /auth/me throws.
+  // set nothing. A failed /auth/me throws. A `tentative` mode is login's guess
+  // when its settings read failed: it only goes on record once a user says
+  // sign-in's on, since a newer load that can't read the settings falls back
+  // to whatever's on record.
   const identify = useCallback(
-    async (op: Operation, firstMode: string, readMe: () => Promise<User | null>): Promise<User | null | undefined> => {
+    async (
+      op: Operation,
+      firstMode: string,
+      readMe: () => Promise<User | null>,
+      tentative = false,
+    ): Promise<User | null | undefined> => {
       let mode = firstMode
+      let guess = tentative
       for (let attempt = 0; ; attempt++) {
-        recordMode(mode)
+        if (!guess) recordMode(mode)
         if (mode === 'none') {
           // A user left over from before sign-in was turned off means nothing
           // now. The copies belong to the open instance then, so they're 'local'.
@@ -399,6 +403,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         const me = await readMe()
         if (!op.current()) return undefined
         if (me !== null || attempt === 1) {
+          if (guess) recordMode(mode)
           return (await adoptUser(analyticsCacheOwner(mode, me?.id), me, since, op.current)) ? me : undefined
         }
         let rows: PublicSetting[]
@@ -409,6 +414,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         }
         if (!op.current()) return undefined
         mode = modeOf(rows)
+        guess = false
       }
     },
     [adoptUser, readOwnSettings, recordMode],
@@ -546,16 +552,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         releaseOfflineData()
         queryClient.clear()
         cacheOwnerRef.current = null
-        // Bounded, since it holds the cookie queue. It only deletes, so one that
-        // finishes late can't leak anything; at worst it drops fresh cache.
-        let bound: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([
-          forgetOfflineData(),
-          new Promise<void>((resolve) => {
-            bound = setTimeout(resolve, SESSION_WRITE_TIMEOUT_MS)
-          }),
-        ])
-        clearTimeout(bound)
+        // Bounded, since it holds the cookie queue. One that finishes late stops
+        // once the next account's claimed the copies, so it can't eat theirs.
+        await forgetOfflineData({ untilClaimed: true, waitAtMost: SESSION_WRITE_TIMEOUT_MS })
         return true
       } finally {
         op.end()
@@ -600,16 +599,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     })
 
     const op = begin()
-    const newToken: string = response.data.access_token
     // Who this login is for, from the token. A later /auth/me can answer for
     // a newer login's cookie, so that's never the yardstick.
     let account: number | null = null
     let shown: User | null | undefined
     let failure: unknown = null
-    const previousMode = authModeRef.current
-    let guessed = false
     try {
-      account = tokenAccount(newToken)
+      account = tokenAccount(response.data?.access_token)
       // The browser holds this account's cookie now, so another account on
       // screen is wrong from here on, whatever happens next. Other tabs follow
       // the marker.
@@ -620,6 +616,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       }
       if (csrfFailure) throw csrfFailure
       let mode: string
+      let guessed = false
       try {
         mode = modeOf((await readOwnSettings()).rows)
       } catch {
@@ -648,24 +645,15 @@ export function AuthProvider({ children }: { children: ReactNode}) {
           return await readMine()
         }
       }
-      if (op.current()) shown = await identify(op, mode, readMeOnceMore)
+      if (op.current()) shown = await identify(op, mode, readMeOnceMore, guessed)
     } catch (error: unknown) {
       failure = error
     } finally {
-      // A guessed mode that nothing confirmed goes back to what it was.
-      if (guessed && shown === undefined && op.current()) {
-        authModeRef.current = previousMode
-        setApiAuthMode(previousMode)
-      }
       op.end()
     }
 
     if (op.current()) {
-      if (shown && (account === null || shown.id === account)) {
-        // Token state updated for backward compatibility, once it's confirmed
-        setToken(newToken)
-        return shown
-      }
+      if (shown && (account === null || shown.id === account)) return shown
       // Nothing confirmed this login, so nothing of it stays. Signing in again
       // as the account already up keeps it up, unless the cookie's dead (401).
       const now = publishedRef.current
@@ -680,10 +668,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     // ended, so Login.tsx only moves on when it's this account.
     await newestSettled()
     const now = publishedRef.current
-    if (now !== null && account !== null && now.id === account) {
-      setToken(newToken)
-      return now
-    }
+    if (now !== null && account !== null && now.id === account) return now
     throw failure ?? nobodySignedIn()
   }
 
@@ -708,15 +693,8 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     )
   }, [])
 
-  const setAuthToken = useCallback((newToken: string) => {
-    // Cookie is set by backend automatically
-    // Token state updated for backward compatibility
-    setToken(newToken)
-  }, [])
-
   const value = {
     user,
-    token,
     isAuthenticated: !!user,
     isAdmin: user?.is_admin || false,
     loading,
@@ -731,7 +709,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     applySaved,
     refreshPublicSettings,
     householdTimeZone,
-    setAuthToken,
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

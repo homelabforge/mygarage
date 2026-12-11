@@ -124,7 +124,6 @@ function Probe(): ReactElement {
     <>
       <span data-testid="state">{line}</span>
       <span data-testid="mode">{value.authMode}</span>
-      <span data-testid="token">{value.token ?? 'null'}</span>
       <span data-testid="decimal">{String(value.user?.decimal_separator ?? 'null')}</span>
     </>
   )
@@ -174,6 +173,9 @@ function track<T>(start: () => Promise<T>): Outcome<T> {
 // can be kept out. A claim only sweeps when the marker names someone else.
 let sweeps: (() => void)[] = []
 let holding = false
+// What a held sweep finds once it's let go, and every cached response a sweep deletes.
+let lateCaches: string[] = []
+let cacheDeletes: string[] = []
 
 async function bootAs(user: typeof A): Promise<void> {
   always('GET /settings/public', settings('local'))
@@ -196,6 +198,8 @@ beforeEach(() => {
   csrf = null
   sweeps = []
   holding = false
+  lateCaches = []
+  cacheDeletes = []
   mockedApi.get.mockImplementation((url: string, config?: unknown) => respond(`GET ${url}`, config))
   mockedApi.post.mockImplementation((url: string, _body?: unknown, config?: unknown) => respond(`POST ${url}`, config))
   vi.mocked(setCSRFToken).mockImplementation((token: string) => {
@@ -210,7 +214,15 @@ beforeEach(() => {
   })
   vi.stubGlobal('caches', {
     keys: (): Promise<string[]> =>
-      holding ? new Promise((resolve) => sweeps.push(() => resolve([]))) : Promise.resolve([]),
+      holding ? new Promise((resolve) => sweeps.push(() => resolve(lateCaches))) : Promise.resolve([]),
+    open: () =>
+      Promise.resolve({
+        keys: () => Promise.resolve([{ url: 'http://localhost:3000/api/vehicles' }]),
+        delete: (request: { url: string }) => {
+          cacheDeletes.push(request.url)
+          return Promise.resolve(true)
+        },
+      }),
   })
 })
 
@@ -305,7 +317,6 @@ describe('one loader decides who is signed in', () => {
 
     // red
     expect(state()).toBe('false|1')
-    expect(screen.getByTestId('token')).toHaveTextContent(jwtFor(1))
     // Boot's null and the login's own: the dropped boot asks nothing more.
     expect(count('GET /auth/me')).toBe(2)
   })
@@ -574,8 +585,6 @@ describe('one loader decides who is signed in', () => {
     await waitFor(() => expect(login.state).toBe('resolved'))
     expect(login.value).toMatchObject({ id: 1 })
     expect(state()).toBe('false|1')
-    // The winner set this login's account, so its token goes up too.
-    expect(screen.getByTestId('token')).toHaveTextContent(jwtFor(1))
   })
 
   it('P13: a login overtaken by a switch that signs nobody in rejects', async () => {
@@ -640,7 +649,7 @@ describe('one loader decides who is signed in', () => {
   })
 
   // R-17: signed in as A, a sign-in as B that fails left A up under B's cookie.
-  it('P14b: signing in as someone else whose reads 401 leaves nobody, and drops the token', async () => {
+  it('P14b: signing in as someone else whose reads 401 leaves nobody, and drops the CSRF token', async () => {
     await bootAs(A)
     answer('POST /auth/login', loginReply(2))
     answer('GET /auth/me', { error: UNAUTHORIZED }, { error: UNAUTHORIZED })
@@ -650,7 +659,6 @@ describe('one loader decides who is signed in', () => {
 
     // red
     expect(state()).toBe('false|none')
-    expect(screen.getByTestId('token')).toHaveTextContent('null')
     expect(csrf).toBeNull()
     expect(expireSession).toHaveBeenCalledTimes(1)
   })
@@ -665,7 +673,6 @@ describe('one loader decides who is signed in', () => {
 
     // red
     expect(state()).toBe('false|none')
-    expect(screen.getByTestId('token')).toHaveTextContent('null')
     expect(csrf).toBe('csrf-2')
     expect(expireSession).not.toHaveBeenCalled()
   })
@@ -687,8 +694,6 @@ describe('one loader decides who is signed in', () => {
     await act(async () => winner.reject(OFFLINE))
     await waitFor(() => expect(login.state).toBe('rejected'))
     expect(state()).toBe('false|none')
-    // Codex R1-M2: B's token never went up, since nothing confirmed B.
-    expect(screen.getByTestId('token')).toHaveTextContent('null')
   })
 
   // Exempt: signing in again as the same account keeps it on screen.
@@ -900,7 +905,6 @@ describe('one loader decides who is signed in', () => {
     expect(state()).toBe('false|none')
     // red
     expect(localStorage.getItem(MARKER)).toBeNull()
-    expect(screen.getByTestId('token')).toHaveTextContent('null')
   })
 
   // Codex R1-H3: the CSRF check threw inside the cookie turn, before the epoch
@@ -948,6 +952,46 @@ describe('one loader decides who is signed in', () => {
       await waitFor(() => expect(login.state).toBe('resolved'))
       expect(logout.value).toBe(true)
       expect(state()).toBe('false|2')
+
+      // Codex R2-M3: the logout's sweep wakes up after B's claim. What's
+      // cached now is B's, so it deletes nothing.
+      lateCaches = ['mygarage-runtime-x']
+      await act(async () => sweeps.shift()?.())
+      await settle()
+      // red (13b697ba)
+      expect(cacheDeletes).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Fable F-3: with Cache Storage stuck for good, the login's own claim
+  // waited on it forever, B's cookie live and the form spinning.
+  it('P21b: a Cache Storage that never answers still lets the login behind a logout finish', async () => {
+    await bootAs(A)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      holding = true
+      answer('POST /auth/logout', { data: {} })
+      answer('POST /auth/login', loginReply(2))
+      answer('GET /auth/me', { data: B })
+      const logout = track(() => auth().logout())
+      await waitFor(() => expect(sweeps).toHaveLength(1))
+      const login = track(() => auth().login('bob', 'pw'))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      // B's claim sweeps too, and that one's stuck as well.
+      await waitFor(() => expect(sweeps).toHaveLength(2))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+
+      // red (13b697ba)
+      await waitFor(() => expect(login.state).toBe('resolved'))
+      expect(logout.value).toBe(true)
+      expect(state()).toBe('false|2')
+      expect(localStorage.getItem(MARKER)).toBe('2')
     } finally {
       vi.useRealTimers()
     }
@@ -974,6 +1018,23 @@ describe('one loader decides who is signed in', () => {
     await act(async () => me.resolve(A))
     await waitFor(() => expect(state()).toBe('false|1'))
     expect(screen.getByTestId('mode')).toHaveTextContent('local')
+    expect(shownWith).not.toContain('false|local|none')
+  })
+
+  // Fable confirm F-4: the reverse of P22. Nobody goes up before the mode
+  // drops to 'none', so this is safe only while nothing real awaits between.
+  it('P22b: turning sign-in off never shows the enabled mode with nobody set', async () => {
+    await bootAs(A)
+    always('GET /settings/public', settings('none'))
+    shownWith = []
+
+    // Not one act() around the lot: that holds every render to the end, and
+    // the moment this pins would never show.
+    act(() => void auth().refreshPublicSettings())
+    await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('none'))
+    await settle()
+
+    expect(state()).toBe('false|none')
     expect(shownWith).not.toContain('false|local|none')
   })
 
@@ -1021,25 +1082,6 @@ describe('one loader decides who is signed in', () => {
     expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
   })
 
-  // A login sets the token; a load that then signs nobody in takes it down.
-  it("P8d: a switch to sign-in off after a login drops the login's token", async () => {
-    always('GET /settings/public', settings('local'))
-    answer('GET /auth/me', { error: UNAUTHORIZED }, { data: A })
-    answer('POST /auth/login', loginReply(1))
-    boot()
-    await waitFor(() => expect(state()).toBe('false|none'))
-    const login = track(() => auth().login('alice', 'pw'))
-    await waitFor(() => expect(login.state).toBe('resolved'))
-    expect(screen.getByTestId('token')).toHaveTextContent(jwtFor(1))
-
-    always('GET /settings/public', settings('none'))
-    await act(async () => auth().refreshPublicSettings())
-    await settle()
-
-    expect(state()).toBe('false|none')
-    expect(screen.getByTestId('token')).toHaveTextContent('null')
-  })
-
   // A token that won't decode says nothing about whose cookie it is, so a
   // login that then can't confirm anyone takes whoever was up down.
   it("P14f: a login whose token won't decode and whose reads fail leaves nobody", async () => {
@@ -1051,5 +1093,85 @@ describe('one loader decides who is signed in', () => {
     await waitFor(() => expect(login.state).toBe('rejected'))
 
     expect(state()).toBe('false|none')
+  })
+
+  // Codex R2-H1: login's guess went on record before anything confirmed it,
+  // and a reload that overtook it fell back to the guess. A sign-in-off
+  // instance then sent everyone to /login.
+  it("P25: a login's guessed mode can't stick through a reload that overtakes it", async () => {
+    answer('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('none'))
+    await settle()
+    always('GET /settings/public', { error: OFFLINE })
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', 'hold', { data: null })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+    const reload = track(() => auth().refreshUser())
+    await waitFor(() => expect(reload.state).toBe('resolved'))
+    // Sign-in's off, so the server answers nobody.
+    await act(async () => own.resolve(null))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+
+    // red (13b697ba)
+    expect(screen.getByTestId('mode')).toHaveTextContent('none')
+    expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
+    expect(state()).toBe('false|none')
+  })
+
+  // Fable confirm F-1: the token read sat between begin() and the try, so a
+  // 2xx with no body threw past the end and the login never ended. A boot it
+  // dropped then kept loading on for good.
+  it('P26: a login whose POST answers with no body rejects and loading still ends', async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', 'hold')
+    boot()
+    const bootMe = await nextHeld('GET /auth/me')
+    answer('POST /auth/login', { data: null })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await act(async () => bootMe.reject(UNAUTHORIZED))
+    await settle()
+
+    // red (13b697ba)
+    expect(state()).toBe('false|none')
+  })
+
+  // R2-H1's other half: a user answering a guessed login means sign-in's on,
+  // so that mode goes on record. Without it the user's up under 'none'.
+  it('P25b: a guessed mode goes on record once a user answers', async () => {
+    always('GET /settings/public', { error: OFFLINE })
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', { data: A })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+
+    expect(state()).toBe('false|1')
+    expect(screen.getByTestId('mode')).toHaveTextContent('local')
+    expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['local'])
+  })
+
+  // And a guess that a null and the reread correct is a guess no more: the
+  // reread's mode goes on record.
+  it("P25c: a guessed login that the reread says is off records 'none'", async () => {
+    await bootAs(A)
+    answer('GET /settings/public', { error: OFFLINE }, settings('none'))
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', { data: null })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+
+    expect(state()).toBe('false|none')
+    expect(screen.getByTestId('mode')).toHaveTextContent('none')
+    expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
   })
 })
