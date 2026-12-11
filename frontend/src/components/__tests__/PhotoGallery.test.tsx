@@ -162,6 +162,30 @@ describe('PhotoGallery offline copy', () => {
     expect(await screen.findByText('Hero shot')).toBeInTheDocument()
   })
 
+  it('a delete from before the switch, finishing after it, leaves the new list alone', async () => {
+    let finishDelete!: () => void
+    deletePhoto.mockReturnValueOnce(new Promise<void>((resolve) => { finishDelete = resolve }))
+    const { rerender } = render(<PhotoGallery {...PROPS} />)
+    await screen.findByText('Front view')
+    fireEvent.click(screen.getByRole('button', { name: 'photoGallery.deletePhoto' }))
+    await answerConfirm('confirm', 'photoGallery.misc.confirmDelete')
+    await waitFor(() => expect(deletePhoto).toHaveBeenCalled())
+
+    listPhotos.mockResolvedValue({ photos: [mainPhoto], total: 1 })
+    switchToAccount2()
+    rerender(forAccount2())
+    expect(await screen.findByText('Hero shot')).toBeInTheDocument()
+    const lists = listPhotos.mock.calls.length
+
+    await act(async () => finishDelete())
+    await act(async () => {})
+
+    // red (76355656): the old list reload put the spinner up for good.
+    expect(screen.queryByText('photoGallery.loading')).not.toBeInTheDocument()
+    expect(screen.getByText('Hero shot')).toBeInTheDocument()
+    expect(listPhotos.mock.calls.length).toBe(lists)
+  })
+
   it('a list that loads while another tab holds the marker is shown but not kept', async () => {
     // Another tab signed in as account 2; this one hasn't heard yet.
     localStorage.setItem('offline-data-owner', '2')

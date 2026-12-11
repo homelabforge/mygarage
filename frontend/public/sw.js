@@ -15,7 +15,9 @@ const SW_VERSION = SW_URL.searchParams.get('v') || 'dev';
 const CACHE_NAME = `mygarage-static-${SW_VERSION}`;
 const RUNTIME_CACHE = `mygarage-runtime-${SW_VERSION}`;
 const OFFLINE_URL = SCOPE + 'offline.html';
-const API_PREFIX = SCOPE + 'api/';
+// Any /api/ path counts, not just this scope's: an app moved between / and a
+// sub-path on the same version shares cache names with the old install (#332).
+const isApiPath = (pathname) => /\/api(\/|$)/.test(pathname);
 
 // Replaced at build time by the mygarage-sw-font-assets Vite plugin.
 const FONT_ASSETS = /*__FONT_ASSETS__*/[];
@@ -79,7 +81,7 @@ self.addEventListener('activate', (event) => {
       const requests = await runtimeCache.keys();
       await Promise.all(
         requests
-          .filter((request) => new URL(request.url).pathname.startsWith(API_PREFIX))
+          .filter((request) => isApiPath(new URL(request.url).pathname))
           .map((request) => runtimeCache.delete(request))
       );
     })()
@@ -161,7 +163,7 @@ self.addEventListener('fetch', (event) => {
   // for whoever owns the browser's cookie, not whoever this tab shows, so a
   // copy kept here could go to the next person on a network blip. Pages that
   // work offline keep their own copies, filed by account.
-  if (url.pathname.startsWith(API_PREFIX)) {
+  if (isApiPath(url.pathname)) {
     event.respondWith(
       fetch(request).catch(
         () =>

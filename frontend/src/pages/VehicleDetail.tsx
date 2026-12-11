@@ -174,12 +174,15 @@ function VehicleDetailPage() {
   /** Resolves to the server's row, or null when the load fell back to the offline copy or failed. */
   const loadVehicle = useCallback(async (): Promise<Vehicle | null> => {
     if (!vin) return null
-    setLoading(true)
-    setError(null)
-    setFromCache(false)
     // Another account took over while this was out: the answer isn't for
     // this page anymore, and the reload the switch fires owns the spinner (#332).
     const stale = (): boolean => currentOwner() !== offlineOwner
+    // A caller from before the switch (an upload or import that just finished)
+    // holds an old copy of this. The page has its own load for the new owner.
+    if (stale()) return null
+    setLoading(true)
+    setError(null)
+    setFromCache(false)
 
     try {
       const data = await vehicleService.get(vin)

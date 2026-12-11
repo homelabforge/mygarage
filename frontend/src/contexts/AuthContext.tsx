@@ -241,8 +241,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
 
   const clearIdentity = useCallback((): void => {
     publishedRef.current = null
-    ownerRef.current = null
-    setOfflineOwner(null)
+    // With sign-in off the copies are the open instance's, whoever's on screen.
+    const owner = analyticsCacheOwner(authModeRef.current ?? '', null)
+    ownerRef.current = owner
+    setOfflineOwner(owner)
     setUser(null)
   }, [])
 
@@ -615,6 +617,16 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       } catch (error: unknown) {
         return { response, csrfFailure: error }
       }
+    }).catch((error: unknown) => {
+      // No answer at all (the timeout, a dropped connection): the server may
+      // still have set the new cookie, so neither whoever's up nor the marker
+      // can be trusted. Take both down and ask the server who it is now (#332).
+      if (statusOf(error) === undefined && authModeRef.current !== 'none') {
+        clearIdentity()
+        releaseOfflineData()
+        void runLoad('reload')
+      }
+      throw error
     })
 
     const op = begin()

@@ -1313,6 +1313,10 @@ describe('one loader decides who is signed in', () => {
     // A release on the POST would have sent the claim after it through a wipe.
     expect(localStorage.getItem(MARKER)).toBe('local')
     expect(localStorage.getItem('vehicle-cache-local-VIN1')).toBe('open-copy')
+    // Fable F-2: the login's tail cleared nobody and took the owner with it,
+    // so no page read or kept a copy for the rest of the tab's life.
+    // red (76355656)
+    expect(owner()).toBe('local|local')
   })
 
   // D4: the pages read whose copies they are from the context. The value and
@@ -1322,6 +1326,9 @@ describe('one loader decides who is signed in', () => {
     await bootAs(A)
     // red (983fdd2b): neither existed.
     expect(owner()).toBe('1|1')
+    // Fable F-7: pages put the getter in their load's dependencies, so a new
+    // one per render would reload them every time the provider renders.
+    const getter = auth().currentOwner
 
     answer('POST /auth/login', loginReply(2))
     answer('GET /auth/me', 'hold')
@@ -1336,6 +1343,7 @@ describe('one loader decides who is signed in', () => {
     const logout = track(() => auth().logout())
     await waitFor(() => expect(logout.state).toBe('resolved'))
     expect(owner()).toBe('null|null')
+    expect(auth().currentOwner).toBe(getter)
   })
 
   it("P33b: with sign-in off the owner is 'local'", async () => {
@@ -1364,5 +1372,61 @@ describe('one loader decides who is signed in', () => {
     await waitFor(() => expect(login.state).toBe('rejected'))
     await settle()
     expect(state()).toBe('false|none')
+  })
+
+  // Codex R1-H1: a POST that never answers (the 15 s timeout, a dropped
+  // connection) may still have set B's cookie. A stayed up and kept filing
+  // whatever the cookie answered under A.
+  it("P34: a login POST that gets no answer takes A down, lets go of the marker and asks who's signed in", async () => {
+    await bootAs(A)
+    const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
+    answer('POST /auth/login', { error: TIMEOUT })
+    answer('GET /auth/me', 'hold')
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    expect(login.error).toBe(TIMEOUT)
+    const reconcile = await nextHeld('GET /auth/me')
+
+    // red (76355656): A stayed up with the marker on A.
+    expect(localStorage.getItem(MARKER)).toBeNull()
+    expect(state()).toMatch(/\|none$/)
+
+    await act(async () => reconcile.resolve(B))
+    await waitFor(() => expect(state()).toBe('false|2'))
+    expect(localStorage.getItem(MARKER)).toBe('2')
+  })
+
+  // Preservation: a POST the server answered with an error set no cookie.
+  it('P34b: a login the server turns down keeps A up and the marker on A', async () => {
+    await bootAs(A)
+    answer('POST /auth/login', { error: UNAUTHORIZED })
+    const before = count('GET /auth/me')
+    const login = track(() => auth().login('bob', 'wrong'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+
+    expect(state()).toBe('false|1')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+    expect(count('GET /auth/me')).toBe(before)
+  })
+
+  // Preservation of the open instance: with sign-in off the copies aren't
+  // anyone's, so an unanswered login leaves them and the marker be.
+  it("P34c: with sign-in off, a login POST that gets no answer keeps the open instance's copies", async () => {
+    always('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(localStorage.getItem(MARKER)).toBe('local'))
+    await settle()
+    localStorage.setItem('vehicle-cache-local-VIN1', 'open-copy')
+    const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
+    answer('POST /auth/login', { error: TIMEOUT })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+
+    expect(localStorage.getItem(MARKER)).toBe('local')
+    expect(localStorage.getItem('vehicle-cache-local-VIN1')).toBe('open-copy')
+    expect(owner()).toBe('local|local')
   })
 })

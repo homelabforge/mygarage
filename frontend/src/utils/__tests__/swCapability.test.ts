@@ -23,8 +23,11 @@ function controller(answer?: unknown): FakeController {
   return fake
 }
 
-function controlledBy(worker: unknown): void {
-  Object.defineProperty(navigator, 'serviceWorker', { value: { controller: worker }, configurable: true })
+function controlledBy(worker: unknown, active: unknown = null): void {
+  Object.defineProperty(navigator, 'serviceWorker', {
+    value: { controller: worker, getRegistration: (): Promise<unknown> => Promise.resolve(active ? { active } : undefined) },
+    configurable: true,
+  })
 }
 
 afterEach(() => {
@@ -37,9 +40,57 @@ describe('controllerKeepsNoAccountData', () => {
     await expect(controllerKeepsNoAccountData()).resolves.toBe(true)
   })
 
-  it('says yes with nothing in charge of this page', async () => {
+  it('says yes with no worker registered at all', async () => {
     controlledBy(null)
     await expect(controllerKeepsNoAccountData()).resolves.toBe(true)
+  })
+
+  // Security review + Fable F-6: a hard reload leaves the page uncontrolled,
+  // but an older worker can still be serving the app's other tabs.
+  it("asks the active worker when this page has none in charge, and says no when it's silent", async () => {
+    vi.useFakeTimers()
+    const active = controller()
+    controlledBy(null, active)
+
+    const answer = controllerKeepsNoAccountData()
+    await vi.advanceTimersByTimeAsync(1_000)
+    // red (76355656): no controller read as yes, without asking anyone.
+    await expect(answer).resolves.toBe(false)
+    expect(active.asked).toEqual([{ type: 'MYGARAGE_CAPABILITIES' }])
+  })
+
+  it('believes the active worker when it says it keeps nothing', async () => {
+    const active = controller({ accountData: false })
+    controlledBy(null, active)
+    await expect(controllerKeepsNoAccountData()).resolves.toBe(true)
+  })
+
+  it('says no when getRegistration itself fails', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { controller: null, getRegistration: (): Promise<never> => Promise.reject(new Error('blocked')) },
+      configurable: true,
+    })
+    await expect(controllerKeepsNoAccountData()).resolves.toBe(false)
+  })
+
+  // Codex R1-M2: the yes was the old worker's, so it says nothing about the new one.
+  it('says no when another worker takes over while the answer is on its way', async () => {
+    const legacy = controller()
+    const current: FakeController = {
+      asked: [],
+      postMessage: (message, transfer) => {
+        current.asked.push(message)
+        // An older worker takes control before the page reads this yes.
+        controlledBy(legacy)
+        transfer[0].postMessage({ accountData: false })
+        transfer[0].close()
+      },
+    }
+    controlledBy(current)
+
+    // red (76355656)
+    await expect(controllerKeepsNoAccountData()).resolves.toBe(false)
+    expect(legacy.asked).toEqual([])
   })
 
   it('asks the worker in charge, and believes it', async () => {

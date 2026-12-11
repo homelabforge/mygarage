@@ -172,6 +172,31 @@ describe('sw.js keeps no account data (#332)', () => {
     ])
   })
 
+  // Codex R1-H3: an app that moved between / and /mygarage/ on the same
+  // version shares the cache names, so the old prefix's answers sit in the
+  // new worker's runtime cache.
+  it('under a sub-path, drops the API answers an earlier root install left too', async () => {
+    const worker = loadWorker({
+      scope: '/mygarage/',
+      seed: { 'mygarage-runtime-test': [`${ORIGIN}/api/vehicles`, `${ORIGIN}/mygarage/assets/index-abc.js`] },
+    })
+    await lifecycle(worker, 'activate')
+
+    // red (76355656)
+    expect(worker.byName.get('mygarage-runtime-test')!.urls()).toEqual([`${ORIGIN}/mygarage/assets/index-abc.js`])
+  })
+
+  it('under a sub-path, answers an API URL outside it from the network, never a cache', async () => {
+    const url = `${ORIGIN}/api/vehicles`
+    const online = loadWorker({ scope: '/mygarage/' })
+    await get(online, url)
+    const offline = loadWorker({ scope: '/mygarage/', offline: true, seed: { 'mygarage-runtime-test': [url] } })
+
+    // red (76355656): the static branch cached it, and served it back offline.
+    expect(holding(online, url)).toEqual([])
+    expect((await get(offline, url))?.status).toBe(503)
+  })
+
   // Preservation: 983fdd2b already does this.
   it('still deletes older versions and keeps the current two caches at activate', async () => {
     const worker = loadWorker({

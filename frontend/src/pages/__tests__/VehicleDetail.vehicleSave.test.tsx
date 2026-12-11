@@ -646,6 +646,30 @@ describe('a vehicle answer that lands after an account switch', () => {
     expect(screen.queryByText(/detail\.misc\.loadAction/)).not.toBeInTheDocument()
   })
 
+  // Codex R1-M1 / Fable F-1: an upload, import or transfer started before the
+  // switch finishes after it, and calls the reload from its own render.
+  it("a reload from before the switch, called after account 2's page loaded, leaves it alone", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = renderPage(client)
+    fireEvent.click(await screen.findByText('open-sticker'))
+    await screen.findByText('WindowStickerUpload')
+    const closeFromAccount1 = sticker.props!.onClose
+
+    vi.mocked(vehicleService.get).mockResolvedValue({ ...vehicle, nickname: 'Second Car' })
+    switchToAccount2()
+    rerender(pageTree(client))
+    expect(await screen.findByText('Second Car')).toBeInTheDocument()
+    const loads = vi.mocked(vehicleService.get).mock.calls.length
+
+    await act(async () => closeFromAccount1(true))
+    await act(async () => {})
+
+    // red (76355656): it put the spinner up and its own stale check kept it there.
+    expect(screen.queryByText('detail.loading')).not.toBeInTheDocument()
+    expect(screen.getByText('Second Car')).toBeInTheDocument()
+    expect(vi.mocked(vehicleService.get).mock.calls.length).toBe(loads)
+  })
+
   // A tab whose sign-in check never named anybody has no offline owner, and
   // the page still has to work. The loading and saving were fine on 983fdd2b;
   // the copy is what changed.

@@ -5,7 +5,9 @@
  * older build with the same version number) still answers API requests from
  * its cache on a network blip, so until the worker in charge says otherwise,
  * signing someone else in has to clear what it kept first. It's asked, not
- * judged by version: local builds share one.
+ * judged by version: local builds share one. A page loaded past the worker
+ * (a hard reload) has no controller, but the active worker still serves the
+ * app's other tabs, so that's the one asked then.
  */
 
 const ASK_TIMEOUT_MS = 1_000
@@ -13,12 +15,23 @@ const ASK_TIMEOUT_MS = 1_000
 // Only a yes is remembered. A worker that was slow to start gets asked again.
 const confirmed = new WeakSet<object>()
 
-function controllerNow(): ServiceWorker | null {
+// The worker that can hand out cached answers: this page's controller, or,
+// for a page loaded past it (a hard reload), the registration's active one,
+// which still serves the app's other tabs. Undefined when that can't be told.
+async function workerInCharge(): Promise<ServiceWorker | null | undefined> {
+  let container: ServiceWorkerContainer | undefined
   try {
-    return navigator.serviceWorker?.controller ?? null
+    container = navigator.serviceWorker
   } catch {
     // Service workers are off in this browser, so nothing serves from a cache.
     return null
+  }
+  if (!container) return null
+  if (container.controller) return container.controller
+  try {
+    return (await container.getRegistration())?.active ?? null
+  } catch {
+    return undefined
   }
 }
 
@@ -52,15 +65,18 @@ function ask(worker: ServiceWorker): Promise<boolean> {
 }
 
 /**
- * True when no worker is in charge of this page, or the one that is says it
- * keeps no account data. False when it says otherwise, says nothing within a
- * second, or can't be asked. Never throws.
+ * True when no worker is registered, or the one in charge says it keeps no
+ * account data. False when it says otherwise, says nothing within a second,
+ * can't be asked, or gets replaced while answering. Never throws.
  */
 export async function controllerKeepsNoAccountData(): Promise<boolean> {
-  const worker = controllerNow()
+  const worker = await workerInCharge()
   if (worker === null) return true
+  if (worker === undefined) return false
   if (confirmed.has(worker)) return true
   const keepsNone = await ask(worker)
+  // Another worker took over while this one answered: the yes was about the old one.
+  if ((await workerInCharge()) !== worker) return false
   if (keepsNone) confirmed.add(worker)
   return keepsNone
 }

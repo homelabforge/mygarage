@@ -74,10 +74,13 @@ function PhotoGallery({ vin, onAddClick }: PhotoGalleryProps) {
   const { offlineOwner, currentOwner } = useAuth()
 
   const fetchPhotos = useCallback(async () => {
-    setLoading(true)
-    setError(null)
     // Another account took over while this was out: the answer was for the last one.
     const stale = (): boolean => currentOwner() !== offlineOwner
+    // A delete or caption save from before the switch calls an old copy of
+    // this; the gallery already loads for the new owner.
+    if (stale()) return
+    setLoading(true)
+    setError(null)
     try {
       const response = await vehicleService.listPhotos(vin)
       if (stale()) return

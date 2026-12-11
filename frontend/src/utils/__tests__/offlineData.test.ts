@@ -215,7 +215,7 @@ describe('claimOfflineData', () => {
   it('under an older worker, goes ahead after 15 s when the sweep never comes back', async () => {
     keepsNone.mockResolvedValue(false)
     localStorage.setItem(MARKER, '1')
-    holdKeys()
+    const answerKeys = holdKeys()
     vi.useFakeTimers()
     try {
       let claimed = false
@@ -227,6 +227,12 @@ describe('claimOfflineData', () => {
       // red (983fdd2b): it failed the claim and left no marker.
       expect(claimed).toBe(true)
       expect(localStorage.getItem(MARKER)).toBe('2')
+
+      // Fable F-3: when the sweep does wake up, the marker it finds is the
+      // claim's own, and A's answers still go.
+      answerKeys()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(byName.get('mygarage-runtime-x')!.urls()).toStrictEqual([`${ORIGIN}/assets/a.js`]))
     } finally {
       vi.useRealTimers()
     }
