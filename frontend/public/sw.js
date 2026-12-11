@@ -15,13 +15,12 @@ const SW_VERSION = SW_URL.searchParams.get('v') || 'dev';
 const CACHE_NAME = `mygarage-static-${SW_VERSION}`;
 const RUNTIME_CACHE = `mygarage-runtime-${SW_VERSION}`;
 const OFFLINE_URL = SCOPE + 'offline.html';
-// Inside the scope, the API is SCOPE + 'api/' (an app mounted at /api/ keeps
-// its assets under it). Outside it, any /api/ path counts: an app moved between
-// / and a sub-path on the same version shares cache names with the old install (#332).
+// Any api path segment counts, read after this scope's prefix so an app mounted
+// at /api/ keeps its assets. An app moved between / and a sub-path on the same
+// version shares cache names with the old install, so its answers count too (#332).
 const isApiPath = (pathname) => {
-  if (!pathname.startsWith(SCOPE)) return /\/api(\/|$)/.test(pathname);
-  const rest = pathname.slice(SCOPE.length);
-  return rest === 'api' || rest.startsWith('api/');
+  const rest = pathname.startsWith(SCOPE) ? pathname.slice(SCOPE.length) : pathname;
+  return /(^|\/)api(\/|$)/.test(rest);
 };
 
 // Replaced at build time by the mygarage-sw-font-assets Vite plugin.

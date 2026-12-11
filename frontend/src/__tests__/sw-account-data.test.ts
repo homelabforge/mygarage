@@ -197,6 +197,17 @@ describe('sw.js keeps no account data (#332)', () => {
     expect((await get(offline, url))?.status).toBe(503)
   })
 
+  // Fable D-1: the other direction, a /mygarage/ install moved back to /.
+  it('at the root, drops the API answers an earlier sub-path install left', async () => {
+    const worker = loadWorker({
+      seed: { 'mygarage-runtime-test': [`${ORIGIN}/mygarage/api/vehicles`, `${ORIGIN}/assets/index-abc.js`] },
+    })
+    await lifecycle(worker, 'activate')
+
+    // red (5fe87848)
+    expect(worker.byName.get('mygarage-runtime-test')!.urls()).toEqual([`${ORIGIN}/assets/index-abc.js`])
+  })
+
   // Codex confirm R1-M1: an app mounted at /api/ keeps its own assets there.
   it('mounted at /api/, keeps its assets cached and still drops the API answers', async () => {
     const worker = loadWorker({
