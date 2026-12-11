@@ -111,7 +111,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 interface Operation {
   /** Still the newest one, so it may publish. Asked after every await. */
   current: () => boolean
-  /** Become the newest again (logout, once the server confirmed). */
+  /** Become the newest (logout, once the server confirmed). */
   supersede: () => void
   /** Done. Ends the boot spinner if it's still the newest. */
   end: () => void
@@ -144,8 +144,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // How many are still out, so a refresh knows whether one of them is going to
   // record the mode.
   const inFlightRef = useRef(0)
-  // Settles when the newest one ends. A dropped one's caller waits on it.
-  const endedRef = useRef<Promise<void>>(Promise.resolve())
+  // The newest operation's record, and who's waiting for it to end. A dropped
+  // one's caller waits here (see newestSettled).
+  const newestRef = useRef<{ done: boolean }>({ done: true })
+  const wakeRef = useRef(new Set<() => void>())
   // Who's on screen right now. Login and logout read this, not the `user` their
   // closure caught, which can be stale by the time an await comes back.
   const publishedRef = useRef<User | null>(null)
@@ -172,39 +174,48 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const readPlacesRef = useRef(new WeakMap<Promise<unknown>, number>())
   const appliedRef = useRef<{ place: number; rows: PublicSetting[] } | null>(null)
 
-  // Starts an operation and makes it the newest.
-  const begin = useCallback((): Operation => {
-    let mine = ++epochRef.current
+  // Starts an operation. One that claims takes the next number and is the
+  // newest at once. Logout doesn't claim until the server says yes (supersede),
+  // so a sign-out that fails drops nothing.
+  const begin = useCallback((claim = true): Operation => {
+    const record = { done: false }
+    let mine = claim ? ++epochRef.current : -1
     inFlightRef.current += 1
-    let finish = (): void => {}
-    const ended = new Promise<void>((resolve) => {
-      finish = resolve
-    })
-    endedRef.current = ended
+    if (claim) newestRef.current = record
     let open = true
     return {
       current: () => epochRef.current === mine,
       supersede: () => {
         mine = ++epochRef.current
-        endedRef.current = ended
+        newestRef.current = record
       },
       end: () => {
         if (!open) return
         open = false
         inFlightRef.current -= 1
-        if (epochRef.current === mine) setLoading(false)
-        finish()
+        record.done = true
+        if (epochRef.current === mine) {
+          setLoading(false)
+          // The mode it recorded shows now, with whoever it set (or nobody).
+          // Never sooner: ProtectedRoute sends an enabled mode with nobody set
+          // to /login, and /auth/me might not have answered yet.
+          setAuthMode(authModeRef.current ?? 'none')
+        }
+        // Everyone waiting looks again, at whatever is newest now.
+        const waiting = [...wakeRef.current]
+        wakeRef.current.clear()
+        for (const resolve of waiting) resolve()
       },
     }
   }, [])
 
-  // Waits for the newest operation to end, following newer ones as they start.
-  // Only a dropped one waits, after its own end, so nothing waits back on it.
+  // Waits until whichever operation is newest has ended. Every end wakes this
+  // to look again, so it never sits behind one that got overtaken while its
+  // request hangs. Only a dropped one waits, after its own end, so nothing
+  // waits back on it.
   const newestSettled = useCallback(async (): Promise<void> => {
-    for (;;) {
-      const newest = endedRef.current
-      await newest
-      if (endedRef.current === newest) return
+    while (!newestRef.current.done) {
+      await new Promise<void>((resolve) => wakeRef.current.add(resolve))
     }
   }, [])
 
@@ -250,6 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         }
       }
       publishedRef.current = shown
+      if (shown === null) setToken(null)
       setUser(shown)
       return true
     },
@@ -357,9 +369,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // redirect to /login, bouncing the user off the app (bug #98). A previous
   // revision fired both calls in parallel to shave bootstrap latency; that
   // reintroduced the bounce, so the gating is deliberate and load-bearing.
+  // The authMode state waits for the end of the operation (see begin), so
+  // nothing renders an enabled mode with nobody set yet.
   const recordMode = useCallback((mode: string): void => {
     authModeRef.current = mode
-    setAuthMode(mode)
     // Mirror into the api module so the 401 policy can skip the /login
     // redirect when auth is disabled (bug #98).
     setApiAuthMode(mode)
@@ -378,7 +391,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         if (mode === 'none') {
           // A user left over from before sign-in was turned off means nothing
           // now. The copies belong to the open instance then, so they're 'local'.
-          setToken(null)
           return (await adoptUser(analyticsCacheOwner(mode, null), null, saveOrderRef.current, op.current))
             ? null
             : undefined
@@ -507,7 +519,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   const logout = useCallback((): Promise<boolean> => {
     if (logoutInFlightRef.current) return logoutInFlightRef.current
     const pending = takeTurn(async (): Promise<boolean> => {
-      const op = begin()
+      // Counted, but not the newest until the server says yes: a sign-out that
+      // fails leaves every load and login going.
+      const op = begin(false)
       try {
         try {
           await api.post('/auth/logout', undefined, { timeout: SESSION_WRITE_TIMEOUT_MS })
@@ -532,7 +546,16 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         releaseOfflineData()
         queryClient.clear()
         cacheOwnerRef.current = null
-        await forgetOfflineData()
+        // Bounded, since it holds the cookie queue. It only deletes, so one that
+        // finishes late can't leak anything; at worst it drops fresh cache.
+        let bound: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          forgetOfflineData(),
+          new Promise<void>((resolve) => {
+            bound = setTimeout(resolve, SESSION_WRITE_TIMEOUT_MS)
+          }),
+        ])
+        clearTimeout(bound)
         return true
       } finally {
         op.end()
@@ -553,30 +576,39 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // the per-field error path permanently dead code, since `parseApiError` only
   // parses `fieldErrors` from a real AxiosError.
   const login = async (username: string, password: string): Promise<User> => {
-    // The POST takes its turn at the cookie. A failed one supersedes nothing.
-    const response = await takeTurn(async () => {
-      const answer = await api.post('/auth/login', { username, password }, { timeout: SESSION_WRITE_TIMEOUT_MS })
-      const csrfToken = answer.data.csrf_token // Security Enhancement v2.10.0
-      // Store CSRF token for state-changing requests
-      if (csrfToken) {
-        setCSRFToken(csrfToken)
-        // Verify token was stored successfully
-        if (getCSRFToken() !== csrfToken) {
-          console.error('[Auth] Failed to store CSRF token in sessionStorage')
-          throw new Error('Failed to initialize session. Please try again or check browser settings.')
+    // The POST takes its turn at the cookie. A failed one supersedes nothing,
+    // and its error reaches the caller as is.
+    const { response, csrfFailure } = await takeTurn(async () => {
+      const response = await api.post('/auth/login', { username, password }, { timeout: SESSION_WRITE_TIMEOUT_MS })
+      // The server set the cookie by now, so a CSRF store that fails comes out
+      // with the response: the last account still has to come down.
+      try {
+        const csrfToken = response.data.csrf_token // Security Enhancement v2.10.0
+        // Store CSRF token for state-changing requests
+        if (csrfToken) {
+          setCSRFToken(csrfToken)
+          // Verify token was stored successfully
+          if (getCSRFToken() !== csrfToken) {
+            console.error('[Auth] Failed to store CSRF token in sessionStorage')
+            throw new Error('Failed to initialize session. Please try again or check browser settings.')
+          }
         }
+        return { response, csrfFailure: null as unknown }
+      } catch (error: unknown) {
+        return { response, csrfFailure: error }
       }
-      return answer
     })
 
     const op = begin()
+    const newToken: string = response.data.access_token
     // Who this login is for, from the token. A later /auth/me can answer for
     // a newer login's cookie, so that's never the yardstick.
     let account: number | null = null
     let shown: User | null | undefined
     let failure: unknown = null
+    const previousMode = authModeRef.current
+    let guessed = false
     try {
-      const newToken = response.data.access_token
       account = tokenAccount(newToken)
       // The browser holds this account's cookie now, so another account on
       // screen is wrong from here on, whatever happens next. Other tabs follow
@@ -586,9 +618,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         clearIdentity()
         releaseOfflineData()
       }
-      // Cookie is set by backend automatically
-      // Token state updated for backward compatibility
-      setToken(newToken)
+      if (csrfFailure) throw csrfFailure
       let mode: string
       try {
         mode = modeOf((await readOwnSettings()).rows)
@@ -598,26 +628,44 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         const applied = appliedRef.current
         const known = applied ? modeOf(applied.rows) : 'none'
         mode = known === 'none' ? 'local' : known
+        guessed = true
       }
-      // Retry once if the cookie isn't there yet.
+      // Only this login's account counts. Until the new cookie's applied the
+      // old one can still go out, and that answers for whoever was up before.
+      const readMine = async (): Promise<User | null> => {
+        const me = await readMe()
+        if (me !== null && account !== null && me.id !== account) throw nobodySignedIn()
+        return me
+      }
+      // Retry once if the cookie isn't there yet, unless something newer took over.
       const readMeOnceMore = async (): Promise<User | null> => {
         try {
-          return await readMe()
-        } catch {
+          return await readMine()
+        } catch (error: unknown) {
           // Browser may not have processed Set-Cookie yet; retry after a tick
           await new Promise((resolve) => setTimeout(resolve, 50))
-          return await readMe()
+          if (!op.current()) throw error
+          return await readMine()
         }
       }
       if (op.current()) shown = await identify(op, mode, readMeOnceMore)
     } catch (error: unknown) {
       failure = error
     } finally {
+      // A guessed mode that nothing confirmed goes back to what it was.
+      if (guessed && shown === undefined && op.current()) {
+        authModeRef.current = previousMode
+        setApiAuthMode(previousMode)
+      }
       op.end()
     }
 
     if (op.current()) {
-      if (shown && (account === null || shown.id === account)) return shown
+      if (shown && (account === null || shown.id === account)) {
+        // Token state updated for backward compatibility, once it's confirmed
+        setToken(newToken)
+        return shown
+      }
       // Nothing confirmed this login, so nothing of it stays. Signing in again
       // as the account already up keeps it up, unless the cookie's dead (401).
       const now = publishedRef.current
@@ -632,7 +680,10 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     // ended, so Login.tsx only moves on when it's this account.
     await newestSettled()
     const now = publishedRef.current
-    if (now !== null && account !== null && now.id === account) return now
+    if (now !== null && account !== null && now.id === account) {
+      setToken(newToken)
+      return now
+    }
     throw failure ?? nobodySignedIn()
   }
 

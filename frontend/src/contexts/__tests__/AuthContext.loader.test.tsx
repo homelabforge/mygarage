@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useEffect, type ReactElement } from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
+import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import { AuthProvider, useAuth } from '../AuthContext'
 
 // #332 auth loader: one counter orders every load, login and logout, and only
@@ -105,15 +106,19 @@ const auth = (): Auth => {
   if (!latest.auth) throw new Error('not mounted yet')
   return latest.auth
 }
-// Every committed render's loading and user, so a moment with neither shows up.
+// Every committed render's loading and user, so a moment with neither shows up,
+// and the same with the mode, which ProtectedRoute reads too.
 let seen: string[] = []
+let shownWith: string[] = []
 
 function Probe(): ReactElement {
   const value = useAuth()
   const line = `${value.loading}|${value.user?.id ?? 'none'}`
+  const withMode = `${value.loading}|${value.authMode}|${value.user?.id ?? 'none'}`
   useEffect(() => {
     latest.auth = value
     seen.push(line)
+    shownWith.push(withMode)
   })
   return (
     <>
@@ -186,6 +191,7 @@ beforeEach(() => {
   held = []
   calls = []
   seen = []
+  shownWith = []
   latest.auth = null
   csrf = null
   sweeps = []
@@ -239,22 +245,22 @@ describe('one loader decides who is signed in', () => {
     localStorage.setItem(MARKER, '9')
     holding = true
     always('GET /settings/public', settings('local'))
-    answer('GET /auth/me', 'hold', 'hold')
+    answer('GET /auth/me', { data: A }, { data: A })
     boot()
-    const older = await nextHeld('GET /auth/me')
+    // Boot's answer is in and its claim is out...
+    await waitFor(() => expect(sweeps).toHaveLength(1))
+    // ...then a reload starts, answers and claims too.
     act(() => void auth().refreshUser())
-    const newer = await nextHeld('GET /auth/me')
+    await waitFor(() => expect(sweeps).toHaveLength(2))
 
-    await act(async () => older.resolve(A))
-    await act(async () => newer.resolve(A))
-    await waitFor(() => expect(sweeps.length).toBeGreaterThan(0))
-    // Oldest claim first.
+    // The older claim finishes first.
     await act(async () => sweeps[0]())
     await settle()
-    await act(async () => sweeps.slice(1).forEach((sweep) => sweep()))
-
-    await waitFor(() => expect(state()).toBe('false|1'))
     // red
+    expect(seen).not.toContain('false|none')
+
+    await act(async () => sweeps[1]())
+    await waitFor(() => expect(state()).toBe('false|1'))
     expect(seen).not.toContain('false|none')
   })
 
@@ -568,6 +574,8 @@ describe('one loader decides who is signed in', () => {
     await waitFor(() => expect(login.state).toBe('resolved'))
     expect(login.value).toMatchObject({ id: 1 })
     expect(state()).toBe('false|1')
+    // The winner set this login's account, so its token goes up too.
+    expect(screen.getByTestId('token')).toHaveTextContent(jwtFor(1))
   })
 
   it('P13: a login overtaken by a switch that signs nobody in rejects', async () => {
@@ -593,7 +601,7 @@ describe('one loader decides who is signed in', () => {
   // R1-M1/R2: overtaken, its own retry fails, but the winner set the token's account.
   it("P13b: an overtaken login whose own read fails still resolves with the winner's user", async () => {
     always('GET /settings/public', settings('local'))
-    answer('GET /auth/me', { error: UNAUTHORIZED }, 'hold', 'hold', { error: OFFLINE })
+    answer('GET /auth/me', { error: UNAUTHORIZED }, 'hold', 'hold')
     answer('POST /auth/login', loginReply(1))
     boot()
     await waitFor(() => expect(state()).toBe('false|none'))
@@ -603,8 +611,12 @@ describe('one loader decides who is signed in', () => {
     const winner = await nextHeld('GET /auth/me')
 
     await act(async () => own.reject(OFFLINE))
-    // Its retry goes out after 50 ms and fails too.
-    await waitFor(() => expect(count('GET /auth/me')).toBe(4))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    // red (with the line below): no retry once something newer took over. It
+    // has no deadline, so it could only hold the form up.
+    expect(count('GET /auth/me')).toBe(3)
     await act(async () => winner.resolve(A))
 
     // red: the failed retry rejected the login.
@@ -675,6 +687,8 @@ describe('one loader decides who is signed in', () => {
     await act(async () => winner.reject(OFFLINE))
     await waitFor(() => expect(login.state).toBe('rejected'))
     expect(state()).toBe('false|none')
+    // Codex R1-M2: B's token never went up, since nothing confirmed B.
+    expect(screen.getByTestId('token')).toHaveTextContent('null')
   })
 
   // Exempt: signing in again as the same account keeps it on screen.
@@ -687,6 +701,7 @@ describe('one loader decides who is signed in', () => {
     const login = track(() => auth().login('alice', 'pw'))
     await waitFor(() => expect(login.state).toBe('resolved'))
 
+    expect(seen.length).toBeGreaterThan(0)
     expect(seen.every((line) => line.endsWith('|1'))).toBe(true)
   })
 
@@ -801,5 +816,240 @@ describe('one loader decides who is signed in', () => {
 
     expect(count('GET /settings/public')).toBe(before)
     expect(state()).toBe('false|1')
+  })
+
+  // Codex proof list: a caller's promise through a null reconcile, not just boot's spinner.
+  // Exempt from the baseline check: the old loader never reconciled a reload.
+  it('P1b: a refreshUser whose null reconcile is overtaken by a login still settles', async () => {
+    await bootAs(A)
+    always('GET /settings/public', settings('oidc'))
+    answer('GET /auth/me', { data: null }, 'hold', { data: A })
+    answer('POST /auth/login', loginReply(1))
+    const reload = track(() => auth().refreshUser())
+    const reconcile = await nextHeld('GET /auth/me')
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+
+    await act(async () => reconcile.resolve(A))
+    await waitFor(() => expect(reload.state).toBe('resolved'))
+    expect(state()).toBe('false|1')
+  })
+
+  // Exempt (kept behaviour): a null whose reread fails keeps whoever is up.
+  it('P9c: a null whose reread fails keeps whoever is up', async () => {
+    await bootAs(A)
+    answer('GET /auth/me', { data: null })
+    answer('GET /settings/public', settings('local'), { error: OFFLINE })
+
+    await act(async () => auth().refreshUser())
+    await settle()
+
+    expect(state()).toBe('false|1')
+    expect(count('GET /auth/me')).toBe(2)
+  })
+
+  // Codex R1-H1: the waiter sat on B, an overtaken load whose request was still
+  // out, though C, the newest, had finished. Red on 1d19732a.
+  it('P16c: a waiting refreshUser settles once the newest is done, even with an overtaken one still out', async () => {
+    await bootAs(A)
+    answer('GET /auth/me', 'hold', 'hold', { data: A })
+    const reload = track(() => auth().refreshUser())
+    const first = await nextHeld('GET /auth/me')
+    act(() => void auth().refreshUser())
+    const second = await nextHeld('GET /auth/me')
+    await act(async () => first.resolve(A))
+    act(() => void auth().refreshUser())
+    await waitFor(() => expect(count('GET /auth/me')).toBe(4))
+
+    // red
+    await waitFor(() => expect(reload.state).toBe('resolved'))
+    await act(async () => second.resolve(A))
+    await settle()
+    expect(state()).toBe('false|1')
+  })
+
+  // Codex R1-H2: the old cookie can still go out before the new one's applied,
+  // and that /auth/me answers for A. It was put back on screen, marker and all.
+  it('P19: a login whose first read still answers for the old account retries and takes its own', async () => {
+    await bootAs(A)
+    seen = []
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', { data: A }, { data: B })
+
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).not.toBe('pending'))
+
+    // red
+    expect(login.state).toBe('resolved')
+    expect(login.value).toMatchObject({ id: 2 })
+    expect(state()).toBe('false|2')
+    expect(localStorage.getItem(MARKER)).toBe('2')
+    // A never came back once the POST took it down.
+    expect(seen).toContain('false|none')
+    expect(seen.slice(seen.indexOf('false|none')).some((line) => line.endsWith('|1'))).toBe(false)
+  })
+
+  it("P19b: and when both reads answer for the old account, nobody, and A's marker stays gone", async () => {
+    await bootAs(A)
+    answer('POST /auth/login', loginReply(2))
+    answer('GET /auth/me', { data: A }, { data: A })
+
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+
+    expect(state()).toBe('false|none')
+    // red
+    expect(localStorage.getItem(MARKER)).toBeNull()
+    expect(screen.getByTestId('token')).toHaveTextContent('null')
+  })
+
+  // Codex R1-H3: the CSRF check threw inside the cookie turn, before the epoch
+  // moved or A came down, so A stayed up under B's cookie.
+  it("P20: a CSRF store that fails after B's POST still takes A down", async () => {
+    await bootAs(A)
+    answer('POST /auth/login', loginReply(2))
+    vi.mocked(getCSRFToken).mockImplementation(() => 'something else')
+    const logged = silenceConsoleError()
+    try {
+      const login = track(() => auth().login('bob', 'pw'))
+      await waitFor(() => expect(login.state).toBe('rejected'))
+
+      // red
+      expect(state()).toBe('false|none')
+      expect(localStorage.getItem(MARKER)).toBeNull()
+      expect((login.error as Error).message).toMatch(/initialize session/)
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Codex R1-M3: logout's Cache Storage sweep sat inside the cookie queue with
+  // no bound, so a login behind it never sent its POST.
+  it('P21: a logout whose cache sweep hangs still lets a queued login through', async () => {
+    await bootAs(A)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      holding = true
+      answer('POST /auth/logout', { data: {} })
+      answer('POST /auth/login', loginReply(2))
+      answer('GET /auth/me', { data: B })
+      const logout = track(() => auth().logout())
+      await waitFor(() => expect(sweeps).toHaveLength(1))
+      holding = false
+      const login = track(() => auth().login('bob', 'pw'))
+      await settle()
+      expect(count('POST /auth/login')).toBe(0)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+
+      // red
+      await waitFor(() => expect(login.state).toBe('resolved'))
+      expect(logout.value).toBe(true)
+      expect(state()).toBe('false|2')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Fable F-1: the mode went up before the user, and ProtectedRoute sends an
+  // enabled mode with nobody set to /login. An admin switching sign-in back on
+  // with a live cookie landed on the login form, signed in.
+  it('P22: turning sign-in back on never shows the enabled mode before the user', async () => {
+    answer('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('none'))
+    await settle()
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', 'hold')
+    shownWith = []
+
+    act(() => void auth().refreshUser())
+    const me = await nextHeld('GET /auth/me')
+    await settle()
+
+    // red
+    expect(shownWith).not.toContain('false|local|none')
+    await act(async () => me.resolve(A))
+    await waitFor(() => expect(state()).toBe('false|1'))
+    expect(screen.getByTestId('mode')).toHaveTextContent('local')
+    expect(shownWith).not.toContain('false|local|none')
+  })
+
+  // Fable F-2: logout took the epoch before its POST, so one the server never
+  // heard had already dropped the reload in flight.
+  it("P23: a sign-out the server never heard drops nothing that's in flight", async () => {
+    await bootAs(A)
+    answer('GET /auth/me', 'hold')
+    answer('POST /auth/logout', { error: OFFLINE })
+    const reload = track(() => auth().refreshUser())
+    const me = await nextHeld('GET /auth/me')
+    const logged = silenceConsoleError()
+    try {
+      const logout = track(() => auth().logout())
+      await waitFor(() => expect(logout.state).toBe('resolved'))
+      expect(logout.value).toBe(false)
+    } finally {
+      logged.mockRestore()
+    }
+
+    await act(async () => me.resolve({ ...A, decimal_separator: ',' }))
+    await waitFor(() => expect(reload.state).toBe('resolved'))
+
+    // red
+    expect(screen.getByTestId('decimal')).toHaveTextContent(',')
+    expect(state()).toBe('false|1')
+  })
+
+  // Fable F-3: login's settings read failed, it guessed 'local' and kept it,
+  // though nothing confirmed it. Protected pages then went to /login.
+  it("P24: a guessed mode nothing confirmed doesn't stick", async () => {
+    answer('GET /settings/public', settings('none'))
+    boot()
+    await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('none'))
+    always('GET /settings/public', { error: OFFLINE })
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', { data: null })
+
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+
+    // red
+    expect(screen.getByTestId('mode')).toHaveTextContent('none')
+    expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
+  })
+
+  // A login sets the token; a load that then signs nobody in takes it down.
+  it("P8d: a switch to sign-in off after a login drops the login's token", async () => {
+    always('GET /settings/public', settings('local'))
+    answer('GET /auth/me', { error: UNAUTHORIZED }, { data: A })
+    answer('POST /auth/login', loginReply(1))
+    boot()
+    await waitFor(() => expect(state()).toBe('false|none'))
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    expect(screen.getByTestId('token')).toHaveTextContent(jwtFor(1))
+
+    always('GET /settings/public', settings('none'))
+    await act(async () => auth().refreshPublicSettings())
+    await settle()
+
+    expect(state()).toBe('false|none')
+    expect(screen.getByTestId('token')).toHaveTextContent('null')
+  })
+
+  // A token that won't decode says nothing about whose cookie it is, so a
+  // login that then can't confirm anyone takes whoever was up down.
+  it("P14f: a login whose token won't decode and whose reads fail leaves nobody", async () => {
+    await bootAs(A)
+    answer('POST /auth/login', { data: { access_token: 't', csrf_token: 'c' } })
+    answer('GET /auth/me', { error: OFFLINE }, { error: OFFLINE })
+
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+
+    expect(state()).toBe('false|none')
   })
 })
