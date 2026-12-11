@@ -44,7 +44,7 @@ name: Unit Gate Selftest
 #   * the set of files that can change its result is small and knowable, so the
 #     `paths:` filter below is exact rather than a guess: the gate, the corpus,
 #     this harness, eslint.config.js, units.baseline.json (read at
-#     units_gate_selftest.py:1823 for the R4 count-versus-membership proof),
+#     units_gate_selftest.py's cleanroom_proof(), which checks --update leaves it alone),
 #     translation-utils.ts (validate-units.ts imports ROOT from it),
 #     package.json plus bun.lock, because a TypeScript or ESLint major genuinely
 #     can change what the mutations do, and the FOUR SOURCES the three phase-3b
