@@ -28,10 +28,21 @@ async function workerInCharge(): Promise<ServiceWorker | null | undefined> {
   }
   if (!container) return null
   if (container.controller) return container.controller
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return (await container.getRegistration())?.active ?? null
+    // Bounded like the ask: sign-in waits on this, and silence reads as unknown.
+    const registration = await Promise.race([
+      container.getRegistration(),
+      new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)
+      }),
+    ])
+    if (registration === 'late') return undefined
+    return registration?.active ?? null
   } catch {
     return undefined
+  } finally {
+    clearTimeout(timer)
   }
 }
 

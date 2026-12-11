@@ -597,7 +597,8 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // parses `fieldErrors` from a real AxiosError.
   const login = async (username: string, password: string): Promise<User> => {
     // The POST takes its turn at the cookie. A failed one supersedes nothing,
-    // and its error reaches the caller as is.
+    // and its error reaches the caller as is; one with no answer at all also
+    // takes whoever's up down (below).
     const { response, csrfFailure } = await takeTurn(async () => {
       const response = await api.post('/auth/login', { username, password }, { timeout: SESSION_WRITE_TIMEOUT_MS })
       // The server set the cookie by now, so a CSRF store that fails comes out
@@ -620,11 +621,12 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }).catch((error: unknown) => {
       // No answer at all (the timeout, a dropped connection): the server may
       // still have set the new cookie, so neither whoever's up nor the marker
-      // can be trusted. Take both down and ask the server who it is now (#332).
+      // can be trusted. Both go; the form shows the error and a retry, or the
+      // next load, says who it is (#332). No reload from here: it could
+      // publish an account while a retry's POST is out.
       if (statusOf(error) === undefined && authModeRef.current !== 'none') {
         clearIdentity()
         releaseOfflineData()
-        void runLoad('reload')
       }
       throw error
     })

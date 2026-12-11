@@ -1376,24 +1376,23 @@ describe('one loader decides who is signed in', () => {
 
   // Codex R1-H1: a POST that never answers (the 15 s timeout, a dropped
   // connection) may still have set B's cookie. A stayed up and kept filing
-  // whatever the cookie answered under A.
-  it("P34: a login POST that gets no answer takes A down, lets go of the marker and asks who's signed in", async () => {
+  // whatever the cookie answered under A. Confirm round: a reload to find out
+  // who it is could publish an account while a retry's POST was out, so there's
+  // none; the form shows the error and a retry settles it.
+  it('P34: a login POST that gets no answer takes A down and lets go of the marker', async () => {
     await bootAs(A)
     const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
     answer('POST /auth/login', { error: TIMEOUT })
-    answer('GET /auth/me', 'hold')
+    const reads = count('GET /auth/me')
     const login = track(() => auth().login('bob', 'pw'))
     await waitFor(() => expect(login.state).toBe('rejected'))
     expect(login.error).toBe(TIMEOUT)
-    const reconcile = await nextHeld('GET /auth/me')
+    await settle()
 
     // red (76355656): A stayed up with the marker on A.
     expect(localStorage.getItem(MARKER)).toBeNull()
-    expect(state()).toMatch(/\|none$/)
-
-    await act(async () => reconcile.resolve(B))
-    await waitFor(() => expect(state()).toBe('false|2'))
-    expect(localStorage.getItem(MARKER)).toBe('2')
+    expect(state()).toBe('false|none')
+    expect(count('GET /auth/me')).toBe(reads)
   })
 
   // Preservation: a POST the server answered with an error set no cookie.

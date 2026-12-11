@@ -197,6 +197,29 @@ describe('sw.js keeps no account data (#332)', () => {
     expect((await get(offline, url))?.status).toBe(503)
   })
 
+  // Codex confirm R1-M1: an app mounted at /api/ keeps its own assets there.
+  it('mounted at /api/, keeps its assets cached and still drops the API answers', async () => {
+    const worker = loadWorker({
+      scope: '/api/',
+      seed: {
+        'mygarage-runtime-test': [
+          `${ORIGIN}/api/assets/index-abc.js`,
+          `${ORIGIN}/api/locales/de/common.json`,
+          `${ORIGIN}/api/api/vehicles`,
+        ],
+      },
+    })
+    await lifecycle(worker, 'activate')
+
+    // red (3d73705f): every path under /api/ read as account data.
+    expect(worker.byName.get('mygarage-runtime-test')!.urls()).toEqual([
+      `${ORIGIN}/api/assets/index-abc.js`,
+      `${ORIGIN}/api/locales/de/common.json`,
+    ])
+    const offline = loadWorker({ scope: '/api/', offline: true, seed: { 'mygarage-static-test': [`${ORIGIN}/api/assets/index-abc.js`] } })
+    expect((await get(offline, `${ORIGIN}/api/assets/index-abc.js`))?.status).toBe(200)
+  })
+
   // Preservation: 983fdd2b already does this.
   it('still deletes older versions and keeps the current two caches at activate', async () => {
     const worker = loadWorker({

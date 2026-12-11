@@ -73,6 +73,20 @@ describe('controllerKeepsNoAccountData', () => {
     await expect(controllerKeepsNoAccountData()).resolves.toBe(false)
   })
 
+  // Codex confirm R1-H3 / Fable C-2: the one wait on the sign-in path with no bound.
+  it("says no when getRegistration doesn't answer within a second", async () => {
+    vi.useFakeTimers()
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { controller: null, getRegistration: (): Promise<never> => new Promise(() => {}) },
+      configurable: true,
+    })
+
+    const answer = controllerKeepsNoAccountData()
+    await vi.advanceTimersByTimeAsync(1_000)
+    // red (3d73705f): it waited for good.
+    await expect(answer).resolves.toBe(false)
+  })
+
   // Codex R1-M2: the yes was the old worker's, so it says nothing about the new one.
   it('says no when another worker takes over while the answer is on its way', async () => {
     const legacy = controller()
