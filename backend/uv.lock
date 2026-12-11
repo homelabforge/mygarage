@@ -757,7 +757,7 @@ wheels = [
 
 [[package]]
 name = "mygarage"
-version = "3.11.3"
+version = "3.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiomqtt" },

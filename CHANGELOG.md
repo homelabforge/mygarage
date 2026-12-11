@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-11
+
 ### Upgrade note
 
 For a second or two on the first page load after updating, the old release's service worker is still in charge. If you sign in as another account in that moment and the network drops, it can show the previous account's saved copy of a page. Once the new worker takes over it deletes every saved copy of account data, so reload once after updating before switching accounts (#332).
