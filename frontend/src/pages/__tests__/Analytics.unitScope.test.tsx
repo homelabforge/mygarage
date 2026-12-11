@@ -75,6 +75,7 @@ const authValue = {
   isAuthenticated: true,
   defaultUnitPrefs: null,
   authMode: 'local',
+  offlineOwner: '1',
 }
 const USER_A = authValue.user
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => authValue }))
@@ -196,8 +197,11 @@ const sideFetchesFailed = silenceSideFetchLogs()
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  // Copies are only kept while the marker names their account (#332).
+  localStorage.setItem('offline-data-owner', '1')
   setOnline(true)
   authValue.user = USER_A
+  authValue.offlineOwner = '1'
 })
 
 afterEach(() => {
@@ -391,6 +395,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     // Account 2 opens the same VIN offline.
     goOffline()
     authValue.user = { ...USER_A, id: 2 }
+    authValue.offlineOwner = '2'
     renderAt('V1')
 
     expect(await screen.findByText(new RegExp(ERROR_PANEL))).toBeInTheDocument()

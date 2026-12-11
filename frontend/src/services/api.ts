@@ -36,6 +36,22 @@ export const setApiAuthMode = (mode: string | null): void => {
   currentAuthMode = mode
 }
 
+// AuthContext tags its own /auth/me reads with this. A 401 on one of those is
+// AuthContext's to judge (an old boot read mustn't sign out a fresh login), so
+// the interceptor below leaves it alone and AuthContext calls expireSession()
+// itself when the 401 is still the newest word.
+export const AUTH_READ: unique symbol = Symbol('mygarage.authRead')
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    [AUTH_READ]?: true
+  }
+}
+
+// Login and logout POSTs queue behind each other in AuthContext, so one that
+// never answers would hold the other forever.
+export const SESSION_WRITE_TIMEOUT_MS = 15_000
+
 // Called when a write comes back requires_sign_in while this tab still thinks
 // auth is on: somebody turned it off, so AuthContext rereads the public settings.
 let authStaleHandler: (() => void) | null = null
@@ -87,6 +103,25 @@ export const getCSRFToken = (): string | null => {
 
 export const clearCSRFToken = () => {
   sessionStorage.removeItem(CSRF_TOKEN_KEY)
+}
+
+/**
+ * What a dead session means for this tab: drop the CSRF token and go to /login.
+ *
+ * Skipped entirely mid-SSO (the success and link-account pages read /auth/me
+ * before the cookie is there). With auth off there's no login page, so the
+ * redirect is suppressed (bug #98) and the 401 surfaces to the caller.
+ */
+export function expireSession(): void {
+  const base = basePath()
+  const raw = window.location.pathname
+  const p = base && raw.startsWith(base) ? raw.slice(base.length) || '/' : raw
+  if (p === '/auth/oidc/success' || p === '/auth/link-account') return
+
+  clearCSRFToken()
+  if (shouldRedirectToLogin(currentAuthMode, raw)) {
+    window.location.href = withBase('/login')
+  }
 }
 
 // A write waits on this fetch before its own timeout even starts, so an
@@ -214,25 +249,9 @@ api.interceptors.response.use(
       }
     }
 
-    // Handle 401 errors
-    if (error.response?.status === 401) {
-      // Don't redirect if we're in the OIDC flow (on success page, link account page, or just logged in)
-      const base = basePath()
-      const raw = window.location.pathname
-      const p = base && raw.startsWith(base) ? raw.slice(base.length) || '/' : raw
-      const isOIDCFlow = p === '/auth/oidc/success' || p === '/auth/link-account'
-
-      if (!isOIDCFlow) {
-        // Cookie is invalid or expired - clear CSRF token and redirect to login.
-        // In auth_mode='none' there is no login page to land on, so
-        // shouldRedirectToLogin suppresses the bounce (bug #98) and the 401
-        // surfaces to the caller instead.
-        clearCSRFToken()
-
-        if (shouldRedirectToLogin(currentAuthMode, window.location.pathname)) {
-          window.location.href = withBase('/login')
-        }
-      }
+    // Handle 401 errors. AuthContext's own reads are its call (AUTH_READ above).
+    if (error.response?.status === 401 && !originalRequest?.[AUTH_READ]) {
+      expireSession()
     }
 
     return Promise.reject(error)

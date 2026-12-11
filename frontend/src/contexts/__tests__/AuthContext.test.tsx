@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { onlineManager } from '@tanstack/react-query'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
@@ -27,15 +27,30 @@ vi.mock('../../services/api', () => {
     clearCSRFToken: vi.fn(),
     setApiAuthMode: vi.fn(),
     setAuthStaleHandler: vi.fn(),
+    // AuthContext tags its /auth/me reads and applies the 401 policy itself (#332).
+    AUTH_READ: Symbol('authRead'),
+    SESSION_WRITE_TIMEOUT_MS: 15_000,
+    expireSession: vi.fn(),
   }
 })
 
+// Which service worker is in charge. This release's keeps no account data;
+// a test that needs a claim or a logout to sweep Cache Storage plays an older one.
+vi.mock('../../utils/swCapability', () => ({ controllerKeepsNoAccountData: vi.fn(() => Promise.resolve(true)) }))
+
 // Re-import after mock
-import api, { setCSRFToken, clearCSRFToken, getCSRFToken, setApiAuthMode } from '../../services/api'
+import { controllerKeepsNoAccountData } from '../../utils/swCapability'
+import api, { AUTH_READ, setCSRFToken, clearCSRFToken, getCSRFToken, setApiAuthMode } from '../../services/api'
 import { getHouseholdTimeZone, setHouseholdTimeZone } from '../../constants/i18n'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockedApi = api as any
+
+// Back to this release's worker before each test: a test playing an older one
+// sets it itself, and clearAllMocks keeps implementations.
+beforeEach(() => {
+  vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(true)
+})
 
 // Whose offline copies these are (utils/offlineData.ts).
 const MARKER = 'offline-data-owner'
@@ -220,6 +235,10 @@ describe('AuthContext', () => {
     })
     // Mock getCSRFToken to return the stored token
     vi.mocked(getCSRFToken).mockReturnValue('csrf-abc')
+    // Login reads the settings itself, for the mode (#332)
+    mockedApi.get.mockResolvedValueOnce({
+      data: { settings: [{ key: 'auth_mode', value: 'local' }] },
+    })
     // Mock /auth/me after login
     mockedApi.get.mockResolvedValueOnce({
       data: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
@@ -514,7 +533,8 @@ describe('AuthContext', () => {
 
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/settings/public'))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(mockedApi.get).not.toHaveBeenCalledWith('/auth/me')
+    // By URL: the real call carries a config, so an exact-args check would pass blind.
+    expect(mockedApi.get.mock.calls.map((call: unknown[]) => call[0])).not.toContain('/auth/me')
 
     await act(async () => {
       answerSettings({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
@@ -543,6 +563,413 @@ describe('AuthContext', () => {
 
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     expect(client.getQueryData(['settings', 'public'])).toEqual(rows)
+  })
+})
+
+// #332 review R1-M2 / R2-M1: a preference save hands over the field it saved, from
+// the PUT reply, so it shows even when the reload after it fails (that reload keeps
+// the old user). Only that field: the rest of the reply can be older than another
+// save's that already landed.
+// #332 review R1-H3: /auth/me answers null when sign-in is off. If that lands
+// in a mode that has sign-in (it got turned off while the read was out), there's
+// still nobody signed in.
+describe('AuthContext reads a null /auth/me as nobody', () => {
+  it("doesn't sign anybody in on a null answer", async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      if (url === '/auth/me') return Promise.resolve({ data: null })
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    await act(async () => {})
+
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
+    expect(screen.getByTestId('username')).toHaveTextContent('none')
+  })
+})
+
+// #332 review R2: the order /auth/me reads answer in, at boot and around a login.
+describe('AuthContext and /auth/me reads that cross', () => {
+  const settings = (mode: string): { data: { settings: { key: string; value: string }[] } } => ({
+    data: { settings: [{ key: 'auth_mode', value: mode }] },
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  // Codex R2-H1: an older boot read that's dropped mustn't end loading while the
+  // newer one is still claiming the offline copies, or a protected page sees
+  // nobody signed in and bounces to /login.
+  it("keeps loading until the newest read's user is set", async () => {
+    // Someone else's copies, so the claim has a sweep to wait on.
+    localStorage.setItem(MARKER, '1')
+    const answers: ((value: unknown) => void)[] = []
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+      return Promise.reject(new Error('Not found'))
+    })
+    // Every committed render's loading and user, so a moment with neither shows up.
+    const seen: string[] = []
+    function Probe(): ReactElement {
+      const { loading, user, refreshUser } = useAuth()
+      useEffect(() => {
+        seen.push(`${loading}|${user?.username ?? 'none'}`)
+      })
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(answers).toHaveLength(1))
+    act(() => screen.getByText('Reload').click())
+    await waitFor(() => expect(answers).toHaveLength(2))
+
+    await act(async () => {
+      answers[1]({ data: { id: 2, username: 'bob', is_admin: false } })
+      answers[0]({ data: { id: 2, username: 'bob', is_admin: false } })
+    })
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('bob'))
+    expect(seen).not.toContain('false|none')
+  })
+
+  // Codex R2-H1: an older read that landed first can still be claiming the
+  // offline copies when a newer one lands. Only the newest gets to set the user.
+  it("doesn't let an older read's user land over a newer one's", async () => {
+    // User 1's copies: the older read (user 2) has a sweep to wait on, the newer doesn't.
+    localStorage.setItem(MARKER, '1')
+    const answers: ((value: unknown) => void)[] = []
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+      return Promise.reject(new Error('Not found'))
+    })
+    function Probe(): ReactElement {
+      const { user, refreshUser } = useAuth()
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(answers).toHaveLength(1))
+    act(() => screen.getByText('Reload').click())
+    await waitFor(() => expect(answers).toHaveLength(2))
+
+    await act(async () => {
+      answers[0]({ data: { id: 2, username: 'bob', is_admin: false } })
+      answers[1]({ data: { id: 1, username: 'alice', is_admin: false } })
+    })
+    await act(async () => {})
+
+    expect(screen.getByTestId('who')).toHaveTextContent('alice')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+  })
+
+  // Codex R2-M1 / Fable F-4: a null read means sign-in got turned off. The
+  // account that was showing goes as soon as the settings say so.
+  it('lets go of the account when a reload finds sign-in turned off', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return Promise.resolve({ data: { id: 1, username: 'alice', email: 'a@test.com', is_admin: true } })
+      return Promise.reject(new Error('Not found'))
+    })
+    function Probe(): ReactElement {
+      const { user, authMode, refreshUser } = useAuth()
+      return (
+        <>
+          <span data-testid="who">{user?.username ?? 'none'}</span>
+          <span data-testid="mode">{authMode}</span>
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('alice'))
+    // Sign-in goes off between the reload's settings read and its user read.
+    let off = false
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings(off ? 'none' : 'local'))
+      if (url === '/auth/me') {
+        off = true
+        return Promise.resolve({ data: null })
+      }
+      return Promise.reject(new Error('Not found'))
+    })
+
+    act(() => screen.getByText('Reload').click())
+
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('none'))
+    expect(screen.getByTestId('mode')).toHaveTextContent('none')
+  })
+
+  // Fable F-3: boot's read can still be out when a form login finishes. Its 401
+  // is about the session before the login, so it can't sign the new one out.
+  it("doesn't sign a fresh login out with boot's late 401", async () => {
+    let rejectBoot: (reason: unknown) => void = () => {}
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve(settings('local'))
+      if (url === '/auth/me') return new Promise((_, reject) => (rejectBoot = reject))
+      return Promise.reject(new Error('Not found'))
+    })
+    renderWithQueryClient(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
+    const bootRejecter = rejectBoot
+    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    vi.mocked(getCSRFToken).mockReturnValue('c')
+    mockedApi.get.mockImplementation((url: string) =>
+      url === '/auth/me'
+        ? Promise.resolve({ data: { id: 3, username: 'carol', is_admin: false } })
+        : Promise.resolve(settings('local'))
+    )
+    await act(async () => {
+      screen.getByText('Login').click()
+    })
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('carol'))
+
+    await act(async () => {
+      bootRejecter({ response: { status: 401 } })
+    })
+
+    expect(screen.getByTestId('username')).toHaveTextContent('carol')
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
+  })
+})
+
+describe('AuthContext applySaved', () => {
+  function Applier({ saved }: { saved: { id: number; username: string; email: string } }): ReactElement {
+    const { user, applySaved } = useAuth()
+    return (
+      <div>
+        <span data-testid="username">{user?.username ?? 'none'}</span>
+        <span data-testid="email">{user?.email ?? 'none'}</span>
+        <button onClick={() => applySaved(saved as Parameters<typeof applySaved>[0], 'username')}>Apply</button>
+      </div>
+    )
+  }
+  const signedInAs = (id: number, username: string): void => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+      if (url === '/auth/me') return Promise.resolve({ data: { id, username, email: 'u@test.com', is_admin: false } })
+      return Promise.reject(new Error('Not found'))
+    })
+  }
+
+  it("takes the saved field when it's the same account, and only that field", async () => {
+    signedInAs(1, 'before')
+    renderWithQueryClient(
+      <AuthProvider>
+        <Applier saved={{ id: 1, username: 'after', email: 'older@test.com' }} />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+    act(() => screen.getByText('Apply').click())
+    expect(screen.getByTestId('username')).toHaveTextContent('after')
+    expect(screen.getByTestId('email')).toHaveTextContent('u@test.com')
+  })
+
+  it('leaves another account, or nobody, alone', async () => {
+    signedInAs(1, 'before')
+    renderWithQueryClient(
+      <AuthProvider>
+        <Applier saved={{ id: 2, username: 'someone else', email: 'x@test.com' }} />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+    act(() => screen.getByText('Apply').click())
+    expect(screen.getByTestId('username')).toHaveTextContent('before')
+  })
+
+  // #332 review R3-M1: a reload that went out before a save can answer after it,
+  // with what the server held before the save. It mustn't put the old value back.
+  describe('a reload that answers after a save', () => {
+    function Reloader({ saved }: { saved: { id: number; username: string; email: string } }): ReactElement {
+      const { refreshUser } = useAuth()
+      return (
+        <>
+          <Applier saved={saved} />
+          <button onClick={() => void refreshUser()}>Reload</button>
+        </>
+      )
+    }
+    const meCalls = (): number => mockedApi.get.mock.calls.filter((call: unknown[]) => call[0] === '/auth/me').length
+
+    it('keeps the saved field when the reload went out before the save', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+
+      act(() => screen.getByText('Apply').click())
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
+      await act(async () => {
+        answerStale({ data: { id: 1, username: 'before', email: 'stale@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
+      // The rest of the reload still lands.
+      expect(screen.getByTestId('email')).toHaveTextContent('stale@test.com')
+    })
+
+    it("doesn't put one account's save on another account the reload came back as", async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+
+      act(() => screen.getByText('Apply').click())
+      await act(async () => {
+        answerStale({ data: { id: 2, username: 'someone else', email: 'x@test.com', is_admin: false } })
+      })
+
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('someone else'))
+    })
+
+    it('takes what the server says from a reload that went out after the save', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      act(() => screen.getByText('Apply').click())
+      signedInAs(1, 'changed elsewhere')
+      act(() => screen.getByText('Reload').click())
+
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere'))
+    })
+
+    // #332 review R1-M1: reloads answer in any order, and an older one that lands
+    // after a newer one has nothing newer to say, saved field or not.
+    it('drops a reload that answers after a newer one already did', async () => {
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      const answers: ((value: unknown) => void)[] = []
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => answers.push(resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+      act(() => screen.getByText('Apply').click())
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 2))
+
+      await act(async () => {
+        answers[1]({ data: { id: 1, username: 'changed elsewhere', email: 'u@test.com', is_admin: false } })
+      })
+      expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere')
+      await act(async () => {
+        answers[0]({ data: { id: 1, username: 'before', email: 'u@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('changed elsewhere')
+    })
+
+    // #332 review R1-M2: a save from the account before this one can land late.
+    // It mustn't push this account's own save out of the way.
+    it("keeps this account's save when a late save from another account lands", async () => {
+      function TwoAccounts(): ReactElement {
+        const { applySaved } = useAuth()
+        return (
+          <>
+            <Reloader saved={{ id: 1, username: 'after', email: 'u@test.com' }} />
+            <button
+              onClick={() =>
+                applySaved({ id: 2, username: 'theirs', email: 'x@test.com' } as Parameters<typeof applySaved>[0], 'username')
+              }
+            >
+              Late
+            </button>
+          </>
+        )
+      }
+      signedInAs(1, 'before')
+      renderWithQueryClient(
+        <AuthProvider>
+          <TwoAccounts />
+        </AuthProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('before'))
+      let answerStale: (value: unknown) => void = () => {}
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/settings/public') return Promise.resolve({ data: { settings: [{ key: 'auth_mode', value: 'local' }] } })
+        if (url === '/auth/me') return new Promise((resolve) => (answerStale = resolve))
+        return Promise.reject(new Error('Not found'))
+      })
+      const before = meCalls()
+      act(() => screen.getByText('Reload').click())
+      await waitFor(() => expect(meCalls()).toBe(before + 1))
+      act(() => screen.getByText('Apply').click())
+      act(() => screen.getByText('Late').click())
+      await act(async () => {
+        answerStale({ data: { id: 1, username: 'before', email: 'u@test.com', is_admin: false } })
+      })
+
+      expect(screen.getByTestId('username')).toHaveTextContent('after')
+    })
   })
 })
 
@@ -797,10 +1224,11 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     void client.fetchQuery({ ...publicSettingsQuery, staleTime: 0 }).catch(() => {})
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...then a refresh reads the new ones and lands first.
-    answers.push({ rows: NEW })
+    // ...then a refresh reads the new ones and lands first. The mode moved, so
+    // the load it starts takes its own look before acting (#332).
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
     await act(async () => {
@@ -820,10 +1248,11 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     screen.getByText('reload user').click()
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...then a refresh reads the new ones and lands first.
-    answers.push({ rows: NEW })
+    // ...then a refresh reads the new ones and lands first. The mode moved, so
+    // the load it starts takes its own look before acting (#332).
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
     await act(async () => {
@@ -834,7 +1263,9 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     expect(meCalls()).toBeGreaterThan(0)
   })
 
-  it('a refreshUser that joins a read older than the last refresh keeps the refresh\'s answer', async () => {
+  // #332: a reload used to join whatever read was out, which could predate a
+  // login. It asks for itself now, and the older read still can't undo it.
+  it("a refreshUser after a refresh asks for itself, and an older read can't undo either", async () => {
     const { client } = await bootOnOld()
 
     // Some page's read goes out with the old settings and stays out...
@@ -843,16 +1274,17 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     void client.fetchQuery({ ...publicSettingsQuery, staleTime: 0 }).catch(() => {})
     await waitFor(() => expect(publicCalls()).toBe(2))
 
-    // ...a refresh reads the new ones and lands...
-    answers.push({ rows: NEW })
+    // ...a refresh reads the new ones and lands, and its load looks again...
+    answers.push({ rows: NEW }, { rows: NEW })
     screen.getByText('refresh settings').click()
-    await waitFor(() => expect(publicCalls()).toBe(3))
+    await waitFor(() => expect(publicCalls()).toBe(4))
     await settle()
 
-    // ...then refreshUser's fetchQuery joins that older read instead of asking.
+    // ...then refreshUser sends its own read instead of joining that older one.
+    answers.push({ rows: NEW })
     screen.getByText('reload user').click()
+    await waitFor(() => expect(publicCalls()).toBe(5))
     await settle()
-    expect(publicCalls()).toBe(3)
 
     await act(async () => {
       older.held?.release()
@@ -886,8 +1318,9 @@ describe('AuthContext reconciles from the freshest public settings', () => {
     screen.getByText('reload user').click()
     await waitFor(() => expect(meCalls()).toBe(2))
 
-    // ...a refresh finds sign-in off and drops the user...
-    answers.push({ rows: OLD })
+    // ...a refresh finds sign-in off and drops the user (the refresh's read,
+    // then the load's own look before it acts)...
+    answers.push({ rows: OLD }, { rows: OLD })
     screen.getByText('refresh settings').click()
     await waitFor(() =>
       expect(screen.getByTestId('state')).toHaveTextContent('none|none|America/Chicago|US'),
@@ -971,7 +1404,7 @@ describe('AuthContext claims the offline copies before anyone sees the user', ()
         <Probe />
       </AuthProvider>,
     )
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me'))
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
     expect(localStorage.getItem('vehicle-cache-V1')).toBe('{"owner":1}')
 
     mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
@@ -1106,6 +1539,8 @@ describe('AuthContext keeps one account from landing on another', () => {
 
   it('a refresh whose claim is still out when logout lands signs nobody back in', async () => {
     await bootAsAlice()
+    // An older worker in charge, so the claims sweep its cached answers.
+    vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(false)
     const sweeps: (() => void)[] = []
     vi.stubGlobal('caches', {
       keys: (): Promise<string[]> => new Promise((resolve) => sweeps.push(() => resolve([]))),
@@ -1203,6 +1638,8 @@ describe('AuthContext keeps one account from landing on another', () => {
   })
 
   it("a sign-in-off load that lands after sign-in came back on doesn't drop the user", async () => {
+    // An older worker in charge, so the claims sweep its cached answers.
+    vi.mocked(controllerKeepsNoAccountData).mockResolvedValue(false)
     // Each claim's cache sweep waits on its own answer, so the order can be picked.
     const sweeps: (() => void)[] = []
     vi.stubGlobal('caches', {

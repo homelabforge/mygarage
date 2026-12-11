@@ -15,10 +15,13 @@ const SW_VERSION = SW_URL.searchParams.get('v') || 'dev';
 const CACHE_NAME = `mygarage-static-${SW_VERSION}`;
 const RUNTIME_CACHE = `mygarage-runtime-${SW_VERSION}`;
 const OFFLINE_URL = SCOPE + 'offline.html';
-const PREFETCH_URLS = [
-  SCOPE + 'api/vehicles?limit=25',
-  SCOPE + 'api/dashboard',
-];
+// Any api path segment counts, read after this scope's prefix so an app mounted
+// at /api/ keeps its assets. An app moved between / and a sub-path on the same
+// version shares cache names with the old install, so its answers count too (#332).
+const isApiPath = (pathname) => {
+  const rest = pathname.startsWith(SCOPE) ? pathname.slice(SCOPE.length) : pathname;
+  return /(^|\/)api(\/|$)/.test(rest);
+};
 
 // Replaced at build time by the mygarage-sw-font-assets Vite plugin.
 const FONT_ASSETS = /*__FONT_ASSETS__*/[];
@@ -61,20 +64,6 @@ self.addEventListener('install', (event) => {
           }
         })
       );
-
-      const runtimeCache = await caches.open(RUNTIME_CACHE);
-      await Promise.all(
-        PREFETCH_URLS.map(async (url) => {
-          try {
-            const response = await fetch(url);
-            if (response && response.ok) {
-              await runtimeCache.put(url, response.clone());
-            }
-          } catch (error) {
-            console.warn('[PWA] Prefetch skipped:', url, error);
-          }
-        })
-      );
     })()
   );
   self.skipWaiting();
@@ -83,13 +72,23 @@ self.addEventListener('install', (event) => {
 // Activate event - clean up old caches
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
+    (async () => {
+      const cacheNames = await caches.keys();
+      await Promise.all(
         cacheNames
           .filter((name) => name !== CACHE_NAME && name !== RUNTIME_CACHE)
           .map((name) => caches.delete(name))
       );
-    })
+      // Local builds share a version, so this can be the same runtime cache an
+      // older worker filed account answers in. Those go; shell and locales stay.
+      const runtimeCache = await caches.open(RUNTIME_CACHE);
+      const requests = await runtimeCache.keys();
+      await Promise.all(
+        requests
+          .filter((request) => isApiPath(new URL(request.url).pathname))
+          .map((request) => runtimeCache.delete(request))
+      );
+    })()
   );
   self.clients.claim();
 });
@@ -164,69 +163,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // API requests - network first, cache fallback.
-  //
-  // We deliberately do NOT cache:
-  //   - Photos/attachments/documents/backup downloads: large binary bodies.
-  //     `response.clone()` tees the underlying stream, so the response to
-  //     the browser cannot drain faster than the slowest reader — once we
-  //     dispatch a cache.put() of a multi-MB blob, the user's image fetch
-  //     stalls behind the CacheStorage write. Browser caches these fine
-  //     on its own.
-  //   - Realtime polling endpoints (livelink/mqtt status): each response is
-  //     stale within seconds, so caching just thrashes IndexedDB.
-  if (url.pathname.startsWith(SCOPE + 'api/')) {
-    const shouldCache = !(
-      url.pathname.includes('/photos/') ||
-      url.pathname.includes('/attachments/') ||
-      url.pathname.includes('/documents/') ||
-      url.pathname.startsWith(SCOPE + 'api/backup/download/') ||
-      url.pathname.endsWith('/livelink/status') ||
-      url.pathname.endsWith('/mqtt/status') ||
-      // Per-session, auth-scoped vehicle list for Quick Entry. Caching it let a
-      // stale/empty result survive across logins and get served on a cold-launch
-      // network hiccup, showing "No vehicles" for an account that has them
-      // (#114). Always fetch it fresh; the app handles the offline error itself.
-      url.pathname.endsWith('/quick-entry/vehicles') ||
-      // What the household typed on service lines (#320). Same story: no VIN in
-      // the URL and scoped to who's signed in, so a cached copy could be handed
-      // to the next person on a network blip, a revoked share included. With a
-      // trailing slash too: the server redirects it to the same answer.
-      url.pathname.replace(/\/$/, '') === SCOPE + 'api/service-descriptions' ||
-      // A cached /auth/me is somebody's identity. On a network blip it got
-      // handed to whoever signed in next, so auth answers never go in here.
-      url.pathname.startsWith(SCOPE + 'api/auth/')
-    );
-
+  // API requests - network only, never a cached copy (#332). The server answers
+  // for whoever owns the browser's cookie, not whoever this tab shows, so a
+  // copy kept here could go to the next person on a network blip. Pages that
+  // work offline keep their own copies, filed by account.
+  if (isApiPath(url.pathname)) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (shouldCache && response.ok) {
-            const responseClone = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        })
-        .catch(() => {
-          // Return cached version if offline. Never for a path we don't cache: an
-          // older worker may have put one there before it was left out.
-          const cachedCopy = shouldCache ? caches.match(request) : Promise.resolve(undefined);
-          return cachedCopy.then((cached) => {
-            if (cached) {
-              return cached;
-            }
-            // Return offline fallback for API
-            return new Response(
-              JSON.stringify({ error: 'Offline - data unavailable' }),
-              {
-                headers: { 'Content-Type': 'application/json' },
-                status: 503,
-              }
-            );
-          });
-        })
+      fetch(request).catch(
+        () =>
+          new Response(JSON.stringify({ error: 'Offline - data unavailable' }), {
+            headers: { 'Content-Type': 'application/json' },
+            status: 503,
+          })
+      )
     );
     return;
   }
@@ -240,6 +189,8 @@ self.addEventListener('fetch', (event) => {
   // with no diagnostic. Three attempts with exponential backoff cover a
   // normal restart; after that, we let the real network error surface so
   // the browser shows it in DevTools instead of swallowing it.
+  // This matches across every cache, which is fine now: nothing under /api/
+  // gets here or is cached anywhere, and activate purges what older workers left.
   event.respondWith(
     caches.match(request).then(async (cached) => {
       if (cached) {
@@ -281,6 +232,12 @@ self.addEventListener('message', (event) => {
 
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+
+  // The page asks before it trusts this worker to keep no account data. An
+  // older worker never answers, so the page treats it as one that does (#332).
+  if (event.data && event.data.type === 'MYGARAGE_CAPABILITIES' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ accountData: false });
   }
 
   // Proactively cache all translation files for a language

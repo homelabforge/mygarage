@@ -4,6 +4,7 @@ import { getActiveLocale } from '../../constants/i18n'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../../utils/dateUtils'
 import { formatHours } from '../../utils/hoursFormat'
+import { cachedNumberFormat } from '../../utils/numberFormatCache'
 import { num } from '../../utils/wireNumber'
 import type { BrakeAxleName, BrakeCorner, BrakeOverview, BrakePosition, BrakeType } from '../../types/brake'
 import type { Tone } from '../ui'
@@ -13,7 +14,8 @@ import type { Tone } from '../ui'
  * pad gauges and the MIN TH stamped on a rotor read in mm.
  */
 export function formatMm(value: number | string): string {
-  const shown = new Intl.NumberFormat(getActiveLocale(), {
+  const locale = getActiveLocale()
+  const shown = cachedNumberFormat(`${locale}|mm`, locale, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 2,
   }).format(Number(value))

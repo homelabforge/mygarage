@@ -489,6 +489,9 @@ def test_sqlite_the_repair_is_a_no_op(tmp_path: Path) -> None:
 # --- end to end under the +05:30 sidecar ------------------------------------------
 
 #: Values for NOT NULL columns a type-based guess gets wrong (CHECKs and the like).
+#: Unlisted columns 3.9.0 left to the server default that carry `default=utc_now` now.
+_SERVER_STAMPED_IN_390: dict[str, list[str]] = {"users": ["updated_at"]}
+
 _OVERRIDES: dict[str, dict[str, Any]] = {
     "attachments": {"record_type": "service"},
     "brake_axles": {"brake_type": "disc", "axle": "front"},
@@ -540,12 +543,16 @@ def _seed(conn: Connection, table: Table, seeded: dict[str, dict[str, Any]]) -> 
     """Insert one row into `table` (and its required parents first); return the row.
 
     Every listed stamp is `now()`, in the session's zone, as 3.9.0's server defaults
-    and onupdates wrote them. That includes the two that gained `default=utc_now`
-    after 3.9.0, which a plain insert would fill in UTC.
+    and onupdates wrote them. That includes the ones that gained `default=utc_now`
+    after 3.9.0, which a plain insert would fill in UTC. users.updated_at isn't
+    listed (it's MIXED), but 3.9.0 stamped it the same way, so it's seeded that way too.
     """
     if table.name in seeded:
         return seeded[table.name]
     values: dict[str, Any] = {column: functions.now() for column in _R4.get(table.name, [])}
+    values.update(
+        {column: functions.now() for column in _SERVER_STAMPED_IN_390.get(table.name, [])}
+    )
     for column in table.columns:
         if column.name in values:
             continue

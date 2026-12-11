@@ -6,15 +6,18 @@ import { toast } from 'sonner'
 import { useUpdateTireReading } from '../../hooks/queries/useTires'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
 import type { Tire, TirePosition, TireReading } from '../../types/tire'
 import { formatDateForDisplay } from '../../utils/dateUtils'
+import { toInputText, toReadersNotation } from '../../utils/decimalInput'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTreadField } from '../../utils/treadEntry'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../../utils/unitFormat'
 import { num } from '../../utils/wireNumber'
 import { Button, Drawer, Field, Input, NumberInput } from '../ui'
-import MountEventFields, { type OdometerFieldValue } from './MountEventFields'
+import MountEventFields from './MountEventFields'
+import type { OdometerFieldValue } from '../../utils/odometerField'
 import TreadField from './TreadField'
 import { withUnitSession } from '../../contexts/UnitSession'
 
@@ -75,13 +78,21 @@ function ReadingEditor({
     return {
       recorded_at: reading.recorded_at,
       odometer_km: { typed: odometer.display, origin: odometer },
-      engine_hours: reading.engine_hours != null ? Number(reading.engine_hours).toFixed(1) : '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
+      engine_hours: reading.engine_hours != null ? toInputText(Number(reading.engine_hours), 1) : '',
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
       notes: reading.notes ?? '',
       origins: { tread_depth_mm: tread, pressure_kpa: pressure },
     }
   })
+  // A refresh where the vehicle stops tracking distance or hours hides those boxes, not their text.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      odometer_km: { ...prev.odometer_km, typed: move(prev.odometer_km.typed) },
+      engine_hours: move(prev.engine_hours),
+    }))
+  )
 
   const save = (): void => {
     if (form.recorded_at === '') {

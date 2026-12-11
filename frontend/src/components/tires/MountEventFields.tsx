@@ -5,28 +5,11 @@ import { useNearestHours } from '../../hooks/queries/useHoursRecords'
 import { useNearestOdometer } from '../../hooks/queries/useOdometerRecords'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { formatDateForDisplay } from '../../utils/dateUtils'
+import { toInputText } from '../../utils/decimalInput'
 import { formatHours } from '../../utils/hoursFormat'
-import { seedUnitField, type UnitFieldOrigin } from '../../utils/unitFormat'
+import { seedUnitField } from '../../utils/unitFormat'
+import type { OdometerFieldValue } from '../../utils/odometerField'
 import { Button, Field, Input, NumberInput } from '../ui'
-
-/**
- * An odometer as typed, with the canonical value it was seeded from.
- *
- * A single value rather than a typed string plus a sibling origin: keeping
- * them in one object means a reset can never clear one and forget the other,
- * and typing can never drop the origin it has to keep carrying forward. See
- * `utils/unitFormat.ts` for what the origin is for.
- */
-export interface OdometerFieldValue {
-  typed: string
-  origin: UnitFieldOrigin
-}
-
-/** A blank odometer field, with no canonical origin to preserve. */
-export const EMPTY_ODOMETER: OdometerFieldValue = {
-  typed: '',
-  origin: { canonical: null, display: '' },
-}
 
 interface MountEventFieldsProps {
   vin: string
@@ -245,7 +228,7 @@ function HoursField({ vin, idPrefix, date, hint, hours, onChange }: HoursFieldPr
             size="sm"
             variant="ghost"
             aria-label={t('tireList.suggestionUseHours', { hours: shown })}
-            onClick={() => onChange(Number(reading.engine_hours).toFixed(1))}
+            onClick={() => onChange(toInputText(Number(reading.engine_hours), 1))}
           >
             {t('tireList.suggestionUse')}
           </Button>

@@ -1,7 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
 import axios, { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
-import api, { setApiAuthMode, setAuthStaleHandler, setCSRFToken, shouldRedirectToLogin } from '../api'
+import api, {
+  AUTH_READ,
+  SESSION_WRITE_TIMEOUT_MS,
+  expireSession,
+  getCSRFToken,
+  setApiAuthMode,
+  setAuthStaleHandler,
+  setCSRFToken,
+  shouldRedirectToLogin,
+} from '../api'
 
 // setup.ts stubs axios out; the interceptor cases need the real one. Every
 // request below brings its own adapter, so nothing goes on the wire.
@@ -184,5 +193,129 @@ describe('a stalled CSRF fetch never outlasts the write waiting on it', () => {
       logged.mockRestore()
       noise.mockRestore()
     }
+  })
+})
+
+// #332 auth loader: AuthContext tags its own /auth/me reads and decides what a
+// 401 there means itself (an old read's 401 mustn't sign out a fresh login).
+// Every other 401 still clears the CSRF token and bounces to /login.
+describe('a 401 on a tagged auth read is left to AuthContext', () => {
+  // The interceptor reads pathname and writes href; the stub is a snapshot, so
+  // set both by hand.
+  function onPage(pathname: string): { href: string } {
+    const page = { ...window.location, pathname, href: `http://localhost${pathname}` }
+    vi.stubGlobal('location', page)
+    return page
+  }
+
+  beforeEach(() => {
+    setCSRFToken('T')
+    setApiAuthMode('local')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setApiAuthMode(null)
+    sessionStorage.clear()
+    document.head.querySelector('base')?.remove()
+  })
+
+  it('a tagged 401 keeps the CSRF token and stays put', async () => {
+    const page = onPage('/vehicles')
+
+    const read = api.get('/auth/me', { [AUTH_READ]: true, adapter: answer(401, { detail: 'expired' }) })
+
+    // Pins out the interceptor's 401 branch running on a tagged read.
+    await expect(read).rejects.toMatchObject({ response: { status: 401 } })
+    expect(getCSRFToken()).toBe('T')
+    expect(page.href).toBe('http://localhost/vehicles')
+  })
+
+  it('an untagged 401 still clears the token and goes to /login', async () => {
+    const page = onPage('/vehicles')
+
+    await expect(api.get('/vehicles', { adapter: answer(401, { detail: 'expired' }) })).rejects.toBeInstanceOf(AxiosError)
+
+    expect(getCSRFToken()).toBeNull()
+    expect(page.href).toBe('/login')
+  })
+
+  it.each([
+    ['', '/auth/oidc/success'],
+    ['', '/auth/link-account'],
+    ['/mygarage/', '/mygarage/auth/oidc/success'],
+    ['/mygarage/', '/mygarage/auth/link-account'],
+  ])('an untagged 401 on an SSO page (base %j, %s) does neither', async (base, pathname) => {
+    if (base) setBase(base)
+    const page = onPage(pathname)
+
+    await expect(api.get('/auth/me', { adapter: answer(401, {}) })).rejects.toBeInstanceOf(AxiosError)
+
+    expect(getCSRFToken()).toBe('T')
+    expect(page.href).toBe(`http://localhost${pathname}`)
+  })
+})
+
+describe('expireSession is the 401 policy AuthContext calls itself', () => {
+  function onPage(pathname: string): { href: string } {
+    const page = { ...window.location, pathname, href: `http://localhost${pathname}` }
+    vi.stubGlobal('location', page)
+    return page
+  }
+
+  beforeEach(() => setCSRFToken('T'))
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setApiAuthMode(null)
+    sessionStorage.clear()
+    document.head.querySelector('base')?.remove()
+  })
+
+  it('clears the token and redirects from an app page', () => {
+    setApiAuthMode('local')
+    const page = onPage('/vehicles')
+    expireSession()
+    expect(getCSRFToken()).toBeNull()
+    expect(page.href).toBe('/login')
+  })
+
+  it('redirects under the base path too', () => {
+    setApiAuthMode('oidc')
+    setBase('/mygarage/')
+    const page = onPage('/mygarage/vehicles')
+    expireSession()
+    expect(page.href).toBe('/mygarage/login')
+  })
+
+  it('clears the token but stays on /login, and with auth off (bug #98)', () => {
+    setApiAuthMode('local')
+    const login = onPage('/login')
+    expireSession()
+    expect(getCSRFToken()).toBeNull()
+    expect(login.href).toBe('http://localhost/login')
+
+    setCSRFToken('T')
+    setApiAuthMode('none')
+    const app = onPage('/vehicles')
+    expireSession()
+    expect(getCSRFToken()).toBeNull()
+    expect(app.href).toBe('http://localhost/vehicles')
+  })
+
+  it.each(['/auth/oidc/success', '/auth/link-account'])('does nothing on %s', (pathname) => {
+    setApiAuthMode('oidc')
+    const page = onPage(pathname)
+    expireSession()
+    expect(getCSRFToken()).toBe('T')
+    expect(page.href).toBe(`http://localhost${pathname}`)
+  })
+})
+
+describe('session writes carry their own deadline', () => {
+  it('is 15 seconds', () => {
+    // Login and logout queue behind each other in AuthContext, so neither may
+    // hang the queue forever.
+    expect(SESSION_WRITE_TIMEOUT_MS).toBe(15_000)
   })
 })

@@ -8,7 +8,9 @@ import type { BrakeAxle, BrakeType } from '../../types/brake'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { Button, Chip, Drawer, Field, NumberInput } from '../ui'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
-import { numberFromField } from '../../utils/decimalInput'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
+import { numberFromField, toInputText, toReadersNotation } from '../../utils/decimalInput'
+import { num } from '../../utils/wireNumber'
 import { useBrakeText } from './useBrakeText'
 
 /** What a fresh axle of each type starts from: the server's defaults. No brakes has no figures to set. */
@@ -25,18 +27,25 @@ interface AxleForm {
   limit: string
 }
 
-const seed = (axle: BrakeAxle): AxleForm => ({
-  brake_type: axle.brake_type,
-  min: String(Number(axle.min_thickness_mm)),
-  new: String(Number(axle.new_thickness_mm)),
-  limit:
-    axle.brake_type === 'drum'
-      ? axle.drum_max_mm != null
-        ? String(Number(axle.drum_max_mm))
-        : ''
-      : axle.rotor_min_mm != null
-        ? String(Number(axle.rotor_min_mm))
-        : '',
+/** An axle's stored figures, with the limit its type has (null when there's none). */
+interface Figures {
+  min: number
+  new: number
+  limit: number | null
+}
+
+const figuresOf = (axle: BrakeAxle): Figures => ({
+  min: Number(axle.min_thickness_mm),
+  new: Number(axle.new_thickness_mm),
+  limit: num(axle.brake_type === 'drum' ? axle.drum_max_mm : axle.rotor_min_mm),
+})
+
+/** The form an axle opens with, written the reader's way. */
+const seed = (brakeType: BrakeType, figures: Figures): AxleForm => ({
+  brake_type: brakeType,
+  min: toInputText(figures.min),
+  new: toInputText(figures.new),
+  limit: figures.limit === null ? '' : toInputText(figures.limit),
 })
 
 /* The server's bounds (backend/app/schemas/brake.py), in mm. Each axle is its
@@ -75,11 +84,15 @@ export default function AxleSetupDrawer({
   const text = useBrakeText()
   const update = useUpdateBrakeAxle(vin)
   const refuseUnreadable = useRefuseUnreadableNumbers()
-  /* The axles it opened with, in the server's order, and what each form started
-     from, so Save writes only an axle that changed: an untouched axle keeps
-     having no setup of its own (`configured: false`). */
-  const [opened] = useState(() => axles.map((axle) => ({ axle, seeded: seed(axle) })))
-  const [forms, setForms] = useState<AxleForm[]>(() => opened.map((entry) => entry.seeded))
+  /* The axles it opened with, in the server's order, and the figures each
+     started from, so Save writes only an axle that changed: an untouched axle
+     keeps having no setup of its own (`configured: false`). */
+  const [opened] = useState(() => axles.map((axle) => ({ axle, figures: figuresOf(axle) })))
+  const [forms, setForms] = useState<AxleForm[]>(() => opened.map(({ axle, figures }) => seed(axle.brake_type, figures)))
+  // No brakes hides an axle's boxes while their text stays.
+  useMarkCarry((move) =>
+    setForms((prev) => prev.map((form) => ({ ...form, min: move(form.min), new: move(form.new), limit: move(form.limit) })))
+  )
 
   const set = (index: number, next: Partial<AxleForm>): void =>
     setForms((prev) => prev.map((form, i) => (i === index ? { ...form, ...next } : form)))
@@ -90,21 +103,24 @@ export default function AxleSetupDrawer({
   const changeType = (index: number, type: BrakeType): void => {
     if (forms[index].brake_type === type) return
     if (type === 'none') {
-      const { min, new: fresh } = opened[index].seeded
-      set(index, { brake_type: 'none', min, new: fresh, limit: '' })
+      const { figures } = opened[index]
+      set(index, { brake_type: 'none', min: toInputText(figures.min), new: toInputText(figures.new), limit: '' })
       return
     }
-    set(index, { brake_type: type, ...DEFAULTS[type], limit: '' })
+    const { min, new: fresh } = DEFAULTS[type]
+    set(index, { brake_type: type, min: toReadersNotation(min), new: toReadersNotation(fresh), limit: '' })
   }
 
+  /* Against the stored numbers, so a box a Number format switch moved to the
+     other notation isn't an edit. */
   const changed = (index: number): boolean => {
     const a = forms[index]
-    const b = opened[index].seeded
+    const { axle, figures } = opened[index]
     return (
-      a.brake_type !== b.brake_type ||
-      mm(a.min) !== mm(b.min) ||
-      mm(a.new) !== mm(b.new) ||
-      mm(a.limit) !== mm(b.limit)
+      a.brake_type !== axle.brake_type ||
+      mm(a.min) !== figures.min ||
+      mm(a.new) !== figures.new ||
+      mm(a.limit) !== figures.limit
     )
   }
 

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '../../__tests__/test-utils'
 import userEvent from '@testing-library/user-event'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const apiGet = vi.fn()
 const apiPost = vi.fn()
@@ -696,5 +697,51 @@ describe('WindowStickerUpload upload: a lost answer still reloads', () => {
     await user.click(screen.getByRole('button', { name: 'windowSticker.misc.cancel' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledWith(false)
+  })
+})
+
+// #332: the review's numbers show the reader's way and are compared as amounts,
+// so an untouched one stays out of the PATCH (and out of the money check).
+describe('WindowStickerUpload review under a comma', () => {
+  beforeEach(() => setActiveDecimalSeparator('comma'))
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('shows money and economy with a comma, and an untouched save sends nothing', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    const onSuccess = vi.fn()
+    render(<WindowStickerUpload vin="V1" onSuccess={onSuccess} onClose={vi.fn()} />)
+    await reachReview(user)
+    expect(screen.getByLabelText('detail.misc.basePrice ($)')).toHaveValue('30000,00')
+    expect((screen.getByLabelText('detail.misc.city') as HTMLInputElement).value).toContain(',')
+    await save(user)
+    await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1), { timeout: 2000 })
+    expect(apiPatch).not.toHaveBeenCalled()
+  })
+
+  it('an untouched legacy negative price is not this save\'s business', async () => {
+    apiPost.mockResolvedValue({ data: { ...extracted, msrp_options: '-5.00' } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await reachReview(user)
+    await user.clear(screen.getByLabelText('detail.misc.exteriorColor'))
+    await save(user)
+    const body = await patched()
+    expect(body).toEqual({ exterior_color: null })
+  })
+
+  it('a price typed the comma way posts that amount', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await reachReview(user)
+    const base = screen.getByLabelText('detail.misc.basePrice ($)')
+    await user.clear(base)
+    await user.type(base, '31000,50')
+    await save(user)
+    const body = await patched()
+    expect(body).toEqual({ msrp_base: 31000.5 })
   })
 })

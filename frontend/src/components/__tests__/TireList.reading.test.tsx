@@ -2,8 +2,9 @@
  * Log Reading takes notes like the history editor does (TR L-5): trimmed on
  * the way out, blank sends null, and a reopened drawer starts empty.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const useTiresMock = vi.fn()
 const writeMock = vi.fn()
@@ -85,16 +86,17 @@ const list = (tires: unknown[], flags: Record<string, unknown> = {}) =>
 const dialog = () => within(screen.getByRole('dialog'))
 const field = (id: string) => document.getElementById(id) as HTMLInputElement
 
+const addReading = vi.fn()
+beforeEach(() => {
+  addReading.mockReset()
+  toastError.mockReset()
+  writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
+  useUpdateTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
+})
+
 describe('Log Reading notes (TR L-5)', () => {
-  const addReading = vi.fn()
-  beforeEach(() => {
-    addReading.mockReset()
-    toastError.mockReset()
-    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
-    useUpdateTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
-  })
 
   const openAndFill = () => {
     fireEvent.click(screen.getByText('tireList.addReading'))
@@ -133,5 +135,47 @@ describe('Log Reading notes (TR L-5)', () => {
     fireEvent.click(dialog().getByText('common:cancel'))
     fireEvent.click(screen.getByText('tireList.addReading'))
     expect(field('reading-notes').value).toBe('')
+  })
+})
+
+// #332: a Number format switch hands each box its text in the new notation, and
+// both changes have to land even though they come before a re-render.
+describe('Log Reading on a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('typed pressure "32.125" and odometer "12.345" both move to comma notation and keep their numbers', () => {
+    list([tire(1, 'FL')])
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.addReading'))
+    fireEvent.change(field('reading-pressure'), { target: { value: '32.125' } })
+    fireEvent.change(field('reading-odo'), { target: { value: '12.345' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(field('reading-pressure').value).toBe('32,125')
+    expect(field('reading-odo').value).toBe('12,345')
+    fireEvent.click(dialog().getByText('common:save'))
+    expect(toastError).not.toHaveBeenCalled()
+    const sent = addReading.mock.calls[0][0]
+    expect(sent.pressure_kpa).toBeCloseTo(32.125 * 6.894757, 1)
+    expect(sent.odometer_km).toBeCloseTo(12.345 * 1.609344, 2)
+  })
+
+  it('Add Tire: typed pressure "32.125" and mount odometer "12.345" both move to comma notation', () => {
+    // Three corners taken, so the form opens on the free one and shows its mount odometer.
+    list([tire(1, 'FL'), tire(2, 'FR'), tire(3, 'RL')])
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.add'))
+    fireEvent.change(field('tire-pressure'), { target: { value: '32.125' } })
+    fireEvent.change(field('tire-mount-odometer'), { target: { value: '12.345' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(field('tire-pressure').value).toBe('32,125')
+    expect(field('tire-mount-odometer').value).toBe('12,345')
   })
 })

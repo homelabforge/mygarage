@@ -46,6 +46,7 @@ import { useQuickEntryVehicles } from '../../hooks/queries/useQuickEntryVehicles
 import { vehicleLabel } from '../../utils/vehicleLabel'
 import { formatDateForInput } from '../../utils/dateUtils'
 import { formatCurrency } from '../../utils/formatUtils'
+import { readNumber } from '../../utils/decimalSafe'
 import { useCurrencyPreference } from '../../hooks/useCurrencyPreference'
 import { applyServerErrors } from '../../utils/apiFormErrors'
 import { actionErrorMessage } from '../../utils/httpErrorHandler'
@@ -208,16 +209,12 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
   // What an untouched share input will resolve to, mirrored from the backend's
   // rule so the placeholder tells the truth: the premium, less every explicit
   // share, split evenly across the vehicles with no share of their own.
-  const premium = typeof watchedPremium === 'number' ? watchedPremium : Number(watchedPremium)
-  const explicit = (watchedVehicles ?? []).map((vehicle) => {
-    const share = vehicle?.premium_share as unknown
-    if (share === undefined || share === null || share === '') return null
-    const parsed = typeof share === 'number' ? share : Number(String(share).replace(',', '.'))
-    return Number.isFinite(parsed) ? parsed : null
-  })
+  // readNumber, since unreadable text in either box is a Symbol and Number() throws on it.
+  const premium = readNumber(watchedPremium) ?? Number.NaN
+  const explicit = (watchedVehicles ?? []).map((vehicle) => readNumber(vehicle?.premium_share) ?? null)
   const allocated = explicit.reduce<number>((sum, share) => sum + (share ?? 0), 0)
   const unsetCount = explicit.filter((share) => share === null).length
-  const hasPremium = Number.isFinite(premium) && watchedPremium !== undefined && watchedPremium !== null
+  const hasPremium = Number.isFinite(premium)
   const remainderCents = Math.round(Math.max(premium - allocated, 0) * 100)
   const evenSplit =
     hasPremium && unsetCount > 0 ? Math.floor(remainderCents / unsetCount) / 100 : null

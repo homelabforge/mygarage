@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NumberInput } from '@/components/ui'
-import { getActiveLocale } from '@/constants/i18n'
-import { parseDecimalInput } from '@/utils/decimalInput'
+import { getActiveDecimalMark } from '@/constants/i18n'
+import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
+import { formatNumber } from '@/utils/unitFormat'
 
 interface SettingNumberInputProps {
   id: string
@@ -63,20 +64,18 @@ export function SettingNumberInput({
     setTyped(null)
   }
 
-  const locale = getActiveLocale()
   const stored = storedNumber(value)
-  const text =
-    typed ?? (stored === null ? value : new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 20 }).format(stored))
-  const parsed = typed === null ? null : parseDecimalInput(typed, locale)
+  // The stored value shows with the reader's decimal mark, the one they type.
+  const text = typed ?? (stored === null ? value : toInputText(stored))
+  const parsed = typed === null ? null : parseDecimalInput(typed, getActiveDecimalMark())
   const reading = typed === null ? stored : parsed?.kind === 'value' ? parsed.value : null
   const n =
     reading !== null && (!integer || Number.isInteger(reading)) && reading >= min && reading <= max ? reading : null
 
-  const format = (x: number): string => new Intl.NumberFormat(locale).format(x)
   // A switched-off setting isn't in play, so it doesn't nag or hold up a save.
   const invalid = !disabled && n === null
   const error = invalid
-    ? t(integer ? 'numberField.wholeBetween' : 'numberField.between', { min: format(min), max: format(max) })
+    ? t(integer ? 'numberField.wholeBetween' : 'numberField.between', { min: formatNumber(min), max: formatNumber(max) })
     : undefined
   const errorId = `${id}-error`
 

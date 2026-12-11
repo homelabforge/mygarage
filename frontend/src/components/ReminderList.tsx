@@ -47,6 +47,7 @@ import { useUnitFormat } from '../hooks/useUnitFormat'
 import { getUsageTracking } from '../utils/usageTracking'
 import { packDisplayName } from '../utils/reminderPacks'
 import { Button, IconButton, Card, Chip, Mono, EmptyState, ProgressMeter, Select, useConfirm, type ProgressMeterTone } from './ui'
+import { formatAtPrecision } from '@/utils/numberFormat'
 
 interface ReminderListProps {
   /** The parent already holds it (G5a-10). */
@@ -198,7 +199,7 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
       reminder.anchor_odometer_km != null
         ? u.distance.format(Number(reminder.anchor_odometer_km))
         : reminder.anchor_hours != null
-          ? t('reminderList.dueAtHours', { n: Number(reminder.anchor_hours).toFixed(1) })
+          ? t('reminderList.dueAtHours', { n: formatAtPrecision(Number(reminder.anchor_hours), 1) })
           : null
     if (reminder.anchor_kind === 'baseline') {
       return t('reminderList.countingFrom', { date: formatDate(reminder.anchor_date), reading: reading ?? '' })
@@ -241,7 +242,7 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
       case 'hours': {
         if (reminder.hours_until_due == null) return null
         const hours = Number(reminder.hours_until_due)
-        const n = Math.abs(hours).toFixed(1)
+        const n = formatAtPrecision(Math.abs(hours), 1)
         return hours < 0 ? t('reminderList.hoursOver', { n }) : t('reminderList.hoursLeft', { n })
       }
       case 'date': {
@@ -462,7 +463,7 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
                         {reminder.due_hours && (
                           <span className="text-xs text-text-mute">
                             <Mono size="xs" tone="muted">
-                              {t('reminderList.dueAtHours', { n: Number(reminder.due_hours).toFixed(1) })}
+                              {t('reminderList.dueAtHours', { n: formatAtPrecision(Number(reminder.due_hours), 1) })}
                             </Mono>
                           </span>
                         )}

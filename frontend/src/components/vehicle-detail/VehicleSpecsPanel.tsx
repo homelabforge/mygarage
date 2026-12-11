@@ -7,8 +7,8 @@ import FormModalWrapper from '../FormModalWrapper'
 import EditableCard from './EditableCard'
 import vehicleService from '../../services/vehicleService'
 import { emptyToNull, str } from '../../utils/formUtils'
-import { parseDecimalInput } from '../../utils/decimalInput'
-import { getActiveLocale } from '@/constants/i18n'
+import { parseDecimalInput, toReadersNotation } from '../../utils/decimalInput'
+import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
 import {
   seedUnitField,
   unitFieldUnchanged,
@@ -53,7 +53,7 @@ type SpecForm = {
 }
 
 /**
- * Read a unit-bearing field back into canonical storage, locale-aware.
+ * Read a unit-bearing field back into canonical storage, in the reader's decimal mark.
  *
  * The locale-aware sibling of `canonicalFromUnitField`, which this form cannot
  * use: its numeric controls are `NumberInput`, which renders `type="text"` with
@@ -70,10 +70,10 @@ function readUnitField(
   typed: string,
   origin: UnitFieldOrigin,
   quantity: QuantityFormat,
-  locale: string
+  mark: DecimalMark
 ): { ok: true; value: number | null } | { ok: false } {
   if (unitFieldUnchanged(typed, origin)) return { ok: true, value: origin.canonical }
-  const parsed = parseDecimalInput(typed, locale)
+  const parsed = parseDecimalInput(typed, mark)
   if (parsed.kind === 'invalid') return { ok: false }
   if (parsed.kind === 'empty') return { ok: true, value: null }
   return { ok: true, value: quantity.toCanonical(parsed.value) }
@@ -91,10 +91,10 @@ function seedForm(vehicle: Vehicle, u: UnitFormat, oilFormat: QuantityFormat): S
 
   return {
     oil_viscosity: str(vehicle.oil_viscosity),
-    oil_capacity: oil.display,
+    oil_capacity: toReadersNotation(oil.display),
     oil_filter_part_number: str(vehicle.oil_filter_part_number),
     fuel_filter_part_number: str(vehicle.fuel_filter_part_number),
-    lug_nut_torque: torque.display,
+    lug_nut_torque: toReadersNotation(torque.display),
     coolant_type: str(vehicle.coolant_type),
     brake_fluid_type: str(vehicle.brake_fluid_type),
     transmission_fluid_type: str(vehicle.transmission_fluid_type),
@@ -264,13 +264,13 @@ const SpecsEditor = withUnitSession(function SpecsEditor({
   const handleSave = async () => {
     setSaving(true)
     try {
-      const locale = getActiveLocale()
+      const mark = getActiveDecimalMark()
 
       const oil = readUnitField(
         form.oil_capacity,
         form.origins.oil_capacity_liters,
         oilFormat,
-        locale
+        mark
       )
       if (!oil.ok) {
         toast.error(t('detail.specs.oilCapacityInvalid'))
@@ -282,7 +282,7 @@ const SpecsEditor = withUnitSession(function SpecsEditor({
         form.lug_nut_torque,
         form.origins.lug_nut_torque_nm,
         u.torque,
-        locale
+        mark
       )
       if (!torque.ok) {
         toast.error(t('detail.specs.lugTorqueInvalid'))

@@ -17,11 +17,12 @@ import { formatDateForInput } from '../../utils/dateUtils'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField } from '../../utils/unitFormat'
-import { numberFromField } from '../../utils/decimalInput'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from '../tires/MountEventFields'
+import { numberFromField, toInputText } from '../../utils/decimalInput'
+import MountEventFields from '../tires/MountEventFields'
 import { Button, Chip, Drawer, Field, NumberInput, Textarea, Toggle } from '../ui'
 import { useBrakeText } from './useBrakeText'
 import { withUnitSession } from '../../contexts/UnitSession'
+import { movedTexts, useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 
 interface BrakeJobDrawerProps {
   vin: string
@@ -62,8 +63,9 @@ function BrakeJobDrawer({
   // The server's axles in its order, each with a corner to pick.
   const pickable = overview.axles.map((a) => a.axle).filter((axle) => axleCorners(axle).length > 0)
   const [date, setDate] = useState(() => formatDateForInput())
-  const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [hours, setHours] = useState('')
+  // A refresh that finds no braked corner hides these two while their text stays.
+  const [odometer, setOdometer] = useCarriedOdometer()
+  const [hours, setHours] = useCarriedText()
   const [corners, setCorners] = useState<BrakePosition[]>(() =>
     initialCorners.filter((p) => offeredPositions.includes(p))
   )
@@ -71,8 +73,11 @@ function BrakeJobDrawer({
   const [surface, setSurface] = useState<BrakeSurface | null>(null)
   const [notes, setNotes] = useState('')
   const [newThickness, setNewThickness] = useState<Partial<Record<BrakeAxleName, string>>>(() =>
-    Object.fromEntries(pickable.map((axle) => [axle, String(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
+    Object.fromEntries(pickable.map((axle) => [axle, toInputText(Number(axleOf(axle)?.new_thickness_mm ?? 10))]))
   )
+  // The friction toggle and the corner picks hide these boxes while their text stays
+  // here, and so does a refresh that drops an axle, so every axle kept is carried.
+  useMarkCarry((move) => setNewThickness((prev) => movedTexts(prev, move)))
 
   const axles = pickable.filter((axle) => corners.some((position) => AXLE_OF[position] === axle))
   const types = new Set(axles.map((axle) => axleOf(axle)?.brake_type ?? 'disc'))

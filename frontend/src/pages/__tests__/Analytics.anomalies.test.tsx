@@ -66,7 +66,7 @@ vi.mock('../../hooks/useUnitPreference', () => {
 })
 // The reporter's configuration: Polish złoty.
 // The page files its offline copy under the signed-in account.
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, authMode: 'local' }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, authMode: 'local', offlineOwner: '1' }) }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({
   useCurrencyPreference: () => ({ currencyCode: 'PLN', locale: 'pl-PL' }),
 }))

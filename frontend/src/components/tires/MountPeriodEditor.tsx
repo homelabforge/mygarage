@@ -6,13 +6,16 @@ import { toast } from 'sonner'
 import { useUpdateMountPeriod } from '../../hooks/queries/useTires'
 import { useUnitFormat } from '../../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../../hooks/useRefuseUnreadableNumbers'
+import { useMarkCarry } from '../../hooks/useMarkCarry'
 import type { MountedPosition, Tire, TireMountPeriod, TirePosition } from '../../types/tire'
+import { toInputText } from '../../utils/decimalInput'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField, seedUnitField } from '../../utils/unitFormat'
 import { num } from '../../utils/wireNumber'
 import { Button, Drawer, Field, Input } from '../ui'
-import MountEventFields, { type OdometerFieldValue } from './MountEventFields'
+import MountEventFields from './MountEventFields'
+import type { OdometerFieldValue } from '../../utils/odometerField'
 import { withUnitSession } from '../../contexts/UnitSession'
 
 interface MountPeriodEditorProps {
@@ -71,13 +74,23 @@ function MountPeriodEditor({
     return {
       mounted_on: period.mounted_on ?? '',
       mounted_odometer_km: { typed: mount.display, origin: mount },
-      mounted_hours: period.mounted_hours != null ? Number(period.mounted_hours).toFixed(1) : '',
+      mounted_hours: period.mounted_hours != null ? toInputText(Number(period.mounted_hours), 1) : '',
       dismounted_on: period.dismounted_on ?? '',
       dismounted_odometer_km: { typed: dismount.display, origin: dismount },
-      dismounted_hours: period.dismounted_hours != null ? Number(period.dismounted_hours).toFixed(1) : '',
+      dismounted_hours: period.dismounted_hours != null ? toInputText(Number(period.dismounted_hours), 1) : '',
       notes: period.notes ?? '',
     }
   })
+  // A refresh where the vehicle stops tracking distance or hours hides those boxes, not their text.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      mounted_odometer_km: { ...prev.mounted_odometer_km, typed: move(prev.mounted_odometer_km.typed) },
+      mounted_hours: move(prev.mounted_hours),
+      dismounted_odometer_km: { ...prev.dismounted_odometer_km, typed: move(prev.dismounted_odometer_km.typed) },
+      dismounted_hours: move(prev.dismounted_hours),
+    }))
+  )
 
   const odometerLabel = t('tireList.odometerWithUnit', { unit: u.distance.label })
   // The two halves have the same boxes, so a refusal says which half.
@@ -171,14 +184,14 @@ function MountPeriodEditor({
           groupLabel={t('tireList.periodMount')}
           dateLabel={t('tireList.periodMount')}
           date={form.mounted_on}
-          onDateChange={(next) => setForm({ ...form, mounted_on: next })}
+          onDateChange={(next) => setForm((prev) => ({ ...prev, mounted_on: next }))}
           odometerLabel={odometerLabel}
           odometer={form.mounted_odometer_km}
-          onOdometerChange={(next) => setForm({ ...form, mounted_odometer_km: next })}
+          onOdometerChange={(next) => setForm((prev) => ({ ...prev, mounted_odometer_km: next }))}
           tracksDistance={tracksDistance}
           tracksHours={tracksHours}
           hours={form.mounted_hours}
-          onHoursChange={(next) => setForm({ ...form, mounted_hours: next })}
+          onHoursChange={(next) => setForm((prev) => ({ ...prev, mounted_hours: next }))}
         />
         {closed && (
           <MountEventFields
@@ -187,21 +200,21 @@ function MountPeriodEditor({
             groupLabel={t('tireList.periodDismount')}
             dateLabel={t('tireList.periodDismount')}
             date={form.dismounted_on}
-            onDateChange={(next) => setForm({ ...form, dismounted_on: next })}
+            onDateChange={(next) => setForm((prev) => ({ ...prev, dismounted_on: next }))}
             odometerLabel={odometerLabel}
             odometer={form.dismounted_odometer_km}
-            onOdometerChange={(next) => setForm({ ...form, dismounted_odometer_km: next })}
+            onOdometerChange={(next) => setForm((prev) => ({ ...prev, dismounted_odometer_km: next }))}
             tracksDistance={tracksDistance}
             tracksHours={tracksHours}
             hours={form.dismounted_hours}
-            onHoursChange={(next) => setForm({ ...form, dismounted_hours: next })}
+            onHoursChange={(next) => setForm((prev) => ({ ...prev, dismounted_hours: next }))}
           />
         )}
         <Field id="period-notes" label={t('tireList.notes')}>
           <Input
             id="period-notes"
             value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
           />
         </Field>
       </div>

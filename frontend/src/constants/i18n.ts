@@ -3,6 +3,10 @@
  * Adding a language/currency = update both this file and backend/app/constants/i18n.py.
  */
 
+import { localeDecimalMark, setDecimalMarkOverride, type DecimalMark } from '@/utils/numberFormatCache'
+
+export type { DecimalMark }
+
 export interface SupportedLanguage {
   code: string
   name: string
@@ -87,11 +91,80 @@ export function languageToLocale(lang: string): string {
 let activeLocale = 'en-US'
 
 export function setActiveLocale(lang: string): void {
+  const before = getActiveDecimalMark()
   activeLocale = languageToLocale(lang)
+  // With nothing stored the mark follows the language, so a switch can move it.
+  announceMark(before)
 }
 
 export function getActiveLocale(): string {
   return activeLocale
+}
+
+/**
+ * This person's decimal mark (`users.decimal_separator`, #332). Null means the
+ * language's own: a period for English and Malay, a comma for the rest.
+ */
+export type DecimalSeparator = 'period' | 'comma'
+
+const SEPARATOR_MARKS: Record<DecimalSeparator, DecimalMark> = { period: '.', comma: ',' }
+
+/**
+ * Narrow an unvalidated stored value. Anything else reads as "not chosen".
+ *
+ * @param value A stored or transmitted preference, possibly absent.
+ * @returns The preference, or null.
+ */
+export function asDecimalSeparator(value: string | null | undefined): DecimalSeparator | null {
+  return value === 'period' || value === 'comma' ? value : null
+}
+
+let activeDecimalSeparator: DecimalSeparator | null = null
+const markListeners = new Set<(mark: DecimalMark, before: DecimalMark) => void>()
+
+/** The decimal mark numbers are written and read with right now. */
+export function getActiveDecimalMark(): DecimalMark {
+  return activeDecimalSeparator === null
+    ? localeDecimalMark(activeLocale)
+    : SEPARATOR_MARKS[activeDecimalSeparator]
+}
+
+// Tell the listeners if the mark moved. They run after the new mark is in
+// place, so a box re-reading its text sees the new one.
+function announceMark(before: DecimalMark): boolean {
+  const after = getActiveDecimalMark()
+  if (after === before) return false
+  for (const listener of [...markListeners]) listener(after, before)
+  return true
+}
+
+/**
+ * Publish this person's decimal mark to the formatters and the parser (set by
+ * useDecimalSeparatorSync).
+ *
+ * @param separator The stored choice, or null for the language's own.
+ * @returns Whether the mark changed, so the caller knows to re-render. Storing
+ *   the mark the language already writes changes nothing on screen.
+ */
+export function setActiveDecimalSeparator(separator: DecimalSeparator | null): boolean {
+  const before = getActiveDecimalMark()
+  activeDecimalSeparator = separator
+  setDecimalMarkOverride(separator === null ? null : SEPARATOR_MARKS[separator])
+  return announceMark(before)
+}
+
+/**
+ * Hear about every change of the mark, from the setting or from a language
+ * switch. Number boxes use it to move what's in them to the new notation.
+ *
+ * @param listener Called with the new mark and the one it replaced.
+ * @returns A function that stops listening.
+ */
+export function onDecimalMarkChange(listener: (mark: DecimalMark, before: DecimalMark) => void): () => void {
+  markListeners.add(listener)
+  return () => {
+    markListeners.delete(listener)
+  }
 }
 
 /**

@@ -1,6 +1,15 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
 import { hashKey, useQueryClient } from '@tanstack/react-query'
-import api, { setCSRFToken, getCSRFToken, clearCSRFToken, setApiAuthMode, setAuthStaleHandler } from '../services/api'
+import api, {
+  AUTH_READ,
+  SESSION_WRITE_TIMEOUT_MS,
+  clearCSRFToken,
+  expireSession,
+  getCSRFToken,
+  setApiAuthMode,
+  setAuthStaleHandler,
+  setCSRFToken,
+} from '../services/api'
 import { fetchPublicSettingRows, publicSettingsQuery } from '../hooks/queries/usePublicSettings'
 import type { components } from '../types/api.generated'
 import type { UnitSet } from '../types/units'
@@ -8,8 +17,9 @@ import { readPublicUnitDefaults, type PublicSetting } from '../utils/publicUnitD
 import { readPublicDefaultCountry } from '../utils/publicCountryDefault'
 import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
-import { claimOfflineData, forgetOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
+import { claimOfflineData, forgetOfflineData, ownsOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
+import { tokenAccount } from '../utils/tokenAccount'
 
 /**
  * The user shape comes from the generated schema, not from a hand-maintained
@@ -22,7 +32,6 @@ type User = components['schemas']['UserResponse']
 
 interface AuthContextType {
   user: User | null
-  token: string | null
   isAuthenticated: boolean
   isAdmin: boolean
   loading: boolean
@@ -70,6 +79,14 @@ interface AuthContextType {
   logout: () => Promise<boolean>
   refreshUser: () => Promise<void>
   /**
+   * Take the field a `PUT /auth/me` just saved from its reply, so the save shows
+   * even when the reload after it fails: a failed reload keeps the old user. Only
+   * that field, since the rest of the reply can be older than another save's that
+   * landed first. Only for the same account; a sign-out or another sign-in since
+   * the request leaves the user alone.
+   */
+  applySaved: (saved: User, field: keyof User) => void
+  /**
    * Refetch `/settings/public` and update the stores it feeds (the shared
    * query every reader selects from, the instance unit defaults and the
    * household time zone). The Settings page awaits it after every save; the
@@ -84,92 +101,166 @@ interface AuthContextType {
    * it.
    */
   householdTimeZone: string | null
-  setAuthToken: (token: string) => void
+  /**
+   * Whose data is showing right now, as `analyticsCacheOwner` names it, read
+   * live. A late callback checks it against the owner it started under and
+   * drops its result if they differ. The page may be gone by then, so a value
+   * from its last render would be stale (#332).
+   */
+  currentOwner: () => AnalyticsCacheOwner
+  /** The same owner as state, for a page's render: what its offline copies are filed under. */
+  offlineOwner: AnalyticsCacheOwner
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+// A load, login or logout: the three things that decide who's signed in.
+interface Operation {
+  /** Still the newest one, so it may publish. Asked after every await. */
+  current: () => boolean
+  /** Become the newest (logout, once the server confirmed). */
+  supersede: () => void
+  /** Done. Ends the boot spinner if it's still the newest. */
+  end: () => void
+}
+
+const modeOf = (rows: PublicSetting[]): string => rows.find((s) => s.key === 'auth_mode')?.value || 'none'
+
+const statusOf = (error: unknown): number | undefined =>
+  (error as { response?: { status?: number } } | null)?.response?.status
+
+// A login that ends with nobody signed in. No message, so Login.tsx shows its
+// generic banner instead of whatever text this would carry.
+const nobodySignedIn = (): Error => new Error()
+
 export function AuthProvider({ children }: { children: ReactNode}) {
   const [user, setUser] = useState<User | null>(null)
-  const [token, setToken] = useState<string | null>(null) // Token state kept for backward compatibility
   const [loading, setLoading] = useState(true)
   const [authMode, setAuthMode] = useState<string>('none')
   const [defaultUnitPrefs, setDefaultUnitPrefs] = useState<UnitSet | null>(null)
   const [defaultCountry, setDefaultCountry] = useState<string | null>(null)
   const [publicSettingsLoaded, setPublicSettingsLoaded] = useState(false)
+  const [householdTimeZone, setHouseholdTimeZoneState] = useState<string | null>(null)
   // The tree's client, not the module one, so a test's cache is the one used.
   const queryClient = useQueryClient()
 
-  // loadUser's read: a real request unless one is already out (staleTime 0),
-  // and it throws on failure so loadUser's catch still runs. No retry: a failed
-  // boot read must reach that catch now, not a second later.
-  const fetchPublicSettings = useCallback(
-    () => queryClient.fetchQuery({ ...publicSettingsQuery, staleTime: 0, retry: false }),
-    [queryClient],
-  )
-
-  // Bumped by every logout. A load or login that started before one is stale
-  // and mustn't put anybody back.
-  const authGenRef = useRef(0)
+  // One counter orders every load, login and logout. Only the newest may set
+  // who's signed in, and anything older just stops. See begin().
+  const epochRef = useRef(0)
+  // How many are still out, so a refresh knows whether one of them is going to
+  // record the mode.
+  const inFlightRef = useRef(0)
+  // The newest operation's record, and who's waiting for it to end. A dropped
+  // one's caller waits here (see newestSettled).
+  const newestRef = useRef<{ done: boolean }>({ done: true })
+  const wakeRef = useRef(new Set<() => void>())
+  // Who's on screen right now. Login and logout read this, not the `user` their
+  // closure caught, which can be stale by the time an await comes back.
+  const publishedRef = useRef<User | null>(null)
+  // Login and logout POSTs both write the session cookie, so they take turns.
+  const sessionWriteRef = useRef<Promise<void>>(Promise.resolve())
   // Whose data the query cache holds, so a different account can't read it.
   const cacheOwnerRef = useRef<AnalyticsCacheOwner>(null)
+  // The owner of what's published (null with nobody up), for currentOwner(),
+  // and the same as state for renders. Set together, always.
+  const ownerRef = useRef<AnalyticsCacheOwner>(null)
+  const [offlineOwner, setOfflineOwner] = useState<AnalyticsCacheOwner>(null)
   // A second click on Sign out joins the first instead of posting again.
   const logoutInFlightRef = useRef<Promise<boolean> | null>(null)
+  // The mode the client last loaded, so a background refresh can spot a change.
+  // Null until a load records one: a refresh that beats boot's read has nothing
+  // to compare against, and treating that as 'none' loaded the user twice.
+  const authModeRef = useRef<string | null>(null)
+  // Each field a save changed, per account, in the order the saves landed. A
+  // reload that went out before a save can answer after it with what the server
+  // held before, so it takes these on top. See applySaved.
+  const saveOrderRef = useRef(0)
+  const savedFieldsRef = useRef(new Map<string, { order: number; id: number; field: keyof User; value: User[keyof User] }>())
+  const lastPublicRefreshRef = useRef(0)
+  // Every /settings/public read gets a place in line when it goes out, and only
+  // the newest answer so far is used. Answers can land in any order, and a
+  // fetchQuery can join a read some page sent before a refresh did.
+  const readOrderRef = useRef(0)
+  const readPlacesRef = useRef(new WeakMap<Promise<unknown>, number>())
+  const appliedRef = useRef<{ place: number; rows: PublicSetting[] } | null>(null)
 
-  // Logout function - calls backend to clear cookie and CSRF token
-  const logout = useCallback((): Promise<boolean> => {
-    if (logoutInFlightRef.current) return logoutInFlightRef.current
-    authGenRef.current += 1
-    const run = async (): Promise<boolean> => {
-      try {
-        await api.post('/auth/logout')
-      } catch (error: unknown) {
-        // Only the server can clear the HttpOnly cookie. If it never heard us,
-        // we're still signed in, and pretending otherwise hands the browser back
-        // to this account once it's online. A 401 means the session's gone already.
-        if ((error as { response?: { status?: number } }).response?.status !== 401) {
-          console.error('Logout error:', error)
-          return false
+  // Starts an operation. One that claims takes the next number and is the
+  // newest at once. Logout doesn't claim until the server says yes (supersede),
+  // so a sign-out that fails drops nothing.
+  const begin = useCallback((claim = true): Operation => {
+    const record = { done: false }
+    let mine = claim ? ++epochRef.current : -1
+    inFlightRef.current += 1
+    if (claim) newestRef.current = record
+    let open = true
+    return {
+      current: () => epochRef.current === mine,
+      supersede: () => {
+        mine = ++epochRef.current
+        newestRef.current = record
+      },
+      end: () => {
+        if (!open) return
+        open = false
+        inFlightRef.current -= 1
+        record.done = true
+        if (epochRef.current === mine) {
+          setLoading(false)
+          // The mode it recorded shows now, with whoever it set (or nobody).
+          // Never sooner: ProtectedRoute sends an enabled mode with nobody set
+          // to /login, and /auth/me might not have answered yet.
+          setAuthMode(authModeRef.current ?? 'none')
         }
-      }
-      // Clear QE session flag before nulling user so user.id is still available
-      if (user?.id) {
-        sessionStorage.removeItem(quickEntryRedirectKey(user.id))
-      }
-      setToken(null)
-      setUser(null)
-      clearCSRFToken() // Clear CSRF token on logout (Security Enhancement v2.10.0)
-      // The next account on this browser mustn't find any of this one's data.
-      // Marker first, so a tab closed halfway leaves copies nobody owns.
-      releaseOfflineData()
-      queryClient.clear()
-      cacheOwnerRef.current = null
-      await forgetOfflineData()
-      return true
+        // Everyone waiting looks again, at whatever is newest now.
+        const waiting = [...wakeRef.current]
+        wakeRef.current.clear()
+        for (const resolve of waiting) resolve()
+      },
     }
-    const pending = run().finally(() => {
-      logoutInFlightRef.current = null
-    })
-    logoutInFlightRef.current = pending
-    return pending
-  }, [user, queryClient])
+  }, [])
+
+  // Waits until whichever operation is newest has ended. Every end wakes this
+  // to look again, so it never sits behind one that got overtaken while its
+  // request hangs. Only a dropped one waits, after its own end, so nothing
+  // waits back on it.
+  const newestSettled = useCallback(async (): Promise<void> => {
+    while (!newestRef.current.done) {
+      await new Promise<void>((resolve) => wakeRef.current.add(resolve))
+    }
+  }, [])
+
+  // Runs `work` once the session write before it has settled, either way.
+  const takeTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
+    const run = sessionWriteRef.current.then(work, work)
+    sessionWriteRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }, [])
+
+  const clearIdentity = useCallback((): void => {
+    publishedRef.current = null
+    // With sign-in off the copies are the open instance's, whoever's on screen.
+    const owner = analyticsCacheOwner(authModeRef.current ?? '', null)
+    ownerRef.current = owner
+    setOfflineOwner(owner)
+    setUser(null)
+  }, [])
+
+  const currentOwner = useCallback((): AnalyticsCacheOwner => ownerRef.current, [])
 
   // Every place a user gets set goes through here, so the offline copies are
-  // claimed for that account before any page can read them. `gen` is the
-  // logout count when the caller started, and `current` is asked after the
-  // claim, since the await can outlive the reason for setting this user.
+  // claimed for that account before any page can read them. (applySaved only
+  // changes a field of the account already set, so it doesn't need to.)
+  // `current` is asked after the claim too, since the await can outlive the
+  // operation. Saves that landed after `since` go on after the claim, so one
+  // that lands during it isn't lost. Resolves true when it set the user.
   const adoptUser = useCallback(
-    async (
-      owner: AnalyticsCacheOwner,
-      next: User | null,
-      gen: number,
-      current: () => boolean = () => true,
-    ): Promise<void> => {
-      // A logout landed since this started, so this answer is about a session that's over.
-      if (gen !== authGenRef.current) return
-      // The claim asks too, so a logout that lands mid-sweep doesn't get the marker put back.
-      await claimOfflineData(owner, () => gen === authGenRef.current && current())
-      if (gen !== authGenRef.current || !current()) return
+    async (owner: AnalyticsCacheOwner, next: User | null, since: number, current: () => boolean): Promise<boolean> => {
+      if (!current()) return false
+      await claimOfflineData(owner, current)
+      if (!current()) return false
       // Another account's pages are still in memory. Drop them before anyone
       // renders. The public settings aren't anyone's, and a mode switch just wrote them.
       if (cacheOwnerRef.current !== null && owner !== null && owner !== cacheOwnerRef.current) {
@@ -177,7 +268,18 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         queryClient.removeQueries({ predicate: (query) => query.queryHash !== shared })
       }
       if (owner !== null) cacheOwnerRef.current = owner
-      setUser(next)
+      let shown = next
+      if (next !== null) {
+        shown = { ...next }
+        for (const saved of savedFieldsRef.current.values()) {
+          if (saved.order > since && saved.id === next.id) Object.assign(shown, { [saved.field]: saved.value })
+        }
+      }
+      publishedRef.current = shown
+      ownerRef.current = owner
+      setOfflineOwner(owner)
+      setUser(shown)
+      return true
     },
     [queryClient],
   )
@@ -192,22 +294,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     [],
   )
 
-  // The mode the client last loaded, so a background refresh can spot a change.
-  // Null until a load records one: a refresh that beats boot's read has nothing
-  // to compare against, and treating that as 'none' loaded the user twice.
-  const authModeRef = useRef<string | null>(null)
-  // How many loadUser calls are still out, so a refresh knows whether one of
-  // them is going to record the mode.
-  const loadsInFlightRef = useRef(0)
-  const lastPublicRefreshRef = useRef(0)
-  const [householdTimeZone, setHouseholdTimeZoneState] = useState<string | null>(null)
-
-  // Every /settings/public read gets a place in line when it goes out, and only
-  // the newest answer so far is used. Answers can land in any order, and a
-  // fetchQuery can join a read some page sent before a refresh did.
-  const readOrderRef = useRef(0)
-  const readPlacesRef = useRef(new WeakMap<Promise<unknown>, number>())
-  const appliedRef = useRef<{ place: number; rows: PublicSetting[] } | null>(null)
+  // Boot's read: a real request unless one is already out (staleTime 0), and it
+  // throws on failure so the load's catch still runs. No retry: a failed boot
+  // read must reach that catch now, not a second later.
+  const fetchPublicSettings = useCallback(
+    () => queryClient.fetchQuery({ ...publicSettingsQuery, staleTime: 0, retry: false }),
+    [queryClient],
+  )
 
   // The shared query's read that's out right now, if any. Paused counts too: an
   // offline read resumes later and can land after a newer one.
@@ -225,7 +318,7 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       const applied = appliedRef.current
       if (applied && applied.place > place) return applied.rows
       appliedRef.current = { place, rows }
-      // Read BEFORE the auth_mode short-circuit in loadUserFor, not after.
+      // Read BEFORE the auth_mode short-circuit in identify, not after.
       // auth_mode 'none' is the one mode with no user to carry a unit
       // preference, so it is the mode that needs the instance default most.
       setDefaultUnitPrefs(readPublicUnitDefaults(rows))
@@ -242,126 +335,183 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     [],
   )
 
-  // Records the mode these rows carry, then loads the user for it.
-  //
+  // Boot reads through the shared query, so it fills the cache every reader uses.
+  const readBootSettings = useCallback(async (): Promise<PublicSetting[]> => {
+    const answer = fetchPublicSettings()
+    // fetchQuery may have joined a read that was already out. A refresh gives
+    // whatever is out a place when it starts, so a read with no place yet
+    // went out after every refresh so far.
+    const read = pendingQueryRead()
+    let place = read ? readPlacesRef.current.get(read) : undefined
+    if (place === undefined) {
+      place = ++readOrderRef.current
+      if (read) readPlacesRef.current.set(read, place)
+    }
+    return applyPublicSettings(await answer, place)
+  }, [applyPublicSettings, fetchPublicSettings, pendingQueryRead])
+
+  // Every other read is its own GET, never fetchQuery: a refresh after a save
+  // has to show the save, and a reload mustn't join a read from before a login.
+  // `newest` is false when a later read already landed; `rows` are the newest
+  // either way. Throws when the GET fails.
+  const readOwnSettings = useCallback(async (): Promise<{ rows: PublicSetting[]; newest: boolean }> => {
+    const key = publicSettingsQuery.queryKey
+    // A read that's already out went out before this one.
+    const older = pendingQueryRead()
+    if (older && !readPlacesRef.current.has(older)) {
+      readPlacesRef.current.set(older, ++readOrderRef.current)
+    }
+    const place = ++readOrderRef.current
+    const fetched = await fetchPublicSettingRows()
+    const rows = applyPublicSettings(fetched, place)
+    if (rows !== fetched) return { rows, newest: false }
+    queryClient.setQueryData(key, rows)
+    // That older read can land after this one and put its answer back.
+    if (older) {
+      void older.then(
+        () => {
+          const latest = appliedRef.current
+          if (latest) queryClient.setQueryData(key, latest.rows)
+        },
+        () => {},
+      )
+    }
+    return { rows, newest: true }
+  }, [applyPublicSettings, pendingQueryRead, queryClient])
+
   // Auth mode MUST be resolved from /settings/public BEFORE /auth/me is ever
   // touched. In auth_mode='none' there is no user to load, and probing
-  // /auth/me without a cookie returns 401, which the global response
-  // interceptor turns into a hard redirect to /login, bouncing the user off
-  // the app (bug #98). A previous revision fired both calls in parallel to
-  // shave bootstrap latency; that reintroduced the 401-on-fresh-load redirect,
-  // so the gating is deliberate and load-bearing, not an accident.
-  const loadUserFor = useCallback(async (rows: PublicSetting[]): Promise<void> => {
-    const gen = authGenRef.current
-    const mode = rows.find((s) => s.key === 'auth_mode')?.value || 'none'
+  // /auth/me without a cookie returns 401, which used to turn into a hard
+  // redirect to /login, bouncing the user off the app (bug #98). A previous
+  // revision fired both calls in parallel to shave bootstrap latency; that
+  // reintroduced the bounce, so the gating is deliberate and load-bearing.
+  // The authMode state waits for the end of the operation (see begin), so
+  // nothing renders an enabled mode with nobody set yet.
+  const recordMode = useCallback((mode: string): void => {
     authModeRef.current = mode
-    setAuthMode(mode)
-    // Mirror into the api module so the response interceptor can suppress the
-    // /login redirect on 401 when auth is disabled (bug #98).
+    // Mirror into the api module so the 401 policy can skip the /login
+    // redirect when auth is disabled (bug #98).
     setApiAuthMode(mode)
+  }, [])
 
-    // If auth is disabled, skip user loading entirely (no /auth/me probe).
-    // A user left over from before sign-in was turned off means nothing now.
-    // The copies belong to the open instance then, so they're claimed as 'local'.
-    if (mode === 'none') {
-      setToken(null)
-      // A newer load that turned sign-in back on owns the user now.
-      await adoptUser(analyticsCacheOwner(mode, null), null, gen, () => authModeRef.current === 'none')
-      return
-    }
-
-    try {
-      const response = await api.get('/auth/me')
-      const loaded: User = response.data
-      // Claimed before the check below, so the await can't sneak past it.
-      // Sign-in got turned off while this was out, so there's no one to show.
-      await adoptUser(analyticsCacheOwner(mode, loaded.id), loaded, gen, () => authModeRef.current !== 'none')
-    } catch (error: unknown) {
-      const err = error as { response?: { status?: number } }
-      if (err.response?.status === 401) {
-        // Cookie expired or invalid
-        setUser(null)
-        setToken(null)
+  // Who's signed in under `mode`, for `op`. The server only answers null with
+  // sign-in off, so a null rereads the settings and tries once more inside this
+  // same operation (never a nested load, which used to end up waiting on
+  // itself). Resolves with who it set (null for nobody), or undefined when it
+  // set nothing. A failed /auth/me throws. A `tentative` mode is login's guess
+  // when its settings read failed: it only goes on record once a user says
+  // sign-in's on, since a newer load that can't read the settings falls back
+  // to whatever's on record.
+  const identify = useCallback(
+    async (
+      op: Operation,
+      firstMode: string,
+      readMe: () => Promise<User | null>,
+      tentative = false,
+    ): Promise<User | null | undefined> => {
+      let mode = firstMode
+      let guess = tentative
+      for (let attempt = 0; ; attempt++) {
+        if (!guess) recordMode(mode)
+        if (mode === 'none') {
+          // A user left over from before sign-in was turned off means nothing
+          // now. The copies belong to the open instance then, so they're 'local'.
+          return (await adoptUser(analyticsCacheOwner(mode, null), null, saveOrderRef.current, op.current))
+            ? null
+            : undefined
+        }
+        const since = saveOrderRef.current
+        const me = await readMe()
+        if (!op.current()) return undefined
+        if (me !== null || attempt === 1) {
+          if (guess) recordMode(mode)
+          return (await adoptUser(analyticsCacheOwner(mode, me?.id), me, since, op.current)) ? me : undefined
+        }
+        let rows: PublicSetting[]
+        try {
+          rows = (await readOwnSettings()).rows
+        } catch {
+          return undefined
+        }
+        if (!op.current()) return undefined
+        mode = modeOf(rows)
+        guess = false
       }
-    }
-  }, [adoptUser])
+    },
+    [adoptUser, readOwnSettings, recordMode],
+  )
 
-  // Load user info (cookie-based auth): public settings first, then the user.
-  const loadUser = useCallback(async () => {
-    loadsInFlightRef.current += 1
-    try {
-      const answer = fetchPublicSettings()
-      // fetchQuery may have joined a read that was already out. A refresh gives
-      // whatever is out a place when it starts, so a read with no place yet
-      // went out after every refresh so far.
-      const read = pendingQueryRead()
-      let place = read ? readPlacesRef.current.get(read) : undefined
-      if (place === undefined) {
-        place = ++readOrderRef.current
-        if (read) readPlacesRef.current.set(read, place)
+  // Tagged, so a 401 here is ours to judge: an old read's 401 mustn't sign
+  // out a session that came after it.
+  const readMe = useCallback(
+    async (): Promise<User | null> => (await api.get<User | null>('/auth/me', { [AUTH_READ]: true })).data ?? null,
+    [],
+  )
+
+  // Load who's signed in (boot, refreshUser, a mode change): settings first,
+  // then the user.
+  const runLoad = useCallback(
+    async (source: 'boot' | 'reload'): Promise<void> => {
+      const op = begin()
+      try {
+        let mode: string | null
+        try {
+          mode = modeOf(source === 'boot' ? await readBootSettings() : (await readOwnSettings()).rows)
+        } catch {
+          // Boot goes on a refresh that already landed, else keeps what's
+          // showing. A reload goes on the mode it already has, never the newest
+          // rows: those can be the very snapshot that sent it here.
+          const applied = appliedRef.current
+          mode =
+            source === 'reload' && authModeRef.current !== null
+              ? authModeRef.current
+              : applied
+                ? modeOf(applied.rows)
+                : null
+        }
+        if (mode !== null && op.current()) await identify(op, mode, readMe)
+      } catch (error: unknown) {
+        // The newest word is that the cookie's dead. Anything else keeps what's showing.
+        if (statusOf(error) === 401 && op.current()) {
+          clearIdentity()
+          expireSession()
+        }
+      } finally {
+        op.end()
       }
-      const rows = applyPublicSettings(await answer, place)
-      await loadUserFor(rows)
-    } catch {
-      // The public settings read failed: keep whatever is showing. A refresh
-      // that lands later loads the user then. One that already landed left
-      // the user to us, so load it from that refresh's rows.
-      const applied = appliedRef.current
-      if (applied && authModeRef.current === null) await loadUserFor(applied.rows)
-    } finally {
-      loadsInFlightRef.current -= 1
-      setLoading(false)
-    }
-  }, [applyPublicSettings, fetchPublicSettings, loadUserFor, pendingQueryRead])
+      // Something newer dropped this one. Callers (a mode switch, the link
+      // page) expect the newest answer once this resolves.
+      if (!op.current()) await newestSettled()
+    },
+    [begin, clearIdentity, identify, newestSettled, readBootSettings, readMe, readOwnSettings],
+  )
 
   // Load user info on mount (cookie-based auth)
   useEffect(() => {
-    loadUser()
-  }, [loadUser])
+    void runLoad('boot')
+  }, [runLoad])
 
-  // Its own GET, never fetchQuery: a refresh after a save has to show the save,
-  // and fetchQuery would hand back a read that was already out. Throws like
-  // fetchQuery, so the catch below still keeps the current values.
-  const refreshPublicSettings = useCallback(async () => {
+  // Refetch the public settings and reload who's signed in if the mode moved.
+  const refreshPublicSettings = useCallback(async (): Promise<void> => {
+    let read: { rows: PublicSetting[]; newest: boolean }
     try {
-      const key = publicSettingsQuery.queryKey
-      // A read that's already out went out before this one.
-      const older = pendingQueryRead()
-      if (older && !readPlacesRef.current.has(older)) {
-        readPlacesRef.current.set(older, ++readOrderRef.current)
-      }
-      const place = ++readOrderRef.current
-      const fetched = await fetchPublicSettingRows()
-      const rows = applyPublicSettings(fetched, place)
-      // A newer read already landed, filled the cache and loaded the user.
-      if (rows !== fetched) return
-      queryClient.setQueryData(key, rows)
-      // That older read can land after this one and put its answer back.
-      if (older) {
-        void older.then(
-          () => {
-            const latest = appliedRef.current
-            if (latest) queryClient.setQueryData(key, latest.rows)
-          },
-          () => {},
-        )
-      }
-      const mode = rows.find((s) => s.key === 'auth_mode')?.value || 'none'
-      const known = authModeRef.current
-      // No mode yet while boot's load is still out: it records one and loads
-      // the user itself. With none out (boot failed) this is the first answer.
-      const reload = known === null ? loadsInFlightRef.current === 0 : mode !== known
-      if (reload) {
-        // Sign-in got turned on or off somewhere else: reload who's signed in,
-        // from these rows. Reading again could join that older read.
-        await loadUserFor(rows)
-      }
+      read = await readOwnSettings()
     } catch {
       // Keep the current values. The server stays authoritative for every
       // date it fills in or judges; the browser catches up on the next
       // successful refetch or reload.
+      return
     }
-  }, [applyPublicSettings, loadUserFor, pendingQueryRead, queryClient])
+    // A newer read already landed, and whoever sent it deals with the mode.
+    if (!read.newest) return
+    const known = authModeRef.current
+    // No mode yet while boot's load is still out: it records one and loads
+    // the user itself. With none out (boot failed) this is the first answer.
+    const reload = known === null ? inFlightRef.current === 0 : modeOf(read.rows) !== known
+    // Sign-in got turned on or off somewhere else. The load reads the settings
+    // again itself, so a stale snapshot only ever sends it for a fresh look.
+    if (reload) await runLoad('reload')
+  }, [readOwnSettings, runLoad])
 
   // Another client (or a restore) can change the household zone while this
   // tab sits in the background: refetch when the document becomes visible,
@@ -392,8 +542,53 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     return () => setAuthStaleHandler(null)
   }, [refreshPublicSettings])
 
+  // Sign out. Takes its turn at the cookie, then runs entirely inside it.
+  const logout = useCallback((): Promise<boolean> => {
+    if (logoutInFlightRef.current) return logoutInFlightRef.current
+    const pending = takeTurn(async (): Promise<boolean> => {
+      // Counted, but not the newest until the server says yes: a sign-out that
+      // fails leaves every load and login going.
+      const op = begin(false)
+      try {
+        try {
+          await api.post('/auth/logout', undefined, { timeout: SESSION_WRITE_TIMEOUT_MS })
+        } catch (error: unknown) {
+          // Only the server can clear the HttpOnly cookie. If it never heard us,
+          // we're still signed in, and pretending otherwise hands the browser back
+          // to this account once it's online. A 401 means the session's gone already.
+          if (statusOf(error) !== 401) {
+            console.error('Logout error:', error)
+            return false
+          }
+        }
+        // Anything that went out while the POST was out is about a session that's over.
+        op.supersede()
+        // Clear QE session flag before nulling user so its id is still around
+        const shown = publishedRef.current
+        if (shown) sessionStorage.removeItem(quickEntryRedirectKey(shown.id))
+        clearIdentity()
+        clearCSRFToken() // Clear CSRF token on logout (Security Enhancement v2.10.0)
+        // The next account on this browser mustn't find any of this one's data.
+        // Marker first, so a tab closed halfway leaves copies nobody owns.
+        releaseOfflineData()
+        queryClient.clear()
+        cacheOwnerRef.current = null
+        // Not awaited: it holds the cookie queue otherwise, and only an older
+        // service worker gives it anything to wait on.
+        forgetOfflineData()
+        return true
+      } finally {
+        op.end()
+      }
+    }).finally(() => {
+      logoutInFlightRef.current = null
+    })
+    logoutInFlightRef.current = pending
+    return pending
+  }, [begin, clearIdentity, queryClient, takeTurn])
+
   // Login/register deliberately do NOT catch-and-rewrap. The original AxiosError
-  // (with its `.response.data.detail` — an array on a 422) has to reach the
+  // (with its `.response.data.detail`, an array on a 422) has to reach the
   // caller intact: Login.tsx/Register.tsx call `applyServerErrors`, which needs
   // a real AxiosError for `parseApiError` to populate `fieldErrors`. Collapsing
   // it to `new Error(string)` here previously (a) stringified a 422's array
@@ -401,41 +596,117 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // the per-field error path permanently dead code, since `parseApiError` only
   // parses `fieldErrors` from a real AxiosError.
   const login = async (username: string, password: string): Promise<User> => {
-    const gen = authGenRef.current
-    const response = await api.post('/auth/login', { username, password })
-    const newToken = response.data.access_token
-    const csrfToken = response.data.csrf_token // Security Enhancement v2.10.0
-
-    // Store CSRF token for state-changing requests
-    if (csrfToken) {
-      setCSRFToken(csrfToken)
-
-      // Verify token was stored successfully
-      const storedToken = getCSRFToken()
-      if (storedToken !== csrfToken) {
-        console.error('[Auth] Failed to store CSRF token in sessionStorage')
-        throw new Error('Failed to initialize session. Please try again or check browser settings.')
+    // The POST takes its turn at the cookie. A failed one supersedes nothing,
+    // and its error reaches the caller as is; one with no answer at all also
+    // takes whoever's up down (below).
+    const { response, csrfFailure } = await takeTurn(async () => {
+      const response = await api.post('/auth/login', { username, password }, { timeout: SESSION_WRITE_TIMEOUT_MS })
+      // The server set the cookie by now, so a CSRF store that fails comes out
+      // with the response: the last account still has to come down.
+      try {
+        const csrfToken = response.data.csrf_token // Security Enhancement v2.10.0
+        // Store CSRF token for state-changing requests
+        if (csrfToken) {
+          setCSRFToken(csrfToken)
+          // Verify token was stored successfully
+          if (getCSRFToken() !== csrfToken) {
+            console.error('[Auth] Failed to store CSRF token in sessionStorage')
+            throw new Error('Failed to initialize session. Please try again or check browser settings.')
+          }
+        }
+        return { response, csrfFailure: null as unknown }
+      } catch (error: unknown) {
+        return { response, csrfFailure: error }
       }
-    }
+    }).catch((error: unknown) => {
+      // No answer at all (the timeout, a dropped connection): the server may
+      // still have set the new cookie, so neither whoever's up nor the marker
+      // can be trusted. Both go; the form shows the error and a retry, or the
+      // next load, says who it is (#332). No reload from here: it could
+      // publish an account while a retry's POST is out.
+      if (statusOf(error) === undefined && authModeRef.current !== 'none') {
+        clearIdentity()
+        releaseOfflineData()
+      }
+      throw error
+    })
 
-    // Cookie is set by backend automatically
-    // Token state updated for backward compatibility
-    setToken(newToken)
-
-    // Load user info — retry once if cookie isn't available yet
-    let loadedUser: User
+    const op = begin()
+    // Who this login is for, from the token. A later /auth/me can answer for
+    // a newer login's cookie, so that's never the yardstick.
+    let account: number | null = null
+    let shown: User | null | undefined
+    let failure: unknown = null
     try {
-      const userResponse = await api.get('/auth/me')
-      loadedUser = userResponse.data
-    } catch {
-      // Browser may not have processed Set-Cookie yet; retry after a tick
-      await new Promise(resolve => setTimeout(resolve, 50))
-      const userResponse = await api.get('/auth/me')
-      loadedUser = userResponse.data
+      account = tokenAccount(response.data?.access_token)
+      // The browser holds this account's cookie now, so another account on
+      // screen is wrong from here on, whatever happens next.
+      const before = publishedRef.current
+      if (before !== null && account !== null && before.id !== account) clearIdentity()
+      // Nothing answered under this cookie may be filed as whoever the marker
+      // named, so it goes unless it names this account already, whoever this
+      // tab had up. Other tabs follow it.
+      // Not with sign-in off: the copies there are the open instance's, the
+      // same whoever signs in.
+      if (authModeRef.current !== 'none' && (account === null || !ownsOfflineData(String(account)))) {
+        releaseOfflineData()
+      }
+      if (csrfFailure) throw csrfFailure
+      let mode: string
+      let guessed = false
+      try {
+        mode = modeOf((await readOwnSettings()).rows)
+      } catch {
+        // The server takes a form login in any mode, so guess: a null or the
+        // next refresh puts it right.
+        const applied = appliedRef.current
+        const known = applied ? modeOf(applied.rows) : 'none'
+        mode = known === 'none' ? 'local' : known
+        guessed = true
+      }
+      // Only this login's account counts. Until the new cookie's applied the
+      // old one can still go out, and that answers for whoever was up before.
+      const readMine = async (): Promise<User | null> => {
+        const me = await readMe()
+        if (me !== null && account !== null && me.id !== account) throw nobodySignedIn()
+        return me
+      }
+      // Retry once if the cookie isn't there yet, unless something newer took over.
+      const readMeOnceMore = async (): Promise<User | null> => {
+        try {
+          return await readMine()
+        } catch (error: unknown) {
+          // Browser may not have processed Set-Cookie yet; retry after a tick
+          await new Promise((resolve) => setTimeout(resolve, 50))
+          if (!op.current()) throw error
+          return await readMine()
+        }
+      }
+      if (op.current()) shown = await identify(op, mode, readMeOnceMore, guessed)
+    } catch (error: unknown) {
+      failure = error
+    } finally {
+      op.end()
     }
-    // Form login never goes through loadUser, so it claims here.
-    await adoptUser(analyticsCacheOwner(authModeRef.current ?? 'local', loadedUser.id), loadedUser, gen)
-    return loadedUser
+
+    if (op.current()) {
+      if (shown && (account === null || shown.id === account)) return shown
+      // Nothing confirmed this login, so nothing of it stays. Signing in again
+      // as the account already up keeps it up, unless the cookie's dead (401).
+      const now = publishedRef.current
+      if (now === null || account === null || now.id !== account) clearIdentity()
+      if (statusOf(failure) === 401) {
+        clearIdentity()
+        expireSession()
+      }
+      throw failure ?? nobodySignedIn()
+    }
+    // Something newer took over (a mode switch, another login). Say how it
+    // ended, so Login.tsx only moves on when it's this account.
+    await newestSettled()
+    const now = publishedRef.current
+    if (now !== null && account !== null && now.id === account) return now
+    throw failure ?? nobodySignedIn()
   }
 
   const register = async (username: string, email: string, password: string) => {
@@ -443,19 +714,24 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     // Registration successful - user needs to login
   }
 
-  const refreshUser = useCallback(async () => {
-    await loadUser()
-  }, [loadUser])
+  const refreshUser = useCallback(() => runLoad('reload'), [runLoad])
 
-  const setAuthToken = useCallback((newToken: string) => {
-    // Cookie is set by backend automatically
-    // Token state updated for backward compatibility
-    setToken(newToken)
+  const applySaved = useCallback((saved: User, field: keyof User) => {
+    savedFieldsRef.current.set(`${saved.id}:${String(field)}`, {
+      order: ++saveOrderRef.current,
+      id: saved.id,
+      field,
+      value: saved[field],
+    })
+    const shown = publishedRef.current
+    if (shown !== null && shown.id === saved.id) publishedRef.current = { ...shown, [field]: saved[field] }
+    setUser((current) =>
+      current !== null && current.id === saved.id ? { ...current, [field]: saved[field] } : current
+    )
   }, [])
 
   const value = {
     user,
-    token,
     isAuthenticated: !!user,
     isAdmin: user?.is_admin || false,
     loading,
@@ -467,9 +743,11 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     register,
     logout,
     refreshUser,
+    applySaved,
     refreshPublicSettings,
     householdTimeZone,
-    setAuthToken,
+    currentOwner,
+    offlineOwner,
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

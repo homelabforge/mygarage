@@ -58,10 +58,11 @@ function viaDurationFormat(locale: string, shape: Shape, values: Record<Unit, nu
 function viaNumberFormat(locale: string, shape: Shape, values: Record<Unit, number>): string {
   return SHAPES[shape]
     .map((unit) =>
-      cachedNumberFormat(
-        `${locale}|unit|${unit}`,
-        () => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' })
-      ).format(values[unit])
+      cachedNumberFormat(`${locale}|unit|${unit}`, locale, {
+        style: 'unit',
+        unit,
+        unitDisplay: 'narrow',
+      }).format(values[unit])
     )
     .join(' ')
 }

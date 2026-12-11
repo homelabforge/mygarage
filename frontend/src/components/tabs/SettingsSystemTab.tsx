@@ -17,8 +17,9 @@ import ArchivedVehiclesList from '@/components/ArchivedVehiclesList'
 import InstanceCountryDefaultCard from '@/components/settings/InstanceCountryDefaultCard'
 import InstanceUnitDefaultsCard from '@/components/settings/InstanceUnitDefaultsCard'
 import { NumberInput, Select, Toggle, useConfirm } from '../ui'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import { parseDecimalInput } from '@/utils/decimalInput'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 import { deviceQuickEntryFirst, rememberDeviceQuickEntryFirst } from '@/utils/quickEntryFirst'
 
 type RawSetting = {
@@ -85,7 +86,8 @@ export default function SettingsSystemTab() {
   const [showFamilyManagement, setShowFamilyManagement] = useState(false)
   const [showOIDCModal, setShowOIDCModal] = useState(false)
 
-  const [autoArchiveDays, setAutoArchiveDays] = useState('0')
+  // Admin-only, so a role change hides it with its text still here.
+  const [autoArchiveDays, setAutoArchiveDays] = useCarriedText('0')
   const [autoArchiveSaving, setAutoArchiveSaving] = useState(false)
 
   // Mobile experience state
@@ -202,7 +204,7 @@ export default function SettingsSystemTab() {
       setLoadFailed(true)
       return null
     }
-  }, [loadOidcConfig])
+  }, [loadOidcConfig, setAutoArchiveDays])
 
   useEffect(() => {
     // Every key it reads is admin-only on the server.
@@ -274,7 +276,7 @@ export default function SettingsSystemTab() {
   const saveAutoArchiveDays = async () => {
     // Blank means off, as before. Anything else has to be a whole number of
     // days, read in the user's language, or it's refused rather than guessed at.
-    const parsed = parseDecimalInput(autoArchiveDays, getActiveLocale())
+    const parsed = parseDecimalInput(autoArchiveDays, getActiveDecimalMark())
     const days = parsed.kind === 'empty' ? 0 : parsed.kind === 'value' ? parsed.value : Number.NaN
     if (!Number.isInteger(days) || days < 0) {
       toast.error(t('archive.autoArchiveInvalid'))

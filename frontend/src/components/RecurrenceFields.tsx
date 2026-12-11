@@ -8,17 +8,21 @@
  * exact canonical value it was seeded from rather than a re-conversion of a
  * rounded display.
  *
- * Every field is read when it's typed, in that moment's locale, and the draft
- * keeps the number. So each NumberInput says `parsedOnChange` and its hint
- * keeps that locale too, even if the language changes before the save.
+ * Every field is read when it's typed, in that moment's mark, and the draft
+ * keeps the number. So each NumberInput says `parsedOnChange`: on a Number
+ * format switch it hands the box the same number in the new notation, or reads
+ * text whose "Read as" hint was up the new way.
  */
 
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Field, NumberInput } from './ui'
 import { useUnitFormat } from '../hooks/useUnitFormat'
-import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
-import { parseOptionalDecimal } from '../utils/decimalInput'
+import { canonicalFromTypedUnitField, formatAtPrecision, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
+import { parseOptionalDecimal, readTextWith } from '../utils/decimalInput'
+import { useNumberText } from './ui/useNumberText'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
+import { useChainedChange } from '../hooks/useChainedChange'
 import type { RecurrenceDraft } from '../types/reminder'
 
 interface RecurrenceFieldsProps {
@@ -49,9 +53,25 @@ export default function RecurrenceFields({
   // so editing that rule round-trips it instead of dropping it.
   const [showDays] = useState(value.interval_days != null)
   const [daysText, setDaysText] = useState(value.interval_days != null ? String(value.interval_days) : '')
-  const [hoursText, setHoursText] = useState(value.interval_hours != null ? String(value.interval_hours) : '')
+  const hours = useNumberText(value.interval_hours)
 
-  const emit = (patch: Partial<RecurrenceDraft>) => onChange({ ...value, ...patch })
+  const change = useChainedChange(value, onChange)
+  const emit = (patch: Partial<RecurrenceDraft>) => change((latest) => ({ ...latest, ...patch }))
+  // The vehicle can stop tracking distance or hours with this open, hiding a box but
+  // not its text. The distance text moves to the new mark here (useNumberText moves
+  // the hours), and a number that reads differently now goes out again, like a box on screen.
+  useMarkCarry((move, mark, before) => {
+    const km = move(kmText)
+    setKmText(km)
+    if (!Object.is(readTextWith(km, mark), readTextWith(kmText, before))) {
+      const canonical = canonicalFromTypedUnitField(km, kmOrigin, u.distance)
+      emit({ interval_km: canonical == null ? undefined : canonical })
+    }
+    const typedHours = move(hours.text)
+    if (!Object.is(readTextWith(typedHours, mark), readTextWith(hours.text, before))) {
+      emit({ interval_hours: parseOptionalDecimal(typedHours) })
+    }
+  })
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -125,11 +145,11 @@ export default function RecurrenceFields({
         >
           <NumberInput
             id={`${idPrefix}-interval-hours`}
-            value={hoursText}
+            value={hours.text}
             onChange={(e) => {
-              setHoursText(e.target.value)
-              const hours = parseOptionalDecimal(e.target.value)
-              emit({ interval_hours: hours == null ? undefined : hours })
+              hours.setText(e.target.value)
+              const typed = parseOptionalDecimal(e.target.value)
+              emit({ interval_hours: typed == null ? undefined : typed })
             }}
             placeholder={t('recurrence.hoursPlaceholder')}
             disabled={disabled}
@@ -172,6 +192,6 @@ export function describeDue(
   const parts: string[] = []
   if (due.due_mileage_km != null) parts.push(formatKm(Number(due.due_mileage_km)))
   if (due.due_date) parts.push(formatDate(due.due_date))
-  if (due.due_hours != null) parts.push(t('vehicles:reminderList.dueAtHours', { n: Number(due.due_hours).toFixed(1) }))
+  if (due.due_hours != null) parts.push(t('vehicles:reminderList.dueAtHours', { n: formatAtPrecision(Number(due.due_hours), 1) }))
   return parts.join(` ${t('vehicles:reminderList.or')} `)
 }

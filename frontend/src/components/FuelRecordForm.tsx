@@ -67,15 +67,17 @@ import { getUsageTracking } from '../utils/usageTracking'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, Input, NumberInput, Select, Textarea, Checkbox, registerDecimal } from './ui'
 import { formatDateForInput } from '../utils/dateUtils'
+import { formatCurrency } from '../utils/formatUtils'
 import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInput24'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
-import { getActiveLocale } from '../constants/i18n'
-import { parseDecimalInput } from '../utils/decimalInput'
+import { getActiveDecimalMark } from '../constants/i18n'
+import { parseDecimalInput, readTextWith, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 const MORE_DETAILS_KEY = 'fuel_form:more_details_expanded'
 // The form fields inside More details. Closed, the panel unmounts them, so an
@@ -666,8 +668,32 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // adapter's business and never a local `9/5 + 32`. It lives up here, not in
   // More details, so unreadable text is still there when that section reopens.
   const [outsideTempDisplay, setOutsideTempDisplay] = useState<string>(
-    () => unitOrigins.outside_temp_c.display
+    () => toReadersNotation(unitOrigins.outside_temp_c.display)
   )
+  const changeOutsideTemp = (raw: string): void => {
+    setOutsideTempDisplay(raw)
+    // A lone sign is a negative on its way, so no error yet. It's
+    // still not a number, so a save with it left there is refused.
+    if (/^\s*[+-]\s*$/.test(raw)) {
+      clearErrors('outside_temp_c')
+      setValue('outside_temp_c', INVALID_NUMBER as unknown as number)
+      return
+    }
+    // Re-typing the seeded reading isn't an edit of the quantity,
+    // so it hands back the stored Celsius, not a round trip.
+    const next =
+      parseDecimalInput(raw, getActiveDecimalMark()).kind === 'invalid'
+        ? INVALID_NUMBER
+        : (canonicalFromTypedUnitField(raw, unitOrigins.outside_temp_c, u.temperature) ?? undefined)
+    setValue('outside_temp_c', next as unknown as number, { shouldValidate: true })
+  }
+  // Closing More details hides the box while its text stays here. Text the old mark
+  // read as grouping reads the new way after a switch, and the reading has to follow.
+  useMarkCarry((move, mark, before) => {
+    const next = move(outsideTempDisplay)
+    if (Object.is(readTextWith(next, mark), readTextWith(outsideTempDisplay, before))) setOutsideTempDisplay(next)
+    else changeOutsideTemp(next)
+  })
   const filledAt = watch('filled_at')
   const isMultiFuel = !!vehicleFuelTypeSecondary
   const obcAvailable = !!filledAt && filledAt.length > 0
@@ -811,12 +837,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const formatStationPrice = (price: FuelPrice) => {
     const perLitre = Number(price.price)
     const display = readNumber(seedPriceField(perLitre, units, 'per_volume').display) ?? perLitre
-    const money = new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: fuelPrices.data?.currency ?? 'EUR',
-      minimumFractionDigits: 3,
-      maximumFractionDigits: 3,
-    }).format(display)
+    const money = formatCurrency(display, {
+      currencyCode: fuelPrices.data?.currency ?? 'EUR',
+      locale,
+      fractionDigits: 3,
+      zeroIsValid: true,
+    })
     return `${money} / ${UnitFormatter.getVolumeUnit(units)}`
   }
 
@@ -1166,7 +1192,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         battery_soh_pct: data.battery_soh_pct ?? cleared,
         price_per_unit:
           canonicalFromPriceField(
-            String(priceTyped ?? ''),
+            priceTyped,
             priceOrigin,
             units,
             data.price_basis
@@ -1464,6 +1490,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // starts on per kWh and the rest on per volume. Keyed on the vehicle alone, a REx petrol
   // fill saved per kWh and a plug-in hybrid's charge saved per volume.
   const [filledLiters, filledKwh, filledPropane] = watch(['liters', 'kwh', 'propane_liters'])
+  // What the DEF level bar draws. Unreadable text is a Symbol, which throws in any arithmetic.
+  const defFillLevel = readNumber(watch('def_fill_level'))
   useEffect(() => {
     if (record) return
     let fellBack = false
@@ -1614,8 +1642,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       showGallons && receiptDraft.liters != null
                         ? u.volume.formatPrimary(Number(receiptDraft.liters))
                         : null,
-                      showKwh && receiptDraft.kwh != null ? `${receiptDraft.kwh} kWh` : null,
-                      receiptDraft.cost != null ? String(receiptDraft.cost) : null,
+                      showKwh && receiptDraft.kwh != null ? `${toDisplayText(receiptDraft.kwh)} kWh` : null,
+                      receiptDraft.cost != null ? toDisplayText(receiptDraft.cost) : null,
                     ]
                       .filter(Boolean)
                       .join(' · ') || t('fuel.receiptDraftEmpty')}
@@ -1846,14 +1874,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   />
                 </div>
                 <span className="text-sm text-text-mute">%</span>
-                {watch('def_fill_level') !== undefined && !isNaN(watch('def_fill_level') ?? NaN) && (
+                {defFillLevel !== undefined && (
                   <div className="flex-1 h-4 rounded-full border border-border bg-surface-2 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        (watch('def_fill_level') ?? 0) > 50 ? 'bg-success' :
-                        (watch('def_fill_level') ?? 0) > 25 ? 'bg-warning' : 'bg-danger'
+                        defFillLevel > 50 ? 'bg-success' : defFillLevel > 25 ? 'bg-warning' : 'bg-danger'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(0, watch('def_fill_level') ?? 0))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(0, defFillLevel))}%` }}
                     />
                   </div>
                 )}
@@ -2076,24 +2103,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <NumberInput
                     id="outside_temp_display"
                     value={outsideTempDisplay}
-                    onChange={(e) => {
-                      const raw = e.target.value
-                      setOutsideTempDisplay(raw)
-                      // A lone sign is a negative on its way, so no error yet. It's
-                      // still not a number, so a save with it left there is refused.
-                      if (/^\s*[+-]\s*$/.test(raw)) {
-                        clearErrors('outside_temp_c')
-                        setValue('outside_temp_c', INVALID_NUMBER as unknown as number)
-                        return
-                      }
-                      // Re-typing the seeded reading isn't an edit of the quantity,
-                      // so it hands back the stored Celsius, not a round trip.
-                      const next =
-                        parseDecimalInput(raw, getActiveLocale()).kind === 'invalid'
-                          ? INVALID_NUMBER
-                          : (canonicalFromTypedUnitField(raw, unitOrigins.outside_temp_c, u.temperature) ?? undefined)
-                      setValue('outside_temp_c', next as unknown as number, { shouldValidate: true })
-                    }}
+                    onChange={(e) => changeOutsideTemp(e.target.value)}
                     invalid={!!errors.outside_temp_c}
                     disabled={isSubmitting}
                     parsedOnChange

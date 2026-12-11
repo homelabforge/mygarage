@@ -21,7 +21,7 @@ import type { VehicleStatistics } from '../types/dashboard'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useUnitPreference } from '../hooks/useUnitPreference'
-import { formatFuelRate, formatVolumeRate, fuelRateLabel, PER_MONTH } from '../utils/unitFormat'
+import { formatFuelRate, formatNumber, formatVolumeRate, fuelRateLabel, PER_MONTH } from '../utils/unitFormat'
 import { withBase } from '../utils/basePath'
 import { getUsageTracking } from '../utils/usageTracking'
 import { vehicleLogKinds } from '../utils/vehicleLogKinds'
@@ -284,7 +284,7 @@ function VehicleStatisticsCard({ stats, selectMode = false, selected = false, on
                   icon={Gauge}
                   label={t('vehicleStats.latestHours')}
                   value={t('vehicleStats.hoursValue', {
-                    value: Number(stats.latest_hours).toLocaleString(),
+                    value: formatNumber(Number(stats.latest_hours)),
                   })}
                 />
               )}

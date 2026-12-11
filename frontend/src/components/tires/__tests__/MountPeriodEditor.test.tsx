@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 import { IMPERIAL_UNITS, METRIC_UNITS, type UnitSet } from '../../../__tests__/factories'
 
@@ -55,6 +56,12 @@ describe('MountPeriodEditor', () => {
     units = METRIC_UNITS
     nearestData = undefined
     nearestSuccess = false
+  })
+  // In act: a box's text moves to the new notation when the mark resets.
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
   })
 
   it('seeds every field from a closed period and sends all five', () => {
@@ -163,5 +170,51 @@ describe('MountPeriodEditor', () => {
     expect(mount).not.toContainElement(input('period-dismount-odometer'))
     expect(dismount).toContainElement(input('period-dismount-odometer'))
     expect(dismount).toContainElement(input('period-dismount-hours'))
+  })
+
+  // #332: both odometers get their text in the new notation in one switch, before a re-render.
+  it('typed odometers "10.125" and "12.345" both move to comma notation and keep their numbers', () => {
+    render(<MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} />)
+    fireEvent.change(input('period-mount-odometer'), { target: { value: '10.125' } })
+    fireEvent.change(input('period-dismount-odometer'), { target: { value: '12.345' } })
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(input('period-mount-odometer')).toHaveValue('10,125')
+    expect(input('period-dismount-odometer')).toHaveValue('12,345')
+    fireEvent.click(drawer().getByText('common:save'))
+    expect(mutate.mock.calls[0][0]).toMatchObject({ mounted_odometer_km: 10.125, dismounted_odometer_km: 12.345 })
+  })
+})
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the editor keeps their text.
+describe('MountPeriodEditor: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const editor = (tracks: boolean) => (
+      <MountPeriodEditor vin={VIN} tire={TIRE as never} period={CLOSED as never} open onClose={vi.fn()} labelFor={labelFor} tracksDistance={tracks} tracksHours={tracks} />
+    )
+    const view = render(editor(true))
+    fireEvent.change(input('period-mount-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('period-mount-hours'), { target: { value: '10.5' } })
+    fireEvent.change(input('period-dismount-odometer'), { target: { value: '2.250' } })
+    fireEvent.change(input('period-dismount-hours'), { target: { value: '12.5' } })
+    view.rerender(editor(false))
+    expect(input('period-mount-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(editor(true))
+
+    expect(input('period-mount-odometer')).toHaveValue('1,250')
+    expect(input('period-mount-hours')).toHaveValue('10,5')
+    expect(input('period-dismount-odometer')).toHaveValue('2,250')
+    expect(input('period-dismount-hours')).toHaveValue('12,5')
   })
 })

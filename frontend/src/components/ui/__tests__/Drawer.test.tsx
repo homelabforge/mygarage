@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useEffect, useState, type ReactElement } from 'react'
 import { render, screen, fireEvent, act, waitFor } from '../../../__tests__/test-utils'
 import Drawer from '../Drawer'
@@ -394,6 +394,51 @@ describe('Drawer: initial focus', () => {
     await act(async () => {})
     expect(screen.getByRole('textbox', { name: 'Odometer' })).toBeInTheDocument()
     expect(document.activeElement).toBe(panel)
+  })
+})
+
+describe('Drawer: initial focus on a touch screen', () => {
+  // #332: on iOS, focusing a date field opens its picker, and doing that while
+  // the panel is still sliding in anchors the picker off the side of the screen.
+  const realMatchMedia = window.matchMedia
+  beforeEach(() => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+  })
+  afterEach(() => {
+    window.matchMedia = realMatchMedia
+  })
+
+  it('parks focus on the panel instead of a leading date field', () => {
+    render(
+      <Drawer open onClose={() => {}} title="Add Fuel">
+        <input type="date" aria-label="Date" />
+        <input aria-label="Litres" />
+      </Drawer>,
+    )
+    expect(document.activeElement).toBe(screen.getByTestId('drawer'))
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Date'))
+  })
+
+  it('does not step in when a field shows up after the seed loads', async () => {
+    render(
+      <Drawer open onClose={() => {}} title="Add Fuel">
+        <LateField />
+      </Drawer>,
+    )
+    expect(document.activeElement).toBe(screen.getByTestId('drawer'))
+
+    await screen.findByRole('textbox', { name: 'Litres' })
+    await act(async () => {})
+    expect(document.activeElement).toBe(screen.getByTestId('drawer'))
   })
 })
 

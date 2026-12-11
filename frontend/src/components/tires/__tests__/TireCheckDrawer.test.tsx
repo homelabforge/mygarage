@@ -4,9 +4,10 @@
  * The real hook and the real unit hooks run; only api.post and the account are
  * stubbed, so every assertion is about the body that would reach the server.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement, ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -424,5 +425,60 @@ describe('mountedInLayoutOrder', () => {
     // An older row kept its corner when it was retired.
     const kept = tire(16, 'RR', { retired_on: '2026-01-01' })
     expect(mountedInLayoutOrder([kept, FL], FOUR.positions).map((each) => each.id)).toEqual([11])
+  })
+})
+
+// #332 F-4: turning tread off hides its boxes while their text stays in the
+// drawer. A Number format switch while they're hidden must not bring 6.500
+// back reading as 6500.
+describe('TireCheckDrawer: a tread hidden through a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('comes back in the new notation and sends the same number', async () => {
+    renderDrawer(FOUR)
+    toggleTread()
+    type(treadOf(11), '6.500')
+    toggleTread()
+    expect(input(treadOf(11))).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    toggleTread()
+
+    expect(input(treadOf(11))).toHaveValue('6,500')
+    save()
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(posted().readings).toEqual([{ tire_id: 11, position: 'FL', tread_depth_mm: 6.5 }])
+  })
+})
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the drawer keeps their text.
+describe('TireCheckDrawer: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const both = list([RR, FL, RL, FR], { tracks_hours: true })
+    const view = renderDrawer(both)
+    type('tire-check-odometer', '1.250')
+    type('tire-check-hours', '12.5')
+    view.rerender(list([RR, FL, RL, FR], { tracks_distance: false }))
+    expect(input('tire-check-odometer')).toBeNull()
+    expect(input('tire-check-hours')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(both)
+
+    expect(input('tire-check-odometer')).toHaveValue('1,250')
+    expect(input('tire-check-hours')).toHaveValue('12,5')
   })
 })

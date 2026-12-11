@@ -11,8 +11,9 @@ import { invalidateBrakeViews } from '../../hooks/queries/useBrakes'
 import { NON_MOTORIZED_TYPES } from '../../schemas/vehicle'
 import type { TrailerDetails, Vehicle } from '../../types/vehicle'
 import { parseDecimalInput } from '../../utils/decimalInput'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import { identifierValue, vinForDisplay } from '../../utils/vehicleIdentifier'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 interface TrailerTowPanelProps {
   vehicle: Vehicle
@@ -56,6 +57,8 @@ export default function TrailerTowPanel({ vehicle, onVehicleUpdated }: TrailerTo
     axle_count: '',
     tow_vehicle_vin: '',
   })
+  // Cancel closes the drawer with the axle count still here, and Edit doesn't reseed it.
+  useMarkCarry((move) => setForm((prev) => ({ ...prev, axle_count: move(prev.axle_count) })))
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -124,7 +127,7 @@ export default function TrailerTowPanel({ vehicle, onVehicleUpdated }: TrailerTo
     try {
       let axle_count: number | null = null
       if (form.axle_count.trim()) {
-        const parsed = parseDecimalInput(form.axle_count, getActiveLocale())
+        const parsed = parseDecimalInput(form.axle_count, getActiveDecimalMark())
         if (parsed.kind !== 'value' || !Number.isInteger(parsed.value) || parsed.value < 1 || parsed.value > 10) {
           toast.error(t('detail.tow.axlesInvalid'))
           setSaving(false)

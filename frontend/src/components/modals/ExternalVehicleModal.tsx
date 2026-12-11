@@ -5,7 +5,7 @@ import { Drawer, Button, Field, Input, NumberInput, Textarea, useConfirm } from 
 import VINInput from '@/components/VINInput'
 import MakeSelect from '@/components/MakeSelect'
 import ModelSelect from '@/components/ModelSelect'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import type { ExternalVehicle, ExternalVehicleInput } from '@/types/externalVehicle'
 import type { VINDecodeResponse } from '@/types/vin'
 import { parseDecimalInput } from '@/utils/decimalInput'
@@ -95,7 +95,7 @@ export default function ExternalVehicleModal({
   }
 
   const parseYear = (): number | null | 'invalid' => {
-    const result = parseDecimalInput(yearText, getActiveLocale())
+    const result = parseDecimalInput(yearText, getActiveDecimalMark())
     if (result.kind === 'empty') return null
     if (result.kind === 'invalid') return 'invalid'
     if (!Number.isInteger(result.value)) return 'invalid'

@@ -2,7 +2,7 @@
  * Shared formatting utilities for currency and numbers.
  */
 
-import { CURRENCY_DIGITS, cachedCurrencyFormat } from './numberFormatCache'
+import { CURRENCY_DIGITS, cachedCurrencyFormat, cachedNumberFormat } from './numberFormatCache'
 
 const GENERIC_CURRENCY_SIGN = '¤'
 
@@ -59,8 +59,11 @@ function formatWithIntl(
     }
     return formatted
   } catch {
-    // Intl doesn't know this code, so it can't tell us its digits either.
-    return `${currencyCode} ${num.toFixed(digits === CURRENCY_DIGITS ? 2 : digits)}`
+    // Intl doesn't know this code, so it can't tell us its digits either. The
+    // number still reads the reader's way; same key and options as formatAtPrecision.
+    const d = digits === CURRENCY_DIGITS ? 2 : digits
+    const text = cachedNumberFormat(`${locale}|${d}`, locale, { minimumFractionDigits: d, maximumFractionDigits: d }).format(num)
+    return `${currencyCode} ${text}`
   }
 }
 

@@ -6,9 +6,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 import ServiceVisitForm from '../ServiceVisitForm'
 import type { Supply } from '../../types/supplies'
 
@@ -104,7 +104,13 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => setActiveLocale('en'))
+// Still on screen here, and a language switch re-renders its number boxes.
+afterEach(() => {
+  act(() => {
+    setActiveDecimalSeparator(null)
+    setActiveLocale('en')
+  })
+})
 
 describe('ServiceVisitForm: numbers read in the user language', () => {
   it('finds the line-item description and cost by their labels', async () => {
@@ -149,6 +155,30 @@ describe('ServiceVisitForm: numbers read in the user language', () => {
     expect(body.tax_amount).toBe(12.5)
     expect(body.shop_supplies).toBe(3.25)
     expect(body.misc_fees).toBe(1.5)
+  })
+
+  it('a Number format switch reads a hinted supply quantity the new way and keeps the other row\'s number', async () => {
+    // #332: both rows change in one switch, before the form re-renders. The visit's own
+    // amounts allow at most two decimals, so only the supply quantities can hold "0.946".
+    render(<ServiceVisitForm vin="TEST123" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    type(description(), 'Oil change')
+    fireEvent.click(screen.getByRole('button', { name: /suppliesAddRow/ }))
+    fireEvent.click(screen.getByRole('button', { name: /suppliesAddRow/ }))
+    const filter = screen.getByRole('textbox', { name: 'service.suppliesQuantityOf(supply=Oil Filter)' })
+    const coolant = screen.getByRole('textbox', { name: 'service.suppliesQuantityOf(supply=Coolant)' })
+    // Read as 1000, with the hint up; and 0.946 L.
+    type(filter, '1,000')
+    type(coolant, '0.946')
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    expect(filter).toHaveValue('1,000')
+    expect(coolant).toHaveValue('0,946')
+    const body = await submitAndRead()
+    expect(body.line_items[0].supplies_used).toEqual([
+      { supply_id: 1, quantity: 1 },
+      { supply_id: 2, quantity: 0.946 },
+    ])
   })
 
   it('a visit amount that is not a number is refused on the field', async () => {
@@ -197,5 +227,54 @@ describe('ServiceVisitForm: numbers read in the user language', () => {
     expect(screen.getByRole('textbox', { name: 'service.suppliesQuantityOf(supply=Coolant)' })).toHaveValue('1.75')
     const body = await submitAndRead()
     expect(body.line_items[0].supplies_used).toEqual([{ supply_id: 2, quantity: 1.75 }])
+  })
+})
+
+// #332 review F-2: a vehicle type that stops being motorized hides the odometer and
+// hour meter, but the form keeps their text. A Number format switch while they're
+// hidden must not bring 1.200 back reading as 1200.
+describe('ServiceVisitForm: an odometer and hours a vehicle type hid', () => {
+  const form = (vehicleType: string) => (
+    <ServiceVisitForm vin="TEST123" vehicleType={vehicleType as never} onClose={vi.fn()} onSuccess={vi.fn()} />
+  )
+
+  it('come back in the new notation and send the same numbers', async () => {
+    const view = render(form('Car'))
+    type(description(), 'Oil change')
+    type(screen.getByLabelText(/common:mileage/), '1.200')
+    // Read as 1500 with the hint up, so the switch reads it the new way.
+    type(await screen.findByLabelText(/common:engineHours/), '1,500')
+    view.rerender(form('Trailer'))
+    expect(screen.queryByLabelText(/common:mileage/)).toBeNull()
+    expect(screen.queryByLabelText(/common:engineHours/)).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(form('Car'))
+
+    expect(screen.getByLabelText(/common:mileage/)).toHaveValue('1,200')
+    expect(screen.getByLabelText(/common:engineHours/)).toHaveValue('1,500')
+    const body = await submitAndRead()
+    expect(body.odometer_km).toBe(1.2)
+    expect(body.engine_hours).toBe(1.5)
+  })
+  // #332 review R1-M3: a hidden box can't show its error, so it can't block the
+  // save either. A meter the form doesn't show stays out of what it sends.
+  it("don't block the save or get sent while they're hidden", async () => {
+    const view = render(form('Car'))
+    type(description(), 'Oil change')
+    // Below zero, and an error nobody can see once the box is gone.
+    type(screen.getByLabelText(/common:mileage/), '-5')
+    // Reads 1.234 after the switch: one decimal too many for an hour meter.
+    type(await screen.findByLabelText(/common:engineHours/), '1,234')
+    view.rerender(form('Trailer'))
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+
+    // Undefined, so it never makes it into the request.
+    const body = await submitAndRead()
+    expect(body.odometer_km).toBeUndefined()
+    expect(body.engine_hours).toBeUndefined()
   })
 })

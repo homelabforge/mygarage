@@ -283,6 +283,18 @@ describe('PolicyForm — allocation feedback', () => {
     await user.type(premium, '700')
     expect(await screen.findByRole('alert')).toHaveTextContent('insurance.underAllocated')
   })
+
+  it('★ unreadable text in the premium shows no split instead of crashing the form (#332)', async () => {
+    const user = userEvent.setup()
+    render(<PolicyForm mode="edit" policy={existing()} onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    const premium = screen.getByLabelText('insurance.policyPremium')
+    await user.clear(premium)
+    await user.type(premium, 'abc')
+    // Still there, and with no premium there's nothing to hold the shares against.
+    expect(screen.getByLabelText('insurance.policyPremium')).toHaveValue('abc')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
 
 describe('PolicyForm — edit and replace', () => {

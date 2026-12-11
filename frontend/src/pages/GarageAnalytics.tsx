@@ -30,7 +30,7 @@ import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
 import { formatDateTime } from '../utils/parseAPITimestamp'
 import { getActiveDateOrder } from '../constants/i18n'
 import { useAuth } from '../contexts/AuthContext'
-import { analyticsCacheOwner, readCachedGarageAnalytics, rememberGarageAnalytics } from '../utils/analyticsCache'
+import { readCachedGarageAnalytics, rememberGarageAnalytics } from '../utils/analyticsCache'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_SURFACE, CHART_OTHER, ChartTooltipBox, categoryColor, chartLegendText, hasCategorySlot } from '../components/charts/chartTheme'
 
 // Running-cost total for one month: service, fuel and DEF. Financing has its
@@ -49,8 +49,8 @@ export default function GarageAnalytics() {
   const { t } = useTranslation('analytics')
   const { currencyCode, locale } = useCurrencyPreference()
   const { timeFormat } = useTimeFormat()
-  const { user, authMode } = useAuth()
-  const cacheOwner = analyticsCacheOwner(authMode, user?.id)
+  // Whose copies these are: the context's, so it never disagrees with a late answer's check (#332).
+  const { offlineOwner: cacheOwner } = useAuth()
   const [analytics, setAnalytics] = useState<GarageAnalytics | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -137,6 +137,9 @@ export default function GarageAnalytics() {
   }
 
   useEffect(() => {
+    // A newer owner (sign-in switched on with the page up) or language starts
+    // its own load; this one's answer is the old instance's view (#332).
+    let current = true
     const fetchAnalytics = async () => {
       try {
         setLoading(true)
@@ -144,11 +147,13 @@ export default function GarageAnalytics() {
         setFromCache(false)
 
         const response = await api.get('/analytics/garage')
+        if (!current) return
         const data: GarageAnalytics = response.data
         setAnalytics(data)
         // Filed under this account, so the next one on the browser can't read it.
         rememberGarageAnalytics(cacheOwner, data)
       } catch (err) {
+        if (!current) return
         const errorMessage = getActionErrorMessage(err, t('garage.loadAction'))
         setError(errorMessage)
 
@@ -162,11 +167,14 @@ export default function GarageAnalytics() {
           }
         }
       } finally {
-        setLoading(false)
+        if (current) setLoading(false)
       }
     }
 
     fetchAnalytics()
+    return () => {
+      current = false
+    }
   }, [t, cacheOwner])
 
   // The spinner is up from the first render, so it says so through the app's

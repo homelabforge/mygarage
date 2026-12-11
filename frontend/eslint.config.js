@@ -161,6 +161,24 @@ const UNITS_CONSTANT_EXEMPT = [
   'src/utils/supplyUnits.ts',
 ]
 
+const NATIVE_DIALOG_RESTRICTED = [
+  { object: 'self', property: 'confirm', message: 'Use useConfirm() instead.' },
+  { object: 'self', property: 'alert', message: 'Use toast instead.' },
+  { object: 'self', property: 'prompt', message: 'Use a Dialog instead.' },
+]
+
+const NUMBER_FORMAT_RESTRICTED = [
+  {
+    object: 'Intl',
+    property: 'NumberFormat',
+    message: "Use formatNumber, formatAtPrecision or cachedNumberFormat: they write the reader's decimal mark (#332).",
+  },
+  {
+    property: 'toLocaleString',
+    message: "Use formatNumber or formatAtPrecision: toLocaleString skips the reader's decimal mark (#332).",
+  },
+]
+
 export default defineConfig(
   {
     // `*.mutant.generated.*` is the unit gate's selftest: it mutates COPIES of
@@ -226,16 +244,23 @@ export default defineConfig(
   // No native confirm/alert/prompt: they ignore the theme, the locale and the
   // modal stack. Use useConfirm(), toast or a Dialog. no-alert skips self.*,
   // so that spelling gets its own entry.
+  //
+  // And no formatter of your own (#332): `new Intl.NumberFormat` and
+  // `toLocaleString` both skip the reader's decimal mark. A Date's
+  // toLocaleString is fine, say so in a disable comment.
   {
     files: ['src/**/*.{ts,tsx}'],
     rules: {
       'no-alert': 'error',
-      'no-restricted-properties': [
-        'error',
-        { object: 'self', property: 'confirm', message: 'Use useConfirm() instead.' },
-        { object: 'self', property: 'alert', message: 'Use toast instead.' },
-        { object: 'self', property: 'prompt', message: 'Use a Dialog instead.' },
-      ],
+      'no-restricted-properties': ['error', ...NATIVE_DIALOG_RESTRICTED, ...NUMBER_FORMAT_RESTRICTED],
+    },
+  },
+  // The cache is where formatters get built, and tests compare against raw Intl.
+  // They keep the dialog entries; flat config replaces the list, not merges it.
+  {
+    files: ['src/utils/numberFormatCache.ts', 'src/**/__tests__/**/*.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': ['error', ...NATIVE_DIALOG_RESTRICTED],
     },
   },
   // openapi-typescript emits double-quoted strings and the file is regenerated

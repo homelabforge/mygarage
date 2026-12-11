@@ -236,7 +236,9 @@
     "timeSaved": "Formato orario salvato",
     "timeError": "Impossibile salvare il formato orario",
     "dateSaved": "Formato data salvato",
-    "dateError": "Impossibile salvare il formato data"
+    "dateError": "Impossibile salvare il formato data",
+    "numberSaved": "Formato numeri salvato",
+    "numberError": "Impossibile salvare il formato numeri"
   },
   "files": {
     "title": "Gestione file",
@@ -712,6 +714,10 @@
     "label": "Formato data",
     "monthFirst": "Prima il mese (10/24/2026)",
     "dayFirst": "Prima il giorno (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Formato numeri",
+    "followLanguage": "Lingua ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Nuova chiave API",

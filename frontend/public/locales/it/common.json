@@ -723,6 +723,7 @@
   "ofMax": "{{value}} di {{max}}",
   "numberInput": {
     "readAs": "Letto come {{value}}",
+    "groupingHint": "Letto come {{value}}. Intendevi un decimale? Cambia il formato numeri nelle Impostazioni rapide.",
     "invalidField": "{{field}}: inserisci un numero valido"
   },
   "readingSource": {

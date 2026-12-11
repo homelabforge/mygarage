@@ -224,6 +224,7 @@
     "dueToday": "Vence hoje",
     "daysCount": "{{count}} dia(s)",
     "pastMileage": "Quilometragem ultrapassada",
+    "serviceCostByCategory": "Custo de serviços por categoria",
     "costByServiceType": "Custo por tipo de serviço",
     "other": "Outros",
     "total": "Total",

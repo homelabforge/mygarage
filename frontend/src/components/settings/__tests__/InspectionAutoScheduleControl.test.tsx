@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   isAuthenticated: true,
   user: { inspection_auto_schedule: true as boolean },
   refreshUser: vi.fn(),
+  applySaved: vi.fn(),
 }))
 
 vi.mock('@/services/api', () => ({ default: { put: vi.fn() } }))
@@ -19,6 +20,7 @@ vi.mock('@/contexts/AuthContext', () => ({
     isAuthenticated: h.isAuthenticated,
     user: h.isAuthenticated ? h.user : null,
     refreshUser: h.refreshUser,
+    applySaved: h.applySaved,
     defaultCountry: null,
   }),
 }))

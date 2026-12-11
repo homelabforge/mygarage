@@ -86,10 +86,12 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../hooks/useOnlineStatus', () => ({
   useOnlineStatus: vi.fn(() => true),
 }))
+// One function for the whole file, like the real context's (a new one each
+// render would re-fire the page's load).
+const currentOwner = vi.hoisted(() => () => '1')
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: vi.fn(() => ({
     user: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
-    token: null,
     isAuthenticated: true,
     isAdmin: false,
     loading: false,
@@ -98,9 +100,11 @@ vi.mock('../../contexts/AuthContext', () => ({
     register: vi.fn(),
     logout: vi.fn(),
     refreshUser: vi.fn(),
+    applySaved: vi.fn(),
     refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-    setAuthToken: vi.fn(),
+    offlineOwner: '1',
+    currentOwner,
   })),
 }))
 

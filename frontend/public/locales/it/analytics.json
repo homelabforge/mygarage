@@ -224,6 +224,7 @@
     "dueToday": "In scadenza oggi",
     "daysCount": "{{count}} giorno/i",
     "pastMileage": "Chilometraggio superato",
+    "serviceCostByCategory": "Costi di manutenzione per categoria",
     "costByServiceType": "Costi per tipo di servizio",
     "other": "Altro",
     "total": "Totale",

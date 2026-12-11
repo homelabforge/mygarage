@@ -224,6 +224,7 @@
     "dueToday": "Термін сьогодні",
     "daysCount": "{{count}} дн.",
     "pastMileage": "Пробіг перевищено",
+    "serviceCostByCategory": "Витрати на обслуговування за категоріями",
     "costByServiceType": "Витрати за типом обслуговування",
     "other": "Інше",
     "total": "Всього",

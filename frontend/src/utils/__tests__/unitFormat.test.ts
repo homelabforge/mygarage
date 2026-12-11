@@ -8,7 +8,8 @@
  * The active Intl locale is `en-US` in tests (`constants/i18n.ts` seeds it and
  * nothing changes it here), so grouped output uses a comma.
  */
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import {
   canonicalFromUnitField,
   costPerDistanceUnitLabel,
@@ -20,6 +21,7 @@ import {
   makeUnitFormat,
   resolvedUnitSummary,
   seedUnitField,
+  unitFieldUnchanged,
   volumePerDistanceLabel,
   type UnitFieldOrigin,
 } from '../unitFormat'
@@ -547,5 +549,81 @@ describe('canonicalFromUnitField', () => {
     expect(miles.toCanonical(1.5e308)).toBe(Number.POSITIVE_INFINITY)
     expect(canonicalFromUnitField('1.5e308', blank, miles)).toBeNull()
     expect(canonicalFromUnitField(1.5e308, blank, miles)).toBeNull()
+  })
+})
+
+describe('the untouched rule reads text the way the reader types it (#332)', () => {
+  // Seeds are going to land in the reader's notation, so a comma reader's box
+  // says `1,5` where the origin says `1.5`. Number() can't read that, and it
+  // reads a de `1.000` (a thousand) as 1. Text goes through the live mark now.
+  afterEach(() => setActiveDecimalSeparator(null))
+  const origin = (display: string): UnitFieldOrigin => ({ canonical: 42, display })
+
+  it('a comma seed of the same number is unchanged under either mark', () => {
+    expect(unitFieldUnchanged('1,5', origin('1.5'))).toBe(true)
+    setActiveDecimalSeparator('comma')
+    expect(unitFieldUnchanged('1,5', origin('1.5'))).toBe(true)
+  })
+
+  it('a comma reader\'s 1.000 is a thousand, not the 1.0 it was seeded with', () => {
+    setActiveDecimalSeparator('comma')
+    expect(unitFieldUnchanged('1.000', origin('1.0'))).toBe(false)
+  })
+
+  it('the same number spelled differently is still unchanged', () => {
+    expect(unitFieldUnchanged('20', origin('20.00'))).toBe(true)
+    expect(unitFieldUnchanged(20, origin('20.00'))).toBe(true)
+    setActiveDecimalSeparator('comma')
+    expect(unitFieldUnchanged('20', origin('20.00'))).toBe(true)
+    expect(unitFieldUnchanged('20,0', origin('20.00'))).toBe(true)
+    expect(unitFieldUnchanged(20, origin('20.00'))).toBe(true)
+  })
+
+  it('the old notation of the seed stays unchanged, even where the hint reads it otherwise', () => {
+    // The trade we took: under a period, `1,500` reads 1500, but it's also the
+    // seed `1.500` written the comma way, so a box left over from a mid-draft
+    // switch keeps its stored value.
+    expect(unitFieldUnchanged('1,500', origin('1.500'))).toBe(true)
+  })
+
+  it('a number is never parsed, so the mark can\'t move it', () => {
+    setActiveDecimalSeparator('comma')
+    expect(unitFieldUnchanged(1.5, origin('1.5'))).toBe(true)
+    expect(unitFieldUnchanged(1.778, origin('1.779'))).toBe(false)
+  })
+
+  it('a blank box is a change and an empty origin never matches a number', () => {
+    for (const mark of [null, 'comma'] as const) {
+      setActiveDecimalSeparator(mark)
+      expect(unitFieldUnchanged('', origin('0.00'))).toBe(false)
+      expect(unitFieldUnchanged('   ', origin('0.00'))).toBe(false)
+      expect(unitFieldUnchanged('0', origin(''))).toBe(false)
+      expect(unitFieldUnchanged('0,0', origin(''))).toBe(false)
+      expect(unitFieldUnchanged(0, origin(''))).toBe(false)
+      expect(unitFieldUnchanged('', origin(''))).toBe(true)
+    }
+  })
+
+  it('canonicalFromUnitField reads typed text with the live mark', () => {
+    const blank: UnitFieldOrigin = { canonical: null, display: '' }
+    const metric = makeUnitFormat(METRIC)
+    setActiveDecimalSeparator('comma')
+    expect(canonicalFromUnitField('1,5', blank, metric.distance)).toBe(1.5)
+    expect(canonicalFromUnitField('1.234,5', blank, metric.distance)).toBe(1234.5)
+    // A seeded box shown the comma way and left alone keeps its stored value.
+    const seeded = seedUnitField(7.5, makeUnitFormat(IMPERIAL).tread)
+    expect(canonicalFromUnitField('9', seeded, makeUnitFormat(IMPERIAL).tread)).toBe(7.5)
+    const oil = seedUnitField(4.7, makeUnitFormat(IMPERIAL).volume)
+    expect(canonicalFromUnitField(oil.display.replace('.', ','), oil, makeUnitFormat(IMPERIAL).volume)).toBe(4.7)
+  })
+
+  it('canonicalFromUnitField never stringifies a number on the way in', () => {
+    // Every form hands it an RHF number. `String(12.345)` read the comma way
+    // is 12345, so a number has to skip the text path entirely.
+    const blank: UnitFieldOrigin = { canonical: null, display: '' }
+    const metric = makeUnitFormat(METRIC)
+    setActiveDecimalSeparator('comma')
+    expect(canonicalFromUnitField(12.345, blank, metric.distance)).toBe(12.345)
+    expect(canonicalFromUnitField(12.345, origin('12.300'), metric.distance)).toBe(12.345)
   })
 })

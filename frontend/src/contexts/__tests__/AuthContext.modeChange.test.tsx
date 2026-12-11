@@ -15,6 +15,10 @@ vi.mock('../../services/api', () => ({
   clearCSRFToken: vi.fn(),
   setApiAuthMode: vi.fn(),
   setAuthStaleHandler: vi.fn(),
+  // AuthContext tags its /auth/me reads and applies the 401 policy itself (#332).
+  AUTH_READ: Symbol('authRead'),
+  SESSION_WRITE_TIMEOUT_MS: 15_000,
+  expireSession: vi.fn(),
 }))
 
 import api, { setApiAuthMode, setAuthStaleHandler } from '../../services/api'
@@ -173,15 +177,17 @@ describe('AuthContext follows the sign-in mode', () => {
       staleHandler()()
     })
     await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('none:false:false'))
-    expect(settingsReads()).toBe(before + 1)
+    // One read for both calls, plus the load's own look once the mode moved (#332).
+    expect(settingsReads()).toBe(before + 2)
 
     nowSpy.mockReturnValue(1_000_000 + 9_999)
     await act(async () => staleHandler()())
-    expect(settingsReads()).toBe(before + 1)
+    expect(settingsReads()).toBe(before + 2)
 
+    // Same mode now, so this one's read is the only one.
     nowSpy.mockReturnValue(1_000_000 + 10_000)
     await act(async () => staleHandler()())
-    expect(settingsReads()).toBe(before + 2)
+    expect(settingsReads()).toBe(before + 3)
   })
 
   it('unmounting takes the stale-auth handler back', async () => {

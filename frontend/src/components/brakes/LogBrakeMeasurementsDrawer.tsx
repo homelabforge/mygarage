@@ -12,7 +12,8 @@ import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField } from '../../utils/unitFormat'
 import { numberFromField } from '../../utils/decimalInput'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from '../tires/MountEventFields'
+import MountEventFields from '../tires/MountEventFields'
+import { movedTexts, useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 import { Button, Drawer, Field, NumberInput } from '../ui'
 import { useBrakeText } from './useBrakeText'
 import { withUnitSession } from '../../contexts/UnitSession'
@@ -68,10 +69,19 @@ function LogBrakeMeasurementsDrawer({
     .filter((c) => c.on_layout && c.brake_type !== 'none')
     .map((c) => c.position)
   const [date, setDate] = useState(() => formatDateForInput())
-  const [odometer, setOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [hours, setHours] = useState('')
+  // A refresh can hide every box here (no braked corner left) while the text stays.
+  const [odometer, setOdometer] = useCarriedOdometer()
+  const [hours, setHours] = useCarriedText()
   // Only what's been typed; an untouched corner reads as empty.
   const [corners, setCorners] = useState<Partial<Record<BrakePosition, CornerFields>>>({})
+  // A refresh that drops a corner hides its boxes, so every corner kept is carried.
+  useMarkCarry((move) =>
+    setCorners((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([position, fields]) => [position, fields && movedTexts(fields, move)])
+      )
+    )
+  )
   const cornerOf = (position: BrakePosition): CornerFields => corners[position] ?? EMPTY_CORNER
   // Every axle set to no brakes: say where to change it instead of showing an empty form.
   const braked = positions.length > 0

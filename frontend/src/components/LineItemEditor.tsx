@@ -12,7 +12,8 @@ import MaintenanceTypeSelect from './MaintenanceTypeSelect'
 import RecurrenceFields from './RecurrenceFields'
 import { Badge, Chip, Select, useCombobox, type SelectOption } from './ui'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
-import { readTypedNumber } from '../utils/decimalInput'
+import { readTextWith, readTypedNumber, toInputText } from '../utils/decimalInput'
+import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 // Service suggestions per category. Module scope can't reach `t`, so these are
 // translation-key suffixes under `lineItemEditor.misc.suggestions.*`, resolved
@@ -97,7 +98,15 @@ export default function LineItemEditor({
   const { formatCurrency } = useCurrencyPreference()
   // The cost as typed. The item holds the number it reads as (NaN when it
   // doesn't), and ServiceVisitForm's line-item check says so on save.
-  const [costText, setCostText] = useState(() => (item.cost == null ? '' : String(item.cost)))
+  const [costText, setCostText] = useState(() => (item.cost == null ? '' : toInputText(item.cost)))
+  // Collapsing the line hides the box while its text stays here. Text the old mark
+  // read as grouping reads the new way after a switch, and the cost has to follow.
+  useMarkCarry((move, mark, before) => {
+    const next = move(costText)
+    setCostText(next)
+    const cost = readTextWith(next, mark)
+    if (!Object.is(cost, readTextWith(costText, before))) onChange(index, 'cost', cost)
+  })
   const [expanded, setExpanded] = useState(true)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const descriptionWrapRef = useRef<HTMLDivElement>(null)

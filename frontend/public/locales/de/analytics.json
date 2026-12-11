@@ -224,6 +224,7 @@
     "dueToday": "Heute fällig",
     "daysCount": "{{count}} Tag(e)",
     "pastMileage": "Bisheriger Kilometerstand",
+    "serviceCostByCategory": "Servicekosten nach Kategorie",
     "costByServiceType": "Kosten nach Serviceart",
     "other": "Sonstige",
     "total": "Gesamt",

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { act, render, screen, fireEvent } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 import type { BrakeCorner, BrakeOverview } from '../../../types/brake'
 
@@ -274,5 +275,56 @@ describe('MeasurementEditor on an axle with no brakes', () => {
     const payload = updateMeasurementMock.mock.calls[0][0]
     expect(payload).toEqual({ id: measurement.id, notes: 'pulled the drums', recorded_at: '2026-05-01' })
     for (const name of FIGURES) expect(payload).not.toHaveProperty(name)
+  })
+})
+
+// #332 review R2-H1: a refresh can hide an editor's boxes (the axle set to no brakes,
+// or the vehicle no longer tracking distance or hours) while the editor keeps their
+// text. A switch then must still move it to the new notation.
+describe('brake editors: text kept for boxes a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const box = (id: string) => document.getElementById(id) as HTMLInputElement | null
+  const untracked: BrakeOverview = { ...OVERVIEW, tracks_distance: false, tracks_hours: false }
+  const withHours: BrakeOverview = { ...OVERVIEW, tracks_hours: true }
+
+  it('MeasurementEditor: its figures and odometer come back in the new notation', () => {
+    const editor = (overview: BrakeOverview, brakeType: 'disc' | 'none') => (
+      <MeasurementEditor vin={VIN} overview={overview} measurement={OLD_PADS} brakeType={brakeType} open onClose={vi.fn()} />
+    )
+    const view = render(editor(withHours, 'disc'), { wrapper: withConfirm })
+    expect(box('brake-measurement-edit-inner_pad_mm')).toHaveValue('2.5')
+    fireEvent.change(box('brake-measurement-edit-odometer') as HTMLInputElement, { target: { value: '1.250' } })
+    fireEvent.change(box('brake-measurement-edit-hours') as HTMLInputElement, { target: { value: '12.5' } })
+    view.rerender(editor(untracked, 'none'))
+    expect(box('brake-measurement-edit-inner_pad_mm')).toBeNull()
+    expect(box('brake-measurement-edit-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(editor(withHours, 'disc'))
+
+    expect(box('brake-measurement-edit-inner_pad_mm')).toHaveValue('2,5')
+    expect(box('brake-measurement-edit-odometer')).toHaveValue('1,250')
+    expect(box('brake-measurement-edit-hours')).toHaveValue('12,5')
+  })
+
+  it('JobEditor: its odometer and hours come back in the new notation', () => {
+    const editor = (overview: BrakeOverview) => <JobEditor vin={VIN} overview={overview} job={JOB} open onClose={vi.fn()} />
+    const view = render(editor(withHours), { wrapper: withConfirm })
+    fireEvent.change(box('brake-job-edit-odometer') as HTMLInputElement, { target: { value: '1.250' } })
+    fireEvent.change(box('brake-job-edit-hours') as HTMLInputElement, { target: { value: '12.5' } })
+    view.rerender(editor(untracked))
+    expect(box('brake-job-edit-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(editor(withHours))
+
+    expect(box('brake-job-edit-odometer')).toHaveValue('1,250')
+    expect(box('brake-job-edit-hours')).toHaveValue('12,5')
   })
 })

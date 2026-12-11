@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 import type { DeviceReading } from '@/types/livelink'
 import { setActiveLocale } from '@/constants/i18n'
@@ -222,7 +222,7 @@ describe('SensorAlerts', () => {
     type('Level: Low', '1,234')
 
     // This file's i18n mock only knows settings, so the common hint reads as its key.
-    const hint = screen.getByText('numberInput.readAs')
+    const hint = screen.getByText('numberInput.groupingHint')
     const input = field('Level: Low')
     expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(hint.id)
     // Inside a <label> it joins the label's text, and inside the 5rem box it wraps to nothing.
@@ -238,12 +238,17 @@ describe('SensorAlerts', () => {
 
     const input = field('Level: Low')
     expect(Array.from(input.labels ?? []).map((l) => l.textContent)).toEqual(['Low'])
-    expect(screen.queryByRole('textbox', { name: /numberInput\.readAs/ })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: /numberInput\.groupingHint/ })).toBeNull()
   })
 })
 
 describe('SensorAlerts: a stored line in a comma-decimal language', () => {
-  afterEach(() => setActiveLocale('en'))
+  // Still on screen here, and a language switch re-renders its number boxes.
+  afterEach(() => {
+    act(() => {
+      setActiveLocale('en')
+    })
+  })
 
   const STORED: DeviceReading[] = [
     reading({ param_key: LEVEL, display_name: 'Tank 1 level', warning_min: 12.345, alert_lines: ['low'] }),
@@ -254,7 +259,8 @@ describe('SensorAlerts: a stored line in a comma-decimal language', () => {
     setActiveLocale('de')
     const { onSaved } = renderAlerts(STORED)
 
-    expect(field('Level: Low').value).toBe('12.345')
+    // Shown the German way (#332), and still sent as the stored number.
+    expect(field('Level: Low').value).toBe('12,345')
     expect(screen.queryByRole('alert')).toBeNull()
     type('Battery: Low', '15')
     fireEvent.click(save())
@@ -262,6 +268,42 @@ describe('SensorAlerts: a stored line in a comma-decimal language', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(updateParameter).toHaveBeenCalledTimes(1)
     expect(updateParameter).toHaveBeenCalledWith(BATTERY, { warning_min: 15 })
+  })
+
+  it('en: the same line shows 12.345 and an untouched save leaves it alone', async () => {
+    const { onSaved } = renderAlerts(STORED)
+
+    expect(field('Level: Low').value).toBe('12.345')
+    type('Battery: Low', '15')
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledWith(BATTERY, { warning_min: 15 })
+    expect(updateParameter).toHaveBeenCalledTimes(1)
+  })
+
+  it('en -> de with the block open: the stored 12.345 moves to "12,345", and a last-digit edit saves 12.346', async () => {
+    const { onSaved } = renderAlerts(STORED)
+    expect(field('Level: Low').value).toBe('12.345')
+    act(() => {
+      setActiveLocale('de')
+    })
+    expect(field('Level: Low').value).toBe('12,345')
+    type('Level: Low', '12,346')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledTimes(1)
+    expect(updateParameter).toHaveBeenCalledWith(LEVEL, { warning_min: 12.346 })
+  })
+
+  it('en -> de with the block open: an untouched 12.345 still sends nothing', () => {
+    renderAlerts(STORED)
+    act(() => {
+      setActiveLocale('de')
+    })
+    expect(save()).toBeDisabled()
   })
 
   it('de: retyping that field is the user\'s text again, read in German (guard)', () => {

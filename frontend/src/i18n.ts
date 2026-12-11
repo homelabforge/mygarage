@@ -10,6 +10,7 @@ import { initReactI18next } from 'react-i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import HttpBackend from 'i18next-http-backend'
 import { withBase } from './utils/basePath'
+import { numberFormatter } from './i18nNumberFormatter'
 
 // Canonical English translations — bundled at build time via Vite import
 import { EN_RESOURCES, NAMESPACES } from './locales/enResources'
@@ -20,6 +21,7 @@ i18n
   .use(HttpBackend)
   .use(LanguageDetector)
   .use(initReactI18next)
+  .use(numberFormatter)
   .init({
     // Bundled English — no network request needed
     resources: { en: EN_RESOURCES },
@@ -54,6 +56,9 @@ i18n
 
     interpolation: {
       escapeValue: false, // React already escapes
+      // Every {{value}} goes through numberFormatter, not just {{x, number}},
+      // so a raw decimal gets the reader's mark too (#332).
+      alwaysFormat: true,
     },
   })
 

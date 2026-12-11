@@ -19,6 +19,7 @@ import { moneyTextError } from '@/schemas/shared'
 import { parseOptionalDecimal } from '@/utils/decimalInput'
 import type { Vehicle } from '@/types/vehicle'
 import { identifierLabel, identifierValue } from '../../utils/vehicleIdentifier'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 interface VehicleRemoveModalProps {
   isOpen: boolean
@@ -41,7 +42,8 @@ export default function VehicleRemoveModal({ isOpen, onClose, vehicle, onConfirm
 
   // Archive form state
   const [archiveReason, setArchiveReason] = useState<ArchiveReason>('Sold')
-  const [salePrice, setSalePrice] = useState('')
+  // A reason without a sale hides the box while its text stays here.
+  const [salePrice, setSalePrice] = useCarriedText()
   const [salePriceError, setSalePriceError] = useState<string | undefined>()
   const [saleDate, setSaleDate] = useState('')
   const [notes, setNotes] = useState('')

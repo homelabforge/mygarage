@@ -31,6 +31,10 @@ vi.mock('@/services/api', () => ({
   clearCSRFToken: vi.fn(),
   setApiAuthMode: vi.fn(),
   setAuthStaleHandler: vi.fn(),
+  // AuthContext tags its /auth/me reads and applies the 401 policy itself (#332).
+  AUTH_READ: Symbol('authRead'),
+  SESSION_WRITE_TIMEOUT_MS: 15_000,
+  expireSession: vi.fn(),
 }))
 vi.mock('sonner', () => ({
   toast: { loading: vi.fn(() => 'toast'), success: vi.fn(), error: vi.fn() },

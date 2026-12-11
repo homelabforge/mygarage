@@ -23,10 +23,12 @@ import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import { formatDateForDisplay, formatDateForInput } from '../utils/dateUtils'
 import { parseOptionalDecimal } from '../utils/decimalInput'
+import { useNumberText } from './ui/useNumberText'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { moneyTextError } from '../schemas/shared'
 import type { Reminder, ReminderCompleteRequest } from '../types/reminder'
 import { withUnitSession } from '../contexts/UnitSession'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 type Mode = ReminderCompleteRequest['mode']
 
@@ -68,11 +70,12 @@ function CompleteReminderDialog({
 
   const [completedDate, setCompletedDate] = useState(formatDateForInput())
   const [odometerOrigin] = useState<UnitFieldOrigin>(() => seedUnitField(currentMileage ?? null, u.distance))
-  const [odometerText, setOdometerText] = useState(odometerOrigin.display)
-  const [hoursText, setHoursText] = useState(currentHours != null ? String(currentHours) : '')
+  // Linking a visit hides the odometer, and the mode the cost, while their text stays here.
+  const [odometerText, setOdometerText] = useCarriedText(odometerOrigin.display)
+  const hours = useNumberText(currentHours)
   const [visitId, setVisitId] = useState<string>('')
   const [vendorId, setVendorId] = useState<number | undefined>()
-  const [costText, setCostText] = useState('')
+  const [costText, setCostText] = useCarriedText()
   const [costError, setCostError] = useState<string | undefined>()
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -100,14 +103,14 @@ function CompleteReminderDialog({
     // readings, so the dialog sends the visit's date and no readings of its own.
     const linkedVisit = linking ? visits.find((v) => String(v.id) === visitId) : undefined
     const odometerKm = !linking && tracksDistance ? canonicalFromTypedUnitField(odometerText, odometerOrigin, u.distance) : null
-    const hours = !linking && tracksHours ? parseOptionalDecimal(hoursText) : undefined
+    const engineHours = !linking && tracksHours ? hours.value() : undefined
     const cost = parseOptionalDecimal(costText)
     try {
       const result = await completeMutation.mutateAsync({
         id: reminder.id,
         completed_date: linkedVisit ? linkedVisit.date.split('T')[0] : completedDate,
         odometer_km: odometerKm ?? undefined,
-        engine_hours: hours,
+        engine_hours: engineHours,
         mode,
         service_visit_id: mode === 'link_visit' ? Number(visitId) : undefined,
         vendor_id: mode === 'create_visit' ? vendorId : undefined,
@@ -208,8 +211,8 @@ function CompleteReminderDialog({
           <Field id="complete-hours" label={t('completeReminder.hours')} unit="hr">
             <NumberInput
               id="complete-hours"
-              value={hoursText}
-              onChange={(e) => setHoursText(e.target.value)}
+              value={hours.text}
+              onChange={(e) => hours.setText(e.target.value)}
               disabled={submitting}
             />
           </Field>

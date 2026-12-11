@@ -5,6 +5,8 @@
  * React-facing API that pulls from useCurrencyPreference().
  */
 
+import { CURRENCY_DIGITS, cachedCurrencyFormat } from './numberFormatCache'
+
 const symbolCache = new Map<string, string>()
 const GENERIC_CURRENCY_SIGN = '¤' // ¤ — Intl emits this for XXX and weak codes.
 
@@ -22,8 +24,10 @@ export function getCurrencySymbol(currencyCode: string, locale: string = 'en-US'
   if (cached) return cached
 
   try {
-    const fmt = new Intl.NumberFormat(locale, { style: 'currency', currency: currencyCode })
-    const part = fmt.formatToParts(0).find((p) => p.type === 'currency')
+    // Same formatter formatCurrency uses, so this builds nothing extra.
+    const part = cachedCurrencyFormat(locale, currencyCode, CURRENCY_DIGITS)
+      .formatToParts(0)
+      .find((p) => p.type === 'currency')
     const raw = part?.value ?? currencyCode
     const symbol = raw === GENERIC_CURRENCY_SIGN ? currencyCode : raw
     symbolCache.set(key, symbol)

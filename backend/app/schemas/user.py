@@ -164,6 +164,8 @@ class UserSelfUpdate(BaseModel):
     show_both_units: bool | None = None
     time_format: str | None = Field(default=None, pattern="^(12h|24h)$")
     date_format: str | None = Field(default=None, pattern="^(mdy|dmy)$")
+    # Null clears it back to the language's own mark.
+    decimal_separator: str | None = Field(default=None, pattern="^(period|comma)$")
     mobile_quick_entry_enabled: bool | None = None
     # i18n preferences
     language: str | None = Field(default=None, max_length=10)
@@ -338,6 +340,8 @@ class AdminUserUpdate(BaseModel):
     show_both_units: bool | None = None
     time_format: str | None = Field(default=None, pattern="^(12h|24h)$")
     date_format: str | None = Field(default=None, pattern="^(mdy|dmy)$")
+    # Null clears it back to the language's own mark.
+    decimal_separator: str | None = Field(default=None, pattern="^(period|comma)$")
     mobile_quick_entry_enabled: bool | None = None
     # i18n preferences
     language: str | None = Field(default=None, max_length=10)
@@ -484,6 +488,8 @@ class UserResponse(UserBase):
     secondary_gallon: GallonFlavourPref | None = None
     time_format: str = "12h"
     date_format: str = "mdy"
+    # None follows the language's own decimal mark.
+    decimal_separator: str | None = None
     mobile_quick_entry_enabled: bool = True
     # i18n preferences
     language: str = "en"

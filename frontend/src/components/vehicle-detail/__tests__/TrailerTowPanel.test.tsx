@@ -1,11 +1,12 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { Vehicle } from '../../../types/vehicle'
 import { createTestQueryClient } from '../../../__tests__/queryClient'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const listMock = vi.fn()
 const getMock = vi.fn()
@@ -291,5 +292,37 @@ describe('TrailerTowPanel', () => {
       expect(rows.find((r) => r.vin === TRAILER.vin)?.brakes_tracked).toBe(false)
       expect(rows.find((r) => r.vin === TOW_VEHICLE.vin)?.brakes_tracked).toBe(true)
     })
+  })
+})
+
+// #332: Cancel closes the drawer with the axle count still in the form, and
+// Edit doesn't reseed it. A Number format switch in between has to move it.
+describe('a Number format switch with the editor closed', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('keeps a cancelled axle count meaning what was typed', async () => {
+    renderPanel(TRAILER)
+    await openEditor((drawer) => {
+      fireEvent.change(within(drawer).getByLabelText('detail.tow.axles'), { target: { value: '1.000' } })
+    })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common:cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+
+    fireEvent.click(await openEditor())
+
+    await waitFor(() =>
+      expect(vehicleService.updateTrailerDetails).toHaveBeenCalledWith(
+        TRAILER.vin,
+        expect.objectContaining({ axle_count: 1 }),
+      )
+    )
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SettingsProvider, useSettings } from '@/contexts/SettingsContext'
 
@@ -236,7 +236,9 @@ describe('SettingsNotificationsTab: a number box that is out of range', () => {
       expect(body.settings.notification_retry_delay).toBe('1.234')
       expect(toast.error).not.toHaveBeenCalled()
     } finally {
-      setActiveLocale('en')
+      act(() => {
+        setActiveLocale('en')
+      })
     }
   })
 })

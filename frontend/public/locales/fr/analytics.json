@@ -224,6 +224,7 @@
     "dueToday": "Échéance aujourd’hui",
     "daysCount": "{{count}} jour(s)",
     "pastMileage": "Kilométrage dépassé",
+    "serviceCostByCategory": "Coûts d’entretien par catégorie",
     "costByServiceType": "Coût par type d’entretien",
     "other": "Autre",
     "total": "Total",

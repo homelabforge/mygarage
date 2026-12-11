@@ -24,8 +24,9 @@ import { parseAPITimestampMs } from '@/utils/parseAPITimestamp'
 // import { useUnitPreference } from '@/hooks/useUnitPreference'
 import { useTimeFormat } from '@/hooks/useTimeFormat'
 import { formatTime, formatDateTime } from '@/utils/parseAPITimestamp'
-import { getActiveLocale, getActiveDateLocale } from '@/constants/i18n'
-import { CHART_AXIS, CHART_GRID, CHART_OTHER, TOOLTIP_CONTENT_STYLE, TOOLTIP_ITEM_STYLE, chartLegendText, chartSeries } from '../charts/chartTheme'
+import { getActiveDateLocale } from '@/constants/i18n'
+import { formatAtPrecision, formatNumber } from '@/utils/unitFormat'
+import { CHART_AXIS, CHART_GRID, CHART_OTHER, TOOLTIP_CONTENT_STYLE, TOOLTIP_ITEM_STYLE, chartLegendText, chartNumberTick, chartSeries } from '../charts/chartTheme'
 
 interface LiveLinkChartsTabProps {
   vin: string
@@ -293,7 +294,7 @@ export default function LiveLinkChartsTab({ vin }: LiveLinkChartsTabProps) {
               <LineChart data={chartData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                 <CartesianGrid stroke={CHART_GRID} />
                 <XAxis dataKey="timestamp" tickFormatter={formatXAxis} stroke={CHART_AXIS} fontSize={12} />
-                <YAxis stroke={CHART_AXIS} fontSize={12} />
+                <YAxis stroke={CHART_AXIS} fontSize={12} tickFormatter={chartNumberTick} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   itemStyle={TOOLTIP_ITEM_STYLE}
@@ -304,7 +305,7 @@ export default function LiveLinkChartsTab({ vin }: LiveLinkChartsTabProps) {
                   }
                   formatter={(value, name) => {
                     const param = parameters.find((p) => p.param_key === name)
-                    const displayValue = typeof value === 'number' ? value.toFixed(2) : t('livelinkCharts.notAvailable')
+                    const displayValue = typeof value === 'number' ? formatAtPrecision(value, 2) : t('livelinkCharts.notAvailable')
                     return [`${displayValue} ${param?.unit || ''}`, param?.display_name || name || '']
                   }}
                 />
@@ -332,14 +333,14 @@ export default function LiveLinkChartsTab({ vin }: LiveLinkChartsTabProps) {
                     <p className="text-text-mute text-xs mb-1">{series.display_name || series.param_key}</p>
                     <div className="flex justify-between text-text">
                       <span>
-                        {t('livelink.charts.min')}: <Mono size="xs">{series.min_value?.toFixed(1)}</Mono> {series.unit}
+                        {t('livelink.charts.min')}: <Mono size="xs">{series.min_value != null && formatAtPrecision(series.min_value, 1)}</Mono> {series.unit}
                       </span>
                       <span>
-                        {t('livelink.charts.max')}: <Mono size="xs">{series.max_value?.toFixed(1)}</Mono> {series.unit}
+                        {t('livelink.charts.max')}: <Mono size="xs">{series.max_value != null && formatAtPrecision(series.max_value, 1)}</Mono> {series.unit}
                       </span>
                     </div>
                     <p className="text-text-mute text-xs mt-1">
-                      {t('livelink.charts.avg')}: <Mono size="xs">{series.avg_value?.toFixed(1)}</Mono> {series.unit}
+                      {t('livelink.charts.avg')}: <Mono size="xs">{series.avg_value != null && formatAtPrecision(series.avg_value, 1)}</Mono> {series.unit}
                     </p>
                   </div>
                 ))}
@@ -354,7 +355,7 @@ export default function LiveLinkChartsTab({ vin }: LiveLinkChartsTabProps) {
       {/* Data Points Info */}
       {telemetry && telemetry.total_points > 0 && (
         <p className="text-xs text-text-mute text-right">
-          {t('livelink.charts.dataPoints', { count: telemetry.total_points.toLocaleString(getActiveLocale()) })}
+          {t('livelink.charts.dataPoints', { count: formatNumber(telemetry.total_points) })}
         </p>
       )}
     </div>

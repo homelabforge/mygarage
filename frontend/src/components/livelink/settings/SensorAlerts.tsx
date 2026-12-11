@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button, NumberInput } from '@/components/ui'
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark } from '@/constants/i18n'
 import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading, LiveLinkParameterUpdate } from '@/types/livelink'
-import { parseDecimalInput } from '@/utils/decimalInput'
+import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import { sensorReadingName } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
@@ -47,7 +47,7 @@ function draftsFor(readings: DeviceReading[]): Drafts {
   for (const reading of readings) {
     for (const line of linesOf(reading)) {
       const value = reading[FIELD[line]]
-      drafts[draftKey(reading.param_key, line)] = value == null ? '' : String(value)
+      drafts[draftKey(reading.param_key, line)] = value == null ? '' : toInputText(value)
     }
   }
   return drafts
@@ -62,7 +62,7 @@ const isSettable = (p: Parsed): p is Parsed & { value: number | null } => p.valu
 
 /** A field's line: null when blank (off), 'invalid' when not a percentage. */
 function parseLine(text: string): number | null | 'invalid' {
-  const result = parseDecimalInput(text, getActiveLocale())
+  const result = parseDecimalInput(text, getActiveDecimalMark())
   if (result.kind === 'empty') return null
   if (result.kind === 'invalid' || result.value < 0 || result.value > 100) return 'invalid'
   return result.value
@@ -73,8 +73,9 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
   const headingId = useId()
   const fieldIdPrefix = useId()
   const [drafts, setDrafts] = useState<Drafts>(() => draftsFor(readings))
-  // Fields the user changed. The rest hold the stored number as String(n), JS
-  // notation, so a de reader's "12.345" would read back as 12345 and block the save.
+  // Fields the user changed, or a Number format switch handed back in the new
+  // notation (the same number). The rest hold the stored number, shown the
+  // reader's way, and it's the stored number that's sent, never their text.
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set())
   const [saveError, setSaveError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)

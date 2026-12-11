@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { render } from '../../__tests__/test-utils'
 import type { ServiceVisitFormLineItem } from '../../types/serviceVisit'
 
@@ -109,5 +110,70 @@ describe('line cost copy (English)', () => {
     expect(at(vehicles, 'serviceList.partsCost')).toBeUndefined()
     expect(at(vehicles, 'serviceList.detail.parts')).toBeUndefined()
     expect(at(en('forms'), 'service.partsSupplies')).toBeUndefined()
+  })
+})
+
+// #332 F-4: collapsing the line hides the cost box while its text stays in the
+// editor. A Number format switch while it's hidden must not bring 1.250 back
+// reading as 1250.
+describe('LineItemEditor: the cost hidden through a Number format switch', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  const renderWith = (onChange: React.ComponentProps<typeof LineItemEditor>['onChange']): void => {
+    render(
+      <LineItemEditor
+        item={item}
+        index={0}
+        partsCost={0}
+        vin="V1"
+        supplies={[]}
+        unitsBySupplyId={new Map()}
+        failedInspections={[]}
+        onChange={onChange}
+        onRemove={vi.fn()}
+        categories={['Maintenance']}
+      />,
+    )
+  }
+  const costBox = (): HTMLInputElement => screen.getByLabelText('lineItemEditor.costPartsLabor')
+  const toggleLine = (): void => {
+    fireEvent.click(document.querySelector('.border-b button') as HTMLElement)
+  }
+
+  it('typed with its hint up, it comes back reading the new way, and so does the cost sent', () => {
+    // 1,250 under a period is 1250 with a "Read as" hint; after the switch to comma it's 1.25.
+    const onChange = vi.fn()
+    renderWith(onChange)
+    fireEvent.change(costBox(), { target: { value: '1,250' } })
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1250)
+    toggleLine()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    toggleLine()
+
+    expect(costBox()).toHaveValue('1,250')
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
+  })
+
+  it('comes back in the new notation, still the same number', () => {
+    const onChange = vi.fn()
+    renderWith(onChange)
+    fireEvent.change(costBox(), { target: { value: '1.250' } })
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
+
+    toggleLine()
+    expect(screen.queryByLabelText('lineItemEditor.costPartsLabor')).not.toBeInTheDocument()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    toggleLine()
+
+    expect(costBox()).toHaveValue('1,250')
+    expect(onChange).toHaveBeenLastCalledWith(0, 'cost', 1.25)
   })
 })

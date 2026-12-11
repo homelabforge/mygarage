@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import userEvent from '@testing-library/user-event'
 import type { Reminder } from '../../types/reminder'
 
@@ -359,5 +360,117 @@ describe('ReminderForm — from last service hours baseline', () => {
 
     expect(screen.getByText('reminder.lastDoneExceedsCurrentHours')).toBeInTheDocument()
     expect(createMock).not.toHaveBeenCalled()
+  })
+})
+
+// #332: the remaining hours are seeded by code, so they show the reader's way,
+// and an untouched save keeps the stored target. 1000.1 - 812.4 shows as 187.7,
+// and 812.4 + 187.7 is 1000.0999999999999, so a re-computed target would drift.
+describe('ReminderForm: seeded hours interval under either mark', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const reminder = {
+    id: 5, vin: 'V1', title: 'Hydraulic service', reminder_type: 'hours', status: 'pending',
+    due_date: null, due_mileage_km: null, due_hours: '1000.1', estimated_due_date: null, notes: null,
+    line_item_id: null, last_notified_at: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  } as unknown as Reminder
+
+  for (const [mark, shown] of [[null, '187.7'], ['comma', '187,7']] as const) {
+    it(`${mark ?? 'period'}: shows ${shown} and an untouched save keeps due_hours 1000.1`, async () => {
+      setActiveDecimalSeparator(mark)
+      render(<ReminderForm {...DEFAULT_PROPS} reminder={reminder} currentHours={812.4} />)
+      await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
+      expect((screen.getByLabelText('reminder.hoursUntilDue * (hr)') as HTMLInputElement).value).toBe(shown)
+      fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+      await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
+      expect(updateMock.mock.calls[0][0].due_hours).toBe(1000.1)
+    })
+  }
+})
+
+// #332 F-4: a box the form hides (a mode or type toggle) keeps its text in the
+// form. A Number format switch while it's hidden must not bring typed 1.250
+// back as 1250.
+describe('ReminderForm: a box hidden through a Number format switch keeps its number', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const switchToComma = (): void => {
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+  }
+  const box = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement
+  const mode = (name: string): void => {
+    fireEvent.click(screen.getByRole('button', { name }))
+  }
+
+  it('last done hours, hidden by "from now"', async () => {
+    mockedApiGet.mockResolvedValue({ data: { usage_unit: 'hours', secondary_usage_enabled: false } })
+    const user = userEvent.setup()
+    render(<ReminderForm {...DEFAULT_PROPS} currentHours={900} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+    await user.type(screen.getByLabelText('common:title *'), 'Hydraulic service')
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+    mode('reminderForm.modeFromLast')
+    fireEvent.change(box('reminder-last-done-hours'), { target: { value: '1.250' } })
+    fireEvent.change(box('reminder-hours'), { target: { value: '50' } })
+
+    mode('reminderForm.modeFromNow')
+    switchToComma()
+    mode('reminderForm.modeFromLast')
+
+    expect(box('reminder-last-done-hours').value).toBe('1,250')
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].due_hours).toBe(51.25)
+  })
+
+  it('the hours interval, hidden by picking another type', async () => {
+    mockedApiGet.mockResolvedValue({ data: { usage_unit: 'hours', secondary_usage_enabled: false } })
+    const user = userEvent.setup()
+    render(<ReminderForm {...DEFAULT_PROPS} currentHours={900} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeHours')).toBeInTheDocument())
+    await user.type(screen.getByLabelText('common:title *'), 'Hydraulic service')
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+    fireEvent.change(box('reminder-hours'), { target: { value: '1.250' } })
+
+    fireEvent.click(typeButton('reminderForm.typeDate'))
+    switchToComma()
+    fireEvent.click(typeButton('reminderForm.typeHours'))
+
+    expect(box('reminder-hours').value).toBe('1,250')
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].due_hours).toBe(901.25)
+  })
+
+  it('last done mileage and the mileage interval, hidden by picking another type', async () => {
+    mockedApiGet.mockResolvedValue({ data: { usage_unit: 'distance', secondary_usage_enabled: false } })
+    const user = userEvent.setup()
+    render(<ReminderForm {...DEFAULT_PROPS} currentMileage={100} />)
+    await waitFor(() => expect(screen.getByText('reminderForm.typeMileage')).toBeInTheDocument())
+    await user.type(screen.getByLabelText('common:title *'), 'Oil change')
+    fireEvent.click(typeButton('reminderForm.typeMileage'))
+    mode('reminderForm.modeFromLast')
+    // Whole kilometres, since the form rounds them; read as 50000 and 20000 they'd be 1000x.
+    fireEvent.change(box('reminder-last-done-mileage'), { target: { value: '50.000' } })
+    fireEvent.change(box('reminder-mileage'), { target: { value: '20.000' } })
+
+    fireEvent.click(typeButton('reminderForm.typeDate'))
+    switchToComma()
+    fireEvent.click(typeButton('reminderForm.typeMileage'))
+
+    expect(box('reminder-last-done-mileage').value).toBe('50,000')
+    expect(box('reminder-mileage').value).toBe('20,000')
+    fireEvent.click(screen.getByRole('button', { name: 'common:create' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].due_mileage_km).toBe(70)
   })
 })

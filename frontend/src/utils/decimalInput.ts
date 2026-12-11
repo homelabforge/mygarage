@@ -14,7 +14,7 @@
  * input on save.
  */
 
-import { getActiveLocale } from '@/constants/i18n'
+import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
 
 export type DecimalParseResult =
   | { kind: 'empty' }
@@ -37,30 +37,19 @@ const NON_NUMERIC = /[^\d.,+-]/g
 const groupingWellFormed = (parts: string[]): boolean =>
   parts[0] !== '' && parts[0].length <= 3 && parts.slice(1).every(p => p.length === 3)
 
-const separators = new Map<string, string>()
-
 /**
- * The character this locale writes a decimal point with.
+ * Read what someone typed into a number box.
  *
- * Cached because `parseDecimalInput` reaches it on the ambiguous-separator path,
- * which means once per keystroke in every `NumberInput` on screen, and it built a
- * whole `Intl.NumberFormat` each time only to read ONE character out of it. The
- * RESULT is cached rather than the formatter (so this does not use
- * `numberFormatCache`): a single character is cheaper to keep than the machine
- * that produced it, and nothing else here needs that machine.
+ * Only one shape needs to know the reader's decimal mark: one separator with
+ * exactly three digits after it ("1,234"), which is a decimal or a thousands
+ * group depending on who typed it. Everything else reads the same either way.
  *
- * Keyed on the locale, which is the only thing the answer depends on.
+ * @param raw The box's text.
+ * @param mark The reader's decimal mark (`getActiveDecimalMark()`).
+ * @returns The number, or why there isn't one. `ambiguous` means both readings
+ *   were valid and the mark picked one.
  */
-export function localeDecimalSeparator(locale: string): string {
-  const cached = separators.get(locale)
-  if (cached !== undefined) return cached
-  const parts = new Intl.NumberFormat(locale).formatToParts(1.1)
-  const separator = parts.find(p => p.type === 'decimal')?.value ?? '.'
-  separators.set(locale, separator)
-  return separator
-}
-
-export function parseDecimalInput(raw: string, locale: string): DecimalParseResult {
+export function parseDecimalInput(raw: string, mark: DecimalMark): DecimalParseResult {
   if (typeof raw !== 'string') return { kind: 'invalid' }
 
   const trimmed = raw.trim()
@@ -120,8 +109,7 @@ export function parseDecimalInput(raw: string, locale: string): DecimalParseResu
       if (groupingReadingValid) {
         // Both readings are legal, so this is the ambiguous shape.
         ambiguous = true
-        normalized =
-          localeDecimalSeparator(locale) === separator ? parts.join('.') : parts.join('')
+        normalized = mark === separator ? parts.join('.') : parts.join('')
       } else {
         normalized = parts.join('.')
       }
@@ -144,7 +132,7 @@ export function parseDecimalInput(raw: string, locale: string): DecimalParseResu
  * calls `parseDecimalInput` itself.
  */
 export function parseOptionalDecimal(raw: string): number | undefined {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  const result = parseDecimalInput(raw, getActiveDecimalMark())
   return result.kind === 'value' ? result.value : undefined
 }
 
@@ -154,7 +142,12 @@ export function parseOptionalDecimal(raw: string): number | undefined {
  * instead of the entry quietly going away.
  */
 export function readTypedNumber(raw: string): number | undefined {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  return readTextWith(raw, getActiveDecimalMark())
+}
+
+/** `readTypedNumber` under a given mark, to compare what a text read before a switch with after. */
+export function readTextWith(raw: string, mark: DecimalMark): number | undefined {
+  const result = parseDecimalInput(raw, mark)
   if (result.kind === 'empty') return undefined
   return result.kind === 'value' ? result.value : Number.NaN
 }
@@ -165,7 +158,7 @@ export function readTypedNumber(raw: string): number | undefined {
  * before the save or that text quietly saves as blank.
  */
 export function numberFromField(raw: string): number | null {
-  const result = parseDecimalInput(raw, getActiveLocale())
+  const result = parseDecimalInput(raw, getActiveDecimalMark())
   return result.kind === 'value' ? result.value : null
 }
 
@@ -175,6 +168,94 @@ export type LabelledNumberText = readonly [label: string, text: string | false]
 /** The label of the first box holding text that isn't a number. Blank is fine. */
 export function firstUnreadable(fields: readonly LabelledNumberText[]): string | undefined {
   return fields.find(
-    ([, text]) => text !== false && parseDecimalInput(text, getActiveLocale()).kind === 'invalid'
+    ([, text]) => text !== false && parseDecimalInput(text, getActiveDecimalMark()).kind === 'invalid'
   )?.[0]
+}
+
+/**
+ * A number as the reader would type it into a box: their decimal mark, no
+ * grouping. Code writes boxes with this so a German edit form shows `1,779`
+ * and reads it back as 1.779, not 1779.
+ *
+ * Without `digits` it rounds to 15 significant digits first, so a computed
+ * seed shows `58` rather than `57.99999999999999`. Exponent forms (`1.5e-7`)
+ * come back as `String(n)`: no box holds one and neither mark reads it back.
+ *
+ * @param n The number.
+ * @param digits Fixed decimals, like `toFixed`.
+ * @returns The box text.
+ */
+export function toInputText(n: number, digits?: number): string {
+  const text = digits === undefined ? String(Number(n.toPrecision(15))) : n.toFixed(digits)
+  if (/e/i.test(text)) return String(n)
+  return getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
+}
+
+/**
+ * The same text with its first separator turned into the other mark: `1.779`
+ * is `1,779`. Meant for the shape whose reading depends on the mark (one
+ * separator, three digits after it), where it's the same number in the other notation.
+ */
+export function withOtherMark(text: string): string {
+  return text.replace(/[.,]/, (separator) => (separator === '.' ? ',' : '.'))
+}
+
+/** A plain decimal written with `mark`, the way code writes a number into a box: `1.5`, `-12.50`. */
+export function writtenWith(text: string, mark: DecimalMark): boolean {
+  return text.includes(mark) && isPlainDecimal(mark === ',' ? withOtherMark(text) : text)
+}
+
+/**
+ * Text a box held through a decimal mark switch, moved to the new mark, for
+ * text that lives in a form's state where the box can be hidden. A plain
+ * decimal written with the old mark (`1.779`, `10.25`) is rewritten with the
+ * new one: the same number, and a digit typed later reads right. So is the one
+ * shape whose reading depends on the mark (one separator, three digits after)
+ * with symbols or spaces around it. That shape written with the new mark was
+ * read as grouping by the old one and showed a "Read as" hint, so it stays and
+ * reads the new way, like on screen. Anything else reads the same either way.
+ *
+ * @param text The held text.
+ * @param mark The new decimal mark.
+ * @param before The mark it replaced.
+ * @returns The text to hold from now on.
+ */
+export function carryText(text: string, mark: DecimalMark, before: DecimalMark): string {
+  if (mark === before) return text
+  if (writtenWith(text, before)) return withOtherMark(text)
+  const result = parseDecimalInput(text, before)
+  if (result.kind !== 'value' || !result.ambiguous) return text
+  // The ambiguous shape has exactly one separator, so whichever is in the text is it.
+  const separator = text.includes(',') ? ',' : '.'
+  return separator === before ? withOtherMark(text) : text
+}
+
+/** Plain decimal text, the way code writes a number: an optional minus, digits, at most one dot. */
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
+
+/** Whether `text` is plain decimal notation (`45.500`, `-3`, `72420`): no grouping, no comma. */
+export function isPlainDecimal(text: string): boolean {
+  return PLAIN_DECIMAL.test(text)
+}
+
+/**
+ * Plain decimal text written the reader's way, digits kept: a `45.500` example
+ * reads `45,500` to someone who types a comma, since typing `45.500` would
+ * give them 45500. Anything else (a dash, "e.g. 5") comes back as it is.
+ */
+export function toReadersNotation(text: string): string {
+  return isPlainDecimal(text) && getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
+}
+
+/**
+ * A raw number shown as it is, digits untouched, with the reader's decimal
+ * mark: `12.5` reads `12,5` under a comma. Whole numbers never get grouped, so
+ * a year or an id comes out as typed, and `Infinity` or `1.5e-7` stay as
+ * `String(n)`. For grouping or fixed decimals use `formatNumber` instead.
+ *
+ * @param n The number.
+ * @returns `String(n)`, with the reader's mark if it has a decimal point.
+ */
+export function toDisplayText(n: number): string {
+  return toReadersNotation(String(n))
 }

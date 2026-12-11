@@ -25,15 +25,22 @@ import MaintenanceTypeSelect from './MaintenanceTypeSelect'
 import type { RecurrenceDraft, Reminder, ReminderType } from '../types/reminder'
 import type { Vehicle } from '../types/vehicle'
 import { useUnitFormat } from '../hooks/useUnitFormat'
-import { canonicalFromUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
+import {
+  canonicalFromUnitField,
+  formatNumber,
+  seedUnitField,
+  unitFieldUnchanged,
+  type UnitFieldOrigin,
+} from '../utils/unitFormat'
 import { readNumber } from '../utils/decimalSafe'
 import { parseOptionalDecimal } from '../utils/decimalInput'
+import { useNumberText } from './ui/useNumberText'
 import { getUsageTracking } from '../utils/usageTracking'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors, pastBaseline, type DisplayUnit } from '../utils/apiFormErrors'
-import { getActiveLocale } from '@/constants/i18n'
 import { withUnitSession } from '../contexts/UnitSession'
+import { useCarriedText } from '@/hooks/useMarkCarry'
 
 type BaselineMode = 'from_now' | 'from_last'
 
@@ -131,8 +138,9 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
   const [dueDate, setDueDate] = useState(reminder?.due_date ?? '')
   const [mileageMode, setMileageMode] = useState<BaselineMode>('from_now')
   const [hoursMode, setHoursMode] = useState<BaselineMode>('from_now')
-  const [lastDoneMileageText, setLastDoneMileageText] = useState('')
-  const [lastDoneHoursText, setLastDoneHoursText] = useState('')
+  // The type and baseline toggles hide these boxes while their text stays here.
+  const [lastDoneMileageText, setLastDoneMileageText] = useCarriedText()
+  const [lastDoneHoursText, setLastDoneHoursText] = useCarriedText()
 
   // For edits: reverse-compute the remaining interval from the absolute
   // canonical km target. Kept in CANONICAL km, because it is what the origin
@@ -148,7 +156,7 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
   const [mileageIntervalOrigin] = useState<UnitFieldOrigin>(() =>
     seedUnitField(initialRemainingKm, u.distance),
   )
-  const [mileageIntervalText, setMileageIntervalText] = useState(mileageIntervalOrigin.display)
+  const [mileageIntervalText, setMileageIntervalText] = useCarriedText(mileageIntervalOrigin.display)
 
   // Task 15 (revised) — hours input is always an interval ("engine-hours
   // until due"), mirroring the mileage field above exactly. On edit, reverse-
@@ -162,15 +170,13 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
     const remainingHours = currentHours != null ? Math.max(0, dhNum - currentHours) : dhNum
     return Math.round(remainingHours * 10) / 10
   })()
-  const [hoursIntervalText, setHoursIntervalText] = useState(
-    initialHoursInterval != null ? String(initialHoursInterval) : '',
-  )
+  const hoursIntervalBox = useNumberText(initialHoursInterval)
 
   const mileageInterval = (() => {
     const n = parseOptionalDecimal(mileageIntervalText)
     return n == null ? undefined : Math.round(n)
   })()
-  const hoursInterval = parseOptionalDecimal(hoursIntervalText)
+  const hoursInterval = hoursIntervalBox.value()
   const lastDoneMileage = (() => {
     const n = parseOptionalDecimal(lastDoneMileageText)
     return n == null ? undefined : Math.round(n)
@@ -343,12 +349,13 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
       isEdit &&
       readNumber(reminder?.due_mileage_km) != null &&
       mileageMode === 'from_now' &&
-      mileageIntervalText === mileageIntervalOrigin.display
+      unitFieldUnchanged(mileageIntervalText, mileageIntervalOrigin)
     const hoursUntouched =
       isEdit &&
       readNumber(reminder?.due_hours) != null &&
       hoursMode === 'from_now' &&
-      hoursIntervalText === (initialHoursInterval != null ? String(initialHoursInterval) : '')
+      // Compared as a number, so the seed shown the comma way still counts.
+      hoursInterval === initialHoursInterval
 
     if (needsMileageField && !mileageInterval && !mileageUntouched) {
       setError(t('reminder.distanceRequired'))
@@ -770,16 +777,16 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
               <>
                 <p className="text-xs text-text-mute">
                   {t('reminderForm.mileageLastTargetHint', {
-                    last: Math.round(lastDoneMileage).toLocaleString(getActiveLocale()),
-                    interval: mileageInterval.toLocaleString(getActiveLocale()),
-                    target: Math.round(absoluteTarget ?? 0).toLocaleString(getActiveLocale()),
+                    last: formatNumber(Math.round(lastDoneMileage)),
+                    interval: formatNumber(mileageInterval),
+                    target: formatNumber(Math.round(absoluteTarget ?? 0)),
                     unit: u.distance.label,
                   })}
                 </p>
                 {mileageTargetOverdue && currentDisplay != null && (
                   <p className="text-xs text-danger">
                     {t('reminderForm.mileageLastOverdueNote', {
-                      current: Math.round(currentDisplay).toLocaleString(getActiveLocale()),
+                      current: formatNumber(Math.round(currentDisplay)),
                       unit: u.distance.label,
                     })}
                   </p>
@@ -788,9 +795,9 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
             ) : hasMileage && !mileageFromLast && mileageInterval && currentDisplay != null ? (
               <p className="text-xs text-text-mute">
                 {t('reminderForm.mileageTargetHint', {
-                  current: Math.round(currentDisplay).toLocaleString(getActiveLocale()),
-                  interval: mileageInterval.toLocaleString(getActiveLocale()),
-                  target: Math.round(absoluteTarget ?? 0).toLocaleString(getActiveLocale()),
+                  current: formatNumber(Math.round(currentDisplay)),
+                  interval: formatNumber(mileageInterval),
+                  target: formatNumber(Math.round(absoluteTarget ?? 0)),
                   unit: u.distance.label,
                 })}
               </p>
@@ -880,8 +887,8 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
             >
               <NumberInput
                 id="reminder-hours"
-                value={hoursIntervalText}
-                onChange={(e) => setHoursIntervalText(e.target.value)}
+                value={hoursIntervalBox.text}
+                onChange={(e) => hoursIntervalBox.setText(e.target.value)}
                 placeholder={
                   hasHours
                     ? t('reminderForm.hoursIntervalPlaceholder')
@@ -894,15 +901,15 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
               <>
                 <p className="text-xs text-text-mute">
                   {t('reminderForm.hoursLastTargetHint', {
-                    last: lastDoneHours.toLocaleString(getActiveLocale()),
-                    interval: hoursInterval.toLocaleString(getActiveLocale()),
-                    target: (absoluteHoursTarget ?? 0).toLocaleString(getActiveLocale()),
+                    last: formatNumber(lastDoneHours),
+                    interval: formatNumber(hoursInterval),
+                    target: formatNumber((absoluteHoursTarget ?? 0)),
                   })}
                 </p>
                 {hoursTargetOverdue && currentHours != null && (
                   <p className="text-xs text-danger">
                     {t('reminderForm.hoursLastOverdueNote', {
-                      current: currentHours.toLocaleString(getActiveLocale()),
+                      current: formatNumber(currentHours),
                     })}
                   </p>
                 )}
@@ -910,9 +917,9 @@ function ReminderForm({ vin, reminder, currentMileage, currentHours, onClose, on
             ) : hasHours && !hoursFromLast && hoursInterval != null && currentHours != null ? (
               <p className="text-xs text-text-mute">
                 {t('reminderForm.hoursTargetHint', {
-                  current: currentHours.toLocaleString(getActiveLocale()),
-                  interval: hoursInterval.toLocaleString(getActiveLocale()),
-                  target: (absoluteHoursTarget ?? 0).toLocaleString(getActiveLocale()),
+                  current: formatNumber(currentHours),
+                  interval: formatNumber(hoursInterval),
+                  target: formatNumber((absoluteHoursTarget ?? 0)),
                 })}
               </p>
             ) : !hasHours ? (

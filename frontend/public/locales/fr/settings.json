@@ -236,7 +236,9 @@
     "timeSaved": "Format de l’heure enregistré",
     "timeError": "Échec de l’enregistrement du format de l’heure",
     "dateSaved": "Format de date enregistré",
-    "dateError": "Échec de l’enregistrement du format de date"
+    "dateError": "Échec de l’enregistrement du format de date",
+    "numberSaved": "Format des nombres enregistré",
+    "numberError": "Échec de l’enregistrement du format des nombres"
   },
   "files": {
     "title": "Gestion des fichiers",
@@ -712,6 +714,10 @@
     "label": "Format de date",
     "monthFirst": "Mois en premier (10/24/2026)",
     "dayFirst": "Jour en premier (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Format des nombres",
+    "followLanguage": "Langue ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Nouvelle clé API",

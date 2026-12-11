@@ -135,11 +135,12 @@ describe('sw.js API caching', () => {
     expect(puts).toEqual([])
   })
 
+  // Reversed for #332: it used to cache the vehicles; now nothing under /api/ is kept.
   it('leaves them out under a sub-path too', async () => {
     const { handler, puts } = loadWithNetwork({ scope: '/mygarage/' })
     await get(handler, `${ORIGIN}/mygarage/api/service-descriptions`)
     await get(handler, `${ORIGIN}/mygarage/api/vehicles`)
-    expect(puts).toEqual([`${ORIGIN}/mygarage/api/vehicles`])
+    expect(puts).toEqual([])
   })
 
   it("offline, never hands out a copy of what it doesn't cache", async () => {
@@ -147,12 +148,14 @@ describe('sw.js API caching', () => {
     const urls = ['/api/service-descriptions', '/api/auth/me', '/api/vehicles'].map((path) => ORIGIN + path)
     const { handler } = loadWithNetwork({ offline: true, cached: urls })
     const answers = await Promise.all(urls.map(async (url) => (await get(handler, url))?.status))
-    expect(answers).toEqual([503, 503, 200])
+    // Reversed for #332: the vehicles came back from the cache; now nothing does.
+    expect(answers).toEqual([503, 503, 503])
   })
 
-  it('still caches ordinary API answers', async () => {
+  // Reversed for #332: ordinary API answers were cached; account data now never is.
+  it('keeps no copy of ordinary API answers either', async () => {
     const { handler, puts } = loadWithNetwork()
     await get(handler, `${ORIGIN}/api/vehicles`)
-    expect(puts).toEqual([`${ORIGIN}/api/vehicles`])
+    expect(puts).toEqual([])
   })
 })

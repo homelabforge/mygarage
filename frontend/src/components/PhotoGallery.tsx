@@ -19,6 +19,9 @@ import { formatAPITimestamp } from '../utils/parseAPITimestamp'
 import { withBase } from '../utils/basePath'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { getActiveDateLocale } from '@/constants/i18n'
+import { useAuth } from '../contexts/AuthContext'
+import { ownsOfflineData } from '../utils/offlineData'
+import type { AnalyticsCacheOwner } from '../utils/analyticsCache'
 
 interface PhotoGalleryProps {
   vin: string
@@ -30,7 +33,32 @@ interface PhotoCache {
   photos: Photo[]
 }
 
-const PHOTO_CACHE_KEY = (vin: string) => `photos-cache-${vin}`
+// Filed by account, so one account's photos never show offline for another (#332).
+const photoCacheKey = (owner: string, vin: string): string => `photos-cache-${owner}-${vin}`
+
+/** The owner's offline copy of the gallery, or null when there's none or it won't read. */
+function readCachedPhotos(owner: AnalyticsCacheOwner, vin: string): Photo[] | null {
+  if (owner === null) return null
+  try {
+    const raw = localStorage.getItem(photoCacheKey(owner, vin))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<PhotoCache>
+    return Array.isArray(parsed.photos) ? parsed.photos : null
+  } catch {
+    return null
+  }
+}
+
+/** Keep the gallery offline, but only while the marker still names the owner. */
+function rememberPhotos(owner: AnalyticsCacheOwner, vin: string, photos: Photo[]): void {
+  if (owner === null || !ownsOfflineData(owner)) return
+  try {
+    const payload: PhotoCache = { timestamp: Date.now(), photos }
+    localStorage.setItem(photoCacheKey(owner, vin), JSON.stringify(payload))
+  } catch {
+    // Storage full or blocked: the copy is a nice-to-have.
+  }
+}
 
 function PhotoGallery({ vin, onAddClick }: PhotoGalleryProps) {
   const { t } = useTranslation('vehicles')
@@ -43,35 +71,36 @@ function PhotoGallery({ vin, onAddClick }: PhotoGalleryProps) {
   const [captionDraft, setCaptionDraft] = useState('')
   const [savingCaption, setSavingCaption] = useState(false)
   const isOnline = useOnlineStatus()
-  const cacheKey = PHOTO_CACHE_KEY(vin)
+  const { offlineOwner, currentOwner } = useAuth()
 
   const fetchPhotos = useCallback(async () => {
+    // Another account took over while this was out: the answer was for the last one.
+    const stale = (): boolean => currentOwner() !== offlineOwner
+    // A delete or caption save from before the switch calls an old copy of
+    // this; the gallery already loads for the new owner.
+    if (stale()) return
     setLoading(true)
     setError(null)
     try {
       const response = await vehicleService.listPhotos(vin)
+      if (stale()) return
       setPhotos(response.photos)
-      const payload: PhotoCache = {
-        timestamp: Date.now(),
-        photos: response.photos,
-      }
-      localStorage.setItem(cacheKey, JSON.stringify(payload))
+      rememberPhotos(offlineOwner, vin, response.photos)
     } catch (err) {
+      if (stale()) return
       if (!navigator.onLine) {
-        const cached = localStorage.getItem(cacheKey)
+        const cached = readCachedPhotos(offlineOwner, vin)
         if (cached) {
-          const parsed: PhotoCache = JSON.parse(cached)
-          setPhotos(parsed.photos)
+          setPhotos(cached)
           setError(t('photoGallery.misc.offlineCachedGallery'))
-          setLoading(false)
           return
         }
       }
       setError(getActionErrorMessage(err, t('photoGallery.misc.loadAction')))
     } finally {
-      setLoading(false)
+      if (!stale()) setLoading(false)
     }
-  }, [vin, cacheKey, t])
+  }, [vin, t, offlineOwner, currentOwner])
 
   useEffect(() => {
     fetchPhotos()

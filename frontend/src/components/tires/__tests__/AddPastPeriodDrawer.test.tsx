@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 import { FOUR_LAYOUT, IMPERIAL_UNITS, METRIC_UNITS, type UnitSet } from '../../../__tests__/factories'
 
@@ -169,5 +170,37 @@ describe('AddPastPeriodDrawer', () => {
     expect(mount).not.toContainElement(input('past-dismount-odometer'))
     expect(dismount).toContainElement(input('past-dismount-odometer'))
     expect(dismount).toContainElement(input('past-dismount-hours'))
+  })
+})
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides those boxes while the drawer keeps their text.
+describe('AddPastPeriodDrawer: an odometer and hours a refresh hid', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation', () => {
+    const past = (tracks: boolean) => (
+      <AddPastPeriodDrawer vin={VIN} tire={TIRE as never} open onClose={vi.fn()} labelFor={labelFor} positions={FOUR_LAYOUT.positions} tracksDistance={tracks} tracksHours={tracks} />
+    )
+    const view = render(past(true))
+    fireEvent.change(input('past-mount-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(input('past-mount-hours'), { target: { value: '10.5' } })
+    fireEvent.change(input('past-dismount-odometer'), { target: { value: '2.250' } })
+    fireEvent.change(input('past-dismount-hours'), { target: { value: '12.5' } })
+    view.rerender(past(false))
+    expect(input('past-mount-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    view.rerender(past(true))
+
+    expect(input('past-mount-odometer')).toHaveValue('1,250')
+    expect(input('past-mount-hours')).toHaveValue('10,5')
+    expect(input('past-dismount-odometer')).toHaveValue('2,250')
+    expect(input('past-dismount-hours')).toHaveValue('12,5')
   })
 })

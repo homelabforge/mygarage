@@ -725,6 +725,7 @@
   "ofMax": "{{value}} з {{max}}",
   "numberInput": {
     "readAs": "Розпізнано як {{value}}",
+    "groupingHint": "Розпізнано як {{value}}. Мали на увазі десятковий дріб? Змініть формат чисел у швидких налаштуваннях.",
     "invalidField": "{{field}}: введіть коректне число"
   },
   "readingSource": {

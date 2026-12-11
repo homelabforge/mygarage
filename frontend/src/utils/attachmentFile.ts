@@ -4,6 +4,7 @@
  */
 import type { TFunction } from 'i18next'
 import api from '../services/api'
+import { formatAtPrecision } from './numberFormat'
 
 /** The server's default cap. A changed MYGARAGE_MAX_UPLOAD_SIZE_MB still answers 413 after save. */
 export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
@@ -47,7 +48,7 @@ function extensionOf(name: string): string {
  */
 export function attachmentProblem(file: File, t: TFunction): string | null {
   if (file.size > ATTACHMENT_MAX_BYTES) {
-    return t('vehicles:serviceVisitAttachmentUpload.errorTooLarge', { size: (file.size / 1024 / 1024).toFixed(2) })
+    return t('vehicles:serviceVisitAttachmentUpload.errorTooLarge', { size: formatAtPrecision(file.size / 1024 / 1024, 2) })
   }
   const typeOk = file.type === '' || ALLOWED_TYPES.has(file.type)
   if (!MIME_BY_EXTENSION.has(extensionOf(file.name)) || !typeOk) {
@@ -101,6 +102,6 @@ export async function uploadPendingAttachments(
 export function attachmentSize(bytes: number | null | undefined, t: TFunction): string {
   if (!bytes) return t('vehicles:serviceVisitAttachments.unknownSize')
   if (bytes < 1024) return t('vehicles:serviceVisitAttachments.sizeBytes', { size: bytes })
-  if (bytes < 1024 * 1024) return t('vehicles:serviceVisitAttachments.sizeKb', { size: (bytes / 1024).toFixed(1) })
-  return t('vehicles:serviceVisitAttachments.sizeMb', { size: (bytes / 1024 / 1024).toFixed(1) })
+  if (bytes < 1024 * 1024) return t('vehicles:serviceVisitAttachments.sizeKb', { size: formatAtPrecision(bytes / 1024, 1) })
+  return t('vehicles:serviceVisitAttachments.sizeMb', { size: formatAtPrecision(bytes / 1024 / 1024, 1) })
 }

@@ -33,7 +33,7 @@ import {
 } from '../hooks/queries/useTires'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useRefuseUnreadableNumbers } from '../hooks/useRefuseUnreadableNumbers'
-import type { LabelledNumberText } from '../utils/decimalInput'
+import { toReadersNotation, type LabelledNumberText } from '../utils/decimalInput'
 import {
   canonicalFromTypedUnitField,
   seedUnitField,
@@ -62,7 +62,8 @@ import {
 } from './ui'
 import ClickableCard from './ClickableCard'
 import AddPastPeriodDrawer from './tires/AddPastPeriodDrawer'
-import MountEventFields, { EMPTY_ODOMETER, type OdometerFieldValue } from './tires/MountEventFields'
+import MountEventFields from './tires/MountEventFields'
+import { EMPTY_ODOMETER, type OdometerFieldValue } from '../utils/odometerField'
 import MountPeriodEditor from './tires/MountPeriodEditor'
 import ReadingEditor from './tires/ReadingEditor'
 import TireCsvButtons from './tires/TireCsvButtons'
@@ -71,6 +72,7 @@ import TireHistoryDrawer, { needsFix } from './tires/TireHistoryDrawer'
 import TreadField from './tires/TreadField'
 import { useTirePositionLabels } from './tires/useTirePositionLabels'
 import { isTrailerLayout, useWheelLayoutText } from './tires/useWheelLayoutText'
+import { useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 
 /**
  * The corners a rotation moves.
@@ -117,8 +119,8 @@ const ROTATION_PATTERN_IDS = Object.keys(ROTATION_PATTERNS) as RotationPatternId
 /**
  * The canonical origin of every unit-bearing field on the tire form.
  *
- * Held INSIDE the form state rather than beside it: every `setForm({ ...form,
- * x })` then carries the origins forward automatically, so there is no way to
+ * Held INSIDE the form state rather than beside it: every `setForm((prev) => ({
+ * ...prev, x }))` then carries the origins forward automatically, so there is no way to
  * update one and forget the other. See `utils/unitFormat.ts` for why an
  * untouched field must submit the value it was seeded from rather than a
  * re-conversion of what it displays.
@@ -276,8 +278,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
    * dead rather than merely behind -- and a fit needs one field, which does not
    * justify a nested surface even if it worked. */
   const [fittingSetId, setFittingSetId] = useState<number | null>(null)
-  const [fitOdometer, setFitOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [fitHours, setFitHours] = useState('')
+  const [fitOdometer, setFitOdometer] = useCarriedOdometer()
+  const [fitHours, setFitHours] = useCarriedText()
   const [mountTireId, setMountTireId] = useState<number | null>(null)
   const [dismountTireId, setDismountTireId] = useState<number | null>(null)
   const [mountPosition, setMountPosition] = useState<MountedPosition | null>(null)
@@ -286,15 +288,15 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
    * and silently became that period's closing bound. A wrong odometer here is
    * not a cosmetic slip: it is the number the tire's whole distance is
    * computed from. */
-  const [mountOdometer, setMountOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [dismountOdometer, setDismountOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [retireOdometer, setRetireOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
-  const [rotateOdometer, setRotateOdometer] = useState<OdometerFieldValue>(EMPTY_ODOMETER)
+  const [mountOdometer, setMountOdometer] = useCarriedOdometer()
+  const [dismountOdometer, setDismountOdometer] = useCarriedOdometer()
+  const [retireOdometer, setRetireOdometer] = useCarriedOdometer()
+  const [rotateOdometer, setRotateOdometer] = useCarriedOdometer()
   // The hour meter gets its own state per drawer too, for the same reason (#217).
-  const [mountHours, setMountHours] = useState('')
-  const [dismountHours, setDismountHours] = useState('')
-  const [retireHours, setRetireHours] = useState('')
-  const [rotateHours, setRotateHours] = useState('')
+  const [mountHours, setMountHours] = useCarriedText()
+  const [dismountHours, setDismountHours] = useCarriedText()
+  const [retireHours, setRetireHours] = useCarriedText()
+  const [rotateHours, setRotateHours] = useCarriedText()
   // One date per dialog, defaulting to the LOCAL calendar date. Reset to
   // today, with the odometer emptied, each time its dialog opens.
   const [mountDate, setMountDate] = useState(() => formatDateForInput())
@@ -345,9 +347,9 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       model_name: tire?.model_name ?? '',
       size: tire?.size ?? '',
       dot_code: tire?.dot_code ?? '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
-      min_tread_mm: minTread.display,
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
+      min_tread_mm: toReadersNotation(minTread.display),
       notes: tire?.notes ?? '',
       mounted_on: formatDateForInput(),
       mounted_odometer_km: EMPTY_ODOMETER,
@@ -365,7 +367,31 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
   const [editingReading, setEditingReading] = useState<TireReading | null>(null)
   const [addingPeriod, setAddingPeriod] = useState(false)
   const [form, setForm] = useState<TireFormState>(() => seedTireForm(null, null))
+  // Picking storage hides the mount boxes while their text stays in the form, and
+  // the list's early returns would take the whole drawer with them.
+  useMarkCarry((move) =>
+    setForm((prev) => ({
+      ...prev,
+      tread_depth_mm: move(prev.tread_depth_mm),
+      pressure_kpa: move(prev.pressure_kpa),
+      min_tread_mm: move(prev.min_tread_mm),
+      mounted_odometer_km: { ...prev.mounted_odometer_km, typed: move(prev.mounted_odometer_km.typed) },
+      mounted_hours: move(prev.mounted_hours),
+    }))
+  )
   const [readingForm, setReadingForm] = useState<ReadingFormState>(emptyReadingForm)
+  // A refresh that stops tracking distance or hours hides the odometer and hours,
+  // and one that drops the tire closes the whole drawer. The text stays here
+  // either way, so carry every box through a mark switch.
+  useMarkCarry((move) =>
+    setReadingForm((prev) => ({
+      ...prev,
+      odometer_km: move(prev.odometer_km),
+      engine_hours: move(prev.engine_hours),
+      tread_depth_mm: move(prev.tread_depth_mm),
+      pressure_kpa: move(prev.pressure_kpa),
+    }))
+  )
   const refuseUnreadable = useRefuseUnreadableNumbers()
 
   const tires = data?.tires ?? []
@@ -715,8 +741,8 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
       recorded_at: formatDateForInput(),
       odometer_km: '',
       engine_hours: '',
-      tread_depth_mm: tread.display,
-      pressure_kpa: pressure.display,
+      tread_depth_mm: toReadersNotation(tread.display),
+      pressure_kpa: toReadersNotation(pressure.display),
       notes: '',
       origins: {
         odometer_km: { canonical: null, display: '' },
@@ -2012,7 +2038,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                         key={p}
                         tone={taken && !locked ? 'muted' : 'default'}
                         selected={form.position === p}
-                        onClick={selectable ? () => setForm({ ...form, position: p }) : undefined}
+                        onClick={selectable ? () => setForm((prev) => ({ ...prev, position: p })) : undefined}
                       >
                         {labelFor(p)}
                       </Chip>
@@ -2035,7 +2061,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <Chip
                     selected={form.position == null}
                     onClick={
-                      editingTireId === null ? () => setForm({ ...form, position: null }) : undefined
+                      editingTireId === null ? () => setForm((prev) => ({ ...prev, position: null })) : undefined
                     }
                   >
                     {t('tireList.inStorage')}
@@ -2059,15 +2085,15 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                     idPrefix="tire-mount"
                     dateLabel={t('tireList.mountedOn')}
                     date={form.mounted_on}
-                    onDateChange={(next) => setForm({ ...form, mounted_on: next })}
+                    onDateChange={(next) => setForm((prev) => ({ ...prev, mounted_on: next }))}
                     odometerLabel={unitLabels(pu).odometer}
                     odometerHint={t('tireList.mountOdometerHint')}
                     odometer={form.mounted_odometer_km}
-                    onOdometerChange={(next) => setForm({ ...form, mounted_odometer_km: next })}
+                    onOdometerChange={(next) => setForm((prev) => ({ ...prev, mounted_odometer_km: next }))}
                     tracksDistance={tracksDistance}
                     tracksHours={tracksHours}
                     hours={form.mounted_hours}
-                    onHoursChange={(next) => setForm({ ...form, mounted_hours: next })}
+                    onHoursChange={(next) => setForm((prev) => ({ ...prev, mounted_hours: next }))}
                     hoursHint={tracksDistance ? undefined : t('tireList.mountHoursHint')}
                   />
                 </div>
@@ -2082,7 +2108,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                     <Input
                       id="tire-storage"
                       value={form.storage_location}
-                      onChange={(e) => setForm({ ...form, storage_location: e.target.value })}
+                      onChange={(e) => setForm((prev) => ({ ...prev, storage_location: e.target.value }))}
                     />
                   </Field>
                 </div>
@@ -2099,7 +2125,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <div role="group" aria-labelledby="tire-set-label" className="flex flex-wrap gap-2">
                     <Chip
                       selected={form.set_id == null}
-                      onClick={() => setForm({ ...form, set_id: null })}
+                      onClick={() => setForm((prev) => ({ ...prev, set_id: null }))}
                     >
                       {t('tireList.setNone')}
                     </Chip>
@@ -2107,7 +2133,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                       <Chip
                         key={tireSet.id}
                         selected={form.set_id === tireSet.id}
-                        onClick={() => setForm({ ...form, set_id: tireSet.id })}
+                        onClick={() => setForm((prev) => ({ ...prev, set_id: tireSet.id }))}
                       >
                         {tireSet.name}
                       </Chip>
@@ -2120,28 +2146,28 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <Input
                     id="tire-brand"
                     value={form.brand}
-                    onChange={(e) => setForm({ ...form, brand: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, brand: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-model" label={t('tireList.model')}>
                   <Input
                     id="tire-model"
                     value={form.model_name}
-                    onChange={(e) => setForm({ ...form, model_name: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, model_name: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-size" label={t('tireList.size')}>
                   <Input
                     id="tire-size"
                     value={form.size}
-                    onChange={(e) => setForm({ ...form, size: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, size: e.target.value }))}
                   />
                 </Field>
                 <Field id="tire-dot" label={t('tireList.dot')}>
                   <Input
                     id="tire-dot"
                     value={form.dot_code}
-                    onChange={(e) => setForm({ ...form, dot_code: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, dot_code: e.target.value }))}
                   />
                 </Field>
                 <TreadField
@@ -2160,7 +2186,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="tire-pressure"
                     value={form.pressure_kpa}
-                    onChange={(e) => setForm({ ...form, pressure_kpa: e.target.value })}
+                    onChange={(e) => setForm((prev) => ({ ...prev, pressure_kpa: e.target.value }))}
                   />
                 </Field>
                 <TreadField
@@ -2224,7 +2250,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   id="reading-date"
                   type="date"
                   value={readingForm.recorded_at}
-                  onChange={(e) => setReadingForm({ ...readingForm, recorded_at: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, recorded_at: e.target.value }))}
                 />
               </Field>
               <TreadField
@@ -2243,7 +2269,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                 <NumberInput
                   id="reading-pressure"
                   value={readingForm.pressure_kpa}
-                  onChange={(e) => setReadingForm({ ...readingForm, pressure_kpa: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, pressure_kpa: e.target.value }))}
                 />
               </Field>
               {tracksDistance && (
@@ -2251,7 +2277,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="reading-odo"
                     value={readingForm.odometer_km}
-                    onChange={(e) => setReadingForm({ ...readingForm, odometer_km: e.target.value })}
+                    onChange={(e) => setReadingForm((prev) => ({ ...prev, odometer_km: e.target.value }))}
                   />
                 </Field>
               )}
@@ -2260,7 +2286,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                   <NumberInput
                     id="reading-hours"
                     value={readingForm.engine_hours}
-                    onChange={(e) => setReadingForm({ ...readingForm, engine_hours: e.target.value })}
+                    onChange={(e) => setReadingForm((prev) => ({ ...prev, engine_hours: e.target.value }))}
                   />
                 </Field>
               )}
@@ -2268,7 +2294,7 @@ export default function TireList({ vin, onLogBrakes }: TireListProps) {
                 <Input
                   id="reading-notes"
                   value={readingForm.notes}
-                  onChange={(e) => setReadingForm({ ...readingForm, notes: e.target.value })}
+                  onChange={(e) => setReadingForm((prev) => ({ ...prev, notes: e.target.value }))}
                 />
               </Field>
             </div>

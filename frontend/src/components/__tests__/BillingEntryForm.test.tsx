@@ -117,3 +117,15 @@ describe('BillingEntryForm: the total follows user edits, never the open', () =>
     expect(updateMutateAsync.mock.calls[0][0]).toMatchObject({ water: 25, total: 565 })
   })
 })
+
+describe('BillingEntryForm: unreadable text in an amount (#332)', () => {
+  it('★ leaves it out of the total instead of throwing', async () => {
+    const user = userEvent.setup()
+    render(<BillingEntryForm vin="V1" rentalId={3} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await user.type(screen.getByLabelText('spotRental.monthlyRate'), '500')
+    await user.type(screen.getByLabelText('billingEntryForm.water'), 'abc')
+    expect(screen.getByLabelText('billingEntryForm.water')).toHaveValue('abc')
+    await user.type(screen.getByLabelText('billingEntryForm.electric'), '40')
+    expect(screen.getByLabelText('common:total')).toHaveValue('540')
+  })
+})

@@ -236,7 +236,9 @@
     "timeSaved": "Zeitformat gespeichert",
     "timeError": "Zeitformat konnte nicht gespeichert werden",
     "dateSaved": "Datumsformat gespeichert",
-    "dateError": "Datumsformat konnte nicht gespeichert werden"
+    "dateError": "Datumsformat konnte nicht gespeichert werden",
+    "numberSaved": "Zahlenformat gespeichert",
+    "numberError": "Zahlenformat konnte nicht gespeichert werden"
   },
   "files": {
     "title": "Dateiverwaltung",
@@ -711,6 +713,10 @@
     "label": "Datumsformat",
     "monthFirst": "Monat zuerst (10/24/2026)",
     "dayFirst": "Tag zuerst (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Zahlenformat",
+    "followLanguage": "Sprache ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "Neuer API-Schlüssel",

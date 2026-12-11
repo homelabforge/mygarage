@@ -55,6 +55,19 @@ describe('DEFRecordForm — structure', () => {
     }
   })
 
+  it('★ unreadable text in the fill level hides the bar instead of crashing the form (#332)', () => {
+    render(<DEFRecordForm {...DEFAULT_PROPS} />)
+    const fill = document.getElementById('fill_level') as HTMLInputElement
+    const bar = (): Element | null => document.querySelector('.transition-all.rounded-full')
+
+    fireEvent.change(fill, { target: { value: '60' } })
+    expect(bar()).toHaveStyle({ width: '60%' })
+
+    fireEvent.change(fill, { target: { value: 'abc' } })
+    expect(fill.value).toBe('abc')
+    expect(bar()).toBeNull()
+  })
+
   it('a fill-level preset sets the numeric fill_level input (fails if the preset buttons lose their onClick)', () => {
     render(<DEFRecordForm {...DEFAULT_PROPS} />)
     // FILL_LEVEL_PRESETS "1/2" → value 50
@@ -264,14 +277,14 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
   const hintFor = (id: string): HTMLElement | null => {
     const input = document.getElementById(id) as HTMLInputElement
     const ids = (input.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
-    return ids.map(d => document.getElementById(d)).find(el => el?.textContent === 'numberInput.readAs') ?? null
+    return ids.map(d => document.getElementById(d)).find(el => el?.textContent === 'numberInput.groupingHint') ?? null
   }
 
   it('en "1,234" in the volume shows the hint, linked by aria-describedby, with no change to the form', () => {
     render(<DEFRecordForm {...DEFAULT_PROPS} />)
-    expect(screen.queryByText('numberInput.readAs')).toBeNull()
+    expect(screen.queryByText('numberInput.groupingHint')).toBeNull()
     fireEvent.change(document.getElementById('liters') as HTMLInputElement, { target: { value: '1,234' } })
-    const hint = screen.getByText('numberInput.readAs')
+    const hint = screen.getByText('numberInput.groupingHint')
     expect(hintFor('liters')).toBe(hint)
   })
 
@@ -285,7 +298,7 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
     await waitFor(() => expect(cost.value).toBe('10'))
     // setValue fires no event and no render here, so NumberInput notices on its next check.
     // The timeout follows the interval, so slowing the check can't make this flaky.
-    await waitFor(() => expect(screen.queryByText('numberInput.readAs')).toBeNull(), {
+    await waitFor(() => expect(screen.queryByText('numberInput.groupingHint')).toBeNull(), {
       timeout: OVERWRITE_CHECK_MS * 4,
     })
   })

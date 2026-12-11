@@ -60,7 +60,9 @@ vi.mock('../../hooks/useCurrencyPreference', () => ({
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '12h' }) }))
 vi.mock('../../components/GarageAnalyticsHelpDrawer', () => ({ default: () => null }))
 // The offline copy is filed by account, so a test can switch who's signed in.
-const auth = vi.hoisted(() => ({ value: { user: { id: 1 } as { id: number } | null, authMode: 'local' } }))
+const auth = vi.hoisted(() => ({
+  value: { user: { id: 1 } as { id: number } | null, authMode: 'local', offlineOwner: '1' as string | null },
+}))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.value }))
 vi.mock('../../components/ExportMenu', () => ({
   default: ({ onExportPDF, onExportCSV }: { onExportPDF: () => void; onExportCSV: () => void }) => (
@@ -139,7 +141,9 @@ const GARAGE = {
 }
 
 beforeEach(() => {
-  auth.value = { user: { id: 1 }, authMode: 'local' }
+  auth.value = { user: { id: 1 }, authMode: 'local', offlineOwner: '1' }
+  // Copies are only kept while the marker names their account (#332).
+  localStorage.setItem('offline-data-owner', '1')
   captured.barCharts = []
   captured.pies = []
   captured.tooltips = {}
@@ -666,6 +670,7 @@ describe('GarageAnalytics offline: the cached copy stays with its account', () =
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('offline-data-owner', '1')
     mockedGet.mockRejectedValue(new Error('offline'))
     setOnline(false)
   })
@@ -692,10 +697,77 @@ describe('GarageAnalytics offline: the cached copy stays with its account', () =
     again.unmount()
 
     // Pins out the old unscoped key: owner 2 on the same browser got owner 1's garage.
-    auth.value = { user: { id: 2 }, authMode: 'local' }
+    auth.value = { user: { id: 2 }, authMode: 'local', offlineOwner: '2' }
     render(<GarageAnalytics />)
     expect(await screen.findByText('garage.empty.title')).toBeInTheDocument()
     expect(screen.queryByText('$13,200.00')).not.toBeInTheDocument()
+  })
+
+  // Codex R1-H2: sign-in switched on with the page still up. The open
+  // instance's totals answer after the signed-in account's and mustn't replace them.
+  it("an answer from before the owner changed never replaces the new owner's garage", async () => {
+    setOnline(true)
+    auth.value = { user: null, authMode: 'none', offlineOwner: 'local' }
+    localStorage.setItem('offline-data-owner', 'local')
+    const openInstance = deferred<{ data: typeof GARAGE }>()
+    const onlyMirage = { ...GARAGE, cost_by_vehicle: GARAGE.cost_by_vehicle.filter((row) => row.vin === 'V2') }
+    mockedGet.mockReturnValueOnce(openInstance.promise).mockResolvedValueOnce({ data: onlyMirage })
+    const { rerender } = render(<GarageAnalytics />)
+
+    auth.value = { user: { id: 2 }, authMode: 'local', offlineOwner: '2' }
+    localStorage.setItem('offline-data-owner', '2')
+    rerender(<GarageAnalytics />)
+    expect((await screen.findAllByText('Mirage')).length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('Ram')).toEqual([])
+
+    await act(async () => openInstance.resolve({ data: GARAGE }))
+    // red (76355656)
+    expect(screen.queryAllByText('Ram')).toEqual([])
+  })
+
+  // The late failure matters offline: its fallback reads the open instance's
+  // copy and would put that over the new owner's garage.
+  it("a failure from before the owner changed never puts the open instance's copy over the new owner's garage", async () => {
+    setOnline(true)
+    auth.value = { user: null, authMode: 'none', offlineOwner: 'local' }
+    localStorage.setItem('offline-data-owner', 'local')
+    localStorage.setItem('garage-analytics-cache-local', JSON.stringify({ timestamp: Date.now(), data: GARAGE }))
+    const openInstance = deferred<{ data: typeof GARAGE }>()
+    const onlyMirage = { ...GARAGE, cost_by_vehicle: GARAGE.cost_by_vehicle.filter((row) => row.vin === 'V2') }
+    mockedGet.mockReturnValueOnce(openInstance.promise).mockResolvedValueOnce({ data: onlyMirage })
+    const { rerender } = render(<GarageAnalytics />)
+
+    auth.value = { user: { id: 2 }, authMode: 'local', offlineOwner: '2' }
+    localStorage.setItem('offline-data-owner', '2')
+    rerender(<GarageAnalytics />)
+    expect((await screen.findAllByText('Mirage')).length).toBeGreaterThan(0)
+
+    setOnline(false)
+    await act(async () => openInstance.reject(new Error('Network Error')))
+    // red with the failure guard gone
+    expect(screen.queryAllByText('Ram')).toEqual([])
+    expect(screen.queryByText('garage.offlineCached')).not.toBeInTheDocument()
+  })
+
+  it("a dropped answer leaves the spinner to the new owner's load", async () => {
+    setOnline(true)
+    auth.value = { user: null, authMode: 'none', offlineOwner: 'local' }
+    localStorage.setItem('offline-data-owner', 'local')
+    const openInstance = deferred<{ data: typeof GARAGE }>()
+    const account2 = deferred<{ data: typeof GARAGE }>()
+    mockedGet.mockReturnValueOnce(openInstance.promise).mockReturnValueOnce(account2.promise)
+    const { rerender } = render(<GarageAnalytics />)
+
+    auth.value = { user: { id: 2 }, authMode: 'local', offlineOwner: '2' }
+    localStorage.setItem('offline-data-owner', '2')
+    rerender(<GarageAnalytics />)
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2))
+
+    await act(async () => openInstance.resolve({ data: GARAGE }))
+    expect(screen.getByText('garage.loading')).toBeInTheDocument()
+
+    await act(async () => account2.resolve({ data: GARAGE }))
+    expect(await screen.findByText('$13,200.00')).toBeInTheDocument()
   })
 
   it('never reads a lone copy under the old unscoped key', async () => {

@@ -18,10 +18,11 @@ import { formatDateForDisplay } from '../../utils/dateUtils'
 import { hoursFromField } from '../../utils/hoursFormat'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import { canonicalFromTypedUnitField, seedUnitField } from '../../utils/unitFormat'
-import { numberFromField } from '../../utils/decimalInput'
+import { numberFromField, toInputText } from '../../utils/decimalInput'
 import { num } from '../../utils/wireNumber'
 import { withUnitSession } from '../../contexts/UnitSession'
-import MountEventFields, { type OdometerFieldValue } from '../tires/MountEventFields'
+import MountEventFields from '../tires/MountEventFields'
+import { movedTexts, useCarriedOdometer, useCarriedText, useMarkCarry } from '@/hooks/useMarkCarry'
 import { Button, Chip, Drawer, Field, Input, NumberInput, Toggle } from '../ui'
 import { formatMm } from './useBrakeText'
 
@@ -35,7 +36,7 @@ const FIGURES: Record<Exclude<BrakeType, 'none'>, Figure[]> = {
 // Built on num so a blank figure seeds a blank field, not '0'.
 const typed = (v: number | string | null | undefined): string => {
   const n = num(v)
-  return n == null ? '' : String(n)
+  return n == null ? '' : toInputText(n)
 }
 
 interface MeasurementEditorProps {
@@ -67,12 +68,12 @@ function MeasurementEditorForm({
   const refuseUnreadable = useRefuseUnreadableNumbers()
   const linked = measurement.brake_job_id != null
   const [date, setDate] = useState(measurement.recorded_at)
-  const [odometer, setOdometer] = useState<OdometerFieldValue>(() => {
+  const [odometer, setOdometer] = useCarriedOdometer(() => {
     const seed = seedUnitField(num(measurement.odometer_km), u.distance)
     return { typed: seed.display, origin: seed }
   })
-  const [hours, setHours] = useState(
-    measurement.engine_hours != null ? Number(measurement.engine_hours).toFixed(1) : ''
+  const [hours, setHours] = useCarriedText(() =>
+    measurement.engine_hours != null ? toInputText(Number(measurement.engine_hours), 1) : ''
   )
   const [values, setValues] = useState<Record<Figure, string>>({
     inner_pad_mm: typed(measurement.inner_pad_mm),
@@ -81,6 +82,8 @@ function MeasurementEditorForm({
     shoe_mm: typed(measurement.shoe_mm),
     drum_mm: typed(measurement.drum_mm),
   })
+  // A refresh that sets the axle to no brakes hides these boxes, not their text.
+  useMarkCarry((move) => setValues((prev) => movedTexts(prev, move)))
   const [notes, setNotes] = useState(measurement.notes ?? '')
   /* The server 409s any figure on a no-brake axle, and these rows still hold
      their old ones, which would go right back. So it's date, reading and notes only. */
@@ -214,11 +217,13 @@ function JobEditorForm({ vin, overview, job, open, onClose }: JobEditorProps): R
   const refuseUnreadable = useRefuseUnreadableNumbers()
   const drum = job.brake_type === 'drum'
   const [date, setDate] = useState(job.performed_on)
-  const [odometer, setOdometer] = useState<OdometerFieldValue>(() => {
+  const [odometer, setOdometer] = useCarriedOdometer(() => {
     const seed = seedUnitField(num(job.odometer_km), u.distance)
     return { typed: seed.display, origin: seed }
   })
-  const [hours, setHours] = useState(job.engine_hours != null ? Number(job.engine_hours).toFixed(1) : '')
+  const [hours, setHours] = useCarriedText(() =>
+    job.engine_hours != null ? toInputText(Number(job.engine_hours), 1) : ''
+  )
   const [friction, setFriction] = useState(job.friction_replaced)
   const [surface, setSurface] = useState<BrakeSurface | null>(job.surface ?? null)
   const [notes, setNotes] = useState(job.notes ?? '')

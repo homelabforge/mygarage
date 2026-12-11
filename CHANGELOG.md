@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade note
+
+For a second or two on the first page load after updating, the old release's service worker is still in charge. If you sign in as another account in that moment and the network drops, it can show the previous account's saved copy of a page. Once the new worker takes over it deletes every saved copy of account data, so reload once after updating before switching accounts (#332).
+
 ### Added
 - Log Reading on a tire takes notes, like editing a reading already did.
 - The odometer list shows where each reading came from, and a synced reading's edit form says which record it follows.
@@ -25,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With sign-in off, Settings can open Quick Entry first on a phone. Each device keeps its own choice, off until turned on.
 - Trailers, fifth wheels and travel trailers get tire tracking, plus brake tracking when they have brakes, on single, tandem or triple axles set from the trailer's Axles and Brake Type.
 - The vehicle Analytics page shows service spending by category, Upgrades included.
+- Quick settings has a Number format: a comma or a period as your decimal mark, or your language's own, for what you type and what the app shows (#332).
 
 ### Changed
 - Strings missing from each language were machine-drafted and reviewed by a second pass, and are marked as drafts for native speakers to check (see TRANSLATING.md). Strings added since show in English until translated.
@@ -53,8 +58,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A receipt, policy or registration read that takes more than 90 seconds stops and says it took too long, before Cloudflare's default 100-second proxy timeout would show its own error page.
 - Translators: the English search hint and no-results text (`nav:searchHint`, `nav:searchNoResultsBody`) now mention insurers and policy numbers, so the other eight languages' copies are stale.
 - A new service visit's first line starts as Maintenance, and a line you add copies the category of the one above it.
+- Offline, only vehicle detail, analytics and photos show saved data; the dashboard and lists need a connection (#332).
 
 ### Fixed
+- On a phone, opening a form no longer opens the date picker or the keyboard by itself; on iOS the picker opened off the side of the screen (#332).
+- The "Read as" hint under a number box shows the number it read without separators, and says where to change the decimal mark (#332).
+- Edit forms show stored numbers with your decimal mark, so changing a digit of a `1,779` price no longer saves 1779 in comma languages (#332).
+- In comma languages, typing `1.000` (a thousand) over a stored `1.0` in vehicle specs or a window sticker review now saves it instead of keeping the old value (#332).
+- Typing text that isn't a number into an insurance premium, a DEF fill level, a spot rental bill's amounts or a new vehicle's year no longer breaks the form (#332).
+- Volumes, hours, file sizes, chart axes and other numbers that ignored your language's decimal mark now use it (#332).
+- Signing in while the app is still loading no longer gets undone by an older session check (#332).
+- One account's data can no longer show for another after a switch: the service worker keeps no copies of account data (#332).
+- Adding a user, creating the first admin and a new SSO user's first sign-in work again on databases created before March 2026, which failed on a missing `created_at`.
 - A VIN with an I, O or Q in it now says why it was turned down, instead of "Failed to validate VIN".
 - The AI receipt reader reads a receipt app's screenshot whole (its gallons, price and total were dropped), and a date the form can't take comes back blank instead of turning the date field red.
 - The notification bell updates as soon as a brake change raises or closes a reminder, not up to a minute later.

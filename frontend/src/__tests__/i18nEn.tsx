@@ -12,6 +12,7 @@
  */
 import type { ReactNode } from 'react'
 import { EN_RESOURCES } from '@/locales/enResources'
+import { formatInterpolated } from '@/i18nNumberFormatter'
 
 type Bundle = Record<string, unknown>
 
@@ -37,7 +38,7 @@ interface EnMockOptions {
   strict?: boolean
 }
 
-/** Resolves like i18next does for en: `ns:` prefix, `_one`/`_other` on count, `{{x}}` filled in. */
+/** Resolves like i18next does for en: `ns:` prefix, `_one`/`_other` on count, `{{x}}` and `{{x, number}}` filled in. */
 export function enT(
   defaultNs = 'common',
   { strict = false }: EnMockOptions = {},
@@ -52,12 +53,15 @@ export function enT(
       if (strict) throw new Error(`no English string for ${key}`)
       return key
     }
-    return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole: string, name: string) =>
-      strict
-        ? options && name in options
-          ? String(options[name])
-          : whole
-        : String(options?.[name] ?? ''),
+    // `{{name}}` or `{{name, number}}`, values formatted the way the app's
+    // numberFormatter does it, so a decimal gets the reader's mark here too.
+    return template.replace(
+      /\{\{\s*(\w+)\s*(?:,\s*(\w+)\s*)?\}\}/g,
+      (whole: string, name: string, format: string | undefined) => {
+        if (strict && !(options && name in options)) return whole
+        const value = options?.[name]
+        return value == null ? '' : String(formatInterpolated(value, format))
+      },
     )
   }
 }

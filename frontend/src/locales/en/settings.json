@@ -236,7 +236,9 @@
     "timeSaved": "Time format saved",
     "timeError": "Failed to save time format",
     "dateSaved": "Date format saved",
-    "dateError": "Failed to save date format"
+    "dateError": "Failed to save date format",
+    "numberSaved": "Number format saved",
+    "numberError": "Failed to save number format"
   },
   "files": {
     "title": "File Management",
@@ -711,6 +713,10 @@
     "label": "Date Format",
     "monthFirst": "Month first (10/24/2026)",
     "dayFirst": "Day first (24/10/2026)"
+  },
+  "numberFormat": {
+    "label": "Number Format",
+    "followLanguage": "Language ({{sample}})"
   },
   "widgetKeys": {
     "createTitle": "New API Key",

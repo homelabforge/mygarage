@@ -121,10 +121,12 @@ vi.mock('../../hooks/useUnitPreference', () => {
   // hook for its odometer-unit select (#172).
   return { useUnitPreference: pref, useAccountUnitPreference: pref }
 })
+// One function for the whole file, like the real context's (a new one each
+// render would re-fire the page's load).
+const currentOwner = vi.hoisted(() => () => '1')
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: vi.fn(() => ({
     user: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
-    token: null,
     isAuthenticated: true,
     isAdmin: false,
     loading: false,
@@ -132,9 +134,10 @@ vi.mock('../../contexts/AuthContext', () => ({
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
-    refreshUser: vi.fn(), refreshPublicSettings: vi.fn(),
+    refreshUser: vi.fn(), applySaved: vi.fn(), refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-    setAuthToken: vi.fn(),
+    offlineOwner: '1',
+    currentOwner,
   })),
 }))
 
@@ -249,6 +252,7 @@ describe('VehicleDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    localStorage.setItem('offline-data-owner', '1')
     mockedVehicleService.get.mockResolvedValue(mockVehicle)
     mockedVehicleService.getDetailStats.mockRejectedValue(new Error('no stats'))
     mockedLivelinkService.getVehicleStatus.mockResolvedValue(noDevice)
@@ -314,7 +318,7 @@ describe('VehicleDetail', () => {
       expect(screen.getByText('Test Car')).toBeInTheDocument()
     })
 
-    const cached = localStorage.getItem('vehicle-cache-TEST12345678901234')
+    const cached = localStorage.getItem('vehicle-cache-1-TEST12345678901234')
     expect(cached).not.toBeNull()
     const parsed = JSON.parse(cached!)
     expect(parsed.data.vin).toBe('TEST12345678901234')
@@ -323,7 +327,7 @@ describe('VehicleDetail', () => {
 
   it('shows cached data with warning when offline', async () => {
     // Pre-populate cache
-    rememberVehicle('TEST12345678901234', mockVehicle)
+    rememberVehicle('1', 'TEST12345678901234', mockVehicle)
 
     // navigator.onLine controls the cache fallback in loadVehicle
     const originalOnLine = navigator.onLine
@@ -339,6 +343,28 @@ describe('VehicleDetail', () => {
     expect(screen.getByText(/offline.*cached/i)).toBeInTheDocument()
     // Should NOT show error page
     expect(screen.queryByText('Back to Dashboard')).not.toBeInTheDocument()
+
+    Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true })
+  })
+
+  // #332: copies are filed by account now. One saved before that names no
+  // account, so it could be anybody's.
+  it('ignores an offline copy saved before copies were filed by account', async () => {
+    localStorage.setItem(
+      'vehicle-cache-TEST12345678901234',
+      // The format the last release wrote, version and all.
+      JSON.stringify({ version: 2, data: mockVehicle, timestamp: Date.now() }),
+    )
+    const originalOnLine = navigator.onLine
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    mockedVehicleService.get.mockRejectedValue(new Error('Network Error'))
+
+    renderVehicleDetail()
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed to detail.misc.loadAction. Network Error')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Test Car')).not.toBeInTheDocument()
 
     Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true })
   })
@@ -803,7 +829,6 @@ describe('VehicleDetail', () => {
   it('shows Transfer button only for admin users', async () => {
     mockedUseAuth.mockReturnValue({
       user: makeUser({ id: 1, username: 'admin', email: 'admin@test.com', is_admin: true }),
-      token: null,
       isAuthenticated: true,
       isAdmin: true,
       loading: false,
@@ -814,9 +839,10 @@ describe('VehicleDetail', () => {
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(), refreshPublicSettings: vi.fn(),
+      refreshUser: vi.fn(), applySaved: vi.fn(), refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
-      setAuthToken: vi.fn(),
+      offlineOwner: '1',
+      currentOwner,
     })
 
     renderVehicleDetail()

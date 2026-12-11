@@ -3,22 +3,28 @@
  *
  * RecurrenceFields reads each box when it's typed and keeps the number, so the
  * distance box has to read locale text the way NumberInput does ("1,234" in en
- * is 1234; Number() made it NaN and the interval was dropped), and the hint has to keep the locale of that typing after a
- * language switch, because the saved number does.
+ * is 1234; Number() made it NaN and the interval was dropped). A language switch
+ * that moves a typed number reads the box again, so the hint and the save still agree.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import { setActiveLocale } from '@/constants/i18n'
 import type { ApplyPackPreview } from '../../types/reminder'
 
 // Keys stay keys, except the hint, which gets its shipped en words so the number in it can be read.
 vi.mock('react-i18next', async () => {
-  const en = (await import('@/locales/en/common.json')).default as { numberInput: { readAs: string } }
-  const t = (key: string, opts?: Record<string, unknown>): string =>
-    key === 'numberInput.readAs' ? en.numberInput.readAs.replace('{{value}}', String(opts?.value)) : key
+  const en = (await import('@/locales/en/common.json')).default as {
+    numberInput: Record<'readAs' | 'groupingHint', string>
+  }
+  const t = (key: string, opts?: Record<string, unknown>): string => {
+    const name = key.replace(/^numberInput\./, '') as 'readAs' | 'groupingHint'
+    return key.startsWith('numberInput.') && name in en.numberInput
+      ? en.numberInput[name].replace('{{value}}', String(opts?.value))
+      : key
+  }
   const i18n = { language: 'en', changeLanguage: () => Promise.resolve() }
   return {
     useTranslation: () => ({ t, i18n }),
@@ -106,13 +112,18 @@ beforeEach(() => {
   previewMock.mockReturnValue({ data: preview, isLoading: false, error: null })
   applyMock.mockResolvedValue([])
 })
-afterEach(() => setActiveLocale('en'))
+// The dialog is still on screen here, and a switch re-reads its boxes.
+afterEach(() => {
+  act(() => {
+    setActiveLocale('en')
+  })
+})
 
 describe('ApplyPackDialog: a typed interval in the user language', () => {
   it('en: "1,234" km is 1234, as the hint says, not dropped as unreadable', async () => {
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1,234' } })
-    expect(screen.getByText('Read as 1,234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_km).toBe(1234)
   })
 
@@ -120,32 +131,50 @@ describe('ApplyPackDialog: a typed interval in the user language', () => {
     setActiveLocale('de')
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
-    expect(screen.getByText('Read as 1.234')).toBeInTheDocument()
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     expect((await applied()).interval_km).toBe(1234)
   })
 
-  it('de -> en: the distance hint still names the 1234 that gets saved', async () => {
+  it('de -> en: distance typed "1.234" is read again in English: the hint goes and 1.234 is saved', async () => {
     setActiveLocale('de')
     render(<Harness />)
     fireEvent.change(distance(), { target: { value: '1.234' } })
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
-    expect(screen.getByText('Read as 1,234')).toBeInTheDocument()
-    expect((await applied()).interval_km).toBe(1234)
-  })
-
-  it('en -> de: months typed "1,234" were read as 1234, and the hint keeps saying so', async () => {
-    render(<Harness />)
-    fireEvent.change(months(), { target: { value: '1,234' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
-    expect(screen.getByText('Read as 1.234')).toBeInTheDocument()
-    expect((await applied()).interval_months).toBe(1234)
-  })
-
-  it('en -> de: distance typed "1.234" was read as 1.234, so no hint appears and 1.234 is saved', async () => {
-    render(<Harness />)
-    fireEvent.change(distance(), { target: { value: '1.234' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
     expect(screen.queryByText(/^Read as/)).toBeNull()
     expect((await applied()).interval_km).toBe(1.234)
+  })
+
+  it('en -> de: months typed "1,234" are read again in German: the hint goes and 1.234 rounds to 1', async () => {
+    render(<Harness />)
+    fireEvent.change(months(), { target: { value: '1,234' } })
+    expect(screen.getByText('Read as 1234. Meant a decimal? Change Number format in Quick settings.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect((await applied()).interval_months).toBe(1)
+  })
+
+  it('en -> de: distance typed "1.234" keeps 1.234 and shows "1,234", with no hint', async () => {
+    render(<Harness />)
+    fireEvent.change(distance(), { target: { value: '1.234' } })
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(distance()).toHaveValue('1,234')
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    expect((await applied()).interval_km).toBe(1.234)
+  })
+})
+
+describe('ApplyPackDialog: two typed intervals read again in one switch', () => {
+  it('en -> de: distance "1,234" and months "2,345" both land, as 1.234 and 2', async () => {
+    // Both boxes hand up their new reading in the same switch, before a re-render brings the draft back.
+    render(<Harness />)
+    fireEvent.change(distance(), { target: { value: '1,234' } })
+    fireEvent.change(months(), { target: { value: '2,345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(screen.queryByText(/^Read as/)).toBeNull()
+    const sent = await applied()
+    expect(sent.interval_km).toBe(1.234)
+    expect(sent.interval_months).toBe(2)
   })
 })

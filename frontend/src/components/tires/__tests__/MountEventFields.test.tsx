@@ -26,7 +26,8 @@ vi.mock('../../../hooks/useUnitPreference', () => ({
   }),
 }))
 
-import MountEventFields, { EMPTY_ODOMETER } from '../MountEventFields'
+import MountEventFields from '../MountEventFields'
+import { EMPTY_ODOMETER } from '../../../utils/odometerField'
 
 const VIN = '1HGCM82633A004352'
 const READING = { date: '2026-04-01', odometer_km: '100000.00', source: 'manual', days_away: -9 }

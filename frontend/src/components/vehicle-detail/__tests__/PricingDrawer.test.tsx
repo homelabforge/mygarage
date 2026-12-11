@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, screen, fireEvent, waitFor } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 import { render } from '../../../__tests__/test-utils'
 import PricingDrawer from '../PricingDrawer'
 import vehicleService from '../../../services/vehicleService'
@@ -165,5 +166,50 @@ describe('PricingDrawer', () => {
 
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1))
     expect(mockedUpdate).toHaveBeenCalledWith('TEST0000000000001', { msrp_total: 9999999999.99 })
+  })
+})
+
+// #332: money is seeded from the API's text, shown the reader's way, and only
+// what the user changed goes in the PUT, whichever way the seed is written.
+describe('PricingDrawer under a comma', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedUpdate.mockResolvedValue(baseVehicle)
+    setActiveDecimalSeparator('comma')
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const save = (): void => {
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+  }
+
+  it('shows the seeded prices with a comma and sends nothing untouched', async () => {
+    const { onClose } = renderDrawer()
+    expect(screen.getByLabelText('edit.purchasePrice')).toHaveValue('15000,00')
+    expect(screen.getByLabelText('detail.misc.basePrice')).toHaveValue('40000,00')
+    save()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockedUpdate).not.toHaveBeenCalled()
+  })
+
+  it('a seed left in the old notation after a switch is still untouched', async () => {
+    const { onClose } = renderDrawer()
+    act(() => {
+      setActiveDecimalSeparator('period')
+    })
+    save()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockedUpdate).not.toHaveBeenCalled()
+  })
+
+  it('an edit typed the comma way posts that amount', async () => {
+    renderDrawer()
+    fireEvent.change(screen.getByLabelText('edit.purchasePrice'), { target: { value: '16000,50' } })
+    save()
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1))
+    expect(mockedUpdate).toHaveBeenCalledWith('TEST0000000000001', { purchase_price: 16000.5 })
   })
 })

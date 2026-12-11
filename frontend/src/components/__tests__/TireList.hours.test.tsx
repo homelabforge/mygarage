@@ -4,8 +4,9 @@
  * every Save (G4-52) instead of posting '' for a 422. The card shows an
  * hours tire's figures in hours.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { setActiveDecimalSeparator } from '@/constants/i18n'
 
 const useTiresMock = vi.fn()
 const writeMock = vi.fn()
@@ -400,5 +401,166 @@ describe('Editing a reading follows the axes the vehicle takes (#225)', () => {
     openEditor()
     fireEvent.click(editor().getByText('common:save'))
     expect(updateReading.mock.calls[0][0]).toMatchObject({ odometer_km: 170, engine_hours: 150 })
+  })
+})
+
+// #332 F-4: picking storage hides Add Tire's mount boxes while their text stays
+// in the form. A Number format switch while they're hidden must not bring 1.250
+// back reading as 1250.
+describe('Add Tire: mount readings hidden through a Number format switch', () => {
+  const mutate = vi.fn()
+  beforeEach(() => {
+    mutate.mockReset()
+    writeMock.mockReturnValue({ mutate, isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation and send the same numbers', () => {
+    list([], DUAL)
+    render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.add'))
+    fireEvent.change(field('tire-mount-odometer'), { target: { value: '1.250' } })
+    fireEvent.change(field('tire-mount-hours'), { target: { value: '120.500' } })
+
+    fireEvent.click(dialog().getByText('tireList.inStorage'))
+    expect(field('tire-mount-odometer')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    fireEvent.click(dialog().getByText('tireList.positions.FL'))
+
+    expect(field('tire-mount-odometer')).toHaveValue('1,250')
+    expect(field('tire-mount-hours')).toHaveValue('120,500')
+    fireEvent.click(dialog().getByText('common:save'))
+    const payload = mutate.mock.calls[0][0]
+    // 1.25 mi, not 1250.
+    expect(payload.mounted_odometer_km).toBeCloseTo(2.01168)
+    expect(payload.mounted_hours).toBe(120.5)
+  })
+})
+
+// #332 review R2-H1: a refresh where the vehicle stops tracking distance or hours
+// hides a move's odometer and hour meter while the list keeps their text.
+describe('Tire moves: an odometer and hours a refresh hid', () => {
+  beforeEach(() => {
+    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useTireSetsMock.mockReturnValue({
+      data: { sets: [{ id: 7, vin: VIN, name: 'Winter', notes: null, created_at: '2026-01-01T00:00:00', tire_ids: [5], mounted_count: 0 }], total: 1 },
+      isLoading: false,
+      error: null,
+    })
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  const moves: [string, string, () => void][] = [
+    ['Mount', 'mount', () => fireEvent.click(screen.getByText('tireList.mount'))],
+    ['Dismount', 'dismount', () => fireEvent.click(screen.getAllByText('tireList.dismount')[0])],
+    ['Retire', 'retire', () => fireEvent.click(screen.getAllByText('tireList.retire')[0])],
+    ['Rotate', 'rotate', () => fireEvent.click(screen.getByText('tireList.rotate'))],
+    [
+      'Set fit',
+      'set-fit-7',
+      () => {
+        fireEvent.click(screen.getByText('tireList.sets'))
+        fireEvent.click(dialog().getByText('tireList.setFit'))
+      },
+    ],
+  ]
+
+  it.each(moves)('%s: they come back in the new notation', (_name, prefix, open) => {
+    list(FULL, DUAL)
+    const view = render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    open()
+    fireEvent.change(field(`${prefix}-odometer`), { target: { value: '1.250' } })
+    fireEvent.change(field(`${prefix}-hours`), { target: { value: '12.5' } })
+    list(FULL, { usage_axis: 'distance', tracks_distance: false, tracks_hours: false })
+    view.rerender(<TireList vin={VIN} />)
+    expect(field(`${prefix}-odometer`)).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    list(FULL, DUAL)
+    view.rerender(<TireList vin={VIN} />)
+
+    expect(field(`${prefix}-odometer`)).toHaveValue('1,250')
+    expect(field(`${prefix}-hours`)).toHaveValue('12,5')
+  })
+})
+
+// #332 review R3-H1: the Add reading drawer keeps its odometer and hour meter
+// text in readingForm, so a refresh that hides them must still carry them
+// through a Number format switch.
+describe('Add reading: an odometer and hours a refresh hid', () => {
+  const addReading = vi.fn()
+  beforeEach(() => {
+    addReading.mockReset()
+    writeMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+    useAddTireReadingMock.mockReturnValue({ mutate: addReading, isPending: false })
+    useTireSetsMock.mockReturnValue({ data: { sets: [], total: 0 }, isLoading: false, error: null })
+  })
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  it('come back in the new notation and send the same numbers', () => {
+    list([tire(1, 'FL')], DUAL)
+    const view = render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.addReading'))
+    fireEvent.change(field('reading-odo'), { target: { value: '1.250' } })
+    fireEvent.change(field('reading-hours'), { target: { value: '120.500' } })
+    list([tire(1, 'FL')], { usage_axis: 'distance', tracks_distance: false, tracks_hours: false })
+    view.rerender(<TireList vin={VIN} />)
+    expect(field('reading-odo')).toBeNull()
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    list([tire(1, 'FL')], DUAL)
+    view.rerender(<TireList vin={VIN} />)
+
+    expect(field('reading-odo')).toHaveValue('1,250')
+    expect(field('reading-hours')).toHaveValue('120,500')
+    fireEvent.click(dialog().getByText('common:save'))
+    const payload = addReading.mock.calls[0][0]
+    // 1.25 mi, not 1250.
+    expect(payload.odometer_km).toBeCloseTo(2.01168)
+    expect(payload.engine_hours).toBe(120.5)
+  })
+  // #332 review R1-H2: a refresh that drops the tire closes the whole drawer, and
+  // readingForm keeps every box's text until the tire comes back.
+  it('carry tread and pressure too when a refresh drops the tire', async () => {
+    list([tire(1, 'FL')], DUAL)
+    const view = render(<TireList vin={VIN} />, { wrapper: withConfirm })
+    fireEvent.click(screen.getByText('tireList.addReading'))
+    fireEvent.change(field('reading-tread'), { target: { value: '8.125' } })
+    fireEvent.change(field('reading-pressure'), { target: { value: '0.125' } })
+    list([], DUAL)
+    view.rerender(<TireList vin={VIN} />)
+    await waitFor(() => expect(field('reading-pressure')).toBeNull())
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+    list([tire(1, 'FL')], DUAL)
+    view.rerender(<TireList vin={VIN} />)
+
+    await waitFor(() => expect(field('reading-pressure')).toHaveValue('0,125'))
+    expect(field('reading-tread')).toHaveValue('8,125')
+    fireEvent.click(dialog().getByText('common:save'))
+    const payload = addReading.mock.calls[0][0]
+    // 0.125 psi and 8.125/32 in, not 125 and 8125.
+    expect(payload.pressure_kpa).toBeCloseTo(0.861845, 4)
+    expect(payload.tread_depth_mm).toBeCloseTo(6.44921875, 4)
   })
 })

@@ -725,6 +725,7 @@
   "ofMax": "{{value}} z {{max}}",
   "numberInput": {
     "readAs": "Odczytano jako {{value}}",
+    "groupingHint": "Odczytano jako {{value}}. Chodziło o ułamek dziesiętny? Zmień format liczb w Szybkich ustawieniach.",
     "invalidField": "{{field}}: wprowadź prawidłową liczbę"
   },
   "readingSource": {

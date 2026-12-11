@@ -9,9 +9,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import type { Reminder } from '../../types/reminder'
-import { setActiveLocale } from '@/constants/i18n'
+import { setActiveDecimalSeparator, setActiveLocale } from '@/constants/i18n'
 
 const completeMock = vi.fn()
 vi.mock('../../hooks/useReminders', () => ({
@@ -247,7 +247,12 @@ describe('CompleteReminderDialog: the visit cost', () => {
 })
 
 describe('CompleteReminderDialog: the odometer reads the user language', () => {
-  afterEach(() => setActiveLocale('en'))
+  // Still on screen here, and a language switch re-renders its number boxes.
+  afterEach(() => {
+    act(() => {
+      setActiveLocale('en')
+    })
+  })
 
   it('en: "88,900" mi is 88,900 miles, not dropped as unreadable', async () => {
     renderDialog()
@@ -273,5 +278,94 @@ describe('CompleteReminderDialog: the odometer reads the user language', () => {
     fireEvent.submit(form())
     await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
     expect(completeMock.mock.calls[0][0].odometer_km).toBeUndefined()
+  })
+})
+
+// #332: the hours box is seeded from the stored reading, so it shows it the
+// reader's way and posts it untouched without reading the text back.
+describe('CompleteReminderDialog: the seeded hours under either mark', () => {
+  const hoursBox = (): HTMLInputElement => screen.getByLabelText(/completeReminder\.hours/)
+  const openHours = (): void => {
+    renderDialog({ tracksDistance: false, tracksHours: true, currentMileage: null, currentHours: 812.4 })
+  }
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+
+  for (const [mark, shown, edit] of [[null, '812.4', '812.7'], ['comma', '812,4', '812,7']] as const) {
+    it(`${mark ?? 'period'}: shows ${shown}, posts it untouched and posts an edit`, async () => {
+      setActiveDecimalSeparator(mark)
+      openHours()
+      expect(hoursBox().value).toBe(shown)
+      fireEvent.submit(form())
+      await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+      expect(completeMock.mock.calls[0][0].engine_hours).toBe(812.4)
+
+      fireEvent.change(hoursBox(), { target: { value: edit } })
+      fireEvent.submit(form())
+      await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(2))
+      expect(completeMock.mock.calls[1][0].engine_hours).toBe(812.7)
+    })
+  }
+})
+
+// #332 F-4: linking a visit hides the odometer and hours, and another mode the
+// cost, while their text stays in the dialog. A Number format switch while
+// they're hidden must not bring typed 1.250 back as 1250.
+describe('CompleteReminderDialog: a box hidden through a Number format switch keeps its number', () => {
+  afterEach(() => {
+    act(() => {
+      setActiveDecimalSeparator(null)
+    })
+  })
+  const switchToComma = (): void => {
+    act(() => {
+      setActiveDecimalSeparator('comma')
+    })
+  }
+  const pick = (mode: RegExp): void => {
+    fireEvent.click(screen.getByLabelText(mode))
+  }
+
+  it('the odometer, hidden by linking a visit', async () => {
+    renderDialog()
+    fireEvent.change(screen.getByLabelText(/completeReminder\.odometer/), { target: { value: '1.250' } })
+    pick(/completeReminder\.modeLink/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.odometer/)).toHaveValue('1,250')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    // 1.25 mi, not 1250.
+    expect(completeMock.mock.calls[0][0].odometer_km).toBeCloseTo(2.01168, 5)
+  })
+
+  it('the hours, hidden by linking a visit', async () => {
+    renderDialog({ tracksDistance: false, tracksHours: true, currentMileage: null, currentHours: 812.4 })
+    fireEvent.change(screen.getByLabelText(/completeReminder\.hours/), { target: { value: '812.500' } })
+    pick(/completeReminder\.modeLink/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.hours/)).toHaveValue('812,500')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    expect(completeMock.mock.calls[0][0].engine_hours).toBe(812.5)
+  })
+
+  it('the cost, hidden by another mode', async () => {
+    renderDialog()
+    fireEvent.change(screen.getByLabelText(/completeReminder\.cost/), { target: { value: '1.250' } })
+    pick(/completeReminder\.modeMarkOnly/)
+    switchToComma()
+    pick(/completeReminder\.modeCreate/)
+
+    expect(screen.getByLabelText(/completeReminder\.cost/)).toHaveValue('1,250')
+    fireEvent.submit(form())
+    await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(1))
+    expect(completeMock.mock.calls[0][0].cost).toBe(1.25)
   })
 })

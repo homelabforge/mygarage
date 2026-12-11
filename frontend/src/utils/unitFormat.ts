@@ -47,8 +47,9 @@
  * component and has no `useTranslation`.
  */
 
-import { getActiveLocale } from '@/constants/i18n'
-import { cachedCurrencyFormat, cachedNumberFormat } from './numberFormatCache'
+import { getActiveDecimalMark } from '@/constants/i18n'
+import { cachedCurrencyFormat } from './numberFormatCache'
+import { formatAtPrecision } from './numberFormat'
 import { UNIT_QUANTITIES, type UnitQuantity, type UnitSet } from '@/types/units'
 import { adapterFor, counterpartFor, type UnitAdapter, type UnitToken } from './unitAdapters'
 import { parseDecimalInput } from './decimalInput'
@@ -76,7 +77,12 @@ export interface QuantityFormat {
   toDisplay(canonical: number | null | undefined): number | null
   /** This unit to canonical. Exact; the conversion layer's answer, unrounded. */
   toCanonical(typed: number | null | undefined): number | null
-  /** Canonical to the ungrouped JS-notation string a NumberInput is seeded with. */
+  /**
+   * Canonical to an ungrouped JS-notation string (`toFixed(precision)`), which is
+   * what origins hold and code reads back with `Number()`. It's never the box
+   * text itself: the box converts to the reader's mark (`registerDecimal`'s
+   * setter, `toReadersNotation` for a controlled box).
+   */
   toInputValue(canonical: number | null | undefined): string
   /**
    * Canonical to the grouped number a reader sees, with NO label.
@@ -140,29 +146,8 @@ export interface UnitFieldOrigin {
   display: string
 }
 
-/**
- * Render a number at a fixed precision, grouped for the active locale.
- *
- * Exported because a value OUTSIDE the unit system still has to be rendered the
- * same way: LiveLink's RPM, voltage and percentage gauges carry a precision but
- * no adapter, and formatting them locally is how `telemetryUnits.ts` grew a
- * second implementation of this function.
- *
- * @param value The already-converted display value.
- * @param precision Decimal places.
- * @returns The grouped string, e.g. `'1,000'`.
- */
-export function formatAtPrecision(value: number, precision: number): string {
-  const locale = getActiveLocale()
-  return cachedNumberFormat(
-    `${locale}|${precision}`,
-    () =>
-      new Intl.NumberFormat(locale, {
-        minimumFractionDigits: precision,
-        maximumFractionDigits: precision,
-      })
-  ).format(value)
-}
+// Plain numbers live in a leaf module so the converter can use them too.
+export { formatAtPrecision, formatNumber } from './numberFormat'
 
 /**
  * Put a unit label after an already formatted number.
@@ -759,8 +744,10 @@ export function seedUnitField(
  * field that started empty would read a typed `0` as unchanged and store null.
  *
  * Takes a number too, since that's what a form's number field hands back, and
- * null or undefined read as an empty box. NaN, Infinity and junk text come
- * back null so none of it ever reaches the wire.
+ * null or undefined read as an empty box. A number is used as is and text is
+ * read with the reader's decimal mark, the way the box's hint reads it. Never
+ * stringify a number to get here: `String(12.345)` read the comma way is 12345.
+ * NaN, Infinity and junk text come back null so none of it reaches the wire.
  *
  * @param typed What the input currently holds, as text or as a number.
  * @param origin What `seedUnitField` recorded for this field.
@@ -773,11 +760,10 @@ export function canonicalFromUnitField(
   origin: UnitFieldOrigin,
   quantity: QuantityFormat
 ): number | null {
-  const text = typed == null ? '' : String(typed)
-  if (unitFieldUnchanged(text, origin)) return origin.canonical
-  if (text.trim() === '') return null
-  const value = Number(text)
-  if (!Number.isFinite(value)) return null
+  const entry = typed ?? ''
+  if (unitFieldUnchanged(entry, origin)) return origin.canonical
+  const value = typeof entry === 'number' ? entry : readTypedText(entry)
+  if (value === null || !Number.isFinite(value)) return null
   // A finite entry can still overflow on the way: 1e308 mi is Infinity km.
   const out = quantity.toCanonical(value)
   return out !== null && Number.isFinite(out) ? out : null
@@ -785,11 +771,8 @@ export function canonicalFromUnitField(
 
 /**
  * `canonicalFromUnitField` for a box that holds what the user typed, like a
- * controlled NumberInput's text, rather than a number a form already parsed.
- *
- * `Number()` only knows a dot, so "1,234" in en came out NaN and "1.234" in de
- * came out 1.234. This reads it in the active locale, the way NumberInput and
- * registerDecimal do, so the save matches the "Read as" hint. Text that isn't a number comes back null.
+ * controlled NumberInput's text. It's the same thing now that the main helper
+ * reads text with the reader's mark; the name stays so callers say what they hold.
  *
  * @param typed What the input currently holds.
  * @param origin What `seedUnitField` recorded for this field.
@@ -801,11 +784,13 @@ export function canonicalFromTypedUnitField(
   origin: UnitFieldOrigin,
   quantity: QuantityFormat
 ): number | null {
-  if (typed === origin.display) return origin.canonical
-  const parsed = parseDecimalInput(typed, getActiveLocale())
-  if (parsed.kind !== 'value') return null
-  // Hand the parsed number on, so an untouched value spelled differently still keeps its origin.
-  return canonicalFromUnitField(parsed.value, origin, quantity)
+  return canonicalFromUnitField(typed, origin, quantity)
+}
+
+/** Typed text read with the reader's mark, or null when it's blank or not a number. */
+function readTypedText(text: string): number | null {
+  const parsed = parseDecimalInput(text, getActiveDecimalMark())
+  return parsed.kind === 'value' ? parsed.value : null
 }
 
 /**
@@ -821,27 +806,37 @@ export function canonicalFromTypedUnitField(
  * number, and once by reading a typed `0` in a field that started empty as
  * unchanged. A second copy is a second place for the third mistake.
  *
- * The three legs, in order, because the order is load bearing:
+ * A NUMBER (what a form field hands back) is unchanged when it equals the
+ * seeded display's number. TEXT (what a box holds) goes through these legs, in
+ * order, because the order is load bearing:
  *
  *   1. the exact string, which is the common case and needs no arithmetic;
  *   2. a BLANK entry is a change, always. It has to be tested before the
  *      numeric leg, because `Number('')` is 0 and a field seeded with `'0.00'`
  *      would otherwise read a cleared box as untouched and keep the zero;
- *   3. the same number spelled differently. `seedUnitField` writes
- *      `toFixed(precision)`, so 9.07 kg seeds a pound field as `'20.00'` while
- *      a `<select>` and a react-hook-form NUMBER field can only hand back
- *      `'20'`. On characters alone that reads as an edit and reconverts,
- *      storing 9.07184 kg in a record the user only opened.
+ *   3. the seed written the comma way. The display is JS notation and a comma
+ *      reader's box shows `1,5`, so either spelling of it counts. That also
+ *      covers a box left in the old notation after a mid-draft mark switch.
+ *      The catch: under a period, `1,500` against a `1.500` seed is unchanged
+ *      even though the hint reads 1500. We took that (#332);
+ *   4. the same number spelled differently, read with the reader's mark.
+ *      `seedUnitField` writes `toFixed(precision)`, so 9.07 kg seeds a pound
+ *      field as `'20.00'` while a `<select>` can only hand back `'20'`. On
+ *      characters alone that reads as an edit and reconverts, storing
+ *      9.07184 kg in a record the user only opened. It used to be `Number()`,
+ *      which read a de `1.000` (a thousand) as the `1.0` it was seeded with.
  *
- * The `origin.display !== ''` guard on leg 3 is what keeps a field that
- * STARTED empty from reading a typed `0` as unchanged and storing null.
+ * The empty-origin guard is what keeps a field that STARTED empty from
+ * reading a typed `0` as unchanged and storing null.
  *
- * @param typed What the input currently holds.
+ * @param typed What the input currently holds, as text or as a number.
  * @param origin What the field was seeded with.
  * @returns True when the stored value must be handed back unconverted.
  */
-export function unitFieldUnchanged(typed: string, origin: UnitFieldOrigin): boolean {
+export function unitFieldUnchanged(typed: string | number, origin: UnitFieldOrigin): boolean {
+  if (typeof typed === 'number') return origin.display !== '' && typed === Number(origin.display)
   if (typed === origin.display) return true
-  if (typed.trim() === '') return false
-  return origin.display !== '' && Number(typed) === Number(origin.display)
+  if (typed.trim() === '' || origin.display === '') return false
+  if (typed === origin.display.replace('.', ',')) return true
+  return readTypedText(typed) === Number(origin.display)
 }

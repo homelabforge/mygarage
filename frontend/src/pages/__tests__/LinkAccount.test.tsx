@@ -7,17 +7,11 @@ const h = vi.hoisted(() => ({
   post: vi.fn(),
   get: vi.fn(),
   setCSRFToken: vi.fn(),
-  refreshUser: vi.fn(),
 }))
 
 vi.mock('../../services/api', () => ({
   default: { post: h.post, get: h.get },
   setCSRFToken: h.setCSRFToken,
-}))
-
-// Bypass AuthProvider by mocking the hook directly, same pattern as Login.test.tsx.
-vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({ refreshUser: h.refreshUser }),
 }))
 
 import LinkAccount from '../LinkAccount'
@@ -31,20 +25,25 @@ function arriveAt(url: string): void {
   window.history.replaceState(ROUTER_STATE, '', url)
 }
 
-async function linkWithPassword(): Promise<void> {
+// The link ends in a full-page load, which jsdom can't do, so the href is
+// caught on a stand-in. Stubbed only now: the strip above reads the real one.
+async function linkWithPassword(): Promise<{ href: string }> {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText(PASSWORD_LABEL), 'testpassword123')
+  const page = { ...window.location, href: window.location.href }
+  vi.stubGlobal('location', page)
   await user.click(screen.getByRole('button', { name: 'oidc.linkAccount' }))
-  await waitFor(() => expect(window.location.pathname).toBe('/'))
+  await waitFor(() => expect(page.href).toBe('/'))
+  return page
 }
 
 beforeEach(() => {
   h.post.mockResolvedValue({ data: { csrf_token: 'csrf-after-link' } })
   h.get.mockResolvedValue({ data: {} })
-  h.refreshUser.mockResolvedValue(undefined)
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
   window.history.replaceState(null, '', '/')
@@ -92,6 +91,19 @@ describe('LinkAccount: the pending link token rides in the fragment', () => {
       token: 'pending-abc',
       password: 'testpassword123',
     })
+  })
+
+  // #332: a new session cookie gets a fresh boot. An in-app navigate after
+  // refreshUser() could land under the old account if that read failed.
+  it('lands with a full-page load once the link is made', async () => {
+    arriveAt('/auth/link-account#token=pending-abc')
+    h.get.mockResolvedValue({ data: { mobile_quick_entry_enabled: false } })
+    render(<LinkAccount />)
+
+    const page = await linkWithPassword()
+
+    expect(page.href).toBe('/')
+    expect(h.setCSRFToken).toHaveBeenCalledWith('csrf-after-link')
   })
 
   // On purpose: the token shouldn't linger in the address bar, so a reload of the
