@@ -60,6 +60,7 @@ Exit code: 1 if any mutation fails to flip exactly the cases that name it.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import queue
@@ -68,6 +69,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -135,6 +138,61 @@ def worker_count(tasks: int) -> int:
     # Capped at 8: past that these are competing for the same cores and each
     # bun start gets slower, and CI runners have 4 anyway.
     return max(1, min(8, os.cpu_count() or 1, tasks or 1))
+
+
+# Live progress goes to stderr. The report on stdout stays in table order so it
+# still diffs against a serial run; these lines come in finish order and carry
+# times, so they'd wreck that diff. In CI both land in the same log.
+STARTED = time.monotonic()
+
+
+def clock(seconds: float) -> str:
+    """12m03s, or 45s under a minute."""
+    minutes, secs = divmod(int(seconds), 60)
+    return f"{minutes}m{secs:02d}s" if minutes else f"{secs}s"
+
+
+def note(text: str) -> None:
+    """A progress line on stderr, stamped with the time since the run started."""
+    print(
+        f"[{clock(time.monotonic() - STARTED):>7}] {text}", file=sys.stderr, flush=True
+    )
+
+
+class Progress:
+    """An 'n of total' line as each mutation in a leg finishes.
+
+    The leg's report only prints once every mutation is in, which in CI is half
+    an hour of an empty log. The time left is the average so far times what's
+    left. It waits for the first round: every worker finishes its first
+    mutation at about the same moment, and before then it read 56 minutes for
+    an 8-minute leg.
+    """
+
+    def __init__(self, leg: str, total: int, workers: int = 1) -> None:
+        self.leg = leg
+        self.total = total
+        self.workers = workers
+        self.done = 0
+        self.start = time.monotonic()
+        self.lock = threading.Lock()
+
+    def tick(self, mid: str, failure: str | None) -> None:
+        """Count one finished mutation and say how the leg is going."""
+        with self.lock:
+            self.done += 1
+            spent = time.monotonic() - self.start
+            left = spent / self.done * (self.total - self.done)
+            width = len(str(self.total))
+            verdict = "FAILED" if failure else "ok"
+            eta = (
+                f"~{clock(left)} left in this leg"
+                if self.done >= self.workers
+                else "time left once the first round is in"
+            )
+            note(
+                f"{self.leg} {self.done:>{width}}/{self.total} {mid:<32} {verdict:<6} {eta}"
+            )
 
 
 # Fixtures this file owns outright, all outside src/.
@@ -2324,6 +2382,10 @@ def run_mutation(
 
 
 def main() -> int:
+    # CI pipes stdout, so Python would hold the report back until a buffer
+    # filled or the run ended. Line by line, the log shows where it's at.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
     # ★ Round 4 replaced a start-time CLEANUP with a start-time REFUSAL.
     # Deleting leftovers meant a concurrent corpus run had its fixture removed
     # underneath it, so each run could report a result reflecting a file it did
@@ -2344,6 +2406,7 @@ def main() -> int:
     failures: list[str] = []
     tmpdir = Path(tempfile.mkdtemp(prefix="units-selftest-"))
     try:
+        note("reference results from the unmutated gate")
         print("deriving reference results from the unmutated gate")
         reference = {
             "script": run_leg("script", tmpdir),
@@ -2399,17 +2462,22 @@ def main() -> int:
             Path(tempfile.mkdtemp(prefix=f"units-selftest-w{i}-")) for i in range(jobs)
         ]
         print(f"  script leg: {len(scan_muts)} mutations across {jobs} worker(s)")
+        note(f"script leg: {len(scan_muts)} mutations across {jobs} worker(s)")
         try:
             free: queue.Queue[tuple[Path, Path]] = queue.Queue()
             for slot in zip(slots, slot_dirs):
                 free.put(slot)
 
+            script_progress = Progress("script leg", len(scan_muts), jobs)
+
             def in_a_slot(mut: Mutation) -> tuple[str | None, str]:
                 mutant_path, workdir = free.get()
                 try:
-                    return run_mutation(mut, workdir, reference, dst=mutant_path)
+                    verdict = run_mutation(mut, workdir, reference, dst=mutant_path)
                 finally:
                     free.put((mutant_path, workdir))
+                script_progress.tick(mut.mid, verdict[0])
+                return verdict
 
             with ThreadPoolExecutor(max_workers=jobs) as pool:
                 # pool.map yields in INPUT order, so the report below is
@@ -2422,8 +2490,11 @@ def main() -> int:
             for workdir in slot_dirs:
                 shutil.rmtree(workdir, ignore_errors=True)
 
+        note(f"ESLint leg: {len(cfg_muts)} mutations, one at a time")
+        eslint_progress = Progress("ESLint leg", len(cfg_muts))
         for mut in cfg_muts:
             verdicts[mut.mid] = run_mutation(mut, tmpdir, reference)
+            eslint_progress.tick(mut.mid, verdicts[mut.mid][0])
 
         # Reported in table order, so this output diffs cleanly against a
         # serial run of the same tree.
@@ -2433,26 +2504,32 @@ def main() -> int:
                 failures.append(failure)
             print(line)
 
+        note("scope proof")
         print("\nT4-R6: the ESLint leg's files: scope, proved four ways")
         print("-" * 78)
         failures += scope_proof()
 
+        note("tree walk")
         print("\nThe tree walk, which --scan cannot reach")
         print("-" * 78)
         failures += walk_proof(tmpdir)
 
+        note("cross-file vocabulary")
         print("\nTask 8's precondition: the cross-file vocabulary, on the real tree")
         print("-" * 78)
         failures += crossfile_proof()
 
+        note("re-export refusal")
         print("\nThe prefilter's one hole, refused in both of its spellings")
         print("-" * 78)
         failures += reexport_refusal_proof(tmpdir)
 
+        note("clean-room")
         print("\nR5: clean-room, proved PER LEG rather than by an empty baseline")
         print("-" * 78)
         failures += cleanroom_proof(tmpdir)
 
+        note("baseline counts")
         print("\nR4: the baseline counts occurrences rather than storing a set")
         print("-" * 78)
         failures += baseline_proof(tmpdir)
@@ -2467,6 +2544,7 @@ def main() -> int:
         shutil.rmtree(tmpdir, ignore_errors=True)
         C.release_lock()
 
+    note(f"finished, {len(failures)} failure(s)")
     print()
     if failures:
         print("SELFTEST: FAILURES")
