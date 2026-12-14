@@ -951,6 +951,8 @@
   "vehicles:recallList.nhtsaSwitchedOff": "be41ae7e:7d79820b:d",
   "vehicles:recallList.noRecords": "26e84cfa:66942c08:d",
   "vehicles:recallList.notes": "8a7525b1:8a6172e2",
+  "vehicles:recallList.officialRegisterHint": "55a921f7:cc8d92b6:d",
+  "vehicles:recallList.openOfficialRegister": "e0f8c156:5071dd98:d",
   "vehicles:recallList.remedy": "7ea83073:7151c6d3:d",
   "vehicles:recallList.researchCommonIssues": "30e99d16:f5e585f2",
   "vehicles:recallList.resolved": "5be3c2c8:4e9eee0c",

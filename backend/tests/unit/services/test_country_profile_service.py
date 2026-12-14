@@ -71,6 +71,38 @@ def test_fr_profile_facts():
     assert fr.data_sources.recalls == ["rappelconso"]
 
 
+def test_pt_profile_facts():
+    pt = svc.load_profile("PT")
+    assert pt is not None and pt.inspection is not None
+    assert pt.inspection.name == "Inspeção periódica"
+    assert pt.inspection.lead_window_months == 3
+    assert pt.inspection.retest_window_months == 1
+    cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
+    assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
+    assert cars.steps[1].until_age_years == 8
+    assert set(cars.vehicle_types) == {"Car", "SUV", "Electric", "Hybrid", "RV"}
+    assert cars.note is not None
+    assert "30 dias" in cars.note and "15 dias" in cars.note
+    truck = next(s for s in pt.inspection.schedules if "Truck" in s.vehicle_types)
+    assert truck.note is not None and "2 anos" in truck.note
+    assert all("Motorcycle" not in s.vehicle_types for s in pt.inspection.schedules)
+    assert pt.fuel.octane_scale == "RON"
+    grades = {grade.label: grade for grade in pt.fuel.grades}
+    assert grades["Gasolina 95"].grade == "E5"
+    assert grades["Gasolina 98"].grade == "E10"
+    assert grades["Gasóleo"].grade == "B7"
+    assert pt.taxes.names["registration_tax"] == "Imposto sobre Veículos (ISV)"
+    assert pt.taxes.names["circulation_tax"] == "Imposto Único de Circulação (IUC)"
+    assert pt.insurance.no_claims is not None
+    assert pt.insurance.no_claims.scheme == "bonus_malus"
+    assert pt.tolls.systems == ["Via Verde"]
+    assert "CERTIFICADO DE MATRÍCULA" in pt.registration_certificate.markers
+    assert pt.data_sources.recalls == []
+    assert pt.data_sources.recall_lookup is not None
+    assert pt.data_sources.recall_lookup.name == "ACAP RECALL"
+    assert pt.data_sources.recall_lookup.url == "https://recall.motordata.pt/"
+
+
 def test_nl_schedules_are_fuel_dependent():
     nl = svc.load_profile("NL")
     assert nl is not None and nl.inspection is not None
@@ -83,6 +115,9 @@ def test_nl_schedules_are_fuel_dependent():
 def test_profile_id_resolution():
     assert svc.profile_id_for_country("FR") == "FR"
     assert svc.profile_id_for_country(" fr ") == "FR"
+    assert svc.profile_id_for_country("PT") == "PT"
+    pt = svc.profile_for_country("PT")
+    assert pt is not None and pt.country == "PT"
     # A member state without its own file reads the EU baseline.
     assert svc.profile_id_for_country("AT") == "EU"
     at = svc.profile_for_country("AT")
@@ -145,6 +180,26 @@ def test_schema_refuses_unknown_keys_and_bad_steps():
                 },
             }
         )
+
+
+def test_recall_lookup_must_be_an_https_url():
+    base = {"country": "PT", "sources": []}
+    profile = CountryProfile.model_validate(
+        base
+        | {"data_sources": {"recall_lookup": {"name": "Register", "url": "https://example.org/"}}}
+    )
+    assert profile.data_sources.recall_lookup is not None
+    for url in (
+        "http://example.org/",
+        "ftp://example.org/",
+        "javascript:alert(1)",
+        "https://",
+        "recall.motordata.pt",
+    ):
+        with pytest.raises(ValueError, match="https"):
+            CountryProfile.model_validate(
+                base | {"data_sources": {"recall_lookup": {"name": "Register", "url": url}}}
+            )
 
 
 @pytest.mark.asyncio

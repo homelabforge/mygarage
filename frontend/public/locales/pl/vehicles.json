@@ -1044,6 +1044,8 @@
     "nhtsaSwitchedOff": "Akcje serwisowe NHTSA są wyłączone (Ustawienia > Integracje).",
     "noRecords": "Nie znaleziono akcji serwisowych",
     "notes": "Notatki",
+    "officialRegisterHint": "Link otwiera oficjalny rejestr {{name}} w nowej karcie. Wyszukaj tam według VIN lub numeru rejestracyjnego.",
+    "openOfficialRegister": "Otwórz {{name}}",
     "remedy": "Rozwiązanie",
     "researchCommonIssues": "Zbadaj typowe problemy",
     "resolved": "Rozwiązane",

@@ -22,6 +22,10 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 const apiGet = vi.hoisted(() => vi.fn())
 vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => 'en-US' }))
+vi.mock('../../hooks/useResolvedCountry', () => ({ useResolvedCountry: () => 'PT' }))
+vi.mock('../../hooks/queries/useCountryProfile', () => ({
+  useCountryProfile: () => ({ data: null }),
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
 
 import RecallList from '../RecallList'

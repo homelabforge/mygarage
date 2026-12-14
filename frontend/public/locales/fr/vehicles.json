@@ -1042,6 +1042,8 @@
     "nhtsaSwitchedOff": "Les rappels constructeur NHTSA sont désactivés dans Réglages → Intégrations.",
     "noRecords": "Aucun rappel constructeur trouvé",
     "notes": "Notes",
+    "officialRegisterHint": "Le lien ouvre le registre officiel de {{name}} dans un nouvel onglet. Recherchez-y un VIN ou une plaque d’immatriculation.",
+    "openOfficialRegister": "Ouvrir {{name}}",
     "remedy": "Correctif",
     "researchCommonIssues": "Rechercher les problèmes courants",
     "resolved": "Résolu",

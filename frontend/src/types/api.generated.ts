@@ -10555,6 +10555,7 @@ export interface components {
         DataSources: {
             /** Fuel Prices */
             fuel_prices?: string | null;
+            recall_lookup?: components["schemas"]["RecallLookup"] | null;
             /** Recalls */
             recalls?: string[];
         };
@@ -15860,6 +15861,16 @@ export interface components {
             resolved_count: number;
             /** Total */
             total: number;
+        };
+        /**
+         * RecallLookup
+         * @description A national register the owner can check when no provider can query it.
+         */
+        RecallLookup: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
         };
         /**
          * RecallResponse

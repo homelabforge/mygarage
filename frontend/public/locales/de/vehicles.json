@@ -1040,6 +1040,8 @@
     "nhtsaSwitchedOff": "NHTSA-Rückrufe sind unter Einstellungen > Integrationen ausgeschaltet.",
     "noRecords": "Keine Rückrufe gefunden",
     "notes": "Notizen",
+    "officialRegisterHint": "Der Link öffnet das offizielle Register von {{name}} in einem neuen Tab. Suche dort nach VIN oder Kennzeichen.",
+    "openOfficialRegister": "{{name}} öffnen",
     "remedy": "Abhilfe",
     "researchCommonIssues": "Häufige Probleme recherchieren",
     "resolved": "Behoben",

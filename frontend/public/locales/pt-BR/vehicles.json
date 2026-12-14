@@ -1042,6 +1042,8 @@
     "nhtsaSwitchedOff": "Os recalls da NHTSA estão desativados em Configurações > Integrações.",
     "noRecords": "Nenhum recall encontrado",
     "notes": "Notas",
+    "officialRegisterHint": "O link abre o registro oficial {{name}} em uma nova aba. Busque lá por VIN ou placa.",
+    "openOfficialRegister": "Abrir {{name}}",
     "remedy": "Solução",
     "researchCommonIssues": "Pesquisar problemas comuns",
     "resolved": "Resolvidos",

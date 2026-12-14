@@ -91,6 +91,17 @@ V.7: 112
 V.9: EURO6
 """
 
+PT_DUA = """REPÚBLICA PORTUGUESA
+CERTIFICADO DE MATRÍCULA
+A AA-00-AA   B 12/03/2023
+D.1 RENAULT
+D.3 CLIO
+E VF1RFB00X56123456
+J M1
+P.3 Gasolina
+X.1 12/03/2027
+"""
+
 INSURANCE = """ATTESTATION D'ASSURANCE AUTOMOBILE
 Contrat n° 123456
 Assuré : M. DUPONT JEAN
@@ -263,6 +274,23 @@ class TestOtherCountries:
         # The first P.3 ("Diesel") is not a code; the second is.
         assert data.energy_code == "GO"
         assert data.euro_class == "EURO6"
+
+    def test_portuguese_dua(self, parser):
+        data = parser.parse(PT_DUA)
+        assert data.country == "PT"
+        assert data.plate == "AA-00-AA"
+        assert data.vin == "VF1RFB00X56123456"
+        assert data.field_confidence["country"] == "high"
+        assert data.field_confidence["plate"] == "high"
+
+    @pytest.mark.parametrize("plate", ["AA-00-AA", "AA-00-00", "12-AB-34"])
+    def test_portuguese_plate_formats_are_high_confidence(self, parser, plate):
+        data = parser.parse(
+            f"A {plate}\nB 12/03/2023\nD.1 RENAULT\nE VF1RFB00X56123456",
+            country="PT",
+        )
+        assert data.country == "PT"
+        assert data.field_confidence["plate"] == "high"
 
     def test_country_falls_back_to_the_plate_format(self, parser):
         data = parser.parse("A AB-123-CD\nB 12/03/2023\nD.1 RENAULT\nE VF1RFB00X56123456")

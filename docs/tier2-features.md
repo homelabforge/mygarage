@@ -102,13 +102,14 @@ Disabled by default. Setting keys:
 
 A PDF with a text layer is read on the server without any model. `POST /api/settings/test/llm` (admin) checks the endpoint as text and, when document reading is on, as vision. What is sent, how to set up OpenRouter, Ollama or OpenAI, and the limits are in [AI features](ai-features.md).
 
-## Recall sources (NHTSA, RappelConso)
+## Recall sources (NHTSA, RappelConso) and official lookup links
 
 A recall now records where it came from: `source` (`nhtsa`, `rappelconso` or `manual`), the provider's own `external_id` (an NHTSA campaign number, a RappelConso notice number), the notice's `external_url`, and a `match_confidence` (migration 148). Which sources a vehicle gets follows its country profile's `data_sources.recalls`: NHTSA where no profile applies (today's behaviour), RappelConso for France.
 
 - `POST /api/vehicles/{vin}/recalls/check` asks every source that covers the vehicle, stores what is new, and answers `{providers_checked, new_count, warnings}` with the list; `check-nhtsa` still exists. The weekly job walks the same sources.
 - **RappelConso** is the French government's product recall register (data.economie.gouv.fr, open data, Licence Ouverte 2.0). It has no VIN: a notice is matched on the make (with a few aliases: Citroën and DS, VW and Volkswagen…), on the model (every word of the vehicle's model as a whole word of the notice's models, so « 3 » never matches « 3008 ») and on the production or registration dates printed in the notice against the vehicle's first registration date: inside a range scores 95, outside every range 55 (not stored), no range printed 75. A stored notice is never resolved automatically. Settings: `rappelconso_enabled`, `rappelconso_api_url` (https on `data.economie.gouv.fr` only), `rappelconso_last_check`.
 - The Recalls tab shows the source chip, the confidence when below 100, and a link to the notice; « Check recalls » replaces « Check NHTSA » and says when no source covers the vehicle's country.
+- A profile may name an official register in `data_sources.recall_lookup`: the Recalls tab opens it in a new tab whenever the profile names one, whether or not an automatic provider exists. Portugal uses ACAP/IMT RECALL. This is a link only; MyGarage does not put the VIN or plate in the URL, query the register or import its results. France remains the only automatic non-US source.
 
 ## European VINs
 

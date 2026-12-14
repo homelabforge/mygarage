@@ -1044,6 +1044,8 @@
     "nhtsaSwitchedOff": "Отзывные кампании NHTSA отключены в «Настройки» → «Интеграции».",
     "noRecords": "Нет записей",
     "notes": "Заметки",
+    "officialRegisterHint": "Ссылка открывает официальный реестр {{name}} в новой вкладке. Ищите там по VIN или номерному знаку.",
+    "openOfficialRegister": "Открыть {{name}}",
     "remedy": "Способ устранения",
     "researchCommonIssues": "Изучить типичные проблемы",
     "resolved": "Решено",
