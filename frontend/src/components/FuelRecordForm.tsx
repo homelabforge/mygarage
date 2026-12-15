@@ -326,6 +326,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
   const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
   const showPropane = isPropane
+  // The economy reads a missed entry the way the server does, so a car that takes fuel and
+  // plugs in asks which one was missed, and the save is shaped to match (#337). A plain
+  // hybrid can't plug in, even one the decoder gave an electric second fuel.
+  const takesBoth = showGallons && fuels[0] !== 'hybrid' && fuels.some((fuel) => fuel.includes('electric') || fuel === 'plugin_hybrid')
+  // A new one starts on the fill-up. An edit starts where the server reads it, and says so
+  // before the vehicle loads too. After that a car with one box misses its own energy.
+  const [missedKind, setMissedKind] = useState<'fuel' | 'charge'>(() => (record && readsAsCharge(record) ? 'charge' : 'fuel'))
   // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
   // always shows litres too), per tank and per weight always, and an edit keeps its stored one.
   // Before that every basis is, since the boxes are only a guess.
@@ -341,7 +348,15 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // number left in it can't block the save with nothing on screen, and it never posts or
   // counts as the amount. An edit checks and sends what it loaded.
   const resolver = useMemo<Resolver<FuelRecordFormData>>(() => {
-    const validate = zodResolver(schema) as Resolver<FuelRecordFormData>
+    const zod = zodResolver(schema) as Resolver<FuelRecordFormData>
+    // A missed charge hides the petrol grades, so whatever's left in them isn't checked. They go
+    // back in as they were: a ticked box saves them empty, an untouched edit as stored.
+    const validate: Resolver<FuelRecordFormData> = async (values, context, options) => {
+      if (!(takesBoth && values.missed_fillup && missedKind === 'charge')) return zod(values, context, options)
+      const grades = { octane: values.octane, octane_scale: values.octane_scale, diesel_grade: values.diesel_grade, fuel_grade: values.fuel_grade }
+      const result = await zod({ ...values, octane: undefined, octane_scale: undefined, diesel_grade: undefined, fuel_grade: undefined }, context, options)
+      return Object.keys(result.errors).length ? result : { values: { ...(result.values as FuelRecordFormData), ...grades }, errors: {} }
+    }
     if (record) return validate
     return (values, context, options) =>
       validate(
@@ -355,7 +370,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         context,
         options
       )
-  }, [schema, record, showGallons, showKwh, showPropane])
+  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind])
 
   /**
    * The canonical origin of each unit-bearing field this form seeds.
@@ -1046,14 +1061,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
 
-  // The economy reads a missed entry the way the server does, so a car that takes fuel and
-  // plugs in asks which one was missed, and the save is shaped to match (#337). A plain
-  // hybrid can't plug in, even one the decoder gave an electric second fuel.
-  const takesBoth = showGallons && fuels[0] !== 'hybrid' && fuels.some((fuel) => fuel.includes('electric') || fuel === 'plugin_hybrid')
   const missed = watch('missed_fillup')
-  // A new one starts on the fill-up. An edit starts where the server reads it, and says so
-  // before the vehicle loads too. After that a car with one box misses its own energy.
-  const [missedKind, setMissedKind] = useState<'fuel' | 'charge'>(() => (record && readsAsCharge(record) ? 'charge' : 'fuel'))
   const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
   // Until a missed box is touched here, an edit saves the record as it was stored.
   const missedTouchedRef = useRef(false)
@@ -1202,6 +1210,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         ? missedEnergy === 'charge' ? 'per_kwh' : 'per_volume'
         : data.price_basis
     const dropGrades = reshape && missedEnergy === 'charge'
+    // A box the vehicle can't show can't be cleared by hand, so what in it says the other
+    // energy goes. Not after a failed load, when every box counts as shown.
+    const dropChargeFields = reshape && missedEnergy === 'fuel' && !showKwh && !vehicleFailed
+    const dropLiters = reshape && missedEnergy === 'charge' && !showGallons && !vehicleFailed
 
     try {
       // Convert user-entered values to canonical metric (SI) for the API.
@@ -1229,7 +1241,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // instead of a re-conversion of the rounding the seed applied.
         // `toLitersWirePrecision` is the API's declared 3 decimals, which the
         // protocol deliberately leaves to the caller: pydantic 422s a fourth.
-        liters:
+        liters: dropLiters ? null :
           toLitersWirePrecision(
             canonicalFromUnitField(litersTyped, unitOrigins.liters, u.volume)
           ) ?? cleared,
@@ -1241,12 +1253,16 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               u.volume
             )
           ) ?? cleared,
-        kwh: data.kwh ?? cleared,
-        soc_start_pct: data.soc_start_pct ?? cleared,
-        soc_end_pct: data.soc_end_pct ?? cleared,
-        charge_level: data.charge_level ?? cleared,
-        charge_location: data.charge_location ?? cleared,
-        battery_soh_pct: data.battery_soh_pct ?? cleared,
+        ...(dropChargeFields
+          ? Object.fromEntries(CHARGE_FIELDS.map((field) => [field, null]))
+          : {
+              kwh: data.kwh ?? cleared,
+              soc_start_pct: data.soc_start_pct ?? cleared,
+              soc_end_pct: data.soc_end_pct ?? cleared,
+              charge_level: data.charge_level ?? cleared,
+              charge_location: data.charge_location ?? cleared,
+              battery_soh_pct: data.battery_soh_pct ?? cleared,
+            }),
         price_per_unit:
           canonicalFromPriceField(
             priceTyped,
@@ -1318,15 +1334,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
       // Anything still saying the other energy (kWh or a charging field on a fill-up, a
       // per-kWh price, litres on a charge) would save it as that, so it's the user's call.
-      // Only what's on screen counts: a box the vehicle hides keeps what it stored. An
-      // untouched edit is held to it only once it reads differently from the stored record.
-      const seen = (fill: ChargeSigns): ChargeSigns => ({
-        ...fill,
-        ...(showGallons ? {} : { liters: null }),
-        ...(showKwh ? {} : Object.fromEntries(CHARGE_FIELDS.map((field) => [field, null]))),
-      })
-      const readsCharge = readsAsCharge(seen(payload))
-      if (missedEnergy && readsCharge !== (missedEnergy === 'charge') && (reshape || readsCharge !== readsAsCharge(seen(record ?? {})))) {
+      // An untouched edit is held to it only once it reads differently from the stored record.
+      const readsCharge = readsAsCharge(payload)
+      if (missedEnergy && readsCharge !== (missedEnergy === 'charge') && (reshape || readsCharge !== readsAsCharge(record ?? {}))) {
         const labels = { fillUp: t('fuel.missedFillup'), charge: t('fuel.missedChargingSession') }
         setError(
           missedEnergy === 'charge' ? t('fuel.missedChargeHasFuel', labels)
@@ -1918,7 +1928,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                 id="missed_fillup"
                 label={shownKind === 'charge' ? t('fuel.missedChargingSession') : t('fuel.missedFillup')}
                 {...register('missed_fillup', { onChange: () => { missedTouchedRef.current = true } })}
-                disabled={isSubmitting}
+                // What it means depends on the vehicle, so it waits for it.
+                disabled={isSubmitting || !vehicleLoaded}
               />
             )}
           </div>

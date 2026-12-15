@@ -475,26 +475,75 @@ describe('FuelRecordForm: a missed fill-up says which energy it missed', () => {
     })
     const stored = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true, fuel_type_used: 'electric' }
     render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
-    const early = await screen.findByLabelText('fuel.missedChargingSession')
-    fireEvent.click(early)
-    fireEvent.click(screen.getByLabelText('fuel.missedChargingSession'))
+    const early = (await screen.findByLabelText('fuel.missedChargingSession')) as HTMLInputElement
+    expect([early.checked, early.disabled]).toEqual([true, true])
     for (const resolve of waiting) resolve({ data: rangeExtender })
     await waitFor(() => expect(control('missed_charge')).not.toBeNull())
 
     expect([control('missed_fillup')!.checked, control('missed_charge')!.checked]).toEqual([false, true])
-    expect(reads(await put())).toEqual(charge)
+    const body = await put()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([true, 'electric'])
   })
 
-  it('a box the vehicle hides keeps a stored charging field from stopping the save', async () => {
-    mockGets(mockVehicle())
-    const stored = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true, fuel_type_used: 'gasoline', kwh: '20.000' }
-    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
-    await waitFor(() => expect(control('octane')).not.toBeNull())
+  // A box the vehicle can't show can't be cleared by hand, so a missed box the user ticks clears
+  // what in it says the other energy. An edit that leaves the boxes alone keeps it.
+  it.each([
+    ['kWh on a petrol car', mockVehicle(), 'octane', { fuel_type_used: 'gasoline', kwh: '20.000', soc_end_pct: '80.0' }, ['kwh', 'soc_end_pct']],
+    ['litres on a pure EV', mockVehicle({ fuel_type: 'electric' }), 'kwh', { fuel_type_used: 'electric', liters: '30.000' }, ['liters']],
+  ])('a re-ticked missed box clears %s the vehicle can\'t show', async (_name, vehicle, loaded, stored, cleared) => {
+    mockGets(vehicle)
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true, ...stored } as never} />)
+    await waitFor(() => expect(control(loaded)).not.toBeNull())
     fireEvent.click(control('missed_fillup')!)
     fireEvent.click(control('missed_fillup')!)
 
     const body = await put()
-    expect([body.missed_fillup, body.kwh]).toEqual([true, 20])
+    expect([body.missed_fillup, ...cleared.map((field) => body[field])]).toEqual([true, ...cleared.map(() => null)])
+  })
+
+  it('an untouched edit keeps a stored kWh the vehicle can\'t show', async () => {
+    mockGets(mockVehicle())
+    const stored = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true, fuel_type_used: 'gasoline', kwh: '20.000' }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(control('octane')).not.toBeNull())
+    fireEvent.change(control('notes')!, { target: { value: 'checked' } })
+
+    const body = await put()
+    expect([body.kwh, body.notes]).toEqual([20, 'checked'])
+  })
+
+  it('a re-ticked box on a vehicle that failed to load clears nothing and is stopped', async () => {
+    mockedApiGet.mockImplementation((url: string) => {
+      if (String(url).includes('/fuel')) return Promise.resolve({ data: { records: [] } })
+      return Promise.reject(new Error('Network Error'))
+    })
+    const stored = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true, fuel_type_used: 'electric', kwh: '20.000' }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(control('missed_fillup')!.disabled).toBe(false))
+    fireEvent.click(control('missed_fillup')!)
+    fireEvent.click(control('missed_fillup')!)
+    fireEvent.submit(drawerForm())
+
+    expect(await screen.findByText('fuel.missedFillupCantHaveChargeDetails')).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+
+  it('a bad octane hidden by a missed charge doesn\'t stop the save', async () => {
+    await open(plugInWithPetrol)
+    fireEvent.change(control('octane')!, { target: { value: '999' } })
+    fireEvent.click(control('missed_charge')!)
+
+    const body = await sent()
+    expect(reads(body)).toEqual(charge)
+    expect(body.octane).toBeNull()
+  })
+
+  it('an untouched edit of a stored missed charge keeps its stored octane', async () => {
+    await edit({ missed_fillup: true, fuel_type_used: 'electric', octane: 95, octane_scale: 'ron' }, plugInWithPetrol)
+    fireEvent.change(control('notes')!, { target: { value: 'checked' } })
+
+    const body = await put()
+    expect([body.octane, body.notes]).toEqual([95, 'checked'])
   })
 
   it('a 422 on a petrol grade hidden by a missed charge shows the banner', async () => {
@@ -598,8 +647,8 @@ describe('FuelRecordForm: a missed fill-up says which energy it missed', () => {
     expect(posted()).toBe(false)
   })
 
-  it('a fill-up ticked before the vehicle loads stays a fill-up', async () => {
-    // Every GET but the fill-up list waits, as mockGets would answer it, until the test lets it go.
+  // The vehicle decides what the box means (a pure EV only misses a charge), so it waits for it.
+  it('the missed box waits for the vehicle to load', async () => {
     const waiting: Array<(value: { data: TestVehicle }) => void> = []
     mockedApiGet.mockImplementation((url: string) => {
       if (String(url).includes('/fuel')) return Promise.resolve({ data: { records: [] } })
@@ -607,14 +656,13 @@ describe('FuelRecordForm: a missed fill-up says which energy it missed', () => {
     })
     render(<FuelRecordForm {...DEFAULT_PROPS} />)
     await waitFor(() => expect(control('missed_fillup')).not.toBeNull())
-    fireEvent.click(control('missed_fillup')!)
-    expect(control('missed_charge')).toBeNull()
+    expect(control('missed_fillup')!.disabled).toBe(true)
     for (const resolve of waiting) resolve({ data: rangeExtender })
     await waitFor(() => expect(control('missed_charge')).not.toBeNull())
     fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
     fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+    fireEvent.click(control('missed_fillup')!)
 
-    expect([control('missed_fillup')!.checked, control('missed_charge')!.checked]).toEqual([true, false])
     expect(reads(await sent())).toEqual(fillUp('gasoline'))
   })
 
