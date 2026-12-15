@@ -1797,10 +1797,10 @@ async def compare_periods(
     visit_result = await db.execute(_load_service_visits_query(vin))
     service_visits = list(visit_result.scalars().all())
 
+    # Every fill-up, priced or not: an unpriced partial still burned fuel. The
+    # money side leaves unpriced ones out on its own (visits_to_dataframe).
     fuel_result = await db.execute(
-        select(FuelRecord)
-        .where(FuelRecord.vin == vin, FuelRecord.cost.isnot(None))
-        .order_by(FuelRecord.date)
+        select(FuelRecord).where(FuelRecord.vin == vin).order_by(FuelRecord.date)
     )
     fuel_records = list(fuel_result.scalars().all())
 

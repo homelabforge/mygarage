@@ -6,9 +6,8 @@ Focused on two risks Codex flagged:
    has records in more than one child table. If the service ever migrates to
    a multi-LEFT-JOIN query, these tests catch the cartesian explosion.
 2. MPG parity: the window-function/bounded-lookback MPG must produce the same
-   numbers as `fuel_service.calculate_l_per_100km` (converted to MPG) +
-   `get_previous_full_tank` given identical inputs, including every exclusion
-   branch. Storage is metric (odometer_km/liters); the widget layer is the
+   numbers as `fuel_service.economy_periods` (converted to MPG) given
+   identical inputs, including every exclusion branch. Storage is metric (odometer_km/liters); the widget layer is the
    LEGACY-COMPAT surface that emits MPG/miles for clients that haven't
    migrated yet.
 """
@@ -487,7 +486,7 @@ class TestMpgParity:
 
     @pytest.mark.asyncio
     async def test_no_prior_record_returns_none(self, db_session, aggregation_user):
-        """A single fill-up can't produce MPG, matching get_previous_full_tank → None."""
+        """A single fill-up can't produce MPG: it has no previous full tank."""
         vehicle = await _make_vehicle(db_session, aggregation_user)
         vin = vehicle.vin
 

@@ -708,54 +708,14 @@ def average_hours_economy(
     return average_l_per_hr, average_cost_per_hr
 
 
-async def sum_liters_since_previous_full(
-    db: AsyncSession,
-    vin: str,
-    previous_full: FuelRecord,
-    current_record: FuelRecord,
-) -> Decimal | None:
-    """SQL sum of liters in the odometer window (prev_full, current].
+async def _vehicle_fill_ups(db: AsyncSession, vin: str) -> list[FuelRecord]:
+    """Every fuel record for the VIN, no axis filter and no order promised.
 
-    Single-record equivalent of the accumulator in
-    :func:`economy_periods`, for the create/update/get paths where
-    loading the whole sequence to score one record would be wasteful. The
-    current record must already be persisted so it is counted (issue #113).
+    The accumulators order them themselves and need the ones with no reading
+    too, so nothing here filters on a reading (#337).
     """
-    if previous_full.odometer_km is None or current_record.odometer_km is None:
-        return None
-
-    result = await db.execute(
-        select(func.coalesce(func.sum(FuelRecord.liters), 0))
-        .where(FuelRecord.vin == vin)
-        .where(FuelRecord.liters.isnot(None))
-        .where(FuelRecord.odometer_km > previous_full.odometer_km)
-        .where(FuelRecord.odometer_km <= current_record.odometer_km)
-    )
-    total = result.scalar()
-    return Decimal(str(total)) if total is not None else Decimal(0)
-
-
-async def get_previous_full_tank(
-    db: AsyncSession,
-    vin: str,
-    current_date: date_type,
-    current_odometer_km: Decimal | None,
-) -> FuelRecord | None:
-    """Get the most recent previous full tank fill-up."""
-    query = (
-        select(FuelRecord)
-        .where(FuelRecord.vin == vin)
-        .where(FuelRecord.is_full_tank.is_(True))
-        .where(FuelRecord.date < current_date)
-    )
-
-    if current_odometer_km:
-        query = query.where(FuelRecord.odometer_km < current_odometer_km)
-
-    query = query.order_by(FuelRecord.date.desc()).limit(1)
-
-    result = await db.execute(query)
-    return result.scalar_one_or_none()
+    result = await db.execute(select(FuelRecord).where(FuelRecord.vin == vin))
+    return list(result.scalars().all())
 
 
 async def calculate_average_l_per_100km(
@@ -771,18 +731,7 @@ async def calculate_average_l_per_100km(
 
     Total fuel over total distance, per :func:`average_l_per_100km`.
     """
-    # Load ALL fill-ups with an odometer (not just full tanks) so partial
-    # fill-ups between two full tanks contribute their volume to the interval
-    # (issue #113). Ordered by odometer so the accumulator is monotonic.
-    result = await db.execute(
-        select(FuelRecord)
-        .where(FuelRecord.vin == vin)
-        .where(FuelRecord.odometer_km.isnot(None))
-        .order_by(FuelRecord.odometer_km.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-    )
-    all_records = list(result.scalars().all())
-
-    periods = economy_periods(all_records)
+    periods = economy_periods(await _vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_l_per_100km(periods)
@@ -794,10 +743,10 @@ async def calculate_average_hours_economy(
     """Average L/hr and cost/hr across all full-tank fuel records.
 
     Mirrors :func:`calculate_average_l_per_100km` so the hours and distance
-    averages stay parallel: load every ``engine_hours``-bearing fill-up ordered
-    by ``engine_hours`` ascending (partials contribute their liters and cost to
-    the tank), score them once via :func:`hours_economy_periods`, then take each
-    figure as total over total hours (:func:`average_hours_economy`).
+    averages stay parallel: score every fill-up once via
+    :func:`hours_economy_periods` (partials contribute their liters and cost to
+    the tank), then take each figure as total over total hours
+    (:func:`average_hours_economy`).
 
     Args:
         db: Database session
@@ -813,15 +762,7 @@ async def calculate_average_hours_economy(
     suppressed for want of liters), so it can be non-``None`` even when
     ``average_l_per_hr`` is ``None``.
     """
-    result = await db.execute(
-        select(FuelRecord)
-        .where(FuelRecord.vin == vin)
-        .where(FuelRecord.engine_hours.isnot(None))
-        .order_by(FuelRecord.engine_hours.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-    )
-    all_records = list(result.scalars().all())
-
-    periods = hours_economy_periods(all_records)
+    periods = hours_economy_periods(await _vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_hours_economy(periods)
@@ -847,42 +788,30 @@ class FuelRecordService:
     async def _economy_for(self, vin: str, record: FuelRecord) -> Decimal | None:
         """L/100km for a single just-written/read full-tank record.
 
-        Finds the previous full tank and sums the partial fill-ups since it
-        (issue #113) via a bounded SQL query rather than loading the whole
-        sequence. Returns None for partial fill-ups and un-anchorable records.
+        Scored through the same accumulator the list and average paths use, so
+        the per-record figure can't drift from them, and a fill-up with no
+        odometer counts here too (#337). None for partial fill-ups and
+        un-anchorable records.
         """
-        if not record.is_full_tank:
+        if record.odometer_km is None or not record.is_full_tank:
             return None
-        prev_record = await get_previous_full_tank(self.db, vin, record.date, record.odometer_km)
-        interval_liters = (
-            await sum_liters_since_previous_full(self.db, vin, prev_record, record)
-            if prev_record
-            else None
-        )
-        return calculate_l_per_100km(record, prev_record, interval_liters)
+        for period in economy_periods(await _vehicle_fill_ups(self.db, vin)):
+            if period.record.id == record.id:
+                return period.l_per_100km
+        return None
 
     async def _hours_economy_for(self, vin: str, record: FuelRecord) -> Decimal | None:
         """L/hr for a single just-written/read full-tank record.
 
-        Scores the record through the same O(n) accumulator the list and
-        average paths use (``compute_full_tank_hours_economy`` — the single
-        source of truth) so the per-record figure can't drift from the
-        vehicle average. Only ``l_per_hr`` surfaces per record (cost/hr is an
-        aggregate-only figure). Returns None for partial fill-ups, records with
-        no ``engine_hours``, and un-anchorable records.
+        The hours mirror of :meth:`_economy_for`. Only ``l_per_hr`` surfaces per
+        record (cost/hr is an aggregate-only figure). None for partial
+        fill-ups, records with no ``engine_hours``, and un-anchorable records.
         """
         if record.engine_hours is None or not record.is_full_tank:
             return None
-        result = await self.db.execute(
-            select(FuelRecord)
-            .where(FuelRecord.vin == vin)
-            .where(FuelRecord.engine_hours.isnot(None))
-            .order_by(FuelRecord.engine_hours.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-        )
-        all_asc = list(result.scalars().all())
-        for scored, l_per_hr, _cost_per_hr in compute_full_tank_hours_economy(all_asc):
-            if scored.id == record.id:
-                return l_per_hr
+        for period in hours_economy_periods(await _vehicle_fill_ups(self.db, vin)):
+            if period.record.id == record.id:
+                return period.l_per_hr
         return None
 
     async def list_fuel_records(
@@ -916,31 +845,16 @@ class FuelRecordService:
             )
             records = result.scalars().all()
 
-            # Per-record economy for every full tank, computed once over the
-            # whole ordered sequence so partial fill-ups fold into the next full
-            # tank (issue #113). Towing tanks keep their figures here: the
-            # per-record display shows one for each full fill-up.
-            all_asc_result = await self.db.execute(
-                select(FuelRecord)
-                .where(FuelRecord.vin == vin)
-                .where(FuelRecord.odometer_km.isnot(None))
-                .order_by(FuelRecord.odometer_km.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-            )
-            all_asc = list(all_asc_result.scalars().all())
-            economy_by_id = {r.id: value for r, value in compute_full_tank_economy(all_asc)}
-
-            # Per-record hours economy, computed the same way over the hours
-            # axis (ordered by engine_hours) so both dimensions stay parallel.
-            hours_asc_result = await self.db.execute(
-                select(FuelRecord)
-                .where(FuelRecord.vin == vin)
-                .where(FuelRecord.engine_hours.isnot(None))
-                .order_by(FuelRecord.engine_hours.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-            )
-            hours_asc = list(hours_asc_result.scalars().all())
-            hours_economy_by_id = {
-                r.id: l_per_hr for r, l_per_hr, _ in compute_full_tank_hours_economy(hours_asc)
-            }
+            # Per-record economy for every full tank, computed once over every
+            # fill-up so partials fold into the next full tank (issue #113),
+            # odometer or not (#337). Towing tanks keep their figures here: the
+            # per-record display shows one for each full fill-up. The averages
+            # come from the same periods, so the list loads the history once.
+            fill_ups = await _vehicle_fill_ups(self.db, vin)
+            periods = economy_periods(fill_ups)
+            hours_periods = hours_economy_periods(fill_ups)
+            economy_by_id = {period.record.id: period.l_per_100km for period in periods}
+            hours_economy_by_id = {period.record.id: period.l_per_hr for period in hours_periods}
 
             station_names = await resolve_station_names(self.db, list(records))
             counts = await attachment_counts(self.db, "fuel", [record.id for record in records])
@@ -960,11 +874,11 @@ class FuelRecordService:
             )
             total = count_result.scalar_one()
 
-            avg_value = await calculate_average_l_per_100km(
-                self.db, vin, exclude_hauling=not include_hauling
+            avg_value = average_l_per_100km(
+                [period for period in periods if include_hauling or not period.towing]
             )
-            avg_l_per_hr, avg_cost_per_hr = await calculate_average_hours_economy(
-                self.db, vin, exclude_hauling=not include_hauling
+            avg_l_per_hr, avg_cost_per_hr = average_hours_economy(
+                [period for period in hours_periods if include_hauling or not period.towing]
             )
 
             return responses, total, avg_value, avg_l_per_hr, avg_cost_per_hr

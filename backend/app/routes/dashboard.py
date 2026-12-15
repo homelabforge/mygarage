@@ -123,14 +123,9 @@ async def calculate_vehicle_stats(
     counts = await count_pending_reminders(db, vehicle.vin, latest_odometer_km, latest_hours, today)
 
     # Per-full-tank L/100km, anchored to the previous FULL tank with partial
-    # fill-ups folded in (issue #113). Ordered by odometer ascending so the
-    # last entries are the most recent.
-    fuel_records_result = await db.execute(
-        select(FuelRecord)
-        .where(FuelRecord.vin == vehicle.vin)
-        .where(FuelRecord.odometer_km.isnot(None))
-        .order_by(FuelRecord.odometer_km.asc(), FuelRecord.date.asc(), FuelRecord.id.asc())
-    )
+    # fill-ups folded in (issue #113), odometer or not (#337). The periods come
+    # back in odometer order, so the last entries are the most recent.
+    fuel_records_result = await db.execute(select(FuelRecord).where(FuelRecord.vin == vehicle.vin))
     fuel_records_list = list(fuel_records_result.scalars().all())
 
     # Issue #181. The headline figures leave towing tanks out, matching the
@@ -145,8 +140,8 @@ async def calculate_vehicle_stats(
     towing_l_per_100km = average_l_per_100km([period for period in periods if period.towing])
 
     # Towable cards. The pairing is a trailer-details row, so its presence is
-    # the gate. Bottle refills carry no odometer and so are not in
-    # `fuel_records_list`; they are the trailer's economy.
+    # the gate. Bottle refills are the trailer's economy, not the tow
+    # vehicle's; economy_periods leaves them out (is_non_liquid_fill).
     tow_row = (
         await db.execute(
             select(Vehicle.vin, Vehicle.year, Vehicle.make, Vehicle.model)
