@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A fill-up with no odometer counts toward the full tank it was bought in, placed by date, on every fuel economy figure (#337). The same goes for engine hours and L/hr.
+- A partial fill-up can be saved without a reading; a full tank still needs one. Range-extender EVs get the Full Tank checkbox.
+- A charging session on a plug-in hybrid or range-extender EV no longer splits the petrol tank's economy, nor does a propane bottle refill logged with an odometer.
+- A partial marked as a missed fill-up voids its tank's figure instead of being ignored.
+- Comparing two periods counts fill-ups with no cost in their fuel economy.
 - Offline, a page not yet saved on the device says it needs a connection, keeping the nav, and opens by itself once the server answers again. A map or Quick settings' preferences say the same in place and offer a reload once the server answers. They used to show the error screen.
 
 ## [3.12.0] - 2026-12-11
