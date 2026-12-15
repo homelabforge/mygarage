@@ -158,6 +158,17 @@ def _zero_was_blank(version: str, faithful_from: int) -> bool:
         return True
 
 
+def _label_was_car(version: str, faithful_from: int) -> bool:
+    """Whether a file of schema `version` predates fill-up labels saying what was pumped.
+
+    Up to CSV v8 and JSON v9 the form put the car's own fuel on every new
+    fill-up, so a plug-in's petrol could read electric (migration 171). Such a
+    file goes through the same relabel as the stored rows did. A blank or
+    unreadable version is an older file.
+    """
+    return _zero_was_blank(version, faithful_from)
+
+
 def _or_blank_zero(
     condition: ColumnElement[bool],
     column: InstrumentedAttribute[Any],

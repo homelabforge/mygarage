@@ -137,6 +137,31 @@ class TestWebhookIngest:
         assert record.price_basis == "per_kwh"
         assert record.fuel_type_used == "electric"
 
+    async def test_a_zero_kwh_beside_litres_isnt_a_charge(
+        self, client: AsyncClient, test_vehicle, db_session
+    ):
+        # Migration 171 relabels a litre fill tagged electric; the webhook mustn't write one.
+        await _set_setting(db_session, "webhook_ingest_token", "secret-webhook")
+        vin = test_vehicle["vin"]
+        response = await client.post(
+            "/api/v1/webhooks/fuel",
+            json={
+                "vin": vin,
+                "date": "2026-04-03",
+                "odometer_km": "45300",
+                "liters": "40",
+                "kwh": "0",
+            },
+            headers={"X-Webhook-Token": "secret-webhook"},
+        )
+        assert response.status_code == 200
+        record = (
+            await db_session.execute(
+                select(FuelRecord).where(FuelRecord.vin == vin, FuelRecord.date == date(2026, 4, 3))
+            )
+        ).scalar_one()
+        assert record.fuel_type_used is None
+
     @pytest.mark.parametrize(
         "field,value", [("price_basis", "per_gal"), ("fuel_type_used", "rocket")]
     )

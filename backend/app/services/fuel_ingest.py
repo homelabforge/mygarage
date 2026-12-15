@@ -223,7 +223,9 @@ async def create_fuel_record(
         charge_level=payload.charge_level,
         charge_location=payload.charge_location,
         battery_soh_pct=payload.battery_soh_pct,
-        fuel_type_used=payload.fuel_type_used or ("electric" if payload.kwh is not None else None),
+        # kWh with no litres is a charge; a 0 kWh beside litres isn't (migration 171 relabels that).
+        fuel_type_used=payload.fuel_type_used
+        or ("electric" if payload.kwh is not None and not payload.liters else None),
         octane=payload.octane,
         diesel_grade=payload.diesel_grade,
         fuel_grade=payload.fuel_grade,

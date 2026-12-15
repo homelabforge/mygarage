@@ -79,6 +79,7 @@ from app.routes.import_data._matching import (
     _at_scale,
     _column_step,
     _DuplicateMatcher,
+    _label_was_car,
     _matches,
     _money_matches,
     _odometer_matches,
@@ -241,6 +242,8 @@ class _ImportRun:
     skip_duplicates: bool
     is_legacy_v2: bool
     zero_was_null: bool
+    #: The vehicle's two fuels when the file predates JSON v10 (migration 171), else None.
+    label_fuels: tuple[str | None, str | None] | None
     matcher: _DuplicateMatcher
     readings: _ImportReadings
     sections: dict[str, list[Any]]
@@ -283,7 +286,7 @@ async def import_vehicle_json(
     current_user: User | None = Depends(require_auth),
 ):
     """Import a vehicle's records from a JSON export."""
-    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+    vehicle = await get_vehicle_or_403(vin, current_user, db, require_write=True)
 
     # Check file size BEFORE reading into memory to prevent DoS
     max_import_size = 50 * 1024 * 1024  # 50MB max for import files
@@ -329,6 +332,11 @@ async def import_vehicle_json(
     is_legacy_v2 = export_version != "3" and units != "metric"
     # v9 is the first JSON export to write a 0 L fill-up and a 0.00 fill level as 0.
     zero_was_null = _zero_was_blank(export_version, 9)
+    label_fuels = (
+        (vehicle.fuel_type, vehicle.fuel_type_secondary)
+        if _label_was_car(export_version, 10)
+        else None
+    )
     if is_legacy_v2:
         logger.warning(
             "JSON import for vin=%s detected legacy v2 backup (no export_version "
@@ -394,6 +402,7 @@ async def import_vehicle_json(
         skip_duplicates=skip_duplicates,
         is_legacy_v2=is_legacy_v2,
         zero_was_null=zero_was_null,
+        label_fuels=label_fuels,
         matcher=matcher,
         readings=readings,
         sections=sections,
@@ -930,6 +939,7 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                 price_per_unit=_maybe_per_gal_to_per_l(
                     _json_decimal(record_data, "price_per_unit")
                 ),
+                settle_for=run.label_fuels,
             )
             # The links are checked against this instance after the duplicate
             # check; the station's name is the resolved one a v9 export writes.

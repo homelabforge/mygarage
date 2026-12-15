@@ -391,7 +391,7 @@ class TestMarkerDiscriminatesOnTheResolvedSet:
             headers, row = _read(response.text)
             assert headers == _FUEL_HEADERS_METRIC
             assert row["unit_system"] == "metric"
-            assert row["units_version"] == "8"
+            assert row["units_version"] == "9"
             assert row["Odometer (km)"] == "500.00"
             assert row["Volume (L)"] == "40.000"
             assert row["Price Per Unit (L)"] == "1.5000"
@@ -693,7 +693,7 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
                 "Notes",
                 "Source",
             ]
-            assert row["units_version"] == "8"
+            assert row["units_version"] == "9"
             assert row["unit_system"] == "metric"
             assert row["Engine Hours"] == "77.7"
         finally:
