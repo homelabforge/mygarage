@@ -6,13 +6,17 @@ frontend UnitFormatter.
 """
 
 import logging
+from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date as date_type
+from datetime import datetime
 from decimal import Decimal
+from itertools import accumulate
+from typing import Literal
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -276,22 +280,127 @@ class EconomyPeriod:
         return MIN_REALISTIC_L_PER_100KM <= self.l_per_100km <= MAX_REALISTIC_L_PER_100KM
 
 
-def economy_periods(records_asc: list[FuelRecord]) -> list[EconomyPeriod]:
-    """Every full tank's economy, in a single O(n) pass.
+#: The reading a fill-up is placed by: distance or engine hours.
+EconomyAxis = Literal["odometer_km", "engine_hours"]
 
-    ``records_asc`` must be every odometer-bearing fill-up for the vehicle,
-    ordered by odometer ascending. Consecutive full-tank endpoints tile the
-    odometer axis, so a running accumulator collects the liters of every partial
-    fill-up since the previous endpoint and folds them, plus the endpoint's own
-    fill, into that tank's numerator (issue #113). This is the single source of
-    truth for the per-record, vehicle-average, dashboard, analytics and widget
-    surfaces so they can't drift apart.
+
+def _reading(record: FuelRecord, axis: EconomyAxis) -> Decimal | None:
+    return record.odometer_km if axis == "odometer_km" else record.engine_hours
+
+
+def _wall_time(record: FuelRecord) -> datetime | None:
+    # The API takes an aware time and the identity map can hand one back
+    # unrefreshed, so drop the zone before comparing it with a naive one.
+    return record.filled_at.replace(tzinfo=None) if record.filled_at is not None else None
+
+
+def _in_order_run(days: Sequence[date_type]) -> list[int]:
+    """Indexes of the longest run of ``days`` that's in date order.
+
+    These are the full tanks whose dates we trust. Odometer order is the truth
+    and a date can be a typo: a running max over every tank lets one dated 2033
+    pull every later fill-up into it (a running min does the same for a past
+    typo). The longest in-order run drops the odd one out instead. Patience
+    sort, so O(n log n), and the smallest-tail pick keeps it deterministic.
+    """
+    tails: list[date_type] = []
+    tail_at: list[int] = []
+    prev: list[int | None] = []
+    for i, day in enumerate(days):
+        slot = bisect_right(tails, day)
+        prev.append(tail_at[slot - 1] if slot else None)
+        if slot == len(tails):
+            tails.append(day)
+            tail_at.append(i)
+        else:
+            tails[slot] = day
+            tail_at[slot] = i
+    run: list[int] = []
+    at = tail_at[-1] if tail_at else None
+    while at is not None:
+        run.append(at)
+        at = prev[at]
+    run.reverse()
+    return run
+
+
+def economy_sequence(records: Iterable[FuelRecord], axis: EconomyAxis) -> list[FuelRecord]:
+    """The order the economy accumulators walk a vehicle's fill-ups in.
+
+    Takes every fill-up, in any order. Ones with a reading on ``axis`` walk by
+    ``(reading, date, is_full_tank, id)``, so at the same reading and date a
+    partial comes before the full tank. A fill-up with no reading goes in right
+    before the first trusted full tank (see :func:`_in_order_run`) it came
+    before by date, so its fuel counts toward the tank it was bought in (#337).
+    On the same date it goes first unless both have times and its time is
+    later. One before the first trusted tank, or after the last, counts toward
+    nothing, like fuel after the last full tank always has. The placement
+    keys carry no ids, so an export/import round trip can't move a fill-up.
+
+    Non-liquid fills (:func:`is_non_liquid_fill`) are left out on the distance
+    axis, and on the hours axis when they have no hours. On the hours axis a
+    propane or electric machine logs its fills with hours, and those still
+    give it a cost per hour.
+    """
+    on_axis: list[tuple[Decimal, FuelRecord]] = []
+    off_axis: list[FuelRecord] = []
+    for record in records:
+        reading = _reading(record, axis)
+        if is_non_liquid_fill(record) and (axis == "odometer_km" or reading is None):
+            continue
+        if reading is None:
+            off_axis.append(record)
+        else:
+            on_axis.append((reading, record))
+    on_axis.sort(
+        key=lambda pair: (pair[0], pair[1].date, bool(pair[1].is_full_tank), pair[1].id or 0)
+    )
+    walk = [record for _, record in on_axis]
+
+    endpoints = [i for i, record in enumerate(walk) if record.is_full_tank]
+    anchors = [endpoints[k] for k in _in_order_run([walk[i].date for i in endpoints])]
+    # Dates are in order along the anchors, so this only shuffles keys within
+    # one day: a later tank's real time caps an earlier untimed one that day.
+    bounds = list(
+        accumulate(
+            reversed([(walk[i].date, _wall_time(walk[i]) or datetime.max) for i in anchors]),
+            min,
+        )
+    )[::-1]
+
+    def placement(record: FuelRecord) -> tuple[date_type, datetime]:
+        return (record.date, _wall_time(record) or datetime.min)
+
+    goes_before: dict[int, list[FuelRecord]] = {}
+    for record in sorted(off_axis, key=lambda r: (placement(r), r.id or 0)):
+        slot = bisect_right(bounds, placement(record))
+        if 0 < slot < len(anchors):
+            goes_before.setdefault(anchors[slot], []).append(record)
+
+    sequence: list[FuelRecord] = []
+    for i, record in enumerate(walk):
+        sequence.extend(goes_before.get(i, ()))
+        sequence.append(record)
+    return sequence
+
+
+def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
+    """Every full tank's economy, in one pass over :func:`economy_sequence`.
+
+    ``records`` is every fill-up for the vehicle, in any order. Full tanks with
+    an odometer are the endpoints and tile the odometer axis; a running
+    accumulator collects the liters of everything since the previous endpoint
+    and folds them, plus the endpoint's own fill, into that tank's numerator
+    (issue #113). This is the single source of truth for the per-record,
+    vehicle-average, dashboard, analytics and widget surfaces so they can't
+    drift apart. O(n log n), for the ordering.
 
     Every full tank is an endpoint, towing or not. A towing tank is TAGGED, never
     merged: when it stopped being an endpoint, its fuel and distance folded into
     the next tank and the "excluding towing" figure still carried the towing
-    fuel (issue #181 follow-up). A missed fill-up (amount unknown) is still an
-    endpoint: it anchors the next tank but yields no figure of its own.
+    fuel (issue #181 follow-up). A missed fill-up anywhere in a tank (amount
+    unknown) voids that tank's figure; a missed endpoint still anchors the next
+    tank.
 
     Returns one period per endpoint that produced a valid figure, in odometer
     order.
@@ -300,19 +409,19 @@ def economy_periods(records_asc: list[FuelRecord]) -> list[EconomyPeriod]:
     prev_endpoint: FuelRecord | None = None
     liters_since = Decimal(0)  # fuel added strictly after prev_endpoint
     towing_since = False  # any fill-up since prev_endpoint marked towing
+    missed_since = False  # any fill-up since prev_endpoint marked missed
 
-    for record in records_asc:
-        if record.odometer_km is None:
-            continue
+    for record in economy_sequence(records, "odometer_km"):
         if record.liters is not None:
             liters_since += record.liters
         towing_since = towing_since or bool(record.is_hauling)
+        missed_since = missed_since or bool(record.missed_fillup)
 
-        if not record.is_full_tank:
+        if record.odometer_km is None or not record.is_full_tank:
             continue
 
         # `record` is an endpoint; its own liters are already in `liters_since`.
-        value = calculate_l_per_100km(record, prev_endpoint, liters_since)
+        value = None if missed_since else calculate_l_per_100km(record, prev_endpoint, liters_since)
         if (
             value is not None
             and prev_endpoint is not None
@@ -332,12 +441,13 @@ def economy_periods(records_asc: list[FuelRecord]) -> list[EconomyPeriod]:
         prev_endpoint = record
         liters_since = Decimal(0)
         towing_since = False
+        missed_since = False
 
     return results
 
 
 def compute_full_tank_economy(
-    records_asc: list[FuelRecord],
+    records: Iterable[FuelRecord],
     exclude_hauling: bool = False,
 ) -> list[tuple[FuelRecord, Decimal]]:
     """``(record, l_per_100km)`` for each full tank, from :func:`economy_periods`.
@@ -347,7 +457,7 @@ def compute_full_tank_economy(
     """
     return [
         (period.record, period.l_per_100km)
-        for period in economy_periods(records_asc)
+        for period in economy_periods(records)
         if not (exclude_hauling and period.towing)
     ]
 
@@ -387,6 +497,54 @@ def is_bottle_refill(record: FuelRecord) -> bool:
         and record.propane_liters > 0
         and record.liters is None
         and record.kwh is None
+    )
+
+
+#: The charging-section fields. Any one of them on a fill-up with no liters
+#: makes it a charge, even with no kWh (a webhook charge can arrive without).
+_CHARGE_FIELDS = (
+    "kwh",
+    "soc_start_pct",
+    "soc_end_pct",
+    "charge_level",
+    "charge_location",
+    "battery_soh_pct",
+)
+
+
+def is_non_liquid_fill(record: FuelRecord) -> bool:
+    """Whether a fill-up is something other than liquid fuel.
+
+    No liters (None or 0) and signs of something else: a charging session (any
+    charging field, or ``fuel_type_used`` electric) or a propane bottle (by
+    volume, or a tank pair). One with no sign either way is a missed-fill-up
+    marker, not one of these. None of them can give a litres figure, and as a
+    distance endpoint one only split the tank (a plug-in hybrid's charge, a
+    motorhome's bottle), so the distance economy leaves them all out.
+    """
+    if record.liters:
+        return False
+    return (
+        any(getattr(record, field) is not None for field in _CHARGE_FIELDS)
+        or record.fuel_type_used == "electric"
+        or (record.propane_liters is not None and record.propane_liters > 0)
+        or (record.tank_size_kg is not None and record.tank_quantity is not None)
+    )
+
+
+def non_liquid_fill_clause() -> ColumnElement[bool]:
+    """SQL twin of :func:`is_non_liquid_fill`.
+
+    Never NULL, so a no-amount missed full tank stays in under a ``~``.
+    """
+    return and_(
+        func.coalesce(FuelRecord.liters, 0) == 0,
+        or_(
+            *(getattr(FuelRecord, field).is_not(None) for field in _CHARGE_FIELDS),
+            func.coalesce(FuelRecord.fuel_type_used, "") == "electric",
+            func.coalesce(FuelRecord.propane_liters, 0) > 0,
+            and_(FuelRecord.tank_size_kg.is_not(None), FuelRecord.tank_quantity.is_not(None)),
+        ),
     )
 
 
