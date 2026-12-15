@@ -164,6 +164,7 @@
     "needsAmount": "Enter the amount, or check \"{{missed}}\"",
     "missedChargeHasFuel": "A \"{{charge}}\" can't have a fuel amount. Clear it, or check \"{{fillUp}}\" instead",
     "missedFillupHasChargeDetails": "A \"{{fillUp}}\" can't have charging details (kWh, charge level or location, state of charge, battery health) or a price per kWh. Clear them, or check \"{{charge}}\" instead",
+    "missedFillupCantHaveChargeDetails": "A \"{{fillUp}}\" can't have charging details (kWh, charge level or location, state of charge, battery health) or a price per kWh. Clear them",
     "needsReading": "Enter a reading for a full tank: the odometer, or engine hours on a vehicle tracked by hours",
     "priceBasisNeedsKwh": "Per kWh needs the kWh charged.",
     "priceBasisNeedsVolume": "Per volume ({{unit}}) needs the amount filled."
