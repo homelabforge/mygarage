@@ -335,6 +335,31 @@ describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
     await waitFor(() => expect(posted()).toBe(true))
   })
 
+  // #337: only a full tank needs a reading. A partial's fuel counts toward the
+  // next full tank by date.
+  it('sends a partial fill-up with no reading', async () => {
+    await open()
+    fireEvent.click(control('is_full_tank')!)
+    fireEvent.change(control('liters')!, { target: { value: '26.23' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(posted()).toBe(true))
+    const sent = mockedApiPost.mock.calls.find((c) => String(c[0]).endsWith('/fuel'))![1]
+    expect(sent.is_full_tank).toBe(false)
+    expect(sent.odometer_km ?? null).toBeNull()
+  })
+
+  it('offers Full Tank on a range-extender EV, not on a pure one', async () => {
+    await open(mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'gasoline' }))
+    expect(control('is_full_tank')).not.toBeNull()
+    cleanup()
+
+    mockGets(mockVehicle({ fuel_type: 'electric' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('kwh')).not.toBeNull())
+    expect(control('is_full_tank')).toBeNull()
+  })
+
   it('lets a propane tank refill go without a reading', async () => {
     await open(mockVehicle({ fuel_type: 'propane_lpg' }))
     await waitFor(() => expect(control('propane_liters')).not.toBeNull())

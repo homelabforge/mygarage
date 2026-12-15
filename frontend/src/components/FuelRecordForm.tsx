@@ -318,7 +318,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const basisOffered = useCallback((basis: unknown): boolean =>
     !vehicleLoaded || basis === 'per_tank' || basis === 'per_weight' || (record != null && basis === record.price_basis) ||
     (basis === 'per_volume' ? showGallons : basis === 'per_kwh' && showKwh), [vehicleLoaded, record, showGallons, showKwh])
-  const showFullTankCheckbox = !isElectric
+  // Wherever the litres box shows, so a range-extender EV can mark a partial too.
+  const showFullTankCheckbox = showGallons
   const showHaulingCheckbox = !isElectric
   const showDefLevel = isDiesel
 
@@ -1083,9 +1084,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const hasReading = readNumber(data.odometer_km) != null || readNumber(data.engine_hours) != null
       const hasLiquid = readNumber(data.liters) != null || readNumber(data.kwh) != null
       const hasPropane = readNumber(data.propane_liters) != null
-      // A bottled propane refill has no odometer to give.
+      // A bottled propane refill has no odometer to give. Only a full tank needs
+      // a reading; a partial's fuel counts toward the next full tank by date.
       const tankRefill = hasPropane && !hasLiquid && !data.missed_fillup
-      if (!hasReading && !tankRefill) {
+      if (!hasReading && !tankRefill && data.is_full_tank) {
         setError(t('fuel.needsReading'))
         return
       }
