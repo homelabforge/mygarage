@@ -353,7 +353,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // back in as they were: a ticked box saves them empty, an untouched edit as stored.
     const validate: Resolver<FuelRecordFormData> = async (values, context, options) => {
       if (!(takesBoth && values.missed_fillup && missedKind === 'charge')) return zod(values, context, options)
-      const grades = { octane: values.octane, octane_scale: values.octane_scale, diesel_grade: values.diesel_grade, fuel_grade: values.fuel_grade }
+      // An empty select reads as none, as the schema would have it.
+      const kept = <T,>(value: T | ''): T | undefined => (value === '' ? undefined : value)
+      const grades = { octane: values.octane, octane_scale: kept(values.octane_scale), diesel_grade: kept(values.diesel_grade), fuel_grade: kept(values.fuel_grade) }
       const result = await zod({ ...values, octane: undefined, octane_scale: undefined, diesel_grade: undefined, fuel_grade: undefined }, context, options)
       return Object.keys(result.errors).length ? result : { values: { ...(result.values as FuelRecordFormData), ...grades }, errors: {} }
     }

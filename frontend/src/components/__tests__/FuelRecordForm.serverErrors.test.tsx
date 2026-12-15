@@ -538,6 +538,14 @@ describe('FuelRecordForm: a missed fill-up says which energy it missed', () => {
     expect(body.octane).toBeNull()
   })
 
+  it('an untouched edit of a stored diesel missed charge with no grade sends none', async () => {
+    await edit({ missed_fillup: true, fuel_type_used: 'diesel', kwh: '20.000' }, mockVehicle({ fuel_type: 'diesel', fuel_type_secondary: 'electric' }))
+    fireEvent.change(control('notes')!, { target: { value: 'checked' } })
+
+    const body = await put()
+    expect([body.diesel_grade, body.octane_scale, body.fuel_grade, body.notes]).toEqual([null, null, null, 'checked'])
+  })
+
   it('an untouched edit of a stored missed charge keeps its stored octane', async () => {
     await edit({ missed_fillup: true, fuel_type_used: 'electric', octane: 95, octane_scale: 'ron' }, plugInWithPetrol)
     fireEvent.change(control('notes')!, { target: { value: 'checked' } })

@@ -538,3 +538,22 @@ describe('FuelRecordForm — the octane scale travels with its number (B4)', () 
     expect(body.octane_scale).toBe('AKI')
   })
 })
+
+// #337: a missed charge hides the petrol grades and skips checking them, and an untouched
+// edit sends them as stored. An empty select there is none, as the schema reads it.
+describe('FuelRecordForm: grades hidden by a missed charge', () => {
+  it.each([['FR', FR_PROFILE], ['XX', AKI_PROFILE]])('an untouched edit sends no grade for an empty select (%s)', async (country, profile) => {
+    profileState.country = country
+    profileState.profile = profile
+    mockGets({ ...mockVehicle({ fuel_type: 'gasoline' }), fuel_type_secondary: 'electric' } as Vehicle)
+    const stored = { id: 31, vin: DEFAULT_PROPS.vin, date: '2026-05-01', missed_fillup: true, fuel_type_used: 'gasoline', kwh: '20.000', octane: 95 }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(document.getElementById('missed_charge')).not.toBeNull())
+    fireEvent.change(document.getElementById('notes')!, { target: { value: 'checked' } })
+    fireEvent.submit(drawerForm())
+
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+    const body = mockedApiPut.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect([body.octane, body.octane_scale, body.fuel_grade, body.notes]).toEqual([95, null, null, 'checked'])
+  })
+})
