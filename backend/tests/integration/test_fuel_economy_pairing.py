@@ -26,13 +26,15 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import not_, select
+from sqlalchemy import delete, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.vehicle import Vehicle
+from app.services import fuel_service
 from app.services.fuel_service import (
     average_l_per_100km,
+    calculate_average_hours_economy,
     calculate_average_l_per_100km,
     calculate_l_per_100km,
     compute_full_tank_economy,
@@ -681,6 +683,9 @@ async def test_non_liquid_fill_clause_matches_the_predicate(
         {"liters": Decimal("40"), "propane_liters": Decimal("20")},
         {"propane_liters": Decimal("0")},
         {"liters": Decimal("0")},
+        {"price_basis": "per_kwh", "cost": Decimal("3")},
+        {"liters": Decimal("40"), "price_basis": "per_kwh"},
+        {"price_basis": "per_volume", "missed_fillup": True},
     ]
     rows = [
         FuelRecord(vin=vin, date=date(2026, 1, 1 + i), is_full_tank=True, **shape)
@@ -696,6 +701,97 @@ async def test_non_liquid_fill_clause_matches_the_predicate(
         return set(result.scalars().all())
 
     non_liquid = {r.id for r in rows if is_non_liquid_fill(r)}
-    assert len(non_liquid) == 9
+    assert len(non_liquid) == 10
     assert await ids(non_liquid_fill_clause()) == non_liquid
     assert await ids(not_(non_liquid_fill_clause())) == {r.id for r in rows} - non_liquid
+
+
+async def test_widget_window_survives_its_fill_ups_vanishing(
+    db_session: AsyncSession, own_vehicle: Vehicle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On PostgreSQL each statement sees the latest commit, so a vehicle delete
+    can land between the window's queries. No figure, not a crash (Codex R1-M1)."""
+    vin = own_vehicle.vin
+    db_session.add_all(
+        [
+            FuelRecord(
+                vin=vin,
+                date=date(2026, 1, 1),
+                odometer_km=Decimal("10000"),
+                liters=Decimal("40"),
+                is_full_tank=True,
+            ),
+            FuelRecord(
+                vin=vin,
+                date=date(2026, 1, 20),
+                odometer_km=Decimal("10500"),
+                liters=Decimal("30"),
+                is_full_tank=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+    real_execute = db_session.execute
+    calls = 0
+
+    async def deletes_before_the_span(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await real_execute(delete(FuelRecord).where(FuelRecord.vin == vin))
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", deletes_before_the_span)
+
+    assert await WidgetAggregationService(db_session)._consumption_l100km(vin) == (None, None)
+    assert calls >= 2
+
+
+async def test_the_hours_average_loads_no_history_without_two_hours_tanks(
+    db_session: AsyncSession, own_vehicle: Vehicle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Main loaded only the fill-ups with hours, so a distance-only vehicle
+    loaded none. The widget asks on every poll, so it still doesn't (Codex R1-M2)."""
+    vin = own_vehicle.vin
+    # Distance tanks first, then one tank with hours: nothing to score yet.
+    db_session.add_all(
+        [
+            FuelRecord(
+                vin=vin,
+                date=date(2026, 1, 1 + i),
+                odometer_km=Decimal(10000 + 500 * i),
+                engine_hours=Decimal("100") if i == 3 else None,
+                liters=Decimal("40"),
+                is_full_tank=True,
+            )
+            for i in range(4)
+        ]
+    )
+    await db_session.commit()
+    loads: list[str] = []
+    real_load = fuel_service._vehicle_fill_ups
+
+    async def counted(db: AsyncSession, for_vin: str) -> list[FuelRecord]:
+        loads.append(for_vin)
+        return await real_load(db, for_vin)
+
+    monkeypatch.setattr(fuel_service, "_vehicle_fill_ups", counted)
+
+    assert await calculate_average_hours_economy(db_session, vin) == (None, None)
+    assert loads == []
+
+    db_session.add(
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 1, 10),
+            odometer_km=Decimal("12000"),
+            engine_hours=Decimal("110"),
+            liters=Decimal("20"),
+            is_full_tank=True,
+        )
+    )
+    await db_session.commit()
+
+    l_per_hr, _ = await calculate_average_hours_economy(db_session, vin)
+    assert l_per_hr == Decimal("2.00")
+    assert loads == [vin]

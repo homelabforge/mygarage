@@ -10,7 +10,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date as date_type
-from datetime import datetime
+from datetime import time
 from decimal import Decimal
 from itertools import accumulate
 from typing import Literal
@@ -288,10 +288,11 @@ def _reading(record: FuelRecord, axis: EconomyAxis) -> Decimal | None:
     return record.odometer_km if axis == "odometer_km" else record.engine_hours
 
 
-def _wall_time(record: FuelRecord) -> datetime | None:
-    # The API takes an aware time and the identity map can hand one back
-    # unrefreshed, so drop the zone before comparing it with a naive one.
-    return record.filled_at.replace(tzinfo=None) if record.filled_at is not None else None
+def _wall_time(record: FuelRecord) -> time | None:
+    # Only the clock: the date column is the one people see and edit, and a PUT
+    # of the date alone leaves filled_at on the old day. .time() also drops an
+    # aware time's zone, so it compares with a naive one.
+    return record.filled_at.time() if record.filled_at is not None else None
 
 
 def _in_order_run(days: Sequence[date_type]) -> list[int]:
@@ -332,10 +333,12 @@ def economy_sequence(records: Iterable[FuelRecord], axis: EconomyAxis) -> list[F
     partial comes before the full tank. A fill-up with no reading goes in right
     before the first trusted full tank (see :func:`_in_order_run`) it came
     before by date, so its fuel counts toward the tank it was bought in (#337).
-    On the same date it goes first unless both have times and its time is
-    later. One before the first trusted tank, or after the last, counts toward
-    nothing, like fuel after the last full tank always has. The placement
-    keys carry no ids, so an export/import round trip can't move a fill-up.
+    On the same date it goes first unless both have times and its time isn't
+    earlier: a tie goes after the tank. Only the date and the clock count, so
+    a filled_at left on another day by a date-only edit can't move it. One
+    before the first trusted tank, or after the last, counts toward nothing,
+    like fuel after the last full tank always has. The placement keys carry no
+    ids, so an export/import round trip can't move a fill-up.
 
     Non-liquid fills (:func:`is_non_liquid_fill`) are left out on the distance
     axis, and on the hours axis when they have no hours. On the hours axis a
@@ -363,13 +366,13 @@ def economy_sequence(records: Iterable[FuelRecord], axis: EconomyAxis) -> list[F
     # one day: a later tank's real time caps an earlier untimed one that day.
     bounds = list(
         accumulate(
-            reversed([(walk[i].date, _wall_time(walk[i]) or datetime.max) for i in anchors]),
+            reversed([(walk[i].date, _wall_time(walk[i]) or time.max) for i in anchors]),
             min,
         )
     )[::-1]
 
-    def placement(record: FuelRecord) -> tuple[date_type, datetime]:
-        return (record.date, _wall_time(record) or datetime.min)
+    def placement(record: FuelRecord) -> tuple[date_type, time]:
+        return (record.date, _wall_time(record) or time.min)
 
     goes_before: dict[int, list[FuelRecord]] = {}
     for record in sorted(off_axis, key=lambda r: (placement(r), r.id or 0)):
@@ -516,9 +519,9 @@ def is_non_liquid_fill(record: FuelRecord) -> bool:
     """Whether a fill-up is something other than liquid fuel.
 
     No liters (None or 0) and signs of something else: a charging session (any
-    charging field, or ``fuel_type_used`` electric) or a propane bottle (by
-    volume, or a tank pair). One with no sign either way is a missed-fill-up
-    marker, not one of these. None of them can give a litres figure, and as a
+    charging field, ``fuel_type_used`` electric, or a per-kWh price) or a
+    propane bottle (by volume, or a tank pair). One with no sign either way is
+    a missed-fill-up marker, not one of these. None of them can give a litres figure, and as a
     distance endpoint one only split the tank (a plug-in hybrid's charge, a
     motorhome's bottle), so the distance economy leaves them all out.
     """
@@ -527,6 +530,7 @@ def is_non_liquid_fill(record: FuelRecord) -> bool:
     return (
         any(getattr(record, field) is not None for field in _CHARGE_FIELDS)
         or record.fuel_type_used == "electric"
+        or record.price_basis == "per_kwh"
         or (record.propane_liters is not None and record.propane_liters > 0)
         or (record.tank_size_kg is not None and record.tank_quantity is not None)
     )
@@ -542,6 +546,7 @@ def non_liquid_fill_clause() -> ColumnElement[bool]:
         or_(
             *(getattr(FuelRecord, field).is_not(None) for field in _CHARGE_FIELDS),
             func.coalesce(FuelRecord.fuel_type_used, "") == "electric",
+            func.coalesce(FuelRecord.price_basis, "") == "per_kwh",
             func.coalesce(FuelRecord.propane_liters, 0) > 0,
             and_(FuelRecord.tank_size_kg.is_not(None), FuelRecord.tank_quantity.is_not(None)),
         ),
@@ -762,6 +767,20 @@ async def calculate_average_hours_economy(
     suppressed for want of liters), so it can be non-``None`` even when
     ``average_l_per_hr`` is ``None``.
     """
+    # Two full tanks with hours or there's nothing to score. Main loaded only
+    # rows with hours, so a distance-only vehicle loaded none; the widget asks
+    # every poll, so keep that (Codex R1-M2).
+    hours_tanks = await db.execute(
+        select(FuelRecord.id)
+        .where(
+            FuelRecord.vin == vin,
+            FuelRecord.is_full_tank.is_(True),
+            FuelRecord.engine_hours.is_not(None),
+        )
+        .limit(2)
+    )
+    if len(hours_tanks.scalars().all()) < 2:
+        return None, None
     periods = hours_economy_periods(await _vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]

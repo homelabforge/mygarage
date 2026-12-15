@@ -57,6 +57,7 @@ def _make_fuel_record(**kwargs) -> FuelRecord:
         "charge_level": None,
         "charge_location": None,
         "battery_soh_pct": None,
+        "price_basis": None,
         "filled_at": None,
         "cost": Decimal("45.00"),
         "price_per_unit": None,

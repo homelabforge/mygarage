@@ -17,7 +17,7 @@ Design rules:
    over the last 10 full tanks by odometer, leaving out towing and implausible
    tanks: recent = the last 3 of those, average = all of them, each total fuel
    over total distance. Unlike the card's average this one is bounded, so the
-   two differ on a long history. Two indexed queries fix and load the span.
+   two differ on a long history. Three indexed queries fix and load the span.
 """
 
 from dataclasses import dataclass
@@ -607,6 +607,10 @@ class WidgetAggregationService:
             .scalars()
             .all()
         )
+        # On PostgreSQL each statement sees the latest commit, so a delete can
+        # empty the span after its ends were read (Codex R1-M1).
+        if not span:
+            return None, None
         readingless = list(
             (
                 await self.db.execute(

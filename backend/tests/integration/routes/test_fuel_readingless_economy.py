@@ -7,7 +7,7 @@ read 4.3045 L/100km instead of 58.04 L over 739 km = 7.8539.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
@@ -150,6 +150,59 @@ async def test_creating_the_closing_tank_scores_it_with_the_partial(
 
     assert r.status_code == 201, r.text
     assert _dec(r.json()["l_per_100km"]) == Decimal("7.8539")
+
+
+async def test_a_date_only_edit_moves_a_timed_partial(
+    client: AsyncClient, auth_headers, own_vehicle: Vehicle, db_session: AsyncSession
+) -> None:
+    """A PUT of the date alone keeps filled_at on the old day. The partial
+    follows its new date, after the 08:00 tank (Codex R1-H1)."""
+    vin = own_vehicle.vin
+    partial = FuelRecord(
+        vin=vin,
+        date=date(2032, 1, 19),
+        filled_at=datetime(2032, 1, 19, 18, 0),
+        liters=Decimal("10"),
+        is_full_tank=False,
+    )
+    db_session.add_all(
+        [
+            FuelRecord(
+                vin=vin,
+                date=date(2032, 1, 1),
+                odometer_km=Decimal("10000"),
+                liters=Decimal("40"),
+                is_full_tank=True,
+            ),
+            FuelRecord(
+                vin=vin,
+                date=date(2032, 1, 20),
+                filled_at=datetime(2032, 1, 20, 8, 0),
+                odometer_km=Decimal("10739"),
+                liters=Decimal("31.81"),
+                is_full_tank=True,
+            ),
+            partial,
+            FuelRecord(
+                vin=vin,
+                date=date(2032, 2, 10),
+                odometer_km=Decimal("11400"),
+                liters=Decimal("40"),
+                is_full_tank=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+    before = [(Decimal("10739"), Decimal("5.6576")), (Decimal("11400"), Decimal("6.0514"))]
+    assert _figures(await _fuel_list(client, auth_headers, vin)) == before
+
+    r = await client.put(
+        f"/api/vehicles/{vin}/fuel/{partial.id}", json={"date": "2032-01-20"}, headers=auth_headers
+    )
+    assert r.status_code == 200, r.text
+
+    after = [(Decimal("10739"), Decimal("4.3045")), (Decimal("11400"), Decimal("7.5643"))]
+    assert _figures(await _fuel_list(client, auth_headers, vin)) == after
 
 
 # A reading-less fill-up on a full tank's day, and a partial at a full tank's

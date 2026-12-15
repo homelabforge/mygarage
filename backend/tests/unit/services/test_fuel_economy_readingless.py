@@ -109,6 +109,29 @@ def test_same_day_later_time_goes_after_the_full_tank() -> None:
     assert _figures(records) == [Decimal("4.3045"), Decimal("7.5643")]
 
 
+def test_same_day_same_time_goes_after_the_full_tank() -> None:
+    """A tie on the clock goes after the tank, like a later time."""
+    records = _same_day(
+        9,
+        n_time=datetime(2026, 1, 20, 8, 0),
+        e2_time=datetime(2026, 1, 20, 8, 0),
+    )
+
+    assert _figures(records) == [Decimal("4.3045"), Decimal("7.5643")]
+
+
+def test_a_stale_filled_at_follows_the_date() -> None:
+    """A PUT of the date alone leaves filled_at on the old day. The date is
+    what the user sees, so it wins and the time only orders the day."""
+    records = _same_day(
+        9,
+        n_time=datetime(2026, 1, 19, 18, 0),
+        e2_time=datetime(2026, 1, 20, 8, 0),
+    )
+
+    assert _figures(records) == [Decimal("4.3045"), Decimal("7.5643")]
+
+
 def test_an_aware_filled_at_is_compared_as_wall_time() -> None:
     """The API takes an aware time; it must not blow up against a naive one."""
     records = _same_day(
@@ -240,6 +263,7 @@ _NON_LIQUID = {
     "weight-bottle": {"tank_size_kg": Decimal("9.072"), "tank_quantity": 1},
     "charging-session": {"kwh": Decimal("12")},
     "charge-with-no-kwh": {"soc_end_pct": Decimal("90"), "cost": Decimal("3")},
+    "charge-priced-per-kwh": {"price_basis": "per_kwh", "cost": Decimal("3")},
 }
 
 
@@ -294,6 +318,9 @@ def test_a_charging_session_does_not_split_the_petrol_tank() -> None:
         ({"fuel_type_used": "gasoline", "missed_fillup": True}, False),
         ({"propane_liters": Decimal("0")}, False),
         ({"liters": Decimal("0")}, False),
+        ({"price_basis": "per_kwh", "cost": Decimal("3")}, True),
+        ({"liters": Decimal("40"), "price_basis": "per_kwh"}, False),
+        ({"price_basis": "per_volume", "missed_fillup": True}, False),
     ],
     ids=[
         "volume-bottle",
@@ -312,6 +339,9 @@ def test_a_charging_session_does_not_split_the_petrol_tank() -> None:
         "missed-petrol",
         "zero-propane",
         "zero-liters",
+        "priced-per-kwh",
+        "liters-priced-per-kwh",
+        "missed-priced-per-volume",
     ],
 )
 def test_is_non_liquid_fill(fields: dict[str, Any], expected: bool) -> None:

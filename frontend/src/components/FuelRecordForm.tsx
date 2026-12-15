@@ -1079,7 +1079,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
     // The server's fill-up rule, said here before a new record is sent. An edit
     // leaves it to the server, which holds an older record to it only when the
-    // reading or amount changes.
+    // reading, the amount or Full Tank changes.
     if (!isEdit) {
       const hasReading = readNumber(data.odometer_km) != null || readNumber(data.engine_hours) != null
       const hasLiquid = readNumber(data.liters) != null || readNumber(data.kwh) != null

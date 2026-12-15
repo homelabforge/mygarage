@@ -1,12 +1,12 @@
 """An edit can't leave a fill-up that create would refuse.
 
-Create requires a reading (odometer, or engine hours) and a fuel amount,
-bar the propane-refill and missed-fill-up exemptions. Update never checked
-the merged record, which went unnoticed while the forms couldn't clear a
-field. Once they could, an emptied propane refill vanished from the only
-list that shows it. Only an edit that CHANGES one of those fields is held
-to the rule: the forms send them all on every save, and a legacy record that
-already falls short must still take a notes edit.
+Create requires a fuel amount, and on a full tank a reading (odometer, or
+engine hours), bar the propane-refill and missed-fill-up exemptions. Update
+never checked the merged record, which went unnoticed while the forms couldn't
+clear a field. Once they could, an emptied propane refill vanished from the
+only list that shows it. Only an edit that CHANGES one of those fields, Full
+Tank included, is held to the rule: the forms send them all on every save, and
+a legacy record that already falls short must still take a notes edit.
 """
 
 from datetime import date
