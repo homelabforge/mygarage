@@ -257,9 +257,11 @@ class TestFuelRecordRoutes:
         )
         assert get_response.status_code == 404
 
-    async def test_fuel_mpg_calculation(self, client: AsyncClient, auth_headers, test_vehicle):
+    async def test_fuel_mpg_calculation(self, client: AsyncClient, auth_headers, own_vehicle):
         """Test that MPG is calculated correctly for consecutive full tanks."""
-        vehicle = test_vehicle
+        # Its own vehicle: the shared one carries other tests' fill-ups, and one
+        # at a lower odometer would be this first tank's previous one.
+        vehicle = {"vin": own_vehicle.vin}
 
         # First fill-up (baseline)
         first_response = await client.post(
