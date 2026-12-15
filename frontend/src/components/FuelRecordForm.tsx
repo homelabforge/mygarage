@@ -136,6 +136,20 @@ function basisFromFill(volume: number | undefined, energy: number | undefined, i
   return energy !== undefined || isElectric ? 'per_kwh' : 'per_volume'
 }
 
+const CHARGE_FIELDS = ['kwh', 'soc_start_pct', 'soc_end_pct', 'charge_level', 'charge_location', 'battery_soh_pct'] as const
+type ChargeSigns = Partial<Record<(typeof CHARGE_FIELDS)[number] | 'liters' | 'fuel_type_used' | 'price_basis', number | string | null>>
+
+/**
+ * Whether the server reads a fill-up as a charge (`is_non_liquid_fill` less propane): no
+ * litres, and a charging field, electric or a per-kWh price. The economy goes by it (#337).
+ * Propane and the tank pair are left out on purpose: a bottle refill isn't motor fuel under
+ * either missed box, and the server keeps it out of the economy either way.
+ */
+function readsAsCharge(fill: ChargeSigns): boolean {
+  if (readNumber(fill.liters)) return false
+  return CHARGE_FIELDS.some((field) => fill[field] != null) || fill.fuel_type_used === 'electric' || fill.price_basis === 'per_kwh'
+}
+
 /** Split a "YYYY-MM-DDTHH:mm" (or naive ISO) value into date + 24h time parts. */
 export function splitFilledAt(val: string | null | undefined): { date: string; time: string } {
   if (!val) return { date: '', time: '' }
@@ -312,13 +326,21 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const showGallons = fuels.some((fuel) => !fuel.includes('electric') || fuel.includes('hybrid'))
   const showKwh = fuels.some((fuel) => fuel.includes('electric') || fuel.includes('hybrid'))
   const showPropane = isPropane
+  // The economy reads a missed entry the way the server does, so a car that takes fuel and
+  // plugs in asks which one was missed, and the save is shaped to match (#337). A plain
+  // hybrid can't plug in, even one the decoder gave an electric second fuel.
+  const takesBoth = showGallons && fuels[0] !== 'hybrid' && fuels.some((fuel) => fuel.includes('electric') || fuel === 'plugin_hybrid')
+  // A new one starts on the fill-up. An edit starts where the server reads it, and says so
+  // before the vehicle loads too. After that a car with one box misses its own energy.
+  const [missedKind, setMissedKind] = useState<'fuel' | 'charge'>(() => (record && readsAsCharge(record) ? 'charge' : 'fuel'))
   // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
   // always shows litres too), per tank and per weight always, and an edit keeps its stored one.
   // Before that every basis is, since the boxes are only a guess.
   const basisOffered = useCallback((basis: unknown): boolean =>
     !vehicleLoaded || basis === 'per_tank' || basis === 'per_weight' || (record != null && basis === record.price_basis) ||
     (basis === 'per_volume' ? showGallons : basis === 'per_kwh' && showKwh), [vehicleLoaded, record, showGallons, showKwh])
-  const showFullTankCheckbox = !isElectric
+  // Wherever the litres box shows, so a range-extender EV can mark a partial too.
+  const showFullTankCheckbox = showGallons
   const showHaulingCheckbox = !isElectric
   const showDefLevel = isDiesel
 
@@ -326,7 +348,17 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // number left in it can't block the save with nothing on screen, and it never posts or
   // counts as the amount. An edit checks and sends what it loaded.
   const resolver = useMemo<Resolver<FuelRecordFormData>>(() => {
-    const validate = zodResolver(schema) as Resolver<FuelRecordFormData>
+    const zod = zodResolver(schema) as Resolver<FuelRecordFormData>
+    // A missed charge hides the petrol grades, so whatever's left in them isn't checked. They go
+    // back in as they were: a ticked box saves them empty, an untouched edit as stored.
+    const validate: Resolver<FuelRecordFormData> = async (values, context, options) => {
+      if (!(takesBoth && values.missed_fillup && missedKind === 'charge')) return zod(values, context, options)
+      // An empty select reads as none, as the schema would have it.
+      const kept = <T,>(value: T | ''): T | undefined => (value === '' ? undefined : value)
+      const grades = { octane: values.octane, octane_scale: kept(values.octane_scale), diesel_grade: kept(values.diesel_grade), fuel_grade: kept(values.fuel_grade) }
+      const result = await zod({ ...values, octane: undefined, octane_scale: undefined, diesel_grade: undefined, fuel_grade: undefined }, context, options)
+      return Object.keys(result.errors).length ? result : { values: { ...(result.values as FuelRecordFormData), ...grades }, errors: {} }
+    }
     if (record) return validate
     return (values, context, options) =>
       validate(
@@ -340,7 +372,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         context,
         options
       )
-  }, [schema, record, showGallons, showKwh, showPropane])
+  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind])
 
   /**
    * The canonical origin of each unit-bearing field this form seeds.
@@ -1031,6 +1063,24 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
 
+  const missed = watch('missed_fillup')
+  const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
+  // Until a missed box is touched here, an edit saves the record as it was stored.
+  const missedTouchedRef = useRef(false)
+  const liquidFuel = [vehicleFuelType, vehicleFuelTypeSecondary].find(
+    (fuel) => isFuelType(fuel) && !fuel.includes('electric'),
+  ) as FuelRecordFormData['fuel_type_used']
+  const markMissed = (kind: 'fuel' | 'charge', checked: boolean): void => {
+    setValue('missed_fillup', checked, { shouldDirty: true })
+    if (checked) setMissedKind(kind)
+    missedTouchedRef.current = true
+    clearErrors('price_basis')
+  }
+  // The ticked box says which energy it was, so the fuel dispensed and a charge's petrol
+  // grades hide rather than say another one. What they hold comes back on an untick.
+  const showFuelUsed = isMultiFuel && !missed
+  const gradesShown = !(missed && takesBoth && missedKind === 'charge')
+
   // Once the vehicle loads, those early edits play out as they would have after it, and a
   // cost typed after the last one that totals stays.
   useEffect(() => {
@@ -1078,14 +1128,15 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
     // The server's fill-up rule, said here before a new record is sent. An edit
     // leaves it to the server, which holds an older record to it only when the
-    // reading or amount changes.
+    // reading, the amount or Full Tank changes.
     if (!isEdit) {
       const hasReading = readNumber(data.odometer_km) != null || readNumber(data.engine_hours) != null
       const hasLiquid = readNumber(data.liters) != null || readNumber(data.kwh) != null
       const hasPropane = readNumber(data.propane_liters) != null
-      // A bottled propane refill has no odometer to give.
+      // A bottled propane refill has no odometer to give. Only a full tank needs
+      // a reading; a partial's fuel counts toward the next full tank by date.
       const tankRefill = hasPropane && !hasLiquid && !data.missed_fillup
-      if (!hasReading && !tankRefill) {
+      if (!hasReading && !tankRefill && data.is_full_tank) {
         setError(t('fuel.needsReading'))
         return
       }
@@ -1095,7 +1146,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const propane = shownAmount(true, data.propane_liters)
       if (!data.missed_fillup && litres === undefined && kwh === undefined && propane === undefined) {
         // Names the box the user has to check, which reads differently on an EV.
-        setError(t('fuel.needsAmount', { missed: isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
+        setError(t('fuel.needsAmount', { missed: shownKind === 'charge' ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
       }
       // A basis whose own box is empty would price the other amount, so say so under the basis.
@@ -1146,6 +1197,26 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // leaves it out as before.
     const cleared = isEdit ? null : undefined
 
+    // A missed entry goes out as its box says: a charge is electric with no petrol grades, a
+    // fill-up the liquid fuel, and with no price the basis is only a label, so it follows too.
+    // An edit whose missed boxes weren't touched keeps what it stored.
+    const missedEnergy = data.missed_fillup ? shownKind : undefined
+    const reshape = missedEnergy !== undefined && (!isEdit || missedTouchedRef.current)
+    const fuelTypeUsed =
+      !reshape ? data.fuel_type_used
+        : missedEnergy === 'charge' ? 'electric'
+          : data.fuel_type_used === 'electric' ? liquidFuel
+            : data.fuel_type_used
+    const priceBasis =
+      reshape && priceTyped === undefined && (data.price_basis === 'per_volume' || data.price_basis === 'per_kwh')
+        ? missedEnergy === 'charge' ? 'per_kwh' : 'per_volume'
+        : data.price_basis
+    const dropGrades = reshape && missedEnergy === 'charge'
+    // A box the vehicle can't show can't be cleared by hand, so what in it says the other
+    // energy goes. Not after a failed load, when every box counts as shown.
+    const dropChargeFields = reshape && missedEnergy === 'fuel' && !showKwh && !vehicleFailed
+    const dropLiters = reshape && missedEnergy === 'charge' && !showGallons && !vehicleFailed
+
     try {
       // Convert user-entered values to canonical metric (SI) for the API.
       const payload: FuelRecordCreate | FuelRecordUpdate = {
@@ -1172,7 +1243,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // instead of a re-conversion of the rounding the seed applied.
         // `toLitersWirePrecision` is the API's declared 3 decimals, which the
         // protocol deliberately leaves to the caller: pydantic 422s a fourth.
-        liters:
+        liters: dropLiters ? null :
           toLitersWirePrecision(
             canonicalFromUnitField(litersTyped, unitOrigins.liters, u.volume)
           ) ?? cleared,
@@ -1184,30 +1255,34 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               u.volume
             )
           ) ?? cleared,
-        kwh: data.kwh ?? cleared,
-        soc_start_pct: data.soc_start_pct ?? cleared,
-        soc_end_pct: data.soc_end_pct ?? cleared,
-        charge_level: data.charge_level ?? cleared,
-        charge_location: data.charge_location ?? cleared,
-        battery_soh_pct: data.battery_soh_pct ?? cleared,
+        ...(dropChargeFields
+          ? Object.fromEntries(CHARGE_FIELDS.map((field) => [field, null]))
+          : {
+              kwh: data.kwh ?? cleared,
+              soc_start_pct: data.soc_start_pct ?? cleared,
+              soc_end_pct: data.soc_end_pct ?? cleared,
+              charge_level: data.charge_level ?? cleared,
+              charge_location: data.charge_location ?? cleared,
+              battery_soh_pct: data.battery_soh_pct ?? cleared,
+            }),
         price_per_unit:
           canonicalFromPriceField(
             priceTyped,
             priceOrigin,
             units,
-            data.price_basis
+            priceBasis
           ) ?? cleared,
-        price_basis: data.price_basis,
+        price_basis: priceBasis,
         cost: data.cost ?? cleared,
         rebate: data.rebate ?? cleared,
-        fuel_type_used: data.fuel_type_used ?? cleared,
+        fuel_type_used: fuelTypeUsed ?? cleared,
         // #164 — null, not undefined, so a cleared value clears on update
         // (exclude_unset drops omitted keys; the issue-#108 convention).
-        octane: data.octane ?? null,
+        octane: dropGrades ? null : (data.octane ?? null),
         // B4 — the scale only beside its number; null clears it on update.
-        octane_scale: data.octane != null ? (data.octane_scale ?? null) : null,
-        diesel_grade: data.diesel_grade ?? null,
-        fuel_grade: data.fuel_grade ?? null,
+        octane_scale: !dropGrades && data.octane != null ? (data.octane_scale ?? null) : null,
+        diesel_grade: dropGrades ? null : (data.diesel_grade ?? null),
+        fuel_grade: dropGrades ? null : (data.fuel_grade ?? null),
         is_full_tank: data.is_full_tank,
         missed_fillup: data.missed_fillup,
         is_hauling: data.is_hauling,
@@ -1259,6 +1334,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             : cleared,
       } as FuelRecordCreate | FuelRecordUpdate
 
+      // Anything still saying the other energy (kWh or a charging field on a fill-up, a
+      // per-kWh price, litres on a charge) would save it as that, so it's the user's call.
+      // An untouched edit is held to it only once it reads differently from the stored record.
+      const readsCharge = readsAsCharge(payload)
+      if (missedEnergy && readsCharge !== (missedEnergy === 'charge') && (reshape || readsCharge !== readsAsCharge(record ?? {}))) {
+        const labels = { fillUp: t('fuel.missedFillup'), charge: t('fuel.missedChargingSession') }
+        setError(
+          missedEnergy === 'charge' ? t('fuel.missedChargeHasFuel', labels)
+            : takesBoth ? t('fuel.missedFillupHasChargeDetails', labels)
+              : t('fuel.missedFillupCantHaveChargeDetails', labels)
+        )
+        return
+      }
+
       if (isEdit) {
         await updateMutation.mutateAsync({ id: record.id, ...payload })
       } else {
@@ -1282,10 +1371,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         ...(showKwh ? [] : ['kwh', 'soc_start_pct', 'soc_end_pct', 'battery_soh_pct', 'charge_level', 'charge_location']),
         ...(showPropane ? [] : ['propane_liters']),
         ...(showDefLevel ? [] : ['def_fill_level']),
-        ...(isMultiFuel ? [] : ['fuel_type_used']),
-        ...(showOctane ? [] : ['octane', 'octane_scale']),
-        ...(showDieselGrade ? [] : ['diesel_grade']),
-        ...(showPlainGradeSelect ? [] : ['fuel_grade']),
+        ...(showFuelUsed ? [] : ['fuel_type_used']),
+        ...(showOctane && gradesShown ? [] : ['octane', 'octane_scale']),
+        ...(showDieselGrade && gradesShown ? [] : ['diesel_grade']),
+        ...(showPlainGradeSelect && gradesShown ? [] : ['fuel_grade']),
       ])
       const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, ([
         'date',
@@ -1506,14 +1595,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // from the pre-load layout or a stray 0 can't flip a charge to per volume. Only litres
     // can be hidden with a value; the kWh and propane checks are there for symmetry.
     const volume = shownAmount(showGallons, filledLiters) ?? shownAmount(showPropane, filledPropane)
-    const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), isElectric)
+    const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), takesBoth && missed ? missedKind === 'charge' : !!isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
     // The pick it replaced had no total to give, so a cost nobody typed since gets this basis's one.
     if (fellBack && !typedSinceReceiptRef.current.has('cost')) {
       const total = totalFor(getValues())
       if (total !== undefined) setValue('cost', total)
     }
-  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, getValues, setValue, totalFor])
+  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, takesBoth, missed, missedKind, getValues, setValue, totalFor])
 
   // Dynamic labels. The denominator follows the PRICE BASIS, not the volume
   // unit alone: `priceToDisplay` scales a `per_weight` price by the resolved
@@ -1831,7 +1920,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             {showFullTankCheckbox && (
               <Checkbox id="is_full_tank" label={t('fuel.fullTankFillup')} {...register('is_full_tank')} disabled={isSubmitting} />
             )}
-            <Checkbox id="missed_fillup" label={isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup')} {...register('missed_fillup')} disabled={isSubmitting} />
+            {takesBoth ? (
+              <>
+                <Checkbox id="missed_fillup" label={t('fuel.missedFillup')} checked={!!missed && missedKind === 'fuel'} onChange={(e) => markMissed('fuel', e.target.checked)} disabled={isSubmitting} />
+                <Checkbox id="missed_charge" label={t('fuel.missedChargingSession')} checked={!!missed && missedKind === 'charge'} onChange={(e) => markMissed('charge', e.target.checked)} disabled={isSubmitting} />
+              </>
+            ) : (
+              <Checkbox
+                id="missed_fillup"
+                label={shownKind === 'charge' ? t('fuel.missedChargingSession') : t('fuel.missedFillup')}
+                {...register('missed_fillup', { onChange: () => { missedTouchedRef.current = true } })}
+                // What it means depends on the vehicle, so it waits for it.
+                disabled={isSubmitting || !vehicleLoaded}
+              />
+            )}
           </div>
 
           {showHaulingCheckbox && (
@@ -1903,7 +2005,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           )}
 
           {/* Multi-fuel: only render when the vehicle has fuel_type_secondary set */}
-          {isMultiFuel && (
+          {showFuelUsed && (
             <Field id="fuel_type_used" label={t('fuel.fuelTypeUsed')} error={errors.fuel_type_used} hint={t('fuel.fuelTypeUsedHint')}>
               <Select
                 id="fuel_type_used"
@@ -1917,7 +2019,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           )}
 
           {/* #211 — the pump name and EN 16942 label, only where a country profile applies */}
-          {showFuelGrade && (
+          {showFuelGrade && gradesShown && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {fuelPresets.length > 0 && (
                 <Field id="fuel_preset" label={t('fuel.fuelPreset')} hint={t('fuel.fuelPresetHint')}>
@@ -1950,7 +2052,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           )}
 
           {/* #164 — grade of the fuel dispensed, gated on the effective type */}
-          {(showOctane || showDieselGrade) && (
+          {gradesShown && (showOctane || showDieselGrade) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {showOctane && (
                 <Field

@@ -72,17 +72,13 @@ def calculate_fuel_economy_with_pandas(
     # previous full tank folded into its numerator (issue #113). This is the
     # same model as the fuel-history list, vehicle average, garage card, and
     # homepage widget, so the Analytics chart and tiles can't tell a different
-    # story than the rest of the app. Ordered by odometer, as that model
-    # requires; a partial fill-up gets no point of its own.
-    records_asc = sorted(
-        (r for r in fuel_records if r.odometer_km is not None),
-        key=lambda r: (r.odometer_km, r.date, r.id),
-    )
+    # story than the rest of the app. The model orders them itself; a partial
+    # fill-up gets no point of its own.
     # Every tank, towing included: the chart plots each one. A tank outside the
     # realistic band (fuel_service.MIN_REALISTIC_L_PER_100KM) is almost always a
     # data-entry slip; it drops out of the points AND the average, and its raw
     # figure still appears in the fuel-history list.
-    plotted = [period for period in economy_periods(records_asc) if period.plausible]
+    plotted = [period for period in economy_periods(fuel_records) if period.plausible]
 
     data = []
     for period in plotted:
@@ -166,14 +162,8 @@ def calculate_hours_economy_with_pandas(
     if not fuel_records or len(fuel_records) < 2:
         return pd.DataFrame(), {}
 
-    # Consecutive full-tank endpoints tile the hours axis, so records must be
-    # fed in engine_hours order for the accumulator in
-    # compute_full_tank_hours_economy to fold partials correctly.
-    records_asc = sorted(
-        (r for r in fuel_records if r.engine_hours is not None),
-        key=lambda r: (r.engine_hours, r.date, r.id),
-    )
-    figures = compute_full_tank_hours_economy(records_asc, exclude_hauling=False)
+    # The accumulator orders them itself and folds in fill-ups with no hours.
+    figures = compute_full_tank_hours_economy(fuel_records, exclude_hauling=False)
 
     data = []
     for record, l_per_hr, cost_per_hr in figures:

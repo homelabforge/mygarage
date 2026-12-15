@@ -159,6 +159,29 @@ def test_missed_fillup_still_requires_odometer():
     assert FILL_UP_NEEDS_READING in str(excinfo.value)
 
 
+def test_partial_fill_up_without_reading_succeeds():
+    """#337: only a full tank needs a reading. A partial's fuel counts toward
+    the next full tank by date."""
+    record = FuelRecordCreate.model_validate(
+        {**_base_kwargs(), "liters": 26.23, "is_full_tank": False}
+    )
+    assert record.odometer_km is None
+    assert record.engine_hours is None
+
+
+def test_missed_partial_needs_only_a_date():
+    record = FuelRecordCreate.model_validate(
+        {**_base_kwargs(), "is_full_tank": False, "missed_fillup": True}
+    )
+    assert record.missed_fillup is True
+
+
+def test_partial_without_reading_still_needs_an_amount():
+    with pytest.raises(ValidationError) as excinfo:
+        FuelRecordCreate.model_validate({**_base_kwargs(), "is_full_tank": False})
+    assert FILL_UP_NEEDS_AMOUNT in str(excinfo.value)
+
+
 # ---------------------------------------------------------------------------
 # obc_trip_duration_s — accept seconds OR HH:MM[:SS] (Phase 2.2)
 # ---------------------------------------------------------------------------

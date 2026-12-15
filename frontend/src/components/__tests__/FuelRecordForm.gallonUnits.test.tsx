@@ -1234,13 +1234,14 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect(basisError()).toBeNull()
   })
 
+  // A car that takes fuel and plugs in has a box for each (#337).
   it.each([
-    ['a missed fill-up', phev, 'liters', '30', 'per_kwh'],
-    ['a missed charging session', rex, 'kwh', '40', 'per_volume'],
-  ] as const)('%s saves on a basis with an empty box', async (_name, v, box, amount, basis) => {
+    ['a missed fill-up', phev, 'liters', '30', 'per_kwh', 'missed_fillup'],
+    ['a missed charging session', rex, 'kwh', '40', 'per_volume', 'missed_charge'],
+  ] as const)('%s saves on a basis with an empty box', async (_name, v, box, amount, basis, missedBox) => {
     unitPrefMock.units = METRIC_UNITS
     await typeNew(v, 'kwh', [[box, amount], ['price_basis', basis], ['price_per_unit', '0.3'], ['odometer_km', '1000']])
-    fireEvent.click(field('missed_fillup'))
+    fireEvent.click(field(missedBox))
     fireEvent.submit(drawerForm())
     await waitFor(() => expect(fuelPosted()).toBe(true))
     expect(postedPayload()).toMatchObject({ price_basis: basis, missed_fillup: true })
@@ -1497,6 +1498,8 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
   ] as const)('a row that stored no amount prices only its basis box: %s', async (_name, v, basis, box, amount, cost) => {
     unitPrefMock.units = METRIC_UNITS
     const submit = await editRow(v, { price_per_unit: 2, price_basis: basis, cost: 99, missed_fillup: true }, box)
+    // A plug-in hybrid's missed row stored per kWh reads as a missed charge, and litres need the fill-up box (#337).
+    if (v === phev && box === 'liters') fireEvent.click(field('missed_fillup'))
     fireEvent.change(field(box), { target: { value: amount } })
     expect((await submit()).cost).toBe(cost)
   })

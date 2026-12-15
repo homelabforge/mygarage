@@ -22,6 +22,8 @@ from app.services.fuel_service import (
     calculate_average_hours_economy,
     calculate_hours_economy,
     compute_full_tank_hours_economy,
+    economy_periods,
+    hours_economy_periods,
 )
 
 
@@ -33,17 +35,20 @@ def _fr(
     full: bool = True,
     hauling: bool = False,
     missed: bool = False,
+    day: date = date(2026, 1, 1),
+    **fields: object,
 ) -> FuelRecord:
     """Terse FuelRecord factory for the hours-economy unit tests."""
     return FuelRecord(
         vin="HOURSECON00000000",
-        date=date(2026, 1, 1),
+        date=day,
         engine_hours=Decimal(hours) if hours is not None else None,
         liters=Decimal(liters) if liters is not None else None,
         cost=Decimal(cost) if cost is not None else None,
         is_full_tank=full,
         is_hauling=hauling,
         missed_fillup=missed,
+        **fields,
     )
 
 
@@ -152,22 +157,23 @@ class TestComputeFullTankHoursEconomy:
         same = _fr("100.0", "15.000", "25.00")
         assert compute_full_tank_hours_economy([prev, same]) == []
 
-    def test_skips_records_without_engine_hours(self) -> None:
-        """A fill with no engine_hours is off the hours axis: it does not fold.
+    def test_folds_records_without_engine_hours(self) -> None:
+        """A fill with no engine_hours folds into the tank it was bought in,
+        placed by date (#337).
 
-        prev(100h) -> partial(no hours) -> cur(120h). The hours-less partial is
-        skipped entirely, so cur's numerator excludes it: l = 15/20 = 0.75.
+        prev(100h) -> partial(no hours) -> cur(120h): l = (10 + 15) / 20 = 1.25,
+        cost = (18 + 25) / 20 = 2.15.
         """
-        prev = _fr("100.0", "20.000", "30.00")
-        no_hours = _fr(None, "10.000", "18.00", full=False)
-        cur = _fr("120.0", "15.000", "25.00")
+        prev = _fr("100.0", "20.000", "30.00", day=date(2026, 1, 1))
+        no_hours = _fr(None, "10.000", "18.00", full=False, day=date(2026, 1, 5))
+        cur = _fr("120.0", "15.000", "25.00", day=date(2026, 1, 10))
 
         results = compute_full_tank_hours_economy([prev, no_hours, cur])
 
         assert len(results) == 1
         _, l_per_hr, cost_per_hr = results[0]
-        assert l_per_hr == Decimal("0.75")
-        assert cost_per_hr == Decimal("1.25")
+        assert l_per_hr == Decimal("1.25")
+        assert cost_per_hr == Decimal("2.15")
 
     def test_zero_liters_interval_yields_none_l_per_hr_but_keeps_cost_per_hr(self) -> None:
         """P3 backlog fix: a zero-liters full-tank interval must not compute
@@ -189,6 +195,83 @@ class TestComputeFullTankHoursEconomy:
         assert rec.engine_hours == Decimal("120.0")
         assert l_per_hr is None
         assert cost_per_hr == Decimal("0.75")
+
+
+@pytest.mark.unit
+@pytest.mark.fuel
+class TestReadinglessHoursFillUps:
+    """#337 on the hours axis: a fill-up with no hours counts toward its tank,
+    and a machine's own propane or electric fills keep its cost per hour."""
+
+    def test_an_odometer_only_fill_up_counts_toward_its_hours_tank(self) -> None:
+        h1 = _fr("100.0", "20.000", None, day=date(2026, 1, 1))
+        odo_only = _fr(
+            None, "10.000", "18.00", full=False, day=date(2026, 1, 5), odometer_km=Decimal("500")
+        )
+        h2 = _fr("110.0", "15.000", "25.00", day=date(2026, 1, 10))
+
+        periods = hours_economy_periods([h2, odo_only, h1])  # any order in
+
+        assert [(p.l_per_hr, p.cost_per_hr) for p in periods] == [
+            (Decimal("2.50"), Decimal("4.30"))
+        ]
+
+    def test_a_distance_only_vehicle_has_no_hours_figure(self) -> None:
+        records = [
+            _fr(None, "40.000", "60.00", day=date(2026, 1, d), odometer_km=Decimal(odo))
+            for d, odo in ((1, "10000"), (10, "10500"), (20, "11000"))
+        ]
+
+        assert hours_economy_periods(records) == []
+        assert len(economy_periods(records)) == 2
+
+    def test_an_hours_only_vehicle_has_no_distance_figure(self) -> None:
+        records = [
+            _fr(hours, "20.000", "30.00", day=date(2026, 1, d))
+            for d, hours in ((1, "100.0"), (10, "110.0"), (20, "120.0"))
+        ]
+
+        assert economy_periods(records) == []
+        assert len(hours_economy_periods(records)) == 2
+
+    @pytest.mark.parametrize("hours", ["105.0", None], ids=["on-axis", "no-hours"])
+    def test_a_missed_partial_voids_its_hours_tank(self, hours: str | None) -> None:
+        records = [
+            _fr("100.0", "20.000", "30.00", day=date(2026, 1, 1)),
+            _fr(hours, None, None, full=False, missed=True, day=date(2026, 1, 5)),
+            _fr("110.0", "15.000", "25.00", day=date(2026, 1, 10)),
+            _fr("120.0", "10.000", "20.00", day=date(2026, 1, 20)),
+        ]
+
+        periods = hours_economy_periods(records)
+
+        assert [(p.record.engine_hours, p.hours, p.l_per_hr) for p in periods] == [
+            (Decimal("120.0"), Decimal("10.0"), Decimal("1.00"))
+        ]
+
+    def test_a_propane_machine_keeps_its_cost_per_hour(self) -> None:
+        """Its fills carry hours and are endpoints, as on main. A bottle-shaped
+        fill with no hours stays out, so its cost doesn't fold."""
+        records = [
+            _fr("100.0", None, "30.00", day=date(2026, 1, 1), propane_liters=Decimal("20")),
+            _fr(None, None, "40.00", day=date(2026, 1, 5), propane_liters=Decimal("9")),
+            _fr("110.0", None, "25.00", day=date(2026, 1, 10), propane_liters=Decimal("15")),
+        ]
+
+        periods = hours_economy_periods(records)
+
+        assert [(p.l_per_hr, p.cost_per_hr) for p in periods] == [(None, Decimal("2.50"))]
+
+    def test_an_electric_machine_keeps_its_cost_per_hour(self) -> None:
+        records = [
+            _fr("100.0", None, "5.00", day=date(2026, 1, 1), kwh=Decimal("20")),
+            _fr(None, None, "9.00", day=date(2026, 1, 5), kwh=Decimal("8")),
+            _fr("110.0", None, "6.00", day=date(2026, 1, 10), kwh=Decimal("25")),
+        ]
+
+        periods = hours_economy_periods(records)
+
+        assert [(p.l_per_hr, p.cost_per_hr) for p in periods] == [(None, Decimal("0.60"))]
 
 
 @pytest.mark.unit

@@ -52,6 +52,13 @@ def _make_fuel_record(**kwargs) -> FuelRecord:
         "tank_size_kg": None,
         "tank_quantity": None,
         "kwh": None,
+        "soc_start_pct": None,
+        "soc_end_pct": None,
+        "charge_level": None,
+        "charge_location": None,
+        "battery_soh_pct": None,
+        "price_basis": None,
+        "filled_at": None,
         "cost": Decimal("45.00"),
         "price_per_unit": None,
         "fuel_type_used": "gasoline",
@@ -488,10 +495,9 @@ class TestCalculateHoursEconomyWithPandas:
         assert stats["recent_cost_per_hr"] == Decimal("0.75")
         assert stats["trend"] == "stable"
 
-    def test_records_without_engine_hours_excluded(self):
-        """A fill with no engine_hours is off the hours axis and does not
-        fold into the surrounding interval (mirrors
-        test_records_missing_mileage_or_gallons)."""
+    def test_records_without_engine_hours_folded(self):
+        """A fill with no engine_hours folds into the hours tank it was
+        bought in, placed by date (#337)."""
         records = [
             _make_fuel_record(
                 date=date(2026, 1, 1),
@@ -520,8 +526,8 @@ class TestCalculateHoursEconomyWithPandas:
 
         assert len(df) == 1
         row = df.iloc[0]
-        assert row["l_per_hr"] == Decimal("0.75")  # 15 / 20, the hours-less partial excluded
-        assert row["cost_per_hr"] == Decimal("1.25")  # 25 / 20
+        assert row["l_per_hr"] == Decimal("1.00")  # (5 + 15) / 20
+        assert row["cost_per_hr"] == Decimal("1.65")  # (8 + 25) / 20
 
     def test_insufficient_records_returns_empty(self):
         records = [
