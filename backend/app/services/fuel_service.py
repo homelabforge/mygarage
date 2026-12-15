@@ -592,24 +592,23 @@ class HoursEconomyPeriod:
     towing: bool
 
 
-def hours_economy_periods(records_asc: list[FuelRecord]) -> list[HoursEconomyPeriod]:
-    """Every full tank's L/hr + cost/hr, in a single O(n) pass.
+def hours_economy_periods(records: Iterable[FuelRecord]) -> list[HoursEconomyPeriod]:
+    """Every full tank's L/hr + cost/hr, in one pass over :func:`economy_sequence`.
 
-    The engine-hours mirror of :func:`economy_periods`. ``records_asc`` must be
-    every ``engine_hours``-bearing fill-up for the vehicle, ordered by
-    ``engine_hours`` ascending. Consecutive full-tank endpoints tile the hours
-    axis, so a running accumulator collects the liters AND the net cost of every
-    partial fill-up since the previous endpoint and folds them, plus the
-    endpoint's own fill, into that tank's two numerators (design-review finding
-    R1-H5: cost/hr must accumulate all partials, not just the endpoint fill).
+    The engine-hours mirror of :func:`economy_periods`. ``records`` is every
+    fill-up for the vehicle, in any order. Full tanks with ``engine_hours`` are
+    the endpoints and tile the hours axis; a running accumulator collects the
+    liters AND the net cost of everything since the previous endpoint and folds
+    them, plus the endpoint's own fill, into that tank's two numerators
+    (design-review finding R1-H5: cost/hr must accumulate all partials, not
+    just the endpoint fill).
 
     Endpoint rules are IDENTICAL to the distance function:
     - Every full tank is an endpoint; a towing tank is tagged, never merged.
-    - A missed fill-up is still an endpoint: it anchors the next tank but yields
-      no figure of its own.
-    - A fill-up with no ``engine_hours`` is off the hours axis and is skipped
-      entirely (its fuel does not fold in), the analog of skipping
-      ``odometer_km is None`` in the distance pass.
+    - A missed fill-up anywhere in a tank voids both its figures; a missed
+      endpoint still anchors the next tank.
+    - A fill-up with no ``engine_hours`` goes into the tank it was bought in,
+      placed by date (see :func:`economy_sequence`).
     - A zero-liters tank (P3 backlog fix) yields ``l_per_hr = None`` while
       ``cost_per_hr`` is still computed; see :func:`calculate_hours_economy`.
     """
@@ -618,21 +617,25 @@ def hours_economy_periods(records_asc: list[FuelRecord]) -> list[HoursEconomyPer
     liters_since = Decimal(0)  # fuel added strictly after prev_endpoint
     cost_since = Decimal(0)  # net cost added strictly after prev_endpoint
     towing_since = False  # any fill-up since prev_endpoint marked towing
+    missed_since = False  # any fill-up since prev_endpoint marked missed
 
-    for record in records_asc:
-        if record.engine_hours is None:
-            continue
+    for record in economy_sequence(records, "engine_hours"):
         if record.liters is not None:
             liters_since += record.liters
         if record.cost is not None:
             cost_since += record.cost
         towing_since = towing_since or bool(record.is_hauling)
+        missed_since = missed_since or bool(record.missed_fillup)
 
-        if not record.is_full_tank:
+        if record.engine_hours is None or not record.is_full_tank:
             continue
 
         # `record` is an endpoint; its own liters/cost are already accumulated.
-        figure = calculate_hours_economy(record, prev_endpoint, liters_since, cost_since)
+        figure = (
+            None
+            if missed_since
+            else calculate_hours_economy(record, prev_endpoint, liters_since, cost_since)
+        )
         if (
             figure is not None
             and prev_endpoint is not None
@@ -654,12 +657,13 @@ def hours_economy_periods(records_asc: list[FuelRecord]) -> list[HoursEconomyPer
         liters_since = Decimal(0)
         cost_since = Decimal(0)
         towing_since = False
+        missed_since = False
 
     return results
 
 
 def compute_full_tank_hours_economy(
-    records_asc: list[FuelRecord],
+    records: Iterable[FuelRecord],
     exclude_hauling: bool = False,
 ) -> list[tuple[FuelRecord, Decimal | None, Decimal]]:
     """``(record, l_per_hr, cost_per_hr)`` for each full tank, from
@@ -668,7 +672,7 @@ def compute_full_tank_hours_economy(
     """
     return [
         (period.record, period.l_per_hr, period.cost_per_hr)
-        for period in hours_economy_periods(records_asc)
+        for period in hours_economy_periods(records)
         if not (exclude_hauling and period.towing)
     ]
 
