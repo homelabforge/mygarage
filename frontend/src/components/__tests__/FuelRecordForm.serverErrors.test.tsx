@@ -1005,3 +1005,224 @@ describe('FuelRecordForm: a receipt draft lands only in the fields the vehicle s
     expect(control('kwh')).toBeNull()
   })
 })
+
+// The form used to put the car's own fuel on every new fill-up, so a range-extender's
+// petrol saved as electric and a petrol plug-in's charge as gasoline. On a car that
+// fills and plugs in, Fuel dispensed now follows what was filled until someone picks one.
+describe("FuelRecordForm: a plug-in fill-up's fuel follows what was filled", () => {
+  const rangeExtender = mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'gasoline' })
+  const plugInWithPetrol = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric' })
+  type Last = Record<string, unknown> | undefined
+  // The vehicle GET drives the boxes; the fill-up list hands back the last fill-up, now or when
+  // released; the settings switch the receipt box on.
+  const mockFuelGets = (vehicle: TestVehicle | Error, last?: Last, held?: Promise<void>): void => {
+    mockedApiGet.mockImplementation(async (url: string) => {
+      if (String(url).includes('/settings/public')) {
+        return { data: { settings: [{ key: 'llm_receipt_parse_enabled', value: 'true' }] } }
+      }
+      if (String(url).includes('/fuel')) {
+        if (held) await held
+        return { data: { records: last ? [last] : [] } }
+      }
+      if (vehicle instanceof Error) throw vehicle
+      return { data: vehicle }
+    })
+  }
+  const open = async (vehicle: TestVehicle, last?: Last, held?: Promise<void>): Promise<void> => {
+    mockFuelGets(vehicle, last, held)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('kwh')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+  }
+  const type = (id: string, value: string): void => {
+    fireEvent.change(control(id)!, { target: { value } })
+  }
+  const saved = (): Record<string, unknown> | undefined =>
+    mockedApiPost.mock.calls.find(([url]) => String(url).endsWith('/fuel'))?.[1] as Record<string, unknown> | undefined
+  const sent = async (): Promise<Record<string, unknown>> => {
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(saved()).toBeDefined())
+    return saved()!
+  }
+  const selected = (): string => (control('fuel_type_used') as unknown as HTMLSelectElement).value
+  const lastPetrol = { octane: 95, octane_scale: 'RON' }
+
+  afterEach(() => mockedApiPost.mockReset().mockResolvedValue({ data: {} }))
+
+  it('litres on a range-extender EV are its petrol', async () => {
+    await open(rangeExtender)
+    type('liters', '30')
+
+    await waitFor(() => expect(selected()).toBe('gasoline'))
+    expect(control('octane')).not.toBeNull()
+    expect((await sent()).fuel_type_used).toBe('gasoline')
+  })
+
+  it('kWh alone on a petrol plug-in is a charge', async () => {
+    await open(plugInWithPetrol)
+    type('kwh', '20')
+
+    await waitFor(() => expect(selected()).toBe('electric'))
+    expect((await sent()).fuel_type_used).toBe('electric')
+  })
+
+  it('litres beside kWh read as the petrol', async () => {
+    await open(rangeExtender)
+    type('liters', '10')
+    type('kwh', '5')
+
+    expect((await sent()).fuel_type_used).toBe('gasoline')
+  })
+
+  it("a range-extender's charge doesn't carry the last fill-up's octane", async () => {
+    await open(rangeExtender, lastPetrol)
+    type('kwh', '20')
+
+    const body = await sent()
+    expect([body.fuel_type_used, body.octane, body.octane_scale]).toEqual(['electric', null, null])
+  })
+
+  it('nor when the last fill-up arrives after the kWh', async () => {
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await open(rangeExtender, lastPetrol, held)
+    type('kwh', '20')
+    release()
+    await waitFor(() => expect(mockedApiGet.mock.calls.some(([url]) => String(url).includes('/fuel'))).toBe(true))
+
+    const body = await sent()
+    expect([body.octane, body.octane_scale]).toEqual([null, null])
+  })
+
+  it('an octane typed before the kWh goes with the petrol', async () => {
+    await open(plugInWithPetrol)
+    type('octane', '91')
+    type('kwh', '20')
+
+    const body = await sent()
+    expect([body.fuel_type_used, body.octane]).toEqual(['electric', null])
+  })
+
+  it("a hidden octane that's out of range doesn't block the charge", async () => {
+    await open(plugInWithPetrol)
+    type('octane', '999')
+    type('kwh', '20')
+
+    const body = await sent()
+    expect([body.fuel_type_used, body.octane]).toEqual(['electric', null])
+  })
+
+  it('clearing the litres and typing them again keeps the octane', async () => {
+    await open(rangeExtender, lastPetrol)
+    type('liters', '30')
+    await waitFor(() => expect((control('octane') as HTMLInputElement).value).toBe('95'))
+    type('liters', '')
+    await waitFor(() => expect(selected()).toBe('electric'))
+    type('liters', '30')
+
+    await waitFor(() => expect((control('octane') as HTMLInputElement | null)?.value).toBe('95'))
+    const body = await sent()
+    expect([body.fuel_type_used, body.octane, body.octane_scale]).toEqual(['gasoline', 95, 'RON'])
+  })
+
+  it('a ticked missed fill-up keeps the octane box while kWh is typed', async () => {
+    await open(plugInWithPetrol)
+    type('octane', '91')
+    fireEvent.click(control('missed_fillup')!)
+    type('kwh', '5')
+
+    expect((control('octane') as HTMLInputElement | null)?.value).toBe('91')
+  })
+
+  it('a cleared amount goes back to the car’s own fuel', async () => {
+    await open(rangeExtender)
+    type('liters', '30')
+    await waitFor(() => expect(selected()).toBe('gasoline'))
+    type('liters', '')
+
+    await waitFor(() => expect(selected()).toBe('electric'))
+  })
+
+  it('a fuel picked by hand stands', async () => {
+    await open(rangeExtender)
+    type('liters', '30')
+    fireEvent.change(control('fuel_type_used')!, { target: { value: 'electric' } })
+    type('liters', '35')
+
+    expect((await sent()).fuel_type_used).toBe('electric')
+  })
+
+  it("a receipt's fuel stands", async () => {
+    mockFuelGets(rangeExtender)
+    mockedApiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: String(url).includes('parse-receipt') ? { draft: { fuel_type_used: 'electric', liters: 30, cost: 50 }, source: 'llm' } : {} })
+    )
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('receipt_text')).not.toBeNull())
+    type('receipt_text', 'a receipt')
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'fuel.receiptDraftAccept' }))
+    await waitFor(() => expect(control('kwh')).not.toBeNull())
+    type('date', '2026-03-01')
+    type('odometer_km', '72420')
+
+    expect((await sent()).fuel_type_used).toBe('electric')
+  })
+
+  it('a flex-fuel car keeps its pick', async () => {
+    mockFuelGets(mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'e85' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('fuel_type_used')).not.toBeNull())
+    fireEvent.change(control('fuel_type_used')!, { target: { value: 'e85' } })
+    fillReadingAndAmount()
+
+    expect((await sent()).fuel_type_used).toBe('e85')
+  })
+
+  it("a second fuel the app doesn't know leaves the fuel alone", async () => {
+    await open(mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'kerosene' }))
+    type('liters', '30')
+
+    expect((await sent()).fuel_type_used).toBe('electric')
+  })
+
+  it("a plain hybrid that lists electric doesn't follow the kWh", async () => {
+    await open(mockVehicle({ fuel_type: 'hybrid', fuel_type_secondary: 'electric' }))
+    type('kwh', '5')
+
+    expect((await sent()).fuel_type_used).toBe('hybrid')
+  })
+
+  it('a petrol car whose vehicle GET failed still sends its octane', async () => {
+    mockFuelGets(new Error('offline'), lastPetrol)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+    fillReadingAndAmount()
+    await waitFor(() => expect(mockedApiGet.mock.calls.some(([url]) => String(url).includes('/fuel'))).toBe(true))
+
+    const body = await sent()
+    expect([body.octane, body.octane_scale]).toEqual([95, 'RON'])
+  })
+
+  describe('an edit', () => {
+    const edit = async (stored: Record<string, unknown>, vehicle: TestVehicle): Promise<Record<string, unknown>> => {
+      mockFuelGets(vehicle)
+      render(<FuelRecordForm {...DEFAULT_PROPS} record={{ id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, is_full_tank: true, ...stored } as never} />)
+      await waitFor(() => expect(control('kwh')).not.toBeNull())
+      type('notes', 'checked')
+      fireEvent.submit(drawerForm())
+      await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
+      return mockedApiPut.mock.calls[0][1]
+    }
+
+    it("doesn't follow the amount", async () => {
+      expect((await edit({ liters: '30.000', fuel_type_used: 'electric' }, rangeExtender)).fuel_type_used).toBe('electric')
+    })
+
+    it('keeps a stored grade its box hides', async () => {
+      expect((await edit({ kwh: '20.000', fuel_type_used: 'electric', octane: 95 }, plugInWithPetrol)).octane).toBe(95)
+    })
+  })
+})
