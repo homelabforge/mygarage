@@ -205,6 +205,7 @@ READING_AND_AMOUNT_FIELDS = frozenset(
         "tank_size_kg",
         "tank_quantity",
         "missed_fillup",
+        "is_full_tank",
     }
 )
 
@@ -212,7 +213,7 @@ READING_AND_AMOUNT_FIELDS = frozenset(
 # The fill-up rule's words. The form's banner shows them as is, so plain words
 # only; an update's merged record gets the same ones from fuel_service.
 FILL_UP_NEEDS_READING = (
-    "A fill-up needs an odometer reading, or engine hours on a vehicle tracked by hours"
+    "A full tank needs an odometer reading, or engine hours on a vehicle tracked by hours"
 )
 FILL_UP_NEEDS_AMOUNT = "A fill-up needs an amount, unless it's marked as missed"
 
@@ -227,8 +228,9 @@ def check_reading_and_amount(
     tank_size_kg: object,
     tank_quantity: object,
     missed_fillup: bool,
+    is_full_tank: bool,
 ) -> None:
-    """Raise ValueError for a fill-up with no reading or no fuel amount.
+    """Raise ValueError for a full tank with no reading or a fill-up with no amount.
 
     Create's rule, shared so an update can hold the merged record to it
     (see `FuelRecordCreate._require_odometer_and_fuel_amount` for the why).
@@ -239,7 +241,8 @@ def check_reading_and_amount(
     is_tank_refill = has_propane_amount and liters is None and kwh is None and not missed_fillup
 
     has_reading = odometer_km is not None or engine_hours is not None
-    if not has_reading and not is_tank_refill:
+    # A partial can go without one: economy folds it into the next full tank by date (#337).
+    if not has_reading and not is_tank_refill and is_full_tank:
         raise ValueError(FILL_UP_NEEDS_READING)
 
     if missed_fillup:
@@ -531,10 +534,12 @@ class FuelRecordCreate(FuelRecordBase):
         (curl, mobile app, importer) could write empty records.
 
         Rule:
-          - A reading is required: ``odometer_km``, or ``engine_hours`` for
-            a vehicle tracked by hours (the fuel form hides Mileage for one,
-            so every save it made was a 422). EXCEPT on a propane tank
-            refill (see ``is_tank_refill`` below).
+          - A full tank needs a reading: ``odometer_km``, or ``engine_hours``
+            for a vehicle tracked by hours (the fuel form hides Mileage for
+            one, so every save it made was a 422). EXCEPT on a propane tank
+            refill (see ``is_tank_refill`` below). A partial can go without
+            one (#337): economy counts it toward the next full tank by date,
+            and a CSV of receipts often has no odometer for a top-up.
           - At least one of ``liters``, ``propane_liters``, ``kwh``, or
             the propane ``tank_size_kg`` + ``tank_quantity`` pair is
             required, EXCEPT when ``missed_fillup=True``; that's the
@@ -560,6 +565,7 @@ class FuelRecordCreate(FuelRecordBase):
             tank_size_kg=self.tank_size_kg,
             tank_quantity=self.tank_quantity,
             missed_fillup=self.missed_fillup,
+            is_full_tank=self.is_full_tank,
         )
         return self
 
