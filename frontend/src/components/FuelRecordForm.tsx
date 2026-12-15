@@ -1032,6 +1032,32 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
 
+  // The economy reads a missed fill-up by its fuel type, so a vehicle that takes both
+  // litres and kWh asks which one was missed instead of keeping the vehicle's own fuel (#337).
+  const takesBoth = showGallons && showKwh
+  const missed = watch('missed_fillup')
+  // Read the way the server does: only a stored "electric" is a charge, so a record with no fuel type is a fill-up.
+  const loggingCharge = takesBoth ? watch('fuel_type_used') === 'electric' : !!isElectric
+  const liquidFuel = [vehicleFuelType, vehicleFuelTypeSecondary].find(
+    (fuel) => isFuelType(fuel) && !fuel.includes('electric'),
+  ) as FuelRecordFormData['fuel_type_used']
+  // The fuel a missed charge replaced, put back if it's unticked.
+  const fuelBeforeChargeRef = useRef<FuelRecordFormData['fuel_type_used']>(undefined)
+  const markMissed = (checked: boolean, kind: 'fuel' | 'charge'): void => {
+    setValue('missed_fillup', checked, { shouldDirty: true })
+    clearErrors('price_basis')
+    if (kind === 'charge' && checked) {
+      if (!loggingCharge) fuelBeforeChargeRef.current = getValues('fuel_type_used')
+      setValue('fuel_type_used', 'electric', { shouldDirty: true })
+    } else if (kind === 'charge') {
+      if (fuelBeforeChargeRef.current) setValue('fuel_type_used', fuelBeforeChargeRef.current, { shouldDirty: true })
+      fuelBeforeChargeRef.current = undefined
+    } else if (checked && loggingCharge && liquidFuel) {
+      setValue('fuel_type_used', liquidFuel, { shouldDirty: true })
+      fuelBeforeChargeRef.current = undefined
+    }
+  }
+
   // Once the vehicle loads, those early edits play out as they would have after it, and a
   // cost typed after the last one that totals stays.
   useEffect(() => {
@@ -1097,7 +1123,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const propane = shownAmount(true, data.propane_liters)
       if (!data.missed_fillup && litres === undefined && kwh === undefined && propane === undefined) {
         // Names the box the user has to check, which reads differently on an EV.
-        setError(t('fuel.needsAmount', { missed: isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
+        setError(t('fuel.needsAmount', { missed: loggingCharge ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
       }
       // A basis whose own box is empty would price the other amount, so say so under the basis.
@@ -1833,7 +1859,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             {showFullTankCheckbox && (
               <Checkbox id="is_full_tank" label={t('fuel.fullTankFillup')} {...register('is_full_tank')} disabled={isSubmitting} />
             )}
-            <Checkbox id="missed_fillup" label={isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup')} {...register('missed_fillup')} disabled={isSubmitting} />
+            {takesBoth ? (
+              <>
+                <Checkbox id="missed_fillup" label={t('fuel.missedFillup')} checked={!!missed && !loggingCharge} onChange={(e) => markMissed(e.target.checked, 'fuel')} disabled={isSubmitting} />
+                <Checkbox id="missed_charge" label={t('fuel.missedChargingSession')} checked={!!missed && loggingCharge} onChange={(e) => markMissed(e.target.checked, 'charge')} disabled={isSubmitting} />
+              </>
+            ) : (
+              <Checkbox id="missed_fillup" label={isElectric ? t('fuel.missedChargingSession') : t('fuel.missedFillup')} {...register('missed_fillup')} disabled={isSubmitting} />
+            )}
           </div>
 
           {showHaulingCheckbox && (

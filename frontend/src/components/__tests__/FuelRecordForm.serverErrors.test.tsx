@@ -298,6 +298,114 @@ describe('FuelRecordForm: the volume a bound quotes is one the form sends', () =
 
 // The server's fill-up rule, said before a new record is sent. Mutant: drop
 // the check in onSubmit and the save goes out (and comes back as a 422).
+// #337 (Fable F-1): the economy reads a missed fill-up by its fuel type, so on a
+// vehicle that takes both litres and kWh the user says which one they missed.
+// The form used to stamp the vehicle's own fuel, so a range-extender EV could
+// only mark a missed charge and a plug-in hybrid only a missed fill-up.
+describe('FuelRecordForm: a missed fill-up says which energy it missed', () => {
+  const rangeExtender = mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'gasoline' })
+  const plugInWithPetrol = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric' })
+  const open = async (vehicle: TestVehicle): Promise<void> => {
+    mockGets(vehicle)
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    await waitFor(() => expect(control('kwh')).not.toBeNull())
+    fireEvent.change(control('date')!, { target: { value: '2026-03-01' } })
+    fireEvent.change(control('odometer_km')!, { target: { value: '72420' } })
+  }
+  const sent = async (): Promise<Record<string, unknown>> => {
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost.mock.calls.some((c) => String(c[0]).endsWith('/fuel'))).toBe(true))
+    return mockedApiPost.mock.calls.find((c) => String(c[0]).endsWith('/fuel'))![1]
+  }
+
+  it('marks a missed petrol fill-up on a range-extender EV as petrol', async () => {
+    await open(rangeExtender)
+    fireEvent.click(control('missed_fillup')!)
+
+    const body = await sent()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([true, 'gasoline'])
+  })
+
+  it('marks a missed charge on a range-extender EV as electric', async () => {
+    await open(rangeExtender)
+    fireEvent.click(control('missed_charge')!)
+
+    const body = await sent()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([true, 'electric'])
+  })
+
+  it('marks a missed charge on a plug-in hybrid with no second fuel', async () => {
+    await open(mockVehicle({ fuel_type: 'plugin_hybrid' }))
+    fireEvent.click(control('missed_charge')!)
+
+    const body = await sent()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([true, 'electric'])
+  })
+
+  it('switching from the charge to the fill-up puts the petrol back', async () => {
+    await open(plugInWithPetrol)
+    fireEvent.click(control('missed_charge')!)
+    fireEvent.click(control('missed_fillup')!)
+
+    expect(control('missed_charge')!.checked).toBe(false)
+    const body = await sent()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([true, 'gasoline'])
+  })
+
+  it('unticking the charge puts the fuel back', async () => {
+    await open(plugInWithPetrol)
+    fireEvent.click(control('missed_charge')!)
+    fireEvent.click(control('missed_charge')!)
+    fireEvent.change(control('liters')!, { target: { value: '30' } })
+
+    const body = await sent()
+    expect([body.missed_fillup, body.fuel_type_used]).toEqual([false, 'gasoline'])
+  })
+
+  it('keeps the one box on a vehicle with one kind of energy', async () => {
+    mockGets(mockVehicle({ fuel_type: 'gasoline' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('liters')).not.toBeNull())
+    expect(control('missed_fillup')).not.toBeNull()
+    expect(control('missed_charge')).toBeNull()
+    cleanup()
+
+    mockGets(mockVehicle({ fuel_type: 'electric' }))
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(control('kwh')).not.toBeNull())
+    expect(control('missed_fillup')).not.toBeNull()
+    expect(control('missed_charge')).toBeNull()
+  })
+
+  it('an edit shows a stored missed charge as one', async () => {
+    mockGets(rangeExtender)
+    const stored = {
+      id: 9,
+      vin: DEFAULT_PROPS.vin,
+      date: '2026-01-05',
+      odometer_km: 72420,
+      missed_fillup: true,
+      fuel_type_used: 'electric',
+    }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(control('missed_charge')).not.toBeNull())
+
+    expect(control('missed_charge')!.checked).toBe(true)
+    expect(control('missed_fillup')!.checked).toBe(false)
+  })
+
+  it('an edit shows a missed marker with no fuel type as a fill-up, as the server reads it', async () => {
+    mockGets(rangeExtender)
+    const stored = { id: 9, vin: DEFAULT_PROPS.vin, date: '2026-01-05', odometer_km: 72420, missed_fillup: true }
+    render(<FuelRecordForm {...DEFAULT_PROPS} record={stored as never} />)
+    await waitFor(() => expect(control('missed_charge')).not.toBeNull())
+
+    expect(control('missed_fillup')!.checked).toBe(true)
+    expect(control('missed_charge')!.checked).toBe(false)
+  })
+})
+
 describe('FuelRecordForm: a new fill-up needs a reading and an amount', () => {
   const open = async (vehicle: TestVehicle = mockVehicle()): Promise<void> => {
     mockGets(vehicle)
