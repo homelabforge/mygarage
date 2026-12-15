@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import FuelRecordForm from '../FuelRecordForm'
+import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 import type { Vehicle } from '../../types/vehicle'
 
 const drawerForm = (): HTMLFormElement =>
@@ -380,6 +381,37 @@ describe('FuelRecordForm — EN 16942 fuel grade from the country profile (#211)
     const body = mockedApiPut.mock.calls.at(-1)?.[1] as Record<string, unknown>
     expect(body.fuel_grade).toBe('XTL')
     expect(body.diesel_grade).toBeNull()
+  })
+
+  it("a new French diesel fill-up doesn't send the last one's US grade its box hides", async () => {
+    profileState.country = 'FR'
+    profileState.profile = FR_PROFILE
+    mockGets(mockVehicle({ fuel_type: 'diesel' }), [{ id: 9, octane: null, diesel_grade: 'offroad' }])
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(presetSelect()).toBeInTheDocument())
+    // The prefill's own promise: its callback was queued first, so it has run once this resolves.
+    const list = mockedApiGet.mock.results[mockedApiGet.mock.calls.findIndex(([url]) => String(url).endsWith('/fuel'))]
+    await act(async () => { await list.value })
+    expect(gradeSelect()).not.toBeInTheDocument()
+
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
+    const body = mockedApiPost.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect(body.diesel_grade).toBeNull()
+  })
+
+  it("without a country a new fill-up doesn't send the last one's label", async () => {
+    mockGets(mockVehicle({ fuel_type: 'gasoline' }), [{ id: 9, octane: 95, fuel_grade: 'E10' }])
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(octaneInput()?.value).toBe('95'))
+    expect(labelSelect()).not.toBeInTheDocument()
+
+    fillReadingAndAmount()
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalled())
+    const body = mockedApiPost.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect([body.octane, body.fuel_grade]).toEqual([95, null])
   })
 
   it('a profile without pump names shows the plain EN 16942 select for the fuel type', async () => {

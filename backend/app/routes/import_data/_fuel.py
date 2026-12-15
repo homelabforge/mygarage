@@ -60,6 +60,7 @@ from app.schemas.fuel import (
     _validate_octane_scale,
 )
 from app.utils.csv_units import MASS, PRICE_PER_VOLUME, CsvUnitContext
+from app.utils.fill_fuel_type import settled_fuel_type
 from app.utils.odometer_tolerance import LITRE_STEP
 
 logger = logging.getLogger(__name__)
@@ -221,11 +222,14 @@ def _fuel_record_from_json(
     odometer_km: Decimal | None,
     liters: Decimal | None,
     price_per_unit: Decimal | None,
+    settle_for: tuple[str | None, str | None] | None = None,
 ) -> FuelRecord:
     """A JSON fuel row as an unsaved record, the API's rules re-applied (R2).
 
     `odometer_km`, `liters` and `price_per_unit` arrive converted from a legacy
-    file. The station and driver links are left for the caller to set once this
+    file. `settle_for` is the vehicle's two fuels when the file predates JSON
+    v10: its label is relabelled the way migration 171 relabelled stored rows.
+    The station and driver links are left for the caller to set once this
     instance has confirmed them (R6).
     """
     filled_at = _local_datetime(row.get("filled_at"), "filled_at")
@@ -279,6 +283,18 @@ def _fuel_record_from_json(
             raw_fuel_type,
         )
         normalized_fuel_type = FuelTypeEnum.OTHER
+    fuel_type_used = normalized_fuel_type.value if normalized_fuel_type is not None else None
+    if settle_for is not None:
+        fuel_type_used = settled_fuel_type(
+            fuel_type_used,
+            liters=liters,
+            kwh=kwh,
+            propane_liters=propane_liters,
+            tank_size_kg=tank_size_kg,
+            tank_quantity=tank_quantity,
+            fuel_type=settle_for[0],
+            secondary=settle_for[1],
+        )
 
     # #164: direct ORM construction bypasses Pydantic, so the shared
     # validators run here per row (R1-M2). _coerce_octane rejects a
@@ -312,7 +328,7 @@ def _fuel_record_from_json(
         rebate=rebate,
         price_per_unit=price_per_unit,
         price_basis=price_basis,
-        fuel_type_used=normalized_fuel_type.value if normalized_fuel_type is not None else None,
+        fuel_type_used=fuel_type_used,
         octane=octane,
         octane_scale=octane_scale,
         diesel_grade=_validate_diesel_grade(row.get("diesel_grade")),
@@ -419,6 +435,39 @@ def _same_fuel_type(row: Mapping[str, Any], record: FuelRecord) -> Callable[[Any
     if "fuel_type_used" not in row:
         return None
     return lambda stored: _canonical_fuel_type(stored.fuel_type_used) == record.fuel_type_used
+
+
+def _same_settled_fuel_type(
+    row: Mapping[str, Any], fuels: tuple[str | None, str | None]
+) -> Callable[[Any], bool] | None:
+    """The fuel type compared for an old file on a plug-in, both labels settled on the stored row.
+
+    The file's label was the car's fuel, and a v8 row has no kWh to settle it
+    by, so it's settled on the amounts of the stored row it might be: the same
+    fill-up has the same amounts. The stored label is settled the same way, so
+    a row migration 171 relabelled, and one it never saw, compare alike. A
+    missed fill-up and a missed charge have no amounts and keep their labels.
+    """
+    if "fuel_type_used" not in row:
+        return None
+    label = _canonical_fuel_type(row.get("fuel_type_used"))
+
+    def same(stored: FuelRecord) -> bool:
+        def settled(value: str | None) -> str | None:
+            return settled_fuel_type(
+                value,
+                liters=stored.liters,
+                kwh=stored.kwh,
+                propane_liters=stored.propane_liters,
+                tank_size_kg=stored.tank_size_kg,
+                tank_quantity=stored.tank_quantity,
+                fuel_type=fuels[0],
+                secondary=fuels[1],
+            )
+
+        return settled(label) == settled(_canonical_fuel_type(stored.fuel_type_used))
+
+    return same
 
 
 def _def_record_from_json(

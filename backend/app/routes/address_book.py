@@ -80,10 +80,9 @@ async def _sync_to_vendor(
         # SAVEPOINT was rolled back; parent transaction (address book write) unaffected
 
 
-# The form fills fuel_type_used with the vehicle's own fuel type unless it has
-# a second one, so it often says what the car is, not what it got. These read
-# as the fuel the pump gave. A litre fill tagged electric goes generic, or it
-# would land in the kWh average.
+# A fill's fuel_type_used can still say what the car is, not what it got
+# (a hybrid, or an API or import row). These read as the fuel the pump gave.
+# A litre fill tagged electric goes generic, or it would land in the kWh average.
 _PUMP_FUEL: dict[str, str] = {
     "hybrid": "gasoline",
     "plugin_hybrid": "gasoline",

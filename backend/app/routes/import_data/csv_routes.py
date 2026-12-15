@@ -72,6 +72,7 @@ from app.routes.import_data._matching import (
     _canonical_cell,
     _converted_value_matches,
     _DuplicateMatcher,
+    _label_was_car,
     _matches,
     _money_matches,
     _odometer_matches,
@@ -145,6 +146,7 @@ from app.utils.csv_units import (
 )
 from app.utils.def_sync import ensure_def_capable
 from app.utils.file_validation import validate_csv_upload
+from app.utils.fill_fuel_type import settled_fuel_type
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.odometer_tolerance import KM_STEP, LITRE_STEP
 
@@ -297,7 +299,7 @@ async def import_fuel_csv(
     current_user: User | None = Depends(require_auth),
 ):
     """Import fuel records from CSV file."""
-    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+    vehicle = await get_vehicle_or_403(vin, current_user, db, require_write=True)
 
     # No DEF fill-level column is parsed from fuel CSV rows today, so there
     # is nothing to gate here yet. If one is ever added, gate it the same
@@ -327,6 +329,12 @@ async def import_fuel_csv(
     has_volume = units.column(VOLUME) is not None
     # v8 is the first fuel CSV to write a 0 L fill-up as 0, not a blank cell.
     zero_was_blank = _zero_was_blank(units.version, 8)
+    # A file from before CSV v9 has the car's fuel on its plug-in fill-ups (migration 171).
+    label_fuels = (
+        (vehicle.fuel_type, vehicle.fuel_type_secondary)
+        if _label_was_car(units.version, 9)
+        else None
+    )
     matcher = await _DuplicateMatcher.before_import(db, FuelRecord)
     readings = _ImportReadings()
 
@@ -398,6 +406,20 @@ async def import_fuel_csv(
                     raw_fuel_type,
                 )
                 normalized_fuel_type = FuelTypeEnum.OTHER
+            fuel_type_used = (
+                normalized_fuel_type.value if normalized_fuel_type is not None else None
+            )
+            if label_fuels is not None:
+                fuel_type_used = settled_fuel_type(
+                    fuel_type_used,
+                    liters=liters,
+                    kwh=kwh,
+                    propane_liters=propane_liters,
+                    tank_size_kg=tank_size_kg,
+                    tank_quantity=tank_quantity,
+                    fuel_type=label_fuels[0],
+                    secondary=label_fuels[1],
+                )
 
             # #164 — octane + diesel grade (v7 columns; absent/blank = NULL).
             # The constructor below bypasses Pydantic, so the shared schema
@@ -565,9 +587,7 @@ async def import_fuel_csv(
                 is_full_tank=is_full_tank,
                 missed_fillup=missed_fillup,
                 notes=notes,
-                fuel_type_used=(
-                    normalized_fuel_type.value if normalized_fuel_type is not None else None
-                ),
+                fuel_type_used=fuel_type_used,
                 octane=octane,
                 octane_scale=octane_scale,
                 diesel_grade=diesel_grade,

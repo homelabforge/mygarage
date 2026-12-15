@@ -135,8 +135,13 @@ limiter = Limiter(key_func=get_remote_address)
 #   `warranty` (places in the file's lists), plus a recall's `resolved_via`
 #   (migration 158) ride JSON "9" without a bump. An older file imports with
 #   no links. The CSV doesn't carry them (D15).
-CSV_SCHEMA_VERSION = "8"
-JSON_SCHEMA_VERSION = "9"
+# - CSV "9" / JSON "10": same shape. A fill-up's fuel type says what was
+#   pumped from here on: up to CSV "8" / JSON "9" the form put the car's own
+#   fuel on every new fill-up, so a plug-in's petrol could read electric. An
+#   older file's plug-in fill-ups are relabelled on import the way migration
+#   171 relabelled the stored ones; a newer file restores as written.
+CSV_SCHEMA_VERSION = "9"
+JSON_SCHEMA_VERSION = "10"
 EXPORT_UNITS = "metric"
 
 
