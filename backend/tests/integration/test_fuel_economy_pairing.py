@@ -26,6 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from sqlalchemy import not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
@@ -36,6 +37,8 @@ from app.services.fuel_service import (
     calculate_l_per_100km,
     compute_full_tank_economy,
     economy_periods,
+    is_non_liquid_fill,
+    non_liquid_fill_clause,
 )
 from app.services.widget_aggregation import WidgetAggregationService
 
@@ -543,3 +546,156 @@ async def test_widget_recent_skips_an_impossible_tank(
     recent, average = await WidgetAggregationService(db_session)._consumption_l100km(vin)
     assert recent == Decimal("5.5556")
     assert average == Decimal("6.00")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_widget_consumption_counts_a_partial_with_no_odometer(
+    db_session: AsyncSession, own_vehicle: Vehicle
+) -> None:
+    """#337: the reporter's partial has no odometer, so the old window, picked
+    and loaded by odometer, never saw it."""
+    vin = own_vehicle.vin
+    db_session.add_all(
+        [
+            FuelRecord(
+                vin=vin,
+                date=date(2026, 1, 1),
+                odometer_km=Decimal("10000"),
+                liters=Decimal("40"),
+                is_full_tank=True,
+            ),
+            FuelRecord(
+                vin=vin, date=date(2026, 1, 10), liters=Decimal("26.23"), is_full_tank=False
+            ),
+            FuelRecord(
+                vin=vin,
+                date=date(2026, 1, 20),
+                odometer_km=Decimal("10739"),
+                liters=Decimal("31.81"),
+                is_full_tank=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    recent, average = await WidgetAggregationService(db_session)._consumption_l100km(vin)
+
+    assert (recent, average) == (Decimal("7.8539"), Decimal("7.8539"))
+
+
+def _thirteen_tanks(vin: str, typo_before_the_window: bool) -> list[FuelRecord]:
+    """13 full tanks 500 km and 10 days apart at 40 L. Each of the last 4 has a
+    10 L partial with no odometer, the 3rd-newest a bottle refill and the
+    2nd-newest a charge, both with an odometer and Full Tank ticked."""
+    start = date(2026, 1, 1)
+    records = []
+    for i in range(13):
+        day = start + timedelta(days=10 * i)
+        if typo_before_the_window and i == 1:
+            day = date(2033, 1, 1)
+        records.append(
+            FuelRecord(
+                vin=vin,
+                date=day,
+                odometer_km=Decimal(10000 + 500 * i),
+                liters=Decimal("40"),
+                is_full_tank=True,
+            )
+        )
+    for i in (9, 10, 11, 12):
+        records.append(
+            FuelRecord(
+                vin=vin,
+                date=start + timedelta(days=10 * i - 5),
+                liters=Decimal("10"),
+                is_full_tank=False,
+            )
+        )
+    records.append(
+        FuelRecord(
+            vin=vin,
+            date=start + timedelta(days=10 * 10 - 3),
+            odometer_km=Decimal(10000 + 500 * 10 - 250),
+            propane_liters=Decimal("20"),
+            is_full_tank=True,
+        )
+    )
+    records.append(
+        FuelRecord(
+            vin=vin,
+            date=start + timedelta(days=10 * 11 - 3),
+            odometer_km=Decimal(10000 + 500 * 11 - 250),
+            kwh=Decimal("12"),
+            is_full_tank=True,
+        )
+    )
+    return records
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typo", [False, True], ids=["clean", "typo-before-the-window"])
+async def test_widget_window_matches_the_full_history(
+    db_session: AsyncSession, own_vehicle: Vehicle, typo: bool
+) -> None:
+    """The widget only loads its last 11 tanks. It has to give what the whole
+    history gives, a bottle refill or a charge can't take a tank's slot, and a
+    misdated tank before the window changes nothing."""
+    vin = own_vehicle.vin
+    records = _thirteen_tanks(vin, typo)
+    db_session.add_all(records)
+    await db_session.commit()
+
+    recent, average = await WidgetAggregationService(db_session)._consumption_l100km(vin)
+
+    tail = [p for p in economy_periods(records) if not p.towing and p.plausible]
+    assert average == average_l_per_100km(tail[-10:])
+    assert recent == average_l_per_100km(tail[-3:])
+    # 6 tanks at 40 L and 4 at 50 L over 5000 km; the last 3 are the 50 L ones.
+    assert (recent, average) == (Decimal("10.00"), Decimal("8.80"))
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_non_liquid_fill_clause_matches_the_predicate(
+    db_session: AsyncSession, own_vehicle: Vehicle
+) -> None:
+    """The widget picks its tanks in SQL, so the clause has to agree with
+    is_non_liquid_fill on every shape. Only the negated select sees a NULL."""
+    vin = own_vehicle.vin
+    shapes: list[dict[str, Any]] = [
+        {"propane_liters": Decimal("20")},
+        {"tank_size_kg": Decimal("9.072"), "tank_quantity": 1},
+        {"tank_size_kg": Decimal("0"), "tank_quantity": 1},
+        {"kwh": Decimal("12")},
+        {"kwh": Decimal("0")},
+        {"liters": Decimal("0"), "kwh": Decimal("12")},
+        {"soc_end_pct": Decimal("90")},
+        {"charge_location": "home"},
+        {"fuel_type_used": "electric", "missed_fillup": True},
+        {"liters": Decimal("40")},
+        {"liters": Decimal("40"), "kwh": Decimal("12")},
+        {"liters": Decimal("40"), "fuel_type_used": "electric"},
+        {"missed_fillup": True},
+        {"liters": Decimal("40"), "propane_liters": Decimal("20")},
+        {"propane_liters": Decimal("0")},
+        {"liters": Decimal("0")},
+    ]
+    rows = [
+        FuelRecord(vin=vin, date=date(2026, 1, 1 + i), is_full_tank=True, **shape)
+        for i, shape in enumerate(shapes)
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    async def ids(clause: Any) -> set[int]:
+        result = await db_session.execute(
+            select(FuelRecord.id).where(FuelRecord.vin == vin).where(clause)
+        )
+        return set(result.scalars().all())
+
+    non_liquid = {r.id for r in rows if is_non_liquid_fill(r)}
+    assert len(non_liquid) == 9
+    assert await ids(non_liquid_fill_clause()) == non_liquid
+    assert await ids(not_(non_liquid_fill_clause())) == {r.id for r in rows} - non_liquid

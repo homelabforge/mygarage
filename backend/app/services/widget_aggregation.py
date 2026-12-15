@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date as date_type
 from decimal import Decimal
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -47,6 +47,7 @@ from app.services.fuel_service import (
     average_l_per_100km,
     calculate_average_hours_economy,
     economy_periods,
+    non_liquid_fill_clause,
 )
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.reminder_service import classify_pending_reminders, get_current_hours
@@ -552,7 +553,18 @@ class WidgetAggregationService:
         AVERAGE_MPG_WINDOW, to anchor the oldest) fix the span, and only the
         fill-ups inside it are loaded. Chosen by odometer, the axis the tanks
         are scored on, so a misdated fill-up can neither drop the newest tank
-        nor stretch the span over the whole history.
+        nor stretch the span over the whole history. Bottle refills and
+        charges can't take a slot: they never close a tank (#337).
+
+        Three queries: the span's ends, the fill-ups inside it, and the ones
+        with no odometer dated from the span's oldest fill-up on, which
+        economy_periods places by date (#337). On consistently dated data that
+        date bound gives exactly what the full history gives. A misdated tank
+        inside the window can move it, the same limit the placement has
+        everywhere: the window's oldest tank typo'd into the past pulls every
+        older reading-less fill-up into the window's first tank, and typo'd
+        into the future it leaves some of that tank's out. The fuel tab is
+        right either way, and the window itself is still picked by odometer.
         """
         span_ends = [
             km
@@ -563,6 +575,7 @@ class WidgetAggregationService:
                         FuelRecord.vin == vin,
                         FuelRecord.is_full_tank.is_(True),
                         FuelRecord.odometer_km.is_not(None),
+                        not_(non_liquid_fill_clause()),
                     )
                     .order_by(FuelRecord.odometer_km.desc(), FuelRecord.id.desc())
                     .limit(AVERAGE_MPG_WINDOW + 1)
@@ -594,8 +607,23 @@ class WidgetAggregationService:
             .scalars()
             .all()
         )
+        readingless = list(
+            (
+                await self.db.execute(
+                    select(FuelRecord).where(
+                        FuelRecord.vin == vin,
+                        FuelRecord.odometer_km.is_(None),
+                        FuelRecord.date >= min(record.date for record in span),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         ordinary = [
-            period for period in economy_periods(span) if not period.towing and period.plausible
+            period
+            for period in economy_periods(span + readingless)
+            if not period.towing and period.plausible
         ]
         return (
             average_l_per_100km(ordinary[-RECENT_MPG_WINDOW:]),
