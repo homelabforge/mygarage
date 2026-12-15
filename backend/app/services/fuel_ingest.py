@@ -202,7 +202,9 @@ async def create_fuel_record(
     await lock_vehicle_for_write(db, vehicle.vin)
     fill_date = payload.date or household_today()
     price_basis = payload.price_basis
-    if price_basis is None and payload.kwh is not None:
+    # kWh is a charge unless it's a 0 beside litres: a petrol fill from a sender that fills every field.
+    charge = payload.kwh is not None and (payload.kwh > 0 or not payload.liters)
+    if price_basis is None and charge:
         price_basis = "per_kwh"
     elif price_basis is None and payload.liters is not None:
         price_basis = "per_volume"
@@ -223,9 +225,7 @@ async def create_fuel_record(
         charge_level=payload.charge_level,
         charge_location=payload.charge_location,
         battery_soh_pct=payload.battery_soh_pct,
-        # kWh with no litres is a charge; a 0 kWh beside litres isn't (migration 171 relabels that).
-        fuel_type_used=payload.fuel_type_used
-        or ("electric" if payload.kwh is not None and not payload.liters else None),
+        fuel_type_used=payload.fuel_type_used or ("electric" if charge else None),
         octane=payload.octane,
         diesel_grade=payload.diesel_grade,
         fuel_grade=payload.fuel_grade,

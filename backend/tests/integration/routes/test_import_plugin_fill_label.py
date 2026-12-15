@@ -21,7 +21,9 @@ from app.models import FuelRecord, Vehicle
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def _rex(db_session: AsyncSession, owner_id: Any, vin: str) -> str:
+async def _car(
+    db_session: AsyncSession, owner_id: Any, vin: str, fuel_type: str, secondary: str | None
+) -> str:
     db_session.add(
         Vehicle(
             vin=vin,
@@ -30,13 +32,32 @@ async def _rex(db_session: AsyncSession, owner_id: Any, vin: str) -> str:
             vehicle_type="Car",
             year=2019,
             make="Test",
-            model="REx",
-            fuel_type="electric",
-            fuel_type_secondary="gasoline",
+            model="Plug",
+            fuel_type=fuel_type,
+            fuel_type_secondary=secondary,
         )
     )
     await db_session.commit()
     return vin
+
+
+async def _rex(db_session: AsyncSession, owner_id: Any, vin: str) -> str:
+    return await _car(db_session, owner_id, vin, "electric", "gasoline")
+
+
+async def _charge(db_session: AsyncSession, vin: str, label: str) -> None:
+    db_session.add(
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 9, 2),
+            odometer_km=Decimal("5100"),
+            kwh=Decimal("20.000"),
+            cost=Decimal("6.00"),
+            is_full_tank=False,
+            fuel_type_used=label,
+        )
+    )
+    await db_session.commit()
 
 
 async def _petrol_tagged_electric(db_session: AsyncSession, vin: str) -> None:
@@ -94,8 +115,30 @@ async def _json_export(client: AsyncClient, headers: dict, vin: str, version: st
     return {
         "export_version": version,
         "units": exported["units"],
+        "vehicle": exported["vehicle"],
         "fuel_records": exported["fuel_records"],
     }
+
+
+# What a JSON v8 fuel row carried: no kWh, no vehicle fuels.
+_V8_FUEL_KEYS = frozenset(
+    {
+        "date",
+        "odometer_km",
+        "liters",
+        "price_per_unit",
+        "price_basis",
+        "rebate",
+        "cost",
+        "is_full_tank",
+        "missed_fillup",
+        "is_hauling",
+        "fuel_type_used",
+        "octane",
+        "diesel_grade",
+        "notes",
+    }
+)
 
 
 async def _csv_export(client: AsyncClient, headers: dict, vin: str, version: str) -> str:
@@ -169,3 +212,58 @@ async def test_a_current_csv_export_keeps_a_deliberate_electric(
 
     assert await _post_csv(client, auth_headers, target, current) == (1, 0)
     assert await _labels(db_session, target) == ["electric"]
+
+
+async def test_an_old_json_charge_with_no_kwh_is_still_a_duplicate(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+):
+    vin = await _car(db_session, test_user["id"], "PLUGLBLJSONV8CHG1", "gasoline", "electric")
+    await _charge(db_session, vin, "gasoline")
+    exported = await _json_export(client, auth_headers, vin, "8")
+    v8 = {
+        "export_version": "8",
+        "units": exported["units"],
+        "vehicle": {"vin": vin},
+        "fuel_records": [
+            {key: value for key, value in row.items() if key in _V8_FUEL_KEYS}
+            for row in exported["fuel_records"]
+        ],
+    }
+    # What migration 171 does to the stored charge.
+    await db_session.execute(
+        update(FuelRecord).where(FuelRecord.vin == vin).values(fuel_type_used="electric")
+    )
+    await db_session.commit()
+
+    assert await _post_json(client, auth_headers, vin, v8) == (0, 1)
+    assert await _labels(db_session, vin) == ["electric"]
+
+
+async def test_a_car_made_a_plug_in_later_still_matches_its_old_backup(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+):
+    vin = await _car(db_session, test_user["id"], "PLUGLBLJSONHYB001", "hybrid", "electric")
+    await _charge(db_session, vin, "hybrid")
+    old = await _json_export(client, auth_headers, vin, "9")
+    # Migration 171 passed it by as a plain hybrid; the owner fixes the car afterwards.
+    await db_session.execute(
+        update(Vehicle)
+        .where(Vehicle.vin == vin)
+        .values(fuel_type="plugin_hybrid", fuel_type_secondary=None)
+    )
+    await db_session.commit()
+
+    assert await _post_json(client, auth_headers, vin, old) == (0, 1)
+    assert await _labels(db_session, vin) == ["hybrid"]
+
+
+async def test_an_old_backup_settles_by_its_own_car_on_one_set_up_without_a_second_fuel(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+):
+    source = await _rex(db_session, test_user["id"], "PLUGLBLJSONSRC001")
+    await _petrol_tagged_electric(db_session, source)
+    old = await _json_export(client, auth_headers, source, "9")
+    target = await _car(db_session, test_user["id"], "PLUGLBLJSONEV0001", "electric", None)
+
+    assert await _post_json(client, auth_headers, target, old) == (1, 0)
+    assert await _labels(db_session, target) == ["gasoline"]

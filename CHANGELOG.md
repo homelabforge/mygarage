@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A partial marked as a missed fill-up voids its tank's figure instead of being ignored.
 - On a plug-in hybrid or range-extender EV, a missed entry says whether it missed a fill-up or a charge, so it no longer voids or splits the wrong tank.
 - On a plug-in hybrid or range-extender EV, a fill-up's fuel type follows what was filled, and ones saved with the car's fuel are relabelled.
+- A new fill-up saves only the grades on screen, so the last fill-up's octane or fuel label no longer rides along hidden.
 - Comparing two periods counts fill-ups with no cost in their fuel economy.
 - Offline, a page not yet saved on the device says it needs a connection, keeping the nav, and opens by itself once the server answers again. A map or Quick settings' preferences say the same in place and offer a reload once the server answers. They used to show the error screen.
 

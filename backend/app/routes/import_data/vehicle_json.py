@@ -36,6 +36,7 @@ from app.models import (
 from app.models.recall import Recall
 from app.models.supply import Supply, SupplyUsage
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.models.vehicle_dtc import VehicleDTC
 from app.routes.import_data._common import (
     _SERVICE_CATEGORIES,
@@ -161,6 +162,7 @@ from app.utils.csv_units import (
     PRICE_PER_VOLUME,
     VOLUME,
 )
+from app.utils.fill_fuel_type import plug_in_liquid_fuel
 from app.utils.household_time import household_date, household_today
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.maintenance_types import classify
@@ -242,7 +244,7 @@ class _ImportRun:
     skip_duplicates: bool
     is_legacy_v2: bool
     zero_was_null: bool
-    #: The vehicle's two fuels when the file predates JSON v10 (migration 171), else None.
+    #: The plug-in fuels an old file's fill-ups settle against (`_plug_in_fuels`), else None.
     label_fuels: tuple[str | None, str | None] | None
     matcher: _DuplicateMatcher
     readings: _ImportReadings
@@ -273,6 +275,25 @@ class _ImportRun:
         if d is None or not self.is_legacy_v2 or not d.is_finite():
             return d
         return _at_scale(d / UnitConverter.US_GALLONS_TO_LITERS, _COLUMN_SCALE[PRICE_PER_VOLUME])
+
+
+def _plug_in_fuels(vehicle: Vehicle, exported: object) -> tuple[str | None, str | None] | None:
+    """The fuels an old file's fill-ups settle against, or None if neither car plugs in.
+
+    This car's, else the ones the file says its car had (a v9 backup carries them),
+    so a backup restored onto a car set up without its second fuel still gets
+    its petrol back: migration 171 has already run by then.
+    """
+    candidates = [(vehicle.fuel_type, vehicle.fuel_type_secondary)]
+    if isinstance(exported, dict):
+        fuel_type, secondary = exported.get("fuel_type"), exported.get("fuel_type_secondary")
+        candidates.append(
+            (
+                fuel_type if isinstance(fuel_type, str) else None,
+                secondary if isinstance(secondary, str) else None,
+            )
+        )
+    return next((fuels for fuels in candidates if plug_in_liquid_fuel(*fuels) is not None), None)
 
 
 @router.post("/vehicles/{vin}/json")
@@ -333,7 +354,7 @@ async def import_vehicle_json(
     # v9 is the first JSON export to write a 0 L fill-up and a 0.00 fill level as 0.
     zero_was_null = _zero_was_blank(export_version, 9)
     label_fuels = (
-        (vehicle.fuel_type, vehicle.fuel_type_secondary)
+        _plug_in_fuels(vehicle, backup.get("vehicle"))
         if _label_was_car(export_version, 10)
         else None
     )
@@ -964,7 +985,11 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                         last_id=matcher.last_id(FuelRecord),
                         zero_was_null=zero_was_null,
                     ),
-                    same=_same_fuel_type(record_data, record),
+                    # An old file's label on a plug-in is the car's fuel, not the fill's, so it
+                    # can't tell two fill-ups apart, and a v8 row has no kWh to settle it by.
+                    same=None
+                    if run.label_fuels is not None
+                    else _same_fuel_type(record_data, record),
                 )
                 is not None
             ):
