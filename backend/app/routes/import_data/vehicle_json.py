@@ -69,6 +69,7 @@ from app.routes.import_data._fuel import (
     _portable_driver,
     _portable_station,
     _same_fuel_type,
+    _same_settled_fuel_type,
 )
 from app.routes.import_data._insurance import (
     _coverages_from_rows,
@@ -985,9 +986,7 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                         last_id=matcher.last_id(FuelRecord),
                         zero_was_null=zero_was_null,
                     ),
-                    # An old file's label on a plug-in is the car's fuel, not the fill's, so it
-                    # can't tell two fill-ups apart, and a v8 row has no kWh to settle it by.
-                    same=None
+                    same=_same_settled_fuel_type(record_data, run.label_fuels)
                     if run.label_fuels is not None
                     else _same_fuel_type(record_data, record),
                 )

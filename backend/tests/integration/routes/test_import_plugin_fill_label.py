@@ -267,3 +267,42 @@ async def test_an_old_backup_settles_by_its_own_car_on_one_set_up_without_a_seco
 
     assert await _post_json(client, auth_headers, target, old) == (1, 0)
     assert await _labels(db_session, target) == ["gasoline"]
+
+
+async def test_an_old_backups_missed_fill_up_isnt_taken_for_a_missed_charge(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+):
+    vin = await _car(db_session, test_user["id"], "PLUGLBLJSONMISS01", "gasoline", "electric")
+    db_session.add(
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 9, 3),
+            odometer_km=Decimal("5200"),
+            is_full_tank=False,
+            missed_fillup=True,
+            fuel_type_used="gasoline",
+        )
+    )
+    await db_session.commit()
+    old = await _json_export(client, auth_headers, vin, "9")
+    # The car now holds a missed charge on that day and reading instead.
+    await db_session.execute(
+        update(FuelRecord).where(FuelRecord.vin == vin).values(fuel_type_used="electric")
+    )
+    await db_session.commit()
+
+    assert await _post_json(client, auth_headers, vin, old) == (1, 0)
+    assert set(await _labels(db_session, vin)) == {"electric", "gasoline"}
+
+
+async def test_a_csv_with_no_version_keeps_its_labels(
+    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+):
+    vin = await _rex(db_session, test_user["id"], "PLUGLBLCSVNOVER01")
+    body = (
+        "Date,Odometer (km),Liters,Price Per Liter,Total Cost,Full Tank,Fuel Type Used\n"
+        "2026-09-01,5000,30.0,1.70,51.00,True,electric\n"
+    )
+
+    assert await _post_csv(client, auth_headers, vin, body) == (1, 0)
+    assert await _labels(db_session, vin) == ["electric"]

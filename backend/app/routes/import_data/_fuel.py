@@ -437,6 +437,39 @@ def _same_fuel_type(row: Mapping[str, Any], record: FuelRecord) -> Callable[[Any
     return lambda stored: _canonical_fuel_type(stored.fuel_type_used) == record.fuel_type_used
 
 
+def _same_settled_fuel_type(
+    row: Mapping[str, Any], fuels: tuple[str | None, str | None]
+) -> Callable[[Any], bool] | None:
+    """The fuel type compared for an old file on a plug-in, both labels settled on the stored row.
+
+    The file's label was the car's fuel, and a v8 row has no kWh to settle it
+    by, so it's settled on the amounts of the stored row it might be: the same
+    fill-up has the same amounts. The stored label is settled the same way, so
+    a row migration 171 relabelled, and one it never saw, compare alike. A
+    missed fill-up and a missed charge have no amounts and keep their labels.
+    """
+    if "fuel_type_used" not in row:
+        return None
+    label = _canonical_fuel_type(row.get("fuel_type_used"))
+
+    def same(stored: FuelRecord) -> bool:
+        def settled(value: str | None) -> str | None:
+            return settled_fuel_type(
+                value,
+                liters=stored.liters,
+                kwh=stored.kwh,
+                propane_liters=stored.propane_liters,
+                tank_size_kg=stored.tank_size_kg,
+                tank_quantity=stored.tank_quantity,
+                fuel_type=fuels[0],
+                secondary=fuels[1],
+            )
+
+        return settled(label) == settled(_canonical_fuel_type(stored.fuel_type_used))
+
+    return same
+
+
 def _def_record_from_json(
     vin: str,
     date: date_type,
