@@ -9,11 +9,12 @@ import logging
 import os
 import subprocess
 import time
+import unicodedata
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytesseract
 
@@ -46,6 +47,10 @@ TESSERACT_TIMEOUT_SECONDS = 60
 #: app's receipt (white strip on a dark frame) into regions and dropped the
 #: right-hand figures, so receipts are read as one block of text instead.
 SINGLE_COLUMN_CONFIG = "--psm 6"
+#: Below this Tesseract isn't sure of a word. At --psm 6 the Loves heart reads
+#: as a lone "C" at 62, so a lone letter or mark this unsure at a line's edge
+#: is a logo, not text. Real words go lower ("You" 55), so only lone ones go.
+STRAY_MARK_CONFIDENCE = 70
 #: Pages of a scanned PDF that get OCR'd. The declarations (insurer, policy
 #: number, term, a page or so per vehicle) come first; past five it's the
 #: policy wording, and each page costs Tesseract a few seconds.
@@ -77,6 +82,47 @@ class OcrTimeoutError(RuntimeError):
 def tesseract_timed_out(exc: BaseException) -> bool:
     """pytesseract's own timeout, which it raises as a bare RuntimeError."""
     return type(exc) is RuntimeError and str(exc) == "Tesseract process timeout"
+
+
+def _stray_mark(word: str, conf: float) -> bool:
+    """A lone letter or mark (©, ®, ♥) Tesseract isn't sure of. Digits,
+    currency and punctuation are receipt text, so they never count."""
+    if len(word) != 1 or conf >= STRAY_MARK_CONFIDENCE:
+        return False
+    category = unicodedata.category(word)
+    return category.startswith("L") or category == "So"
+
+
+def receipt_text_from_words(data: dict[str, list[Any]]) -> str:
+    """A receipt's lines from Tesseract's words (image_to_data), minus a stray
+    mark at either end of a line, which is a logo, not text. Paragraphs get a
+    blank line between them like image_to_string gives."""
+    lines: dict[tuple[int, int, int], list[tuple[str, float]]] = {}
+    for block, par, line, text, conf in zip(
+        data["block_num"],
+        data["par_num"],
+        data["line_num"],
+        data["text"],
+        data["conf"],
+        strict=True,
+    ):
+        word = str(text).strip()
+        if word:
+            lines.setdefault((block, par, line), []).append((word, conf))
+    out: list[str] = []
+    last_par: tuple[int, int] | None = None
+    for (block, par, _line), words in lines.items():
+        if words and _stray_mark(*words[0]):
+            words.pop(0)
+        if words and _stray_mark(*words[-1]):
+            words.pop()
+        if not words:
+            continue
+        if last_par is not None and (block, par) != last_par:
+            out.append("")
+        last_par = (block, par)
+        out.append(" ".join(word for word, _ in words))
+    return "\n".join(out)
 
 
 def log_missing_tesseract() -> None:
@@ -532,13 +578,22 @@ class DocumentOCRService:
         try:
             # A phone photo is stored sideways with an EXIF turn; Tesseract reads it upright.
             image = await asyncio.to_thread(open_upright, img_bytes, formats)
+            lang = await tesseract_languages()
+            if single_column:
+                # Word by word, so a logo's stray mark can come off its line.
+                words = await asyncio.to_thread(
+                    pytesseract.image_to_data,
+                    image,
+                    lang=lang,
+                    config=SINGLE_COLUMN_CONFIG,
+                    timeout=timeout,
+                    output_type=pytesseract.Output.DICT,
+                )
+                # Output.DICT always gives a dict; the stub types every output kind.
+                return receipt_text_from_words(cast(dict[str, list[Any]], words))
             return str(
                 await asyncio.to_thread(
-                    pytesseract.image_to_string,
-                    image,
-                    lang=await tesseract_languages(),
-                    config=SINGLE_COLUMN_CONFIG if single_column else "",
-                    timeout=timeout,
+                    pytesseract.image_to_string, image, lang=lang, config="", timeout=timeout
                 )
             )
         except PhotoTooLargeError:
