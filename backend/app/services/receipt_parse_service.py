@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -78,7 +79,7 @@ _PROMPT_KEYS = (
     "station_name",
 )
 
-_TEXT_KEYS = ("fuel_type_used", "notes", "station_name")
+_TEXT_KEYS = ("fuel_type_used", "notes")
 
 # Spellings we trust, lowercased. Anything else and the value is null, since a
 # guessed unit is worse than an empty field.
@@ -203,6 +204,29 @@ def _non_negative(value: Decimal | None) -> Decimal | None:
     return value.copy_abs() if value.is_zero() else value
 
 
+def _edge_junk(char: str) -> bool:
+    """A symbol, space or control character: what OCR makes of a logo."""
+    return unicodedata.category(char)[0] in "SZC"
+
+
+def _station_name(value: Any) -> str | None:
+    """The station's name without the symbols a logo turned into.
+
+    OCR reads the Loves heart as "©", so the model hands back "© Loves". Only
+    symbols, spaces and control characters come off the ends; the name's own
+    punctuation, like "(Main St)", stays.
+    """
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    start, end = 0, len(text)
+    while start < end and _edge_junk(text[start]):
+        start += 1
+    while end > start and _edge_junk(text[end - 1]):
+        end -= 1
+    return text[start:end] or None
+
+
 def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
     """Turn the LLM's as-printed reply into the canonical draft."""
     odometer = _converted(raw.get("odometer"), raw.get("odometer_unit"), ("km", "mi"))
@@ -224,6 +248,7 @@ def _build_draft(raw: dict[str, Any]) -> dict[str, Any]:
     }
     draft.update(
         # As printed ("12/06/2026") it turned the date field red.
+        station_name=_station_name(raw.get("station_name")),
         date=_iso_date(raw.get("date")),
         odometer_km=_positive(_stored(_ODOMETER_COL, odometer)),
         liters=liters,

@@ -123,6 +123,12 @@ _PROMPT_KEYS = (
 )
 
 
+#: What Tesseract's image_to_data hands back for a page with no words on it.
+_NO_WORDS: dict[str, list[Any]] = {
+    k: [] for k in ("block_num", "par_num", "line_num", "text", "conf")
+}
+
+
 async def _parse_with_llm(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -361,6 +367,41 @@ class TestReceiptParse:
         assert draft["date"] is None
         assert draft["notes"] == "pump 4"
 
+    @pytest.mark.parametrize(
+        ("printed", "kept"),
+        [
+            # OCR reads the Loves heart logo as a copyright sign.
+            ("© Loves", "Loves"),
+            ("Love's Travel Stop ®", "Love's Travel Stop"),
+            ("™Pilot", "Pilot"),
+            ("7-Eleven", "7-Eleven"),
+            ("Shell (Main St)", "Shell (Main St)"),
+            ("  Circle\u00a0 K \n", "Circle K"),
+            ("\ufeffShell\u200b", "Shell"),
+            ("©", None),
+            (" ", None),
+        ],
+    )
+    async def test_symbols_round_the_station_name_come_off(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        test_vehicle,
+        db_session,
+        printed: str,
+        kept: str | None,
+    ):
+        draft, _ = await _parse_with_llm(
+            client,
+            auth_headers,
+            test_vehicle["vin"],
+            db_session,
+            {"station_name": printed, "notes": "© pump 4 "},
+        )
+        assert draft["station_name"] == kept
+        # Notes keep what the receipt printed.
+        assert draft["notes"] == "© pump 4 "
+
     async def test_the_prompt_asks_for_the_date_the_form_takes(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session
     ):
@@ -431,6 +472,51 @@ class TestReceiptParse:
         sent = next(m["content"] for m in messages if m["role"] == "user")
         assert "13.059" in sent
         assert "42.17" in sent
+
+    async def test_the_model_never_sees_the_logo_read_as_a_letter(
+        self, client: AsyncClient, auth_headers, test_vehicle, db_session
+    ):
+        """At --psm 6 Tesseract reads the Loves heart as a "C" it isn't sure
+        of, and the model copied it: the station came back "C Loves"."""
+        await set_settings(
+            db_session,
+            {
+                "llm_receipt_parse_enabled": "true",
+                "llm_base_url": "http://127.0.0.1:11434/v1",
+                "llm_model": "llama3.2",
+            },
+        )
+        words = {
+            "block_num": [1, 1, 1, 1],
+            "par_num": [1, 1, 1, 1],
+            "line_num": [1, 1, 2, 2],
+            "text": ["C", "Loves", "Gallons:", "6.423"],
+            "conf": [62, 94, 96, 96],
+        }
+        photo = io.BytesIO()
+        Image.new("RGB", (300, 200), "white").save(photo, format="JPEG")
+        reply = MagicMock()
+        reply.raise_for_status = MagicMock()
+        reply.json = MagicMock(return_value={"choices": [{"message": {"content": "{}"}}]})
+        with (
+            patch("pytesseract.image_to_data", return_value=words),
+            patch("httpx.AsyncClient") as llm,
+        ):
+            instance = AsyncMock()
+            instance.post = AsyncMock(return_value=reply)
+            instance.__aenter__ = AsyncMock(return_value=instance)
+            instance.__aexit__ = AsyncMock(return_value=None)
+            llm.return_value = instance
+            response = await client.post(
+                f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
+                files={"file": ("receipt.jpg", photo.getvalue(), "image/jpeg")},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        messages = instance.post.await_args.kwargs["json"]["messages"]
+        sent = next(m["content"] for m in messages if m["role"] == "user")
+        assert sent == "Receipt text:\nLoves\nGallons: 6.423"
 
     @pytest.mark.parametrize("price_unit", [None, "kWh", "gal", "L"])
     async def test_a_charge_receipt_prices_the_kwh_as_printed(
@@ -799,11 +885,11 @@ class TestReceiptParse:
         pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
         seen: list[tuple[int, int]] = []
 
-        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> dict[str, list[Any]]:
             seen.append(image.size)
-            return ""
+            return _NO_WORDS
 
-        with patch("pytesseract.image_to_string", side_effect=_ocr):
+        with patch("pytesseract.image_to_data", side_effect=_ocr):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
                 files={"file": ("scan.tiff", buffer.getvalue(), "image/tiff")},
@@ -824,11 +910,11 @@ class TestReceiptParse:
         assert buffer.getvalue()[:4] == b"II+\x00"
         seen: list[tuple[int, int]] = []
 
-        def _ocr(image: Any, *_a: Any, **_k: Any) -> str:
+        def _ocr(image: Any, *_a: Any, **_k: Any) -> dict[str, list[Any]]:
             seen.append(image.size)
-            return ""
+            return _NO_WORDS
 
-        with patch("pytesseract.image_to_string", side_effect=_ocr):
+        with patch("pytesseract.image_to_data", side_effect=_ocr):
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
                 files={"file": ("scan.tif", buffer.getvalue(), "image/tiff")},
@@ -945,7 +1031,7 @@ class TestReceiptParse:
         await set_settings(db_session, {"llm_receipt_parse_enabled": "true"})
         buffer = io.BytesIO()
         Image.new("1", (10000, 6000), 1).save(buffer, format="PNG")
-        with patch("pytesseract.image_to_string", return_value="text") as ocr:
+        with patch("pytesseract.image_to_data", return_value=_NO_WORDS) as ocr:
             response = await client.post(
                 f"/api/vehicles/{test_vehicle['vin']}/fuel/parse-receipt",
                 files={"file": ("huge.png", buffer.getvalue(), "image/png")},

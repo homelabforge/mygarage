@@ -106,15 +106,22 @@ async def test_a_page_keeps_tesseracts_own_layout(service: type):
 async def test_a_receipt_is_read_as_one_block():
     seen: list[dict[str, Any]] = []
 
-    def _capture(_image: Image.Image, *_a: Any, **kwargs: Any) -> str:
+    def _capture(_image: Image.Image, *_a: Any, **kwargs: Any) -> dict[str, list[Any]]:
         seen.append(kwargs)
-        return "text"
+        return {
+            "block_num": [1, 1],
+            "par_num": [1, 1],
+            "line_num": [1, 1],
+            "text": ["C", "Loves"],
+            "conf": [62, 94],
+        }
 
-    with patch("pytesseract.image_to_string", side_effect=_capture):
+    with patch("pytesseract.image_to_data", side_effect=_capture):
         text = await DocumentOCRService().extract_text_from_bytes(
             _sideways_jpeg(), is_pdf=False, single_column=True
         )
-    assert text == "text"
+    # Read word by word so the logo's stray "C" can come off (test_receipt_stray_marks).
+    assert text == "Loves"
     assert [kwargs["config"] for kwargs in seen] == ["--psm 6"]
 
 
