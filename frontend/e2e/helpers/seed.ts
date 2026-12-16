@@ -136,8 +136,9 @@ export async function reauthenticateStoredAdmin(
  * Log the seeded admin in over the API.
  *
  * Spends an auth attempt, so it is deliberately not exported: specs should use
- * `adminSessionFromStorageState`, and only a mode switch that revoked the
- * stored session uses `reauthenticateStoredAdmin`.
+ * `adminSessionFromStorageState`, and only a test that deliberately revoked
+ * the stored session (an auth-mode switch or the logout path) uses
+ * `reauthenticateStoredAdmin`.
  *
  * @param request Any Playwright request context.
  * @param apiBase Absolute API root, e.g. `http://localhost:8686/api`.
