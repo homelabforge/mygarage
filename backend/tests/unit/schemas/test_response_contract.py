@@ -533,6 +533,16 @@ CHECK_BACKED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
 #: (the producer's dotted path, why every branch lands in the vocabulary).
 _COUNTRY_PROFILE_LOADER = "app.services.country_profile_service.load_profile"
 COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
+    # The sign-in response model sets its own discriminator; neither status
+    # comes from a stored row.
+    ("LoginAuthenticated", "status"): (
+        "app.routes.auth.login",
+        "the response model's constant on a completed sign-in",
+    ),
+    ("LoginChallenge", "status"): (
+        "app.routes.auth.login",
+        "a constant per challenge branch",
+    ),
     ("AnchorProposal", "origin"): (
         "app.services.maintenance_service._plan_item",
         "every branch sets a constant",

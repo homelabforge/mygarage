@@ -30,6 +30,20 @@ The `main` branch is development and not recommended for production.
 - **Don't expose MyGarage with authentication disabled.** The default no-auth
   mode is for local/trusted use only — switch to `local` or OIDC authentication
   before putting it on an untrusted network.
+- **Enable two-factor authentication for local accounts.** Individual users
+  can enroll an authenticator app, and an administrator can require it for
+  administrators or all local password accounts in Settings > System. Keep the
+  recovery codes somewhere safe. OIDC sign-ins follow the identity provider's
+  own two-factor policy.
+- **Browser sign-ins are database-backed sessions.** They expire after 30 days
+  idle and 180 days absolute by default, both configurable. Password, email,
+  factor, role, activation and auth-mode changes revoke the affected sessions
+  immediately, and a full database restore revokes every browser login.
+  Widget API keys, LiveLink and webhook credentials are separate and are not
+  affected.
+- **Protect the settings encryption key.** TOTP secrets are encrypted with the
+  key in `settings.key`, so a backup without that key cannot read them. Keep
+  the key separate from database backups as you would for other secrets.
 - **Run behind an HTTPS reverse proxy** (Traefik, Nginx, Caddy).
 - **Pin the SSO callback URL.** Left blank, `oidc_redirect_uri` is built from
   each request's Host or X-Forwarded-Host header, so set it to your public

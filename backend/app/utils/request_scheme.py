@@ -90,13 +90,12 @@ def get_cookie_secure(request: Request) -> bool:
     """Determine the cookie Secure flag for the current request.
 
     Priority:
-        1. Explicit JWT_COOKIE_SECURE env var — operator override, no auto-detection.
+        1. Explicit MYGARAGE_SESSION_COOKIE_SECURE env var — operator override.
+           The pre-session JWT_COOKIE_SECURE name stays as a deprecated alias.
         2. Auto-detect via get_request_scheme() — True if HTTPS detected.
 
-    The env var is read directly (not via settings.jwt_cookie_secure) to cleanly
-    distinguish "operator explicitly chose" from "auto-detect from request".
-    settings.jwt_cookie_secure conflates both into a single bool with no way
-    to tell which path produced the value.
+    The env var is read directly to cleanly distinguish "operator explicitly
+    chose" from "auto-detect from request".
 
     Args:
         request: The incoming FastAPI/Starlette request.
@@ -104,7 +103,9 @@ def get_cookie_secure(request: Request) -> bool:
     Returns:
         True if the cookie should have the Secure flag, False otherwise.
     """
-    env_value = os.getenv("JWT_COOKIE_SECURE")
+    env_value = os.getenv("MYGARAGE_SESSION_COOKIE_SECURE")
+    if env_value is None:
+        env_value = os.getenv("JWT_COOKIE_SECURE")
 
     if env_value is not None:
         normalized = env_value.strip().lower()

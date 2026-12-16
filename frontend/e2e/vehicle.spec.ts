@@ -1,5 +1,6 @@
 import { test, expect } from './helpers/fixtures'
 import { TEST_VEHICLE, toast } from './helpers/selectors'
+import { SESSION_COOKIE_NAME, sessionCookieFromLoginResponse } from './helpers/seed'
 
 test.describe('Vehicle Management', () => {
   test('add vehicle button opens wizard modal', async ({ page }) => {
@@ -143,8 +144,9 @@ test.describe('Vehicle Archive & Restore', () => {
       data: { username: 'e2e-admin', password: 'E2eTest!ng123' },
     })
     const loginData = await loginResp.json()
+    const sessionToken = sessionCookieFromLoginResponse(loginResp)
     const headers = {
-      Cookie: `mygarage_token=${loginData.access_token}`,
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}`,
       'X-CSRF-Token': loginData.csrf_token,
     }
 
@@ -198,8 +200,9 @@ test.describe('Vehicle Archive & Restore', () => {
       data: { username: 'e2e-admin', password: 'E2eTest!ng123' },
     })
     const loginData = await loginResp.json()
+    const sessionToken = sessionCookieFromLoginResponse(loginResp)
     const headers = {
-      Cookie: `mygarage_token=${loginData.access_token}`,
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}`,
       'X-CSRF-Token': loginData.csrf_token,
     }
 

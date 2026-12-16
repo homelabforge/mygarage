@@ -13,12 +13,6 @@ vi.unmock('axios')
 
 const A = { id: 1, username: 'alice', is_admin: false }
 
-function jwtFor(id: number): string {
-  const encode = (value: unknown): string =>
-    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: String(id) })}.sig`
-}
-
 // Routed by method and URL, like the loader probes. A rejection is a real
 // AxiosError carrying the request's config, as the real adapter sends.
 type Reply = { status: number; data?: unknown } | 'hold'
@@ -127,7 +121,7 @@ describe("AuthContext's own /auth/me reads through the real interceptor", () => 
   it("I1: boot's late 401 and login's first 401 leave a fresh login alone", async () => {
     const page = onPage('/vehicles')
     queues.set('GET /auth/me', ['hold', { status: 401, data: { detail: 'not yet' } }, { status: 200, data: A }])
-    queues.set('POST /auth/login', [{ status: 200, data: { access_token: jwtFor(1), csrf_token: 'T2' } }])
+    queues.set('POST /auth/login', [{ status: 200, data: { status: 'authenticated', user: A, csrf_token: 'T2' } }])
     renderWithQueryClient(
       <AuthProvider>
         <Probe />
@@ -166,7 +160,7 @@ describe("AuthContext's own /auth/me reads through the real interceptor", () => 
   it("I1b: boot's late 401 after a login neither clears its token nor bounces", async () => {
     const page = onPage('/vehicles')
     queues.set('GET /auth/me', ['hold', { status: 200, data: A }])
-    queues.set('POST /auth/login', [{ status: 200, data: { access_token: jwtFor(1), csrf_token: 'T2' } }])
+    queues.set('POST /auth/login', [{ status: 200, data: { status: 'authenticated', user: A, csrf_token: 'T2' } }])
     renderWithQueryClient(
       <AuthProvider>
         <Probe />

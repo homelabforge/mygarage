@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 from tests.unit.schemas.test_update_null_contract import DISCOVERED, EXPECTED_NOT_NULL, REGISTRY
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -85,14 +85,11 @@ def _path(template: str, user_id: int, vin: str) -> str:
 
 @pytest.mark.parametrize(("schema", "field", "route"), CASES)
 async def test_null_on_a_not_null_field_is_a_422(
-    client: AsyncClient, owner, schema: str, field: str, route: str
+    client: AsyncClient, db_session: AsyncSession, owner, schema: str, field: str, route: str
 ):
     user, vin = owner
     method, template = route.split(" ", 1)
-    headers = {
-        "Authorization": "Bearer "
-        + create_access_token(data={"sub": str(user.id), "username": user.username})
-    }
+    headers = await session_headers(db_session, user)
     body = {**REGISTRY[_SCHEMAS[schema]].baseline, field: None}
 
     r = await client.request(method, _path(template, user.id, vin), json=body, headers=headers)

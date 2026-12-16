@@ -39,7 +39,7 @@ export default function OIDCSuccess() {
         }
       }
 
-      // Full-page navigate (not React Router) to ensure the JWT cookie is
+      // Full-page navigate (not React Router) to ensure the session cookie is
       // processed before the destination page loads.
       window.location.href = withBase(resolvePostLoginRoute(user))
     }

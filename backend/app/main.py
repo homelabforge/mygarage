@@ -17,8 +17,7 @@ from slowapi.util import get_remote_address
 from starlette.types import Scope
 
 from app.config import settings
-from app.database import init_db
-from app.utils import secret_key
+from app.database import get_db_context, init_db
 from app.utils.household_time import household_zone_dependency
 from app.utils.html_base import inject_base_href, inline_script_hashes
 
@@ -124,29 +123,6 @@ class HealthCheckLogFilter(logging.Filter):
 logging.getLogger("granian.access").addFilter(HealthCheckLogFilter())
 
 
-def log_secret_key_status() -> None:
-    """Log where the JWT secret key came from.
-
-    The key is resolved during `app.config` import, before logging is configured,
-    so `secret_key` records the outcome and this logs it.
-    """
-    if os.environ.get("MYGARAGE_SECRET_KEY"):
-        logger.info("✓ Secret key loaded from MYGARAGE_SECRET_KEY environment variable")
-    elif secret_key.KEY_SOURCE == "loaded":
-        logger.info("✓ Secret key loaded from %s", secret_key.KEY_FILE)
-    elif secret_key.KEY_SOURCE == "generated":
-        logger.info(
-            "✓ Generated a new secret key and saved it to %s; it persists across restarts",
-            secret_key.KEY_FILE,
-        )
-    else:
-        logger.warning(
-            "Secret key could not be persisted to %s - using a temporary in-memory key "
-            "(sessions end on restart)",
-            secret_key.KEY_FILE,
-        )
-
-
 #: How long shutdown waits for post-commit jobs (alerts, the new-device notice).
 #: Well inside Docker's default 10 s stop grace.
 POST_COMMIT_SHUTDOWN_SECONDS = 5.0
@@ -156,8 +132,6 @@ POST_COMMIT_SHUTDOWN_SECONDS = 5.0
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
     logger.info("Starting MyGarage application...")
-
-    log_secret_key_status()
 
     # Up here so it shows in maintenance mode too.
     log_proxy_settings()
@@ -173,7 +147,11 @@ async def lifespan(app: FastAPI):
     # made there would block a swap that a killed start left halfway.
     from app.routes.backup import get_backup_service
 
-    get_backup_service().apply_pending_restore()
+    restored_from = get_backup_service().apply_pending_restore()
+    from app.services.restore_staging import clear_post_restore, post_restore_pending
+
+    post_restore = post_restore_pending(settings.data_dir)
+    restore_source = restored_from or (post_restore or {}).get("source_backup")
 
     # Create data directories with error handling
     try:
@@ -190,8 +168,38 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized")
 
+    if restored_from or post_restore:
+        # A full backup carries the old database's browser logins, challenges
+        # and OIDC flows. The cookies in clients may still be present, so the
+        # restored snapshot must not make any of them authoritative again.
+        from app.services.audit_logger import AuditLogger
+        from app.services.auth_sessions import revoke_all_auth_sessions
+
+        async with get_db_context() as db:
+            sessions_revoked = await revoke_all_auth_sessions(db)
+            await AuditLogger.log_event(
+                db,
+                action="full_restore_applied",
+                user=None,
+                resource_type="backup",
+                resource_id=restore_source or "unknown",
+                details={
+                    "source_backup": restore_source,
+                    "sessions_revoked": sessions_revoked,
+                },
+            )
+        logger.warning(
+            "Full restore applied from %s; %s browser sessions revoked",
+            restore_source,
+            sessions_revoked,
+        )
+        try:
+            clear_post_restore(settings.data_dir)
+        except OSError as exc:
+            # Leaving it makes the next start repeat the harmless auth purge.
+            logger.warning("Could not clear the post-restore marker: %s", exc)
+
     # Initialize default settings
-    from app.database import get_db_context
     from app.services.settings_init import initialize_default_settings
 
     async with get_db_context() as db:

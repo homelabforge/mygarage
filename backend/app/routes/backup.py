@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import engine, get_db, is_sqlite, sqlite_database_path
 from app.models.user import User
+from app.services.audit_logger import AuditLogger
 from app.services.auth import get_current_admin_user
 from app.services.auth_settings import AuthSettingsConflictError
 from app.services.backup_service import BackupService
@@ -261,6 +262,7 @@ async def download_backup(
 
 @router.post("/restore/{filename}")
 async def restore_backup(
+    request: Request,
     filename: str,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -303,6 +305,22 @@ async def restore_backup(
         if backup_path.name.endswith(".json"):
             # Settings backup (works on all backends)
             details = await backup_service.restore_settings_backup(filename, db)
+            await AuditLogger.log_event(
+                db,
+                action="settings_restore",
+                user=current_user,
+                resource_type="backup",
+                resource_id=filename,
+                details={
+                    "source_backup": filename,
+                    "restored_count": details["restored_count"],
+                    "skipped_secret_keys": details["skipped_secret_keys"],
+                    "auth_mode_changed": details["auth_mode_changed"],
+                    "two_factor_policy_changed": details["two_factor_policy_changed"],
+                    "sessions_revoked": details["sessions_revoked"],
+                },
+                request=request,
+            )
 
             response: dict[str, Any] = {
                 "success": True,
@@ -326,6 +344,18 @@ async def restore_backup(
                 )
 
             details = await backup_service.restore_full_backup(filename, db)
+            await AuditLogger.log_event(
+                db,
+                action="full_restore_staged",
+                user=current_user,
+                resource_type="backup",
+                resource_id=filename,
+                details={
+                    "source_backup": filename,
+                    "safety_backup": details["safety_backup"],
+                },
+                request=request,
+            )
 
             return {
                 "success": True,

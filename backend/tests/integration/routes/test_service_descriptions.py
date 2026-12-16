@@ -104,8 +104,11 @@ async def garage(db_session: AsyncSession) -> AsyncIterator[Garage]:
     await db_session.commit()
 
 
-async def remembered(client: AsyncClient, user: User | None) -> dict[str, list[str]]:
-    resp = await client.get(URL, headers=_headers(user) if user else {})
+async def remembered(
+    client: AsyncClient, garage: Garage, user: User | None
+) -> dict[str, list[str]]:
+    headers = await _headers(garage.db, user) if user is not None else {}
+    resp = await client.get(URL, headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()["by_category"]
 
@@ -119,7 +122,7 @@ class TestRanking:
         await garage.visit(vin, "2024-05-01", "Maintenance", "Air filter")
         await garage.visit(vin, "2024-06-01", "Maintenance", "Wiper blades")
 
-        assert await remembered(client, me) == {
+        assert await remembered(client, garage, me) == {
             "Maintenance": ["Oil change", "Wiper blades", "Air filter"]
         }
 
@@ -128,7 +131,10 @@ class TestRanking:
         vin = await garage.vehicle(me)
         await garage.visit(vin, "2024-04-01", "Maintenance", "Coolant flush", "Spark plugs")
 
-        assert (await remembered(client, me))["Maintenance"] == ["Spark plugs", "Coolant flush"]
+        assert (await remembered(client, garage, me))["Maintenance"] == [
+            "Spark plugs",
+            "Coolant flush",
+        ]
 
     async def test_case_and_spacing_variants_are_one_entry_spelled_as_last_typed(
         self, client, garage
@@ -142,7 +148,10 @@ class TestRanking:
         await garage.visit(vin, "2024-04-01", "Maintenance", "Brake fluid")
         await garage.visit(vin, "2024-05-01", "Maintenance", "Brake fluid")
 
-        assert (await remembered(client, me))["Maintenance"] == ["OIL CHANGE", "Brake fluid"]
+        assert (await remembered(client, garage, me))["Maintenance"] == [
+            "OIL CHANGE",
+            "Brake fluid",
+        ]
 
     async def test_sharp_s_and_ss_are_one_entry(self, client, garage):
         me = await garage.user()
@@ -150,7 +159,7 @@ class TestRanking:
         await garage.visit(vin, "2024-01-01", "Collision", "Stoßstangenwechsel")
         await garage.visit(vin, "2024-02-01", "Collision", "STOSSSTANGENWECHSEL")
 
-        assert (await remembered(client, me))["Collision"] == ["STOSSSTANGENWECHSEL"]
+        assert (await remembered(client, garage, me))["Collision"] == ["STOSSSTANGENWECHSEL"]
 
     async def test_a_pdfs_ligature_or_decomposed_accent_is_the_same_entry(self, client, garage):
         """The invoice reader saves what a PDF holds: a "\ufb01" ligature, an e plus
@@ -165,7 +174,7 @@ class TestRanking:
         # Where the word break was: shown as a space, like the browser reads it.
         await garage.visit(vin, "2024-06-01", "Upgrades", "Roof\ufeffrack")
 
-        assert await remembered(client, me) == {
+        assert await remembered(client, garage, me) == {
             "Maintenance": ["Air filter"],
             "Detailing": ["Caf\u00e9 wash"],
             "Upgrades": ["Roof rack"],
@@ -185,14 +194,17 @@ class TestRanking:
         # Two uses each and both newest on June 1, so the June lines' ids decide:
         # Cabin filter's came later. Its date with the January line's id would put
         # Tire rotation first, spelled in capitals.
-        assert (await remembered(client, me))["Maintenance"] == ["Cabin filter", "Tire rotation"]
+        assert (await remembered(client, garage, me))["Maintenance"] == [
+            "Cabin filter",
+            "Tire rotation",
+        ]
 
     async def test_capped_at_100_per_category(self, client, garage):
         me = await garage.user()
         vin = await garage.vehicle(me)
         await garage.visits(vin, [("2024-01-01", "Detailing", f"Wash {n:03d}") for n in range(101)])
 
-        names = (await remembered(client, me))["Detailing"]
+        names = (await remembered(client, garage, me))["Detailing"]
         assert len(names) == 100
         assert names[0] == "Wash 100"
         assert "Wash 000" not in names
@@ -204,14 +216,14 @@ class TestCategory:
         vin = await garage.vehicle(me)
         await garage.visit(vin, "2024-01-01", "Detailing", ("Clay bar", None))
 
-        assert await remembered(client, me) == {"Detailing": ["Clay bar"]}
+        assert await remembered(client, garage, me) == {"Detailing": ["Clay bar"]}
 
     async def test_the_lines_own_wins(self, client, garage):
         me = await garage.user()
         vin = await garage.vehicle(me)
         await garage.visit(vin, "2024-01-01", "Maintenance", ("Cold air intake", "Upgrades"))
 
-        assert await remembered(client, me) == {"Upgrades": ["Cold air intake"]}
+        assert await remembered(client, garage, me) == {"Upgrades": ["Cold air intake"]}
 
     async def test_an_empty_or_unknown_line_category_takes_the_visits(self, client, garage):
         """A line's category has no CHECK, so an old backup can hold anything."""
@@ -220,7 +232,7 @@ class TestCategory:
         await garage.visit(vin, "2024-01-01", "Collision", ("Bumper cover", ""))
         await garage.visit(vin, "2024-02-01", "Collision", ("Door ding", "Repair"))
 
-        assert await remembered(client, me) == {"Collision": ["Door ding", "Bumper cover"]}
+        assert await remembered(client, garage, me) == {"Collision": ["Door ding", "Bumper cover"]}
 
     async def test_no_known_category_anywhere_is_left_out(self, client, garage):
         me = await garage.user()
@@ -228,7 +240,7 @@ class TestCategory:
         await garage.visit(vin, "2024-01-01", None, ("Mystery work", "Repair"), "Also unfiled")
         await garage.visit(vin, "2024-02-01", "Inspection", "Safety check")
 
-        assert await remembered(client, me) == {"Inspection": ["Safety check"]}
+        assert await remembered(client, garage, me) == {"Inspection": ["Safety check"]}
 
 
 class TestLeftOut:
@@ -237,7 +249,7 @@ class TestLeftOut:
         vin = await garage.vehicle(me)
         await garage.visit(vin, "2024-01-01", "Maintenance", " \t ", "Belt")
 
-        assert await remembered(client, me) == {"Maintenance": ["Belt"]}
+        assert await remembered(client, garage, me) == {"Maintenance": ["Belt"]}
 
     async def test_one_too_long_to_save_again(self, client, garage, test_engine: AsyncEngine):
         """The form can't save more than 200 characters, so offering a longer one
@@ -252,7 +264,9 @@ class TestLeftOut:
         fits = "y" * 100 + "   " + "y" * 99
         await garage.visit(vin, "2024-01-01", "Maintenance", too_long, fits, "Hoses")
 
-        assert await remembered(client, me) == {"Maintenance": ["Hoses", " ".join(fits.split())]}
+        assert await remembered(client, garage, me) == {
+            "Maintenance": ["Hoses", " ".join(fits.split())]
+        }
 
 
 class TestWhoSeesWhat:
@@ -271,8 +285,8 @@ class TestWhoSeesWhat:
         )
         await garage.visit(await garage.vehicle(stranger), "2024-01-01", "Detailing", "Wax")
 
-        assert await remembered(client, stranger) == {"Detailing": ["Wax"]}
-        assert private in (await remembered(client, admin))["Detailing"]
+        assert await remembered(client, garage, stranger) == {"Detailing": ["Wax"]}
+        assert private in (await remembered(client, garage, admin))["Detailing"]
 
     @pytest.mark.parametrize("permission", ["read", "write"])
     async def test_a_share_sees_the_shared_vehicle(self, client, garage, permission):
@@ -281,7 +295,7 @@ class TestWhoSeesWhat:
         await garage.share(vin, owner, friend, permission)
         await garage.visit(vin, "2024-01-01", "Maintenance", "Timing belt")
 
-        assert await remembered(client, friend) == {"Maintenance": ["Timing belt"]}
+        assert await remembered(client, garage, friend) == {"Maintenance": ["Timing belt"]}
 
     async def test_an_archived_vehicle_still_counts(self, client, garage):
         me = await garage.user()
@@ -289,7 +303,7 @@ class TestWhoSeesWhat:
             await garage.vehicle(me, archived=True), "2024-01-01", "Upgrades", "Lift kit"
         )
 
-        assert await remembered(client, me) == {"Upgrades": ["Lift kit"]}
+        assert await remembered(client, garage, me) == {"Upgrades": ["Lift kit"]}
 
     async def test_with_auth_off_everything_shows(self, client, garage, set_auth_mode):
         owner = await garage.user()
@@ -300,7 +314,7 @@ class TestWhoSeesWhat:
         )
         await set_auth_mode("none")
 
-        assert private in (await remembered(client, None))["Detailing"]
+        assert private in (await remembered(client, garage, None))["Detailing"]
 
     async def test_signed_out_is_refused(self, client):
         assert (await client.get(URL)).status_code == 401

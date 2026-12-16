@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.insurance import InsurancePolicy, InsurancePolicyVehicle
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
 from app.utils.household_time import household_today
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -56,8 +56,7 @@ async def garage_headers(db_session: AsyncSession) -> AsyncGenerator[dict[str, s
     for vin, nickname in ((RAM, "Ram"), (MIRAGE, "Mirage")):
         db_session.add(Vehicle(vin=vin, user_id=user.id, nickname=nickname, vehicle_type="Car"))
     await db_session.commit()
-    token = create_access_token(data={"sub": str(user.id), "username": username})
-    yield {"Authorization": f"Bearer {token}"}
+    yield await session_headers(db_session, user)
     await db_session.rollback()
     await db_session.execute(_delete_garage_policies())
     await db_session.execute(delete(Vehicle).where(Vehicle.vin.in_([RAM, MIRAGE])))

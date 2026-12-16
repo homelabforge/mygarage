@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { resolvePostLoginRoute } from '../utils/postLoginRedirect'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { LogIn, AlertCircle, Loader, Eye, EyeOff, Shield } from 'lucide-react'
+import { LogIn, AlertCircle, Loader, Eye, EyeOff, Shield, ShieldCheck, Copy } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { useAuth } from '../contexts/AuthContext'
 import { makeLoginSchema, type LoginFormData } from '../schemas/auth'
 import { FormError } from '../components/FormError'
@@ -12,7 +13,11 @@ import AuthPageLayout from '../components/AuthPageLayout'
 import { withBase } from '../utils/basePath'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { useAutofillSubmit } from '../hooks/useAutofillSubmit'
-import { actionErrorMessage } from '../utils/httpErrorHandler'
+import { actionErrorMessage, parseApiError } from '../utils/httpErrorHandler'
+import type { components } from '../types/api.generated'
+
+type User = components['schemas']['UserResponse']
+type LoginStep = 'credentials' | 'totp' | 'enroll' | 'recovery'
 
 // The backend's SSOError values (app/constants/oidc.py), which its SSO redirect
 // sends back as ?sso_error=. Anything else is someone's hand-typed URL, so it
@@ -49,6 +54,7 @@ export default function Login() {
   const {
     register: registerField,
     handleSubmit,
+    reset,
     formState: { errors, isSubmitting },
     setError: setFieldError,
   } = useForm<LoginFormData>({
@@ -63,10 +69,16 @@ export default function Login() {
   // SSO is primary. When OIDC is disabled (or the check fails) show the
   // password form immediately since it's the only option.
   const [showPasswordForm, setShowPasswordForm] = useState(false)
+  const [step, setStep] = useState<LoginStep>('credentials')
+  const [code, setCode] = useState('')
+  const [codeBusy, setCodeBusy] = useState(false)
+  const [enrollment, setEnrollment] = useState<{ secret: string; otpauthUri: string } | null>(null)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  const [signedInUser, setSignedInUser] = useState<User | null>(null)
   // A login picked from Safari's or the Passwords app's list signs in by itself.
   const formRef = useRef<HTMLFormElement>(null)
   useAutofillSubmit(formRef, 'username', 'password')
-  const { login } = useAuth()
+  const { login, verifyLoginCode, beginRequiredEnrollment, confirmRequiredEnrollment } = useAuth()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   // Read once on mount, since the param is dropped from the URL right after.
@@ -136,8 +148,22 @@ export default function Login() {
     setSsoError(null)
 
     try {
-      const user = await login(data.username, data.password)
-      navigate(resolvePostLoginRoute(user), { replace: true })
+      const outcome = await login(data.username, data.password)
+      if (outcome.status === 'authenticated') {
+        navigate(resolvePostLoginRoute(outcome.user), { replace: true })
+        return
+      }
+      if (outcome.status === 'totp_required') {
+        setStep('totp')
+        return
+      }
+      try {
+        setEnrollment(await beginRequiredEnrollment())
+        setStep('enroll')
+      } catch (setupError) {
+        setStep('credentials')
+        setError(actionErrorMessage(parseApiError(setupError), t('login.signInAction')))
+      }
     } catch (err) {
       // attached.length === 0 catches a non-422 failure (network drop, 500):
       // it carries no field problems at all, so `unhandled` alone would stay
@@ -147,6 +173,55 @@ export default function Login() {
         setError(actionErrorMessage(parsed, t('login.signInAction')))
       }
     }
+  }
+
+  const showCodeError = (err: unknown) => {
+    setError(actionErrorMessage(parseApiError(err), t('login.signInAction')))
+  }
+
+  const onVerifyCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    setCodeBusy(true)
+    try {
+      const user = await verifyLoginCode(code.trim())
+      navigate(resolvePostLoginRoute(user), { replace: true })
+    } catch (err) {
+      showCodeError(err)
+    } finally {
+      setCodeBusy(false)
+    }
+  }
+
+  const onConfirmEnrollment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    setCodeBusy(true)
+    try {
+      const result = await confirmRequiredEnrollment(code.trim())
+      setSignedInUser(result.user)
+      setRecoveryCodes(result.recoveryCodes)
+      setCode('')
+      setStep('recovery')
+    } catch (err) {
+      showCodeError(err)
+    } finally {
+      setCodeBusy(false)
+    }
+  }
+
+  const startOver = () => {
+    reset()
+    setCode('')
+    setEnrollment(null)
+    setSignedInUser(null)
+    setRecoveryCodes([])
+    setError('')
+    setStep('credentials')
+  }
+
+  const copyText = (text: string) => {
+    void navigator.clipboard?.writeText(text)
   }
 
   const handleSSOLogin = () => {
@@ -165,15 +240,15 @@ export default function Login() {
         </div>
       }
     >
-      <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-        {/* Error Message */}
-        {bannerError && (
-          <div role="alert" className="p-4 bg-danger-500/10 border border-danger-500 rounded-lg flex items-start gap-2">
-            <AlertCircle className="w-5 h-5 text-danger-500 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-danger-500">{bannerError}</div>
-          </div>
-        )}
+      {bannerError && (
+        <div role="alert" className="mb-6 p-4 bg-danger-500/10 border border-danger-500 rounded-lg flex items-start gap-2">
+          <AlertCircle className="w-5 h-5 text-danger-500 flex-shrink-0 mt-0.5" />
+          <div className="text-sm text-danger-500">{bannerError}</div>
+        </div>
+      )}
 
+      {step === 'credentials' && (
+      <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="space-y-6">
         {/* SSO Button + optional toggle to reveal the password form */}
         {!oidcLoading && oidcEnabled && (
           <>
@@ -275,6 +350,160 @@ export default function Login() {
           </>
         )}
       </form>
+      )}
+
+      {step === 'totp' && (
+        <form onSubmit={onVerifyCode} className="space-y-5">
+          <div className="text-center">
+            <ShieldCheck className="w-10 h-10 mx-auto text-(--accent-fg)" />
+            <h2 className="mt-3 text-lg font-semibold text-garage-text">
+              {t('login.twoFactor.title')}
+            </h2>
+            <p className="mt-1 text-sm text-garage-text-muted">
+              {t('login.twoFactor.prompt')}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="login-code" className="block text-sm font-medium text-garage-text mb-2">
+              {t('login.twoFactor.codeLabel')}
+            </label>
+            <input
+              id="login-code"
+              type="text"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className="w-full px-4 py-3 bg-garage-bg border border-garage-border rounded-lg text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              autoComplete="one-time-code"
+              inputMode="text"
+              autoFocus
+              required
+              disabled={codeBusy}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={codeBusy}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 btn-primary-auth font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {codeBusy ? <Loader className="w-5 h-5 animate-spin" /> : <ShieldCheck className="w-5 h-5" />}
+            {t('login.twoFactor.verify')}
+          </button>
+          <button
+            type="button"
+            onClick={startOver}
+            className="w-full text-center text-sm text-garage-text-muted hover:text-garage-text transition-colors"
+          >
+            {t('login.twoFactor.startOver')}
+          </button>
+        </form>
+      )}
+
+      {step === 'enroll' && enrollment && (
+        <form onSubmit={onConfirmEnrollment} className="space-y-5">
+          <div className="text-center">
+            <ShieldCheck className="w-10 h-10 mx-auto text-(--accent-fg)" />
+            <h2 className="mt-3 text-lg font-semibold text-garage-text">
+              {t('login.twoFactor.enrollmentTitle')}
+            </h2>
+            <p className="mt-1 text-sm text-garage-text-muted">
+              {t('login.twoFactor.enrollmentPrompt')}
+            </p>
+          </div>
+          <div className="flex justify-center rounded-lg bg-white p-3">
+            <QRCodeSVG
+              value={enrollment.otpauthUri}
+              size={190}
+              marginSize={2}
+              title={t('login.twoFactor.qrTitle')}
+            />
+          </div>
+          <div>
+            <p className="text-xs text-garage-text-muted">{t('login.twoFactor.manualSecret')}</p>
+            <div className="mt-1 flex items-center gap-2">
+              <code className="flex-1 break-all rounded bg-garage-bg px-2 py-1.5 font-mono text-xs text-garage-text">
+                {enrollment.secret}
+              </code>
+              <button
+                type="button"
+                onClick={() => copyText(enrollment.secret)}
+                className="rounded border border-garage-border p-1.5 text-garage-text-muted hover:text-garage-text"
+                aria-label={t('login.twoFactor.copy')}
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="enroll-code" className="block text-sm font-medium text-garage-text mb-2">
+              {t('login.twoFactor.codeLabel')}
+            </label>
+            <input
+              id="enroll-code"
+              type="text"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className="w-full px-4 py-3 bg-garage-bg border border-garage-border rounded-lg text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              autoFocus
+              required
+              disabled={codeBusy}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={codeBusy}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 btn-primary-auth font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {codeBusy ? <Loader className="w-5 h-5 animate-spin" /> : <ShieldCheck className="w-5 h-5" />}
+            {t('login.twoFactor.confirmEnrollment')}
+          </button>
+          <button
+            type="button"
+            onClick={startOver}
+            className="w-full text-center text-sm text-garage-text-muted hover:text-garage-text transition-colors"
+          >
+            {t('login.twoFactor.startOver')}
+          </button>
+        </form>
+      )}
+
+      {step === 'recovery' && (
+        <div className="space-y-5">
+          <div className="text-center">
+            <ShieldCheck className="w-10 h-10 mx-auto text-(--accent-fg)" />
+            <h2 className="mt-3 text-lg font-semibold text-garage-text">
+              {t('login.twoFactor.recoveryTitle')}
+            </h2>
+            <p className="mt-1 text-sm text-garage-text-muted">
+              {t('login.twoFactor.recoveryPrompt')}
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 rounded-lg border border-garage-border bg-garage-bg p-4 font-mono text-sm text-garage-text">
+            {recoveryCodes.map((recoveryCode) => (
+              <span key={recoveryCode}>{recoveryCode}</span>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => copyText(recoveryCodes.join('\n'))}
+            className="w-full flex items-center justify-center gap-2 rounded-lg border border-garage-border px-4 py-2.5 text-sm text-garage-text-muted hover:text-garage-text"
+          >
+            <Copy className="w-4 h-4" />
+            {t('login.twoFactor.copy')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (signedInUser) navigate(resolvePostLoginRoute(signedInUser), { replace: true })
+            }}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 btn-primary-auth font-medium rounded-lg transition-colors"
+          >
+            <LogIn className="w-5 h-5" />
+            {t('login.twoFactor.continue')}
+          </button>
+        </div>
+      )}
     </AuthPageLayout>
   )
 }

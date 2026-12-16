@@ -187,10 +187,6 @@
     "autoArchiveError": "Einstellung für automatische Archivierung konnte nicht gespeichert werden",
     "autoArchiveInvalid": "Gib eine ganze Anzahl von Tagen ein, 0 oder mehr"
   },
-  "secretKey": {
-    "label": "Geheimer Schlüssel:",
-    "description": "Automatisch generiert und unter {{path}} gespeichert oder über die Umgebungsvariable MYGARAGE_SECRET_KEY gesetzt. Der Schlüssel bleibt über Anwendungsneustarts hinweg erhalten."
-  },
   "secretsStatus": {
     "title": "Einige geheime Einstellungen können nicht gelesen werden",
     "keyringUnavailable": "Der Verschlüsselungsschlüssel für die Einstellungen ist nicht verfügbar, daher können geheime Einstellungen nicht gespeichert und verschlüsselte nicht gelesen werden. Setze MYGARAGE_SETTINGS_KEY auf einen gültigen Schlüssel oder mache das Datenverzeichnis beschreibbar und lade diese Seite dann neu.",

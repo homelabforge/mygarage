@@ -39,6 +39,12 @@ DEFAULT_SETTINGS: dict[str, SettingSeed] = {
         "description": "Authentication mode (none, local, oidc)",
         "encrypted": False,
     },
+    "two_factor_policy": {
+        "value": "off",
+        "category": "security",
+        "description": "Require local two-factor authentication (off, admins, all)",
+        "encrypted": False,
+    },
     # OIDC/SSO Authentication settings
     "oidc_enabled": {
         "value": "false",

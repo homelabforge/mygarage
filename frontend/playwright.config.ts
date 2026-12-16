@@ -84,6 +84,12 @@ export default defineConfig({
         MYGARAGE_DATABASE_URL: 'sqlite+aiosqlite:////tmp/mygarage-e2e.db',
         DATABASE_PATH: '/tmp/mygarage-e2e.db',
         MYGARAGE_TEST_MODE: 'true',
+        // A mode switch revokes the session, and the suite logs in once more
+        // to restore the stored admin session. Give the e2e harness headroom
+        // over the production 5/minute budget; the backend suite tests the
+        // limiter itself.
+        MYGARAGE_RATE_LIMIT_AUTH: '100/minute',
+        MYGARAGE_RATE_LIMIT_SELF_SERVICE: '1000/minute',
         // Fixed test-only settings encryption key (same value as backend/tests/conftest.py).
         MYGARAGE_SETTINGS_KEY: 'bXlnYXJhZ2UgdGVzdCBzZXR0aW5ncyBrZXkgMDAwMSE',
         LOG_LEVEL: 'WARNING',
@@ -111,6 +117,8 @@ export default defineConfig({
         MYGARAGE_DATABASE_URL: 'sqlite+aiosqlite:////tmp/mygarage-e2e-subpath.db',
         DATABASE_PATH: '/tmp/mygarage-e2e-subpath.db',
         MYGARAGE_TEST_MODE: 'true',
+        MYGARAGE_RATE_LIMIT_AUTH: '100/minute',
+        MYGARAGE_RATE_LIMIT_SELF_SERVICE: '1000/minute',
         MYGARAGE_SETTINGS_KEY: 'bXlnYXJhZ2UgdGVzdCBzZXR0aW5ncyBrZXkgMDAwMSE',
         MYGARAGE_ROOT_PATH: SUBPATH_PREFIX,
         MYGARAGE_STATIC_DIR: DIST_DIR,

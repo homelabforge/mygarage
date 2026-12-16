@@ -1,9 +1,9 @@
-"""The JWT key file and the key-file writer it shares with the settings keyring.
+"""The standalone secret-key file utility and the key-file writer the settings keyring shares.
 
 The writer puts the key in an O_EXCL, mode 0600 temp file and hard-links it into
 place, so the file never holds a key under the umask's mode, never shows up
 empty, and never overwrites a key someone else already wrote. `get_or_create_secret_key` records what it did
-in `KEY_SOURCE`, which the lifespan logs once logging is configured.
+in `KEY_SOURCE`.
 """
 
 import errno
@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from app import main as app_main
 from app.utils import secret_key
 from app.utils.secret_key import create_key_file, get_or_create_secret_key
 from tests.unit.utils._key_race_child import jwt_key_child, race_warnings, run_race
@@ -353,20 +352,6 @@ class TestGetOrCreateSecretKey:
         assert secret_key.KEY_SOURCE == "generated"
         assert path.read_text().strip() == key
 
-    def test_the_config_keeps_the_key_in_the_data_dir(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """`MYGARAGE_DATA_DIR` moves the key with the rest of the data (B2-6)."""
-        from app.config import Settings
-
-        monkeypatch.delenv("MYGARAGE_SECRET_KEY", raising=False)
-        monkeypatch.setenv("MYGARAGE_DATA_DIR", str(tmp_path))
-
-        key = Settings().secret_key
-
-        assert (tmp_path / "secret.key").read_text().strip() == key
-        assert secret_key.KEY_FILE == tmp_path / "secret.key"
-
     def test_a_concurrent_writer_wins_the_race(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -679,48 +664,3 @@ class TestFilesystemWithoutLocks:
 
         assert raised.value.errno == code
         assert path.read_bytes() == b""
-
-
-class TestLifespanKeyStatus:
-    """The lifespan logs from KEY_SOURCE, not from whether /data/secret.key exists."""
-
-    @pytest.mark.parametrize(
-        ("source", "level", "fragment"),
-        [
-            ("loaded", logging.INFO, "loaded from /data/secret.key"),
-            ("generated", logging.INFO, "Generated a new secret key"),
-            ("memory", logging.WARNING, "in-memory"),
-        ],
-    )
-    def test_logs_the_recorded_outcome(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-        source: secret_key.KeySource,
-        level: int,
-        fragment: str,
-    ) -> None:
-        monkeypatch.delenv("MYGARAGE_SECRET_KEY", raising=False)
-        monkeypatch.setattr(secret_key, "KEY_SOURCE", source)
-        monkeypatch.setattr(secret_key, "KEY_FILE", Path("/data/secret.key"))
-
-        with caplog.at_level(logging.INFO, logger=app_main.logger.name):
-            app_main.log_secret_key_status()
-
-        [record] = [r for r in caplog.records if r.name == app_main.logger.name]
-        assert record.levelno == level
-        assert fragment in record.getMessage()
-
-    def test_the_env_var_wins(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        monkeypatch.setenv("MYGARAGE_SECRET_KEY", "from-env")
-        monkeypatch.setattr(secret_key, "KEY_SOURCE", "memory")
-
-        with caplog.at_level(logging.INFO, logger=app_main.logger.name):
-            app_main.log_secret_key_status()
-
-        [record] = [r for r in caplog.records if r.name == app_main.logger.name]
-        assert record.levelno == logging.INFO
-        assert "MYGARAGE_SECRET_KEY" in record.getMessage()
-        assert "from-env" not in record.getMessage()

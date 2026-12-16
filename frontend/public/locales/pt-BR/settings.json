@@ -187,10 +187,6 @@
     "autoArchiveError": "Erro ao salvar a configuração de arquivamento automático",
     "autoArchiveInvalid": "Insira um número inteiro de dias, 0 ou mais"
   },
-  "secretKey": {
-    "label": "Chave secreta:",
-    "description": "Gerada automaticamente e armazenada em {{path}}, ou definida pela variável de ambiente MYGARAGE_SECRET_KEY. A chave persiste entre reinicializações do aplicativo."
-  },
   "secretsStatus": {
     "title": "Algumas configurações secretas não podem ser lidas",
     "keyringUnavailable": "A chave de criptografia das configurações não está disponível, então as configurações secretas não podem ser salvas e as criptografadas não podem ser lidas. Defina MYGARAGE_SETTINGS_KEY com uma chave válida ou torne o diretório de dados gravável e depois recarregue esta página.",

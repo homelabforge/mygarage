@@ -38,10 +38,10 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
 from app.services import report_service
-from app.services.auth import create_access_token
 from app.utils import household_time
 from app.utils.pdf_generator import PDFReportGenerator
 from app.utils.render_context import RenderContext
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -322,8 +322,7 @@ async def _seed(db: AsyncSession) -> dict[str, str]:
     )
     await db.commit()
 
-    token = create_access_token(data={"sub": str(owner.id), "username": owner.username})
-    return {"Authorization": f"Bearer {token}"}
+    return await session_headers(db, owner)
 
 
 async def _cleanup(db: AsyncSession) -> None:

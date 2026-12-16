@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -184,6 +184,10 @@ class UserSelfUpdate(BaseModel):
     # Fuel-tracking form defaults (issue #69)
     default_payment_method: str | None = Field(default=None, max_length=20)
     default_trip_type: str | None = Field(default=None, max_length=20)
+    # Step-up fields, only meaningful (and only required) when the email is
+    # changing on an account with a confirmed second factor. Never persisted.
+    current_password: str | None = Field(default=None, max_length=100)
+    two_factor_code: str | None = Field(default=None, max_length=64)
 
     # NOT NULL columns: omitted keeps the stored value, null is a 422.
     _no_null = reject_null(
@@ -431,6 +435,8 @@ class UserPasswordUpdate(BaseModel):
 
     current_password: str = Field(..., min_length=1, max_length=100)
     new_password: str = Field(..., min_length=8, max_length=100)
+    # Required when this account has a confirmed factor.
+    two_factor_code: str | None = Field(default=None, max_length=64)
 
     @field_validator("new_password")
     @classmethod
@@ -601,13 +607,26 @@ class UserResponse(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class Token(BaseModel):
-    """Token response schema."""
+class LoginAuthenticated(BaseModel):
+    """A complete sign-in. The credential itself is the HttpOnly cookie."""
 
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
-    csrf_token: str | None = None
+    status: Literal["authenticated"] = "authenticated"
+    user: UserResponse
+    csrf_token: str
+    # Returned exactly once by a complete enrollment step.
+    recovery_codes: list[str] | None = None
+
+
+class LoginChallenge(BaseModel):
+    """Passwords succeeded; a TOTP check or enrollment is still required."""
+
+    status: Literal["totp_required", "enrollment_required"]
+
+
+LoginResponse = Annotated[
+    LoginAuthenticated | LoginChallenge,
+    Field(discriminator="status"),
+]
 
 
 class HasUsersResponse(BaseModel):
@@ -616,15 +635,61 @@ class HasUsersResponse(BaseModel):
     has_users: bool
 
 
-class TokenData(BaseModel):
-    """Token data schema."""
-
-    user_id: int | None = None
-    username: str | None = None
-
-
 class LoginRequest(BaseModel):
     """Login request schema."""
 
     username: str = Field(..., min_length=1, max_length=100)
     password: str = Field(..., min_length=1, max_length=100)
+
+
+class LoginTwoFactorRequest(BaseModel):
+    """A TOTP or recovery code for a pending sign-in."""
+
+    code: str = Field(..., min_length=1, max_length=64)
+
+
+class TwoFactorSetupRequest(BaseModel):
+    """Re-authenticate before starting a factor enrollment."""
+
+    current_password: str = Field(..., min_length=1, max_length=100)
+
+
+class TwoFactorCodeRequest(BaseModel):
+    """A TOTP or recovery code for an account-security action."""
+
+    code: str = Field(..., min_length=1, max_length=64)
+
+
+class TwoFactorCredentialRequest(BaseModel):
+    """Password plus a current factor for disabling or regenerating codes."""
+
+    current_password: str = Field(..., min_length=1, max_length=100)
+    code: str = Field(..., min_length=1, max_length=64)
+
+
+class TwoFactorSetupResponse(BaseModel):
+    """The pending secret and the URI used to render its QR code."""
+
+    secret: str
+    otpauth_uri: str
+
+
+class TwoFactorStatusResponse(BaseModel):
+    """The caller's (or an admin's target's) local factor state."""
+
+    available: bool
+    enabled: bool
+    required: bool
+    recovery_codes_remaining: int
+
+
+class RecoveryCodesResponse(BaseModel):
+    """One-time recovery codes; returned once and never retrievable again."""
+
+    recovery_codes: list[str]
+
+
+class RevokedSessionsResponse(BaseModel):
+    """How many other browser sessions were signed out."""
+
+    revoked: int

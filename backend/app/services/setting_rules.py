@@ -177,6 +177,9 @@ def check_setting_value(key: str, value: object) -> None:
         # locks the instance into a mode nobody set up. A blank reads as "local".
         if text and text.lower() not in _AUTH_MODES:
             raise ValueError("must be one of: none, local, oidc")
+    elif key == "two_factor_policy":
+        if text and text.lower() not in {"off", "admins", "all"}:
+            raise ValueError("must be one of: off, admins, all")
     elif key == "livelink_telemetry_retention_days":
         # The daily prune deletes everything older than now minus this many days.
         days = _as_int(text) if text else None

@@ -300,7 +300,7 @@ class TestOIDCRoutes:
         from sqlalchemy import or_
 
         from app.models.user import User
-        from app.services.auth import create_access_token
+        from tests.auth_helpers import session_headers
 
         # Check if non-admin user already exists
         result = await db_session.execute(
@@ -322,8 +322,7 @@ class TestOIDCRoutes:
             await db_session.commit()
             await db_session.refresh(non_admin)
 
-        token = create_access_token(data={"sub": str(non_admin.id), "username": non_admin.username})
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = await session_headers(db_session, non_admin)
 
         response = await client.post(
             "/api/auth/oidc/test",
