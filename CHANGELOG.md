@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.12.1] - 2026-12-15
+
 ### Fixed
 - A fill-up with no odometer counts toward the full tank it was bought in, placed by date, on every fuel economy figure (#337). The same goes for engine hours and L/hr.
 - A partial fill-up can be saved without a reading; a full tank still needs one. Range-extender EVs get the Full Tank checkbox.
