@@ -43,6 +43,22 @@
     "oidcSignIn": "Accedi con {{provider}}",
     "continueWithPassword": "O continua con la password",
     "signInAction": "accedere",
+    "twoFactor": {
+      "title": "Autenticazione a due fattori",
+      "prompt": "Inserisci il codice dalla tua app di autenticazione o uno dei tuoi codici di recupero.",
+      "codeLabel": "Codice di autenticazione",
+      "verify": "Verifica",
+      "startOver": "Usa un altro account",
+      "enrollmentTitle": "Configura l'autenticazione a due fattori",
+      "enrollmentPrompt": "Il tuo amministratore richiede l'autenticazione a due fattori. Scansiona questo codice QR con un'app di autenticazione, poi inserisci il codice visualizzato.",
+      "qrTitle": "Codice QR per la tua app di autenticazione",
+      "manualSecret": "Non riesci a scansionare? Inserisci questa chiave nella tua app:",
+      "confirmEnrollment": "Conferma e accedi",
+      "recoveryTitle": "Salva i tuoi codici di recupero",
+      "recoveryPrompt": "Questi codici vengono mostrati solo una volta. Ognuno funziona una volta se perdi l'accesso alla tua app di autenticazione.",
+      "continue": "Continua su MyGarage",
+      "copy": "Copia"
+    },
     "ssoError": {
       "account_disabled": "L'account utente è disabilitato",
       "email_linked_elsewhere": "Questa email appartiene a un account collegato a un accesso diverso. Chiedi a un amministratore di autorizzare un ricollegamento SSO.",
@@ -484,6 +500,15 @@
   },
   "offlineBanner": {
     "message": "Sei offline. I dati visualizzati potrebbero essere quelli dell'ultima sessione salvata."
+  },
+  "pageOffline": {
+    "title": "Questa pagina non è disponibile offline",
+    "description": "Non è ancora salvata su questo dispositivo, quindi serve una connessione. Si apre da sola quando torni online.",
+    "home": "Vai alla dashboard",
+    "map": "La mappa richiede una connessione.",
+    "preferences": "Le tue preferenze richiedono una connessione.",
+    "reload": "Ricarica",
+    "backOnline": "Sei di nuovo online."
   },
   "leafletMap": {
     "yourLocation": "La tua posizione"
