@@ -43,6 +43,22 @@
     "oidcSignIn": "Log masuk dengan {{provider}}",
     "continueWithPassword": "Atau teruskan dengan kata laluan",
     "signInAction": "log masuk",
+    "twoFactor": {
+      "title": "Pengesahan dua faktor",
+      "prompt": "Masukkan kod daripada aplikasi pengesah anda atau salah satu kod pemulihan anda.",
+      "codeLabel": "Kod pengesahan",
+      "verify": "Sahkan",
+      "startOver": "Gunakan akaun lain",
+      "enrollmentTitle": "Tetapkan pengesahan dua faktor",
+      "enrollmentPrompt": "Pentadbir anda memerlukan pengesahan dua faktor. Imbas kod QR ini dengan aplikasi pengesah, kemudian masukkan kod yang dipaparkan.",
+      "qrTitle": "Kod QR untuk aplikasi pengesah anda",
+      "manualSecret": "Tidak dapat mengimbas? Masukkan kunci ini dalam aplikasi anda:",
+      "confirmEnrollment": "Sahkan dan log masuk",
+      "recoveryTitle": "Simpan kod pemulihan anda",
+      "recoveryPrompt": "Kod ini hanya dipaparkan sekali. Setiap satu berfungsi sekali jika anda kehilangan akses kepada aplikasi pengesah anda.",
+      "continue": "Teruskan ke MyGarage",
+      "copy": "Salin"
+    },
     "ssoError": {
       "account_disabled": "Akaun pengguna dinyahaktifkan",
       "email_linked_elsewhere": "E-mel ini milik akaun yang dipautkan kepada kaedah log masuk yang lain. Minta pentadbir membenarkan pautan semula SSO untuk akaun ini.",
@@ -480,6 +496,15 @@
   },
   "offlineBanner": {
     "message": "Anda di luar talian. Data yang dipaparkan mungkin daripada sesi terakhir yang disimpan."
+  },
+  "pageOffline": {
+    "title": "Halaman ini tidak tersedia di luar talian",
+    "description": "Ia belum disimpan pada peranti ini, jadi ia memerlukan sambungan. Ia akan dibuka sendiri apabila anda kembali dalam talian.",
+    "home": "Pergi ke papan pemuka",
+    "map": "Peta memerlukan sambungan.",
+    "preferences": "Pilihan anda memerlukan sambungan.",
+    "reload": "Muat semula",
+    "backOnline": "Anda kembali dalam talian."
   },
   "leafletMap": {
     "yourLocation": "Lokasi anda"

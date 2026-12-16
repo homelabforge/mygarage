@@ -43,6 +43,22 @@
     "oidcSignIn": "Mit {{provider}} anmelden",
     "continueWithPassword": "Oder mit Passwort fortfahren",
     "signInAction": "Anmelden",
+    "twoFactor": {
+      "title": "Zwei-Faktor-Authentifizierung",
+      "prompt": "Gib den Code aus deiner Authenticator-App oder einen deiner Wiederherstellungscodes ein.",
+      "codeLabel": "Authentifizierungscode",
+      "verify": "Bestätigen",
+      "startOver": "Anderes Konto verwenden",
+      "enrollmentTitle": "Zwei-Faktor-Authentifizierung einrichten",
+      "enrollmentPrompt": "Dein Administrator verlangt Zwei-Faktor-Authentifizierung. Scanne diesen QR-Code mit einer Authenticator-App und gib dann den angezeigten Code ein.",
+      "qrTitle": "QR-Code für deine Authenticator-App",
+      "manualSecret": "Kannst du nicht scannen? Gib diesen Schlüssel in deiner App ein:",
+      "confirmEnrollment": "Bestätigen und anmelden",
+      "recoveryTitle": "Wiederherstellungscodes speichern",
+      "recoveryPrompt": "Diese Codes werden nur einmal angezeigt. Jeder funktioniert einmal, falls du keinen Zugriff mehr auf deine Authenticator-App hast.",
+      "continue": "Weiter zu MyGarage",
+      "copy": "Kopieren"
+    },
     "ssoError": {
       "account_disabled": "Das Benutzerkonto ist deaktiviert",
       "email_linked_elsewhere": "Diese E-Mail-Adresse gehört zu einem Konto, das mit einer anderen Anmeldung verknüpft ist. Bitte einen Administrator, dafür eine SSO-Neuverknüpfung zu erlauben.",
@@ -482,6 +498,15 @@
   },
   "offlineBanner": {
     "message": "Du bist offline. Die angezeigten Daten stammen möglicherweise aus der letzten gespeicherten Sitzung."
+  },
+  "pageOffline": {
+    "title": "Diese Seite ist offline nicht verfügbar",
+    "description": "Die Seite ist noch nicht auf diesem Gerät gespeichert und braucht daher eine Verbindung. Sie öffnet sich von selbst, sobald du wieder online bist.",
+    "home": "Zum Dashboard",
+    "map": "Die Karte braucht eine Verbindung.",
+    "preferences": "Deine Einstellungen brauchen eine Verbindung.",
+    "reload": "Neu laden",
+    "backOnline": "Du bist wieder online."
   },
   "leafletMap": {
     "yourLocation": "Dein Standort"

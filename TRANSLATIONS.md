@@ -7,19 +7,19 @@ MyGarage supports multiple languages through community contributions.
 | | Language | Code | Progress | Keys | Drafts |
 |---|----------|------|----------|------|--------|
 | 🇺🇸 | English | `en` | `████████████████████` 100% | 5233/5233 | 0 |
-| 🇩🇪 | German | `de` | `████████████████████` 98% | 5145/5233 | 2049 |
-| 🇫🇷 | French | `fr` | `████████████████████` 98% | 5160/5248 | 1234 |
-| 🇮🇹 | Italian | `it` | `████████████████████` 98% | 5160/5248 | 1191 |
-| 🇲🇾 | Malay | `ms` | `████████████████████` 98% | 5130/5218 | 1279 |
-| 🇵🇱 | Polish | `pl` | `████████████████████` 98% | 5175/5263 | 4173 |
-| 🇧🇷 | Brazilian Portuguese | `pt-BR` | `████████████████████` 98% | 5160/5248 | 4061 |
-| 🇷🇺 | Russian | `ru` | `████████████████████` 98% | 5175/5263 | 667 |
-| 🇺🇦 | Ukrainian | `uk` | `████████████████████` 98% | 5175/5263 | 4145 |
+| 🇩🇪 | German | `de` | `████████████████████` 100% | 5233/5233 | 2137 |
+| 🇫🇷 | French | `fr` | `████████████████████` 100% | 5248/5248 | 1322 |
+| 🇮🇹 | Italian | `it` | `████████████████████` 100% | 5248/5248 | 1279 |
+| 🇲🇾 | Malay | `ms` | `████████████████████` 100% | 5218/5218 | 1367 |
+| 🇵🇱 | Polish | `pl` | `████████████████████` 100% | 5263/5263 | 4261 |
+| 🇧🇷 | Brazilian Portuguese | `pt-BR` | `████████████████████` 100% | 5248/5248 | 4149 |
+| 🇷🇺 | Russian | `ru` | `████████████████████` 100% | 5263/5263 | 755 |
+| 🇺🇦 | Ukrainian | `uk` | `████████████████████` 100% | 5263/5263 | 4233 |
 
 Drafts are machine translations nobody has reviewed yet. They count toward the
 percentage; see [TRANSLATING.md](TRANSLATING.md#machine-drafted-strings) to help check them.
 
-**Overall: 98%** average completion across 8 translated languages; English is the source (100%)
+**Overall: 100%** average completion across 8 translated languages; English is the source (100%)
 
 ---
 
