@@ -216,13 +216,14 @@ async def test_forwarded_proto_from_an_untrusted_peer_is_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     trust_proxies(TRUSTED)
+    monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
     monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
 
     response = await _login(client, test_user, issued_csrf_tokens)
 
     assert response.status_code == 200, response.text
     cookie = response.headers.get("set-cookie", "").lower()
-    assert settings.jwt_cookie_name.lower() in cookie
+    assert settings.session_cookie_name.lower() in cookie
     assert "; secure" not in cookie
 
 
@@ -234,11 +235,12 @@ async def test_forwarded_proto_from_a_trusted_peer_is_honoured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     trust_proxies(TRUSTED)
+    monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
     monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
 
     response = await _login(client_via(PROXY), test_user, issued_csrf_tokens)
 
     assert response.status_code == 200, response.text
     cookie = response.headers.get("set-cookie", "").lower()
-    assert settings.jwt_cookie_name.lower() in cookie
+    assert settings.session_cookie_name.lower() in cookie
     assert "; secure" in cookie

@@ -43,6 +43,22 @@
     "oidcSignIn": "Sign in with {{provider}}",
     "continueWithPassword": "Or continue with password",
     "signInAction": "sign in",
+    "twoFactor": {
+      "title": "Two-factor authentication",
+      "prompt": "Enter the code from your authenticator app, or one of your recovery codes.",
+      "codeLabel": "Authentication code",
+      "verify": "Verify",
+      "startOver": "Use another account",
+      "enrollmentTitle": "Set up two-factor authentication",
+      "enrollmentPrompt": "Your administrator requires two-factor authentication. Scan this QR code with an authenticator app, then enter the code it shows.",
+      "qrTitle": "QR code for your authenticator app",
+      "manualSecret": "Can't scan? Enter this key in your app:",
+      "confirmEnrollment": "Confirm and sign in",
+      "recoveryTitle": "Save your recovery codes",
+      "recoveryPrompt": "These codes are shown only once. Each works once if you lose access to your authenticator app.",
+      "continue": "Continue to MyGarage",
+      "copy": "Copy"
+    },
     "ssoError": {
       "account_disabled": "User account is disabled",
       "email_linked_elsewhere": "This email belongs to an account that is linked to a different sign-in. Ask an administrator to allow an SSO relink for it.",

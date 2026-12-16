@@ -51,7 +51,7 @@ REFUSAL_CODES: tuple[str, ...] = tuple(CODES.values())
 def sets_auth_cookie(response: Response) -> bool:
     """Whether the response sets the session cookie."""
     return any(
-        cookie.startswith(f"{settings.jwt_cookie_name}=")
+        cookie.startswith(f"{settings.session_cookie_name}=")
         for cookie in response.headers.get_list("set-cookie")
     )
 

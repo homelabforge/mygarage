@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
 from app.services import restore_staging
+from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
@@ -34,6 +35,7 @@ from app.services.setting_rules import (
 from app.services.setting_switches import stored_switch_value
 from app.services.settings_secrets import PlaintextSecretsRemain, plaintext_secret_keys
 from app.services.settings_service import SettingsService
+from app.services.two_factor import enforce_two_factor_policy, get_two_factor_policy
 from app.utils.backup_names import backup_stamp
 from app.utils.datetime_utils import utc_from_timestamp
 from app.utils.household_time import EFFECTIVE_TIMEZONE_KEY
@@ -391,10 +393,11 @@ class BackupService:
         logger.info("Creating full backup: %s", filename)
 
         # An allowlist: the database and the three media folders, nothing else from the
-        # data directory. That keeps both key files out on purpose (D4.2a, F-8):
-        # `settings.key` would make every secret in the archive readable to whoever holds
-        # it, and `secret.key` would let them forge sessions. A same-host restore needs
-        # neither; a new host needs `settings.key` copied over, or the secrets re-entered.
+        # data directory. That keeps the settings encryption key out on purpose (D4.2a,
+        # F-8): `settings.key` would make every secret in the archive readable to whoever
+        # holds it, including the encrypted TOTP secrets. A same-host restore needs
+        # nothing else; a new host needs `settings.key` copied over, or the secrets
+        # re-entered and local 2FA reset.
         # "x" for the same reason as the settings backup: never overwrite one.
         with tarfile.open(backup_path, "x:gz") as tar:
             if self.is_sqlite:
@@ -533,6 +536,13 @@ class BackupService:
         restored_count = 0
         skipped_secret_keys: list[str] = []
         touched_sign_in = False
+        touched_auth_mode = False
+        touched_policy = False
+        old_auth_mode_row = await SettingsService.get(db, "auth_mode")
+        old_auth_mode = (
+            (old_auth_mode_row.value if old_auth_mode_row is not None else None) or "local"
+        ).lower()
+        old_policy = await get_two_factor_policy(db)
         for setting_data in backup_data["settings"]:
             try:
                 key = setting_data.get("key")
@@ -616,6 +626,8 @@ class BackupService:
                 )
                 restored_count += 1
                 touched_sign_in = touched_sign_in or key in AUTH_KEYS
+                touched_auth_mode = touched_auth_mode or key == "auth_mode"
+                touched_policy = touched_policy or key == "two_factor_policy"
 
             except Exception as e:
                 logger.error("Error restoring setting %s: %s", setting_data.get("key"), e)
@@ -645,6 +657,23 @@ class BackupService:
                 )
                 raise AuthSettingsConflictError(RESTORE_SSO_REFUSED_DETAIL) from exc
 
+        auth_mode_changed = False
+        policy_changed = False
+        sessions_revoked = 0
+        if touched_auth_mode:
+            new_auth_mode_row = await SettingsService.get(db, "auth_mode")
+            new_auth_mode = (
+                (new_auth_mode_row.value if new_auth_mode_row is not None else None) or "local"
+            ).lower()
+            auth_mode_changed = new_auth_mode != old_auth_mode
+            if auth_mode_changed:
+                sessions_revoked += await revoke_all_auth_sessions(db)
+        if touched_policy:
+            new_policy = await get_two_factor_policy(db)
+            policy_changed = new_policy != old_policy
+            if policy_changed:
+                sessions_revoked += await enforce_two_factor_policy(db, new_policy)
+
         await db.commit()
 
         logger.info("Restored %s settings from %s", restored_count, sanitize_for_log(filename))
@@ -661,6 +690,9 @@ class BackupService:
             "safety_backup": safety_filename,
             "source_backup": filename,
             "skipped_secret_keys": sorted(skipped_secret_keys),
+            "auth_mode_changed": auth_mode_changed,
+            "two_factor_policy_changed": policy_changed,
+            "sessions_revoked": sessions_revoked,
         }
 
     @staticmethod

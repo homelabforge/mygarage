@@ -13,7 +13,7 @@ Covers:
 
 Fixtures: ``client`` / ``db_session`` from tests/conftest.py (base conftest).
 Non-admin users are created locally (mirrors test_torque_ingest.py /
-test_location_service.py) so JWT auth actually enforces vehicle-access
+test_location_service.py) so session auth actually enforces vehicle-access
 permissions -- the base conftest's ``test_user`` is an admin, which bypasses
 the checks these tests exist to prove.
 """
@@ -31,16 +31,15 @@ from app.models.drive_session import DriveSession
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.services.auth import create_access_token
 from app.services.location_service import LocationService
+from tests.auth_helpers import session_headers
 
 # Module-level counter for unique identifiers across all tests in this file.
 _SEQ = itertools.count()
 
 
-def _headers(user: User) -> dict[str, str]:
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers(db_session: AsyncSession, user: User) -> dict[str, str]:
+    return await session_headers(db_session, user)
 
 
 async def _make_owned_vehicle(db_session: AsyncSession) -> tuple[str, dict[str, str]]:
@@ -66,7 +65,7 @@ async def _make_owned_vehicle(db_session: AsyncSession) -> tuple[str, dict[str, 
     db_session.add(vehicle)
     await db_session.commit()
 
-    return vin, _headers(owner)
+    return vin, await _headers(db_session, owner)
 
 
 async def _make_unrelated_headers(db_session: AsyncSession) -> dict[str, str]:
@@ -82,7 +81,7 @@ async def _make_unrelated_headers(db_session: AsyncSession) -> dict[str, str]:
     db_session.add(user)
     await db_session.commit()
 
-    return _headers(user)
+    return await _headers(db_session, user)
 
 
 async def _make_vehicle_with_shares(
@@ -137,7 +136,7 @@ async def _make_vehicle_with_shares(
     )
     await db_session.commit()
 
-    return vin, _headers(writer), _headers(reader)
+    return vin, await _headers(db_session, writer), await _headers(db_session, reader)
 
 
 async def _seed_trip(db_session: AsyncSession, vin: str) -> tuple[int, datetime, datetime]:

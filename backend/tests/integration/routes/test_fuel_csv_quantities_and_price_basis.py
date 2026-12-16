@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.fuel import FuelRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -52,8 +52,7 @@ async def _uk_gallon_user(db_session: AsyncSession) -> dict[str, str]:
     )
     db_session.add(user)
     await db_session.commit()
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+    return await session_headers(db_session, user)
 
 
 def _rows(body: str) -> list[dict[str, str]]:

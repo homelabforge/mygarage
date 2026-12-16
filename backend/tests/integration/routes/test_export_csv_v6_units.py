@@ -52,9 +52,9 @@ from app.models.service_visit import ServiceVisit
 from app.models.settings import Setting
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
 from app.utils.default_unit_prefs import DEFAULT_UNIT_PREFS_KEY
 from app.utils.gallon_flavour import GALLON_STANDARD_KEY
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -190,10 +190,9 @@ _FUEL_HEADERS_UK_IMPERIAL = [
 ]
 
 
-def _headers_for(user: User) -> dict[str, str]:
-    """Bearer headers for `user`, matching conftest's `auth_headers`."""
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: User) -> dict[str, str]:
+    """Session headers for `user`, matching conftest's `auth_headers`."""
+    return await session_headers(db_session, user)
 
 
 async def _make_materialised_user(
@@ -384,7 +383,8 @@ class TestMarkerDiscriminatesOnTheResolvedSet:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/fuel/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/fuel/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -413,7 +413,8 @@ class TestMarkerDiscriminatesOnTheResolvedSet:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/fuel/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/fuel/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -473,7 +474,8 @@ class TestMarkerDiscriminatesOnTheResolvedSet:
             await _set_setting(db_session, GALLON_STANDARD_KEY, "uk")
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/fuel/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/fuel/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -496,7 +498,7 @@ class TestExplicitUnitsParameterWinsOutright:
 
             response = await client.get(
                 f"/api/export/vehicles/{_VIN}/fuel/csv?units=metric",
-                headers=_headers_for(owner),
+                headers=await _headers_for(db_session, owner),
             )
 
             assert response.status_code == 200, response.text
@@ -524,7 +526,7 @@ class TestExplicitUnitsParameterWinsOutright:
 
             response = await client.get(
                 f"/api/export/vehicles/{_VIN}/fuel/csv?units=imperial",
-                headers=_headers_for(caller),
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -552,7 +554,8 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/fuel/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/fuel/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -580,7 +583,8 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/service/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/service/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -622,7 +626,8 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/def/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/def/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -657,7 +662,8 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/odometer/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/odometer/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -680,7 +686,8 @@ class TestEveryUnitBearingPairEmitsTokenisedHeaders:
             await _seed(db_session, owner)
 
             response = await client.get(
-                f"/api/export/vehicles/{_VIN}/hours/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/hours/csv",
+                headers=await _headers_for(db_session, caller),
             )
 
             assert response.status_code == 200, response.text
@@ -719,7 +726,8 @@ class TestV6RoundTrip:
             await _seed(db_session, owner)
 
             export_resp = await client.get(
-                f"/api/export/vehicles/{_VIN}/fuel/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/fuel/csv",
+                headers=await _headers_for(db_session, caller),
             )
             assert export_resp.status_code == 200, export_resp.text
             # Pin the intermediate file, or this test passes for ANY
@@ -732,7 +740,7 @@ class TestV6RoundTrip:
 
             import_resp = await client.post(
                 f"/api/import/vehicles/{_DST_VIN}/fuel/csv",
-                headers=_headers_for(caller),
+                headers=await _headers_for(db_session, caller),
                 files={"file": ("fuel.csv", io.BytesIO(export_resp.content), "text/csv")},
             )
             assert import_resp.status_code == 200, import_resp.text
@@ -763,14 +771,15 @@ class TestV6RoundTrip:
             await _seed(db_session, owner)
 
             export_resp = await client.get(
-                f"/api/export/vehicles/{_VIN}/odometer/csv", headers=_headers_for(caller)
+                f"/api/export/vehicles/{_VIN}/odometer/csv",
+                headers=await _headers_for(db_session, caller),
             )
             assert export_resp.status_code == 200, export_resp.text
             assert "Reading (mi)" in export_resp.text.splitlines()[0]
 
             import_resp = await client.post(
                 f"/api/import/vehicles/{_DST_VIN}/odometer/csv",
-                headers=_headers_for(caller),
+                headers=await _headers_for(db_session, caller),
                 files={"file": ("odo.csv", io.BytesIO(export_resp.content), "text/csv")},
             )
             assert import_resp.status_code == 200, import_resp.text
@@ -825,13 +834,13 @@ class TestV6RoundTrip:
             for pair in ("fuel", "def"):
                 export_resp = await client.get(
                     f"/api/export/vehicles/{_VIN}/{pair}/csv{units_query}",
-                    headers=_headers_for(caller),
+                    headers=await _headers_for(db_session, caller),
                 )
                 assert export_resp.status_code == 200, export_resp.text
                 assert "(l)" not in export_resp.text.splitlines()[0].lower()
                 import_resp = await client.post(
                     f"/api/import/vehicles/{_DST_VIN}/{pair}/csv",
-                    headers=_headers_for(caller),
+                    headers=await _headers_for(db_session, caller),
                     files={"file": (f"{pair}.csv", io.BytesIO(export_resp.content), "text/csv")},
                 )
                 assert import_resp.status_code == 200, import_resp.text

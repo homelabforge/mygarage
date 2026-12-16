@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """CSRF token model for cross-site request forgery protection."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
@@ -32,6 +32,15 @@ class CSRFToken(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    # A CSRF token authorizes requests made with the session that issued it.
+    # Deleting that session (logout, revocation, expiry cleanup) drops its
+    # tokens through this foreign key.
+    session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), default=utc_now, nullable=False
     )
@@ -41,7 +50,10 @@ class CSRFToken(Base):
     user: Mapped[User] = relationship("User", backref="csrf_tokens")
 
     # Composite index for efficient queries
-    __table_args__ = (Index("ix_csrf_user_token", "user_id", "token"),)
+    __table_args__ = (
+        Index("ix_csrf_user_token", "user_id", "token"),
+        Index("ix_csrf_session_token", "session_id", "token"),
+    )
 
     def __repr__(self) -> str:
         return f"<CSRFToken(user_id={self.user_id}, expires_at={self.expires_at})>"
@@ -49,12 +61,3 @@ class CSRFToken(Base):
     def is_expired(self) -> bool:
         """Check if the CSRF token has expired."""
         return utc_now() > self.expires_at
-
-    @classmethod
-    def get_expiry_time(cls, minutes: int | None = None) -> datetime:
-        """Get expiry timestamp, defaults to configured session lifetime."""
-        if minutes is None:
-            from app.config import settings
-
-            minutes = settings.access_token_expire_minutes
-        return utc_now() + timedelta(minutes=minutes)

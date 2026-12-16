@@ -33,7 +33,9 @@ from app.schemas.settings import (
     UploadStorageDirs,
 )
 from app.services import llm_client
+from app.services.audit_logger import AuditLogger
 from app.services.auth import get_current_admin_user
+from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
@@ -55,6 +57,7 @@ from app.services.setting_rules import (
 )
 from app.services.settings_init import SENSITIVE_SETTING_KEYS
 from app.services.settings_service import SettingsService
+from app.services.two_factor import enforce_two_factor_policy
 from app.utils.datetime_utils import utc_now
 from app.utils.error_handlers import ciphertext_value_detail
 from app.utils.household_time import (
@@ -853,7 +856,26 @@ async def create_setting(
     )
 
     db.add(db_setting)
-    await db.commit()
+    old_auth_mode = "local"
+    new_auth_mode = (value if setting.key == "auth_mode" else old_auth_mode) or "local"
+    old_policy = "off"
+    new_policy = (value if setting.key == "two_factor_policy" else old_policy) or "off"
+    auth_mode_changed = setting.key == "auth_mode" and old_auth_mode != new_auth_mode.lower()
+    policy_changed = setting.key == "two_factor_policy" and old_policy != new_policy.lower()
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy.lower())
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy.lower()},
+        )
+    else:
+        await db.commit()
     _after_write({setting.key})
     await db.refresh(db_setting)
 
@@ -877,6 +899,8 @@ async def update_setting(
 
     if not setting:
         raise HTTPException(status_code=404, detail=f"Setting '{key}' not found")
+
+    old_value = setting.value
 
     # Update fields
     update_data = setting_update.model_dump(exclude_unset=True)
@@ -906,7 +930,29 @@ async def update_setting(
 
     setting.updated_at = utc_now()
 
-    await db.commit()
+    old_auth_mode = ((old_value if key == "auth_mode" else None) or "local").lower()
+    new_auth_mode = ((setting.value if key == "auth_mode" else None) or "local").lower()
+    old_policy = ((old_value if key == "two_factor_policy" else None) or "off").lower()
+    new_policy = ((setting.value if key == "two_factor_policy" else None) or "off").lower()
+    auth_mode_changed = key == "auth_mode" and old_auth_mode != new_auth_mode
+    policy_changed = key == "two_factor_policy" and old_policy != new_policy
+
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy)
+
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy},
+        )
+    else:
+        await db.commit()
     _after_write({key})
     await db.refresh(setting)
 
@@ -939,12 +985,14 @@ async def batch_update_settings(
     # session the request never commits, which is a partial batch reported as a
     # failure. Two passes keep the batch all-or-nothing.
     resolved_writes: list[tuple[str, str | None, Setting | None]] = []
+    old_values: dict[str, str | None] = {}
     # Rows the placeholder keeps as stored: left untouched, still in the response.
     kept: dict[str, Setting] = {}
     for key, value in batch.settings.items():
         _reject_unwritable_key(key)
         result = await db.execute(select(Setting).where(Setting.key == key))
         setting = result.scalar_one_or_none()
+        old_values[key] = setting.value if setting is not None else None
         resolved = _resolve_write_value(key, value)
         if resolved is KEEP_STORED:
             if setting is not None:
@@ -977,7 +1025,33 @@ async def batch_update_settings(
 
     updated_settings = [written[key] if key in written else kept[key] for key in batch.settings]
 
-    await db.commit()
+    old_auth_mode = (old_values.get("auth_mode") or "local").lower()
+    new_auth_mode = (
+        (written["auth_mode"].value if "auth_mode" in written else None) or "local"
+    ).lower()
+    old_policy = (old_values.get("two_factor_policy") or "off").lower()
+    new_policy = (
+        (written["two_factor_policy"].value if "two_factor_policy" in written else None) or "off"
+    ).lower()
+    auth_mode_changed = "auth_mode" in written and old_auth_mode != new_auth_mode
+    policy_changed = "two_factor_policy" in written and old_policy != new_policy
+
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy)
+
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy},
+        )
+    else:
+        await db.commit()
     _after_write(written)
 
     # Refresh all settings
@@ -1013,8 +1087,25 @@ async def delete_setting(
     if key in AUTH_KEYS:
         await _refuse_unusable_sso(db, {key: None})
 
+    old_auth_mode = ((setting.value if key == "auth_mode" else None) or "local").lower()
+    old_policy = ((setting.value if key == "two_factor_policy" else None) or "off").lower()
+    auth_mode_changed = key == "auth_mode" and old_auth_mode != "local"
+    policy_changed = key == "two_factor_policy" and old_policy != "off"
+
     await db.delete(setting)
-    await db.commit()
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": "off"},
+        )
+    else:
+        await db.commit()
     _after_write({key})
 
     logger.info("Deleted setting: %s", sanitize_for_log(key))

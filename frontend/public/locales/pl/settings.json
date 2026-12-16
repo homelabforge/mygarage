@@ -187,10 +187,6 @@
     "autoArchiveError": "Nie udało się zapisać ustawienia automatycznej archiwizacji",
     "autoArchiveInvalid": "Wprowadź całkowitą liczbę dni, 0 lub więcej"
   },
-  "secretKey": {
-    "label": "Tajny klucz:",
-    "description": "Generowany automatycznie i przechowywany w {{path}} lub ustawiany przez zmienną środowiskową MYGARAGE_SECRET_KEY. Klucz jest zachowywany po ponownym uruchomieniu aplikacji."
-  },
   "secretsStatus": {
     "title": "Nie można odczytać niektórych tajnych ustawień",
     "keyringUnavailable": "Klucz szyfrowania ustawień jest niedostępny, więc nie można zapisać tajnych ustawień ani odczytać zaszyfrowanych. Ustaw prawidłowy klucz w MYGARAGE_SETTINGS_KEY lub umożliw zapis w katalogu danych, a następnie odśwież tę stronę.",

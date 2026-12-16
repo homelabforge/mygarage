@@ -261,7 +261,8 @@ uv run pytest tests/unit/test_config.py
 - **Database ORM**: SQLAlchemy 2 (async)
 - **Migrations**: custom scripts in `app/migrations/`, run on startup
 - **ASGI Server**: Granian (Rust-based, fast)
-- **Authentication**: JWT + Argon2 password hashing
+- **Authentication**: revocable server-side sessions, HttpOnly cookies, Argon2
+  password hashing, and optional TOTP two-factor authentication
 - **OIDC**: joserfc for ID token verification
 - **Testing**: pytest + pytest-asyncio
 - **Database**: SQLite (default) or PostgreSQL
@@ -329,8 +330,13 @@ MYGARAGE_DEBUG=true
 ```
 
 The auth mode (none, local or OIDC) and the OIDC client details aren't env vars. Set
-them in Settings; they live in the database. The JWT secret is generated on first run
-and kept in `secret.key` in the data directory (`/data` by default).
+them in Settings; they live in the database. Browser sessions are stored there too:
+they slide forward while they're used, default to a 30-day idle limit and a 180-day
+absolute limit, and survive a server restart. `MYGARAGE_SESSION_IDLE_TIMEOUT_MINUTES`
+and `MYGARAGE_SESSION_ABSOLUTE_TIMEOUT_DAYS` change those limits.
+
+TOTP secrets are encrypted with the settings encryption key, so preserve
+`settings.key` with a backup just as you already do for the other encrypted secrets.
 
 ---
 

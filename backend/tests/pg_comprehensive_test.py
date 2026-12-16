@@ -9,7 +9,7 @@ Tests all backend changes from the PostgreSQL compatibility push:
 Run with:
     docker exec mygarage-pg-test psql -U mygarage -d mygarage_test \
         -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-    MYGARAGE_SECRET_KEY=test MYGARAGE_TEST_MODE=true \
+    MYGARAGE_TEST_MODE=true \
     TEST_DATABASE_URL="postgresql+asyncpg://mygarage:testpass@localhost:15432/mygarage_test" \
     PYTHONPATH=. python3 -m pytest tests/pg_comprehensive_test.py -v --override-ini="addopts="
 """

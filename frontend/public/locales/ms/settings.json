@@ -187,10 +187,6 @@
     "autoArchiveError": "Gagal menyimpan tetapan auto-arkib",
     "autoArchiveInvalid": "Masukkan bilangan hari sebagai nombor bulat, 0 atau lebih"
   },
-  "secretKey": {
-    "label": "Kunci Rahsia:",
-    "description": "Dijana secara automatik dan disimpan di {{path}}, atau ditetapkan melalui pemboleh ubah persekitaran MYGARAGE_SECRET_KEY. Kunci ini kekal selepas aplikasi dimulakan semula."
-  },
   "secretsStatus": {
     "title": "Sesetengah tetapan rahsia tidak dapat dibaca",
     "keyringUnavailable": "Kunci penyulitan tetapan tidak tersedia, jadi tetapan rahsia tidak dapat disimpan dan tetapan yang disulitkan tidak dapat dibaca. Tetapkan MYGARAGE_SETTINGS_KEY kepada kunci yang sah, atau jadikan direktori data boleh ditulis, kemudian muat semula halaman ini.",

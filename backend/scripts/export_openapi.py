@@ -15,15 +15,12 @@ import tempfile
 # Suppress app startup logs (middleware, CORS, etc.) but preserve errors
 logging.disable(logging.WARNING)
 
-# MyGarage uses MYGARAGE_ prefix for all env vars (config.py:165).
-# Settings() instantiation triggers get_or_create_secret_key() which
-# writes to /data/secret.key — we must set MYGARAGE_SECRET_KEY to bypass
-# the default_factory and prevent filesystem side effects.
+# MyGarage uses MYGARAGE_ prefix for all env vars. Keep every writable path under
+# the temporary directory so exporting the schema touches no real data.
 _tmpdir = tempfile.TemporaryDirectory(prefix="mygarage-openapi-")
 _tmp = _tmpdir.name
 
 os.environ.setdefault("MYGARAGE_DATABASE_URL", f"sqlite+aiosqlite:///{_tmp}/openapi.db")
-os.environ.setdefault("MYGARAGE_SECRET_KEY", "openapi-export-dummy-key")
 os.environ.setdefault("MYGARAGE_DATA_DIR", _tmp)
 os.environ.setdefault("MYGARAGE_ATTACHMENTS_DIR", os.path.join(_tmp, "attachments"))
 os.environ.setdefault("MYGARAGE_PHOTOS_DIR", os.path.join(_tmp, "photos"))

@@ -8,7 +8,6 @@ Provides endpoints for OIDC/OpenID Connect authentication flow:
 """
 
 import logging
-from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -28,22 +27,23 @@ from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError, SSRF
 from app.models.audit_log import USER_AGENT_MAX_LENGTH, AuditLog
 from app.models.user import User
 from app.services import oidc as oidc_service
-from app.services.auth import create_access_token, get_current_admin_user
+from app.services.auth import get_current_admin_user
+from app.services.auth_sessions import issue_authenticated_session
 from app.services.auth_settings import (
     AuthSettingsConflictError,
     ensure_sso_mode_usable,
     lock_auth_settings,
 )
-from app.services.hashed_tokens import issue_csrf_token
 from app.services.oidc.config import (
     OIDC_CLIENT_SECRET_KEY,
     checked_redirect_uri,
     effective_oidc_value,
 )
 from app.services.settings_service import SettingsService, parse_bool, reenter_message
+from app.utils.auth_cookies import set_session_cookie
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
-from app.utils.request_scheme import get_cookie_secure, get_external_base_url
+from app.utils.request_scheme import get_external_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -584,15 +584,9 @@ async def oidc_callback(
         await _audit_login_refused(db, request, SSO_ACCOUNT_DISABLED, user.username)
         return _to_login(request, SSOError.ACCOUNT_DISABLED)
 
-    csrf_token_value = await issue_csrf_token(db, user.id)
+    issued = await issue_authenticated_session(db, user, auth_method="oidc")
     await db.commit()
-
-    # Create MyGarage JWT token for the user with explicit expiration
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    jwt_token = create_access_token(
-        data={"sub": str(user.id), "username": user.username},
-        expires_delta=access_token_expires,
-    )
+    csrf_token_value = issued.csrf_token
 
     logger.info("OIDC login successful for user: %s", sanitize_for_log(user.username))
 
@@ -603,14 +597,7 @@ async def oidc_callback(
     redirect_url = f"{frontend_url}/auth/oidc/success#csrf_token={csrf_token_value}"
 
     redirect_response = RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
-    redirect_response.set_cookie(
-        key=settings.jwt_cookie_name,
-        value=jwt_token,
-        httponly=settings.jwt_cookie_httponly,
-        secure=get_cookie_secure(request),
-        samesite=settings.jwt_cookie_samesite,
-        max_age=settings.jwt_cookie_max_age,
-    )
+    set_session_cookie(redirect_response, request, issued.token)
 
     return redirect_response
 
@@ -781,27 +768,14 @@ async def link_oidc_account(
         await _audit_login_refused(db, request, SSO_ACCOUNT_DISABLED, user.username)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SSO_ACCOUNT_DISABLED)
 
-    csrf_token_value = await issue_csrf_token(db, user.id)
+    issued = await issue_authenticated_session(db, user, auth_method="oidc")
     await db.commit()
-
-    # Create JWT token for the user
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    jwt_token = create_access_token(
-        data={"sub": str(user.id), "username": user.username},
-        expires_delta=access_token_expires,
-    )
+    csrf_token_value = issued.csrf_token
 
     logger.info("OIDC account linked successfully for user: %s", sanitize_for_log(user.username))
 
     # Set httpOnly cookie
-    response.set_cookie(
-        key=settings.jwt_cookie_name,
-        value=jwt_token,
-        httponly=settings.jwt_cookie_httponly,
-        secure=get_cookie_secure(request),
-        samesite=settings.jwt_cookie_samesite,
-        max_age=settings.jwt_cookie_max_age,
-    )
+    set_session_cookie(response, request, issued.token)
 
     # Return CSRF token and redirect URL
     return {

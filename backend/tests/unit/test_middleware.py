@@ -8,16 +8,20 @@ calling a `dispatch` method.
 """
 
 import uuid
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.config import settings
 from app.middleware import (
     CSRFProtectionMiddleware,
     RequestIDMiddleware,
     SecurityHeadersMiddleware,
     is_test_mode,
 )
+from app.models.auth_session import AuthSession
+from app.utils.datetime_utils import utc_now
 
 
 async def _ok_downstream(scope, receive, send):
@@ -243,12 +247,9 @@ class TestCSRFProtectionMiddleware:
         [
             "/api/auth/login",
             "/api/auth/register",
-            "/api/auth/logout",
             "/api/auth/oidc/callback",
             "/api/health",
             "/api/settings/public",
-            "/api/backup/create",
-            "/api/settings/batch",
             "/api/v1/livelink/ingest",
         ],
     )
@@ -269,11 +270,31 @@ class TestCSRFProtectionMiddleware:
         assert b"CSRF token missing" in result["body"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/settings/batch",
+            "/api/backup/create",
+            "/api/backup/restore/x.json",
+            "/api/auth/oidc/config/admin",
+            "/api/auth/oidc/test",
+        ],
+    )
+    async def test_admin_browser_writes_are_not_csrf_exempt(self, middleware, monkeypatch, path):
+        monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
+        ctx_patch, auth_patch = _patch_auth_mode("local")
+        with ctx_patch, auth_patch:
+            result = await call_asgi(middleware, method="POST", path=path)
+        assert result["status"] == 403
+        assert result["downstream_called"] is False
+        assert b"CSRF token missing" in result["body"]
+
+    @pytest.mark.asyncio
     async def test_rejects_invalid_csrf_token(self, middleware, monkeypatch):
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.one_or_none.return_value = None
         mock_db.execute = AsyncMock(return_value=mock_result)
         ctx = MagicMock()
         ctx.__aenter__ = AsyncMock(return_value=mock_db)
@@ -287,7 +308,10 @@ class TestCSRFProtectionMiddleware:
                 middleware,
                 method="POST",
                 path="/api/vehicles",
-                headers={"X-CSRF-Token": "invalid-token-abc"},
+                headers={
+                    "X-CSRF-Token": "invalid-token-abc",
+                    "Cookie": f"{settings.session_cookie_name}=some-session",
+                },
             )
 
         assert result["status"] == 403
@@ -299,9 +323,11 @@ class TestCSRFProtectionMiddleware:
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         token_record = MagicMock()
         token_record.user_id = 42
+        now = utc_now()
+        session = AuthSession(created_at=now, last_seen_at=now)
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = token_record
+        mock_result.one_or_none.return_value = (token_record, session)
         mock_db.execute = AsyncMock(return_value=mock_result)
         ctx = MagicMock()
         ctx.__aenter__ = AsyncMock(return_value=mock_db)
@@ -315,7 +341,10 @@ class TestCSRFProtectionMiddleware:
                 middleware,
                 method="POST",
                 path="/api/vehicles",
-                headers={"X-CSRF-Token": "valid-token-123"},
+                headers={
+                    "X-CSRF-Token": "valid-token-123",
+                    "Cookie": f"{settings.session_cookie_name}=valid-session",
+                },
             )
 
         assert result["status"] == 200
@@ -327,6 +356,67 @@ class TestCSRFProtectionMiddleware:
             else state.csrf_validated_user_id
         )
         assert validated_user_id == 42
+
+    @pytest.mark.asyncio
+    async def test_rejects_a_csrf_token_without_a_session_cookie(self, middleware, monkeypatch):
+        monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
+        ctx_patch, auth_patch = _patch_auth_mode("local")
+        with ctx_patch, auth_patch:
+            result = await call_asgi(
+                middleware,
+                method="POST",
+                path="/api/vehicles",
+                headers={"X-CSRF-Token": "a-token-for-someone-else"},
+            )
+        assert result["status"] == 403
+        assert result["downstream_called"] is False
+        assert b"Invalid or expired CSRF token" in result["body"]
+
+    @pytest.mark.asyncio
+    async def test_rejects_a_csrf_token_for_an_expired_session(self, middleware, monkeypatch):
+        monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
+        token_record = MagicMock()
+        token_record.user_id = 42
+        now = utc_now()
+        expired = AuthSession(
+            created_at=now - timedelta(days=181), last_seen_at=now - timedelta(minutes=1)
+        )
+        mock_db = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.one_or_none.return_value = (token_record, expired)
+        mock_db.execute = AsyncMock(return_value=mock_result)
+        ctx = MagicMock()
+        ctx.__aenter__ = AsyncMock(return_value=mock_db)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("app.middleware.get_db_context", return_value=ctx),
+            patch("app.services.auth.get_auth_mode", AsyncMock(return_value="local")),
+        ):
+            result = await call_asgi(
+                middleware,
+                method="POST",
+                path="/api/vehicles",
+                headers={
+                    "X-CSRF-Token": "valid-token-123",
+                    "Cookie": f"{settings.session_cookie_name}=expired-session",
+                },
+            )
+
+        assert result["status"] == 403
+        assert result["downstream_called"] is False
+        assert b"Invalid or expired CSRF token" in result["body"]
+
+    @pytest.mark.asyncio
+    async def test_logout_requires_csrf(self, middleware, monkeypatch):
+        """Logout changes server state, so it is no longer on the exempt list."""
+        monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
+        ctx_patch, auth_patch = _patch_auth_mode("local")
+        with ctx_patch, auth_patch:
+            result = await call_asgi(middleware, method="POST", path="/api/auth/logout")
+        assert result["status"] == 403
+        assert result["downstream_called"] is False
+        assert b"CSRF token missing" in result["body"]
 
     @pytest.mark.asyncio
     async def test_skips_csrf_when_auth_disabled(self, middleware, monkeypatch):

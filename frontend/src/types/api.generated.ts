@@ -317,6 +317,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/2fa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Two Factor Status
+         * @description Whether this account has 2FA, whether policy requires it, and code count.
+         */
+        get: operations["get_two_factor_status_api_auth_2fa_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/2fa/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable Two Factor
+         * @description Remove the factor after password and current-code verification.
+         */
+        post: operations["disable_two_factor_api_auth_2fa_disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/2fa/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace Recovery Codes
+         * @description Replace recovery codes after password and current-factor verification.
+         */
+        post: operations["replace_recovery_codes_api_auth_2fa_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/2fa/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Setup Two Factor
+         * @description Start an authenticator-app enrollment after re-entering the password.
+         */
+        post: operations["setup_two_factor_api_auth_2fa_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/2fa/setup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Two Factor
+         * @description Confirm enrollment, revoke other sessions, and show recovery codes once.
+         */
+        post: operations["confirm_two_factor_api_auth_2fa_setup_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/csrf-token": {
         parameters: {
             query?: never;
@@ -330,7 +430,7 @@ export interface paths {
          *
          *     This allows recovery when sessionStorage loses the token
          *     without requiring full re-authentication. When auth is enabled,
-         *     requires valid JWT cookie. When auth_mode='none', returns null.
+         *     requires a live session cookie. When auth_mode='none', returns null.
          */
         get: operations["refresh_csrf_token_api_auth_csrf_token_get"];
         put?: never;
@@ -352,9 +452,69 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Authenticate user and set JWT token in httpOnly cookie.
+         * @description Authenticate a password and start its session or second step.
          */
         post: operations["login_api_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login/2fa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Two Factor Login
+         * @description Complete a password sign-in with a TOTP or recovery code.
+         */
+        post: operations["complete_two_factor_login_api_auth_login_2fa_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin Required Enrollment
+         * @description Return the pending secret for a sign-in that policy requires to enroll.
+         */
+        post: operations["begin_required_enrollment_api_auth_login_enroll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login/enroll/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Required Enrollment
+         * @description Confirm policy-required enrollment and finish the sign-in.
+         */
+        post: operations["confirm_required_enrollment_api_auth_login_enroll_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -372,7 +532,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Logout user by clearing the authentication cookie and CSRF tokens.
+         * @description Logout the current browser session and clear its cookie.
          */
         post: operations["logout_api_auth_logout_post"];
         delete?: never;
@@ -765,6 +925,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Other Sessions
+         * @description Sign out every other browser session for this account.
+         */
+        post: operations["revoke_other_sessions_api_auth_sessions_revoke_others_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/users": {
         parameters: {
             query?: never;
@@ -877,6 +1057,46 @@ export interface paths {
          *     Cannot delete yourself or the last active admin.
          */
         delete: operations["delete_user_api_auth_users__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/users/{user_id}/2fa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User Two Factor Status
+         * @description An administrator's view of another account's local 2FA state.
+         */
+        get: operations["get_user_two_factor_status_api_auth_users__user_id__2fa_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/users/{user_id}/2fa/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Reset Two Factor
+         * @description Clear another account's factor and sign out all of its sessions.
+         */
+        post: operations["admin_reset_two_factor_api_auth_users__user_id__2fa_reset_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14032,6 +14252,33 @@ export interface components {
             enabled: boolean;
         };
         /**
+         * LoginAuthenticated
+         * @description A complete sign-in. The credential itself is the HttpOnly cookie.
+         */
+        LoginAuthenticated: {
+            /** Csrf Token */
+            csrf_token: string;
+            /** Recovery Codes */
+            recovery_codes?: string[] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            status: "authenticated";
+            user: components["schemas"]["UserResponse"];
+        };
+        /**
+         * LoginChallenge
+         * @description Passwords succeeded; a TOTP check or enrollment is still required.
+         */
+        LoginChallenge: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            status: "enrollment_required" | "totp_required";
+        };
+        /**
          * LoginRequest
          * @description Login request schema.
          */
@@ -14040,6 +14287,14 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /**
+         * LoginTwoFactorRequest
+         * @description A TOTP or recovery code for a pending sign-in.
+         */
+        LoginTwoFactorRequest: {
+            /** Code */
+            code: string;
         };
         /**
          * MQTTSettingsResponse
@@ -16015,6 +16270,14 @@ export interface components {
             supersede_ids: number[];
         };
         /**
+         * RecoveryCodesResponse
+         * @description One-time recovery codes; returned once and never retrievable again.
+         */
+        RecoveryCodesResponse: {
+            /** Recovery Codes */
+            recovery_codes: string[];
+        };
+        /**
          * RecurrenceSpec
          * @description The intervals of a rule. At least one; km and hours never together.
          */
@@ -16434,6 +16697,14 @@ export interface components {
         RenameReminderPackRequest: {
             /** Name */
             name: string;
+        };
+        /**
+         * RevokedSessionsResponse
+         * @description How many other browser sessions were signed out.
+         */
+        RevokedSessionsResponse: {
+            /** Revoked */
+            revoked: number;
         };
         /**
          * SaveReminderPackRequest
@@ -19093,23 +19364,6 @@ export interface components {
             tread_depth_mm?: number | string | null;
         };
         /**
-         * Token
-         * @description Token response schema.
-         */
-        Token: {
-            /** Access Token */
-            access_token: string;
-            /** Csrf Token */
-            csrf_token?: string | null;
-            /** Expires In */
-            expires_in: number;
-            /**
-             * Token Type
-             * @default bearer
-             */
-            token_type: string;
-        };
-        /**
          * TokenGenerateResponse
          * @description Schema for token generation response.
          *
@@ -19912,6 +20166,56 @@ export interface components {
             started_at: string;
         };
         /**
+         * TwoFactorCodeRequest
+         * @description A TOTP or recovery code for an account-security action.
+         */
+        TwoFactorCodeRequest: {
+            /** Code */
+            code: string;
+        };
+        /**
+         * TwoFactorCredentialRequest
+         * @description Password plus a current factor for disabling or regenerating codes.
+         */
+        TwoFactorCredentialRequest: {
+            /** Code */
+            code: string;
+            /** Current Password */
+            current_password: string;
+        };
+        /**
+         * TwoFactorSetupRequest
+         * @description Re-authenticate before starting a factor enrollment.
+         */
+        TwoFactorSetupRequest: {
+            /** Current Password */
+            current_password: string;
+        };
+        /**
+         * TwoFactorSetupResponse
+         * @description The pending secret and the URI used to render its QR code.
+         */
+        TwoFactorSetupResponse: {
+            /** Otpauth Uri */
+            otpauth_uri: string;
+            /** Secret */
+            secret: string;
+        };
+        /**
+         * TwoFactorStatusResponse
+         * @description The caller's (or an admin's target's) local factor state.
+         */
+        TwoFactorStatusResponse: {
+            /** Available */
+            available: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Recovery Codes Remaining */
+            recovery_codes_remaining: number;
+            /** Required */
+            required: boolean;
+        };
+        /**
          * UnitPreferenceUpdate
          * @description Schema for the dedicated unit-preference mutation (spec D9b).
          *
@@ -20097,6 +20401,8 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+            /** Two Factor Code */
+            two_factor_code?: string | null;
         };
         /**
          * UserResponse
@@ -20260,6 +20566,8 @@ export interface components {
             country?: string | null;
             /** Currency Code */
             currency_code?: string | null;
+            /** Current Password */
+            current_password?: string | null;
             /** Dashboard Sort */
             dashboard_sort?: string | null;
             /** Date Format */
@@ -20286,6 +20594,8 @@ export interface components {
             theme?: string | null;
             /** Time Format */
             time_format?: string | null;
+            /** Two Factor Code */
+            two_factor_code?: string | null;
         };
         /**
          * VINDecodeRequest
@@ -23684,6 +23994,156 @@ export interface operations {
             };
         };
     };
+    get_two_factor_status_api_auth_2fa_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorStatusResponse"];
+                };
+            };
+        };
+    };
+    disable_two_factor_api_auth_2fa_disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    replace_recovery_codes_api_auth_2fa_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    setup_two_factor_api_auth_2fa_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorSetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorSetupResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    confirm_two_factor_api_auth_2fa_setup_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
     refresh_csrf_token_api_auth_csrf_token_get: {
         parameters: {
             query?: never;
@@ -23723,7 +24183,93 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Token"];
+                    "application/json": components["schemas"]["LoginAuthenticated"] | components["schemas"]["LoginChallenge"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    complete_two_factor_login_api_auth_login_2fa_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginTwoFactorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginAuthenticated"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    begin_required_enrollment_api_auth_login_enroll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorSetupResponse"];
+                };
+            };
+        };
+    };
+    confirm_required_enrollment_api_auth_login_enroll_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginAuthenticated"];
                 };
             };
             /** @description Validation error, or a request the server refused */
@@ -24201,6 +24747,26 @@ export interface operations {
             };
         };
     };
+    revoke_other_sessions_api_auth_sessions_revoke_others_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokedSessionsResponse"];
+                };
+            };
+        };
+    };
     list_users_api_auth_users_get: {
         parameters: {
             query?: {
@@ -24373,6 +24939,66 @@ export interface operations {
         };
     };
     delete_user_api_auth_users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    get_user_two_factor_status_api_auth_users__user_id__2fa_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorStatusResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    admin_reset_two_factor_api_auth_users__user_id__2fa_reset_post: {
         parameters: {
             query?: never;
             header?: never;

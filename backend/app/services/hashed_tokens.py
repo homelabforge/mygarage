@@ -12,6 +12,7 @@ can search (same reasoning as ``widget_auth``).
 
 import hashlib
 import secrets
+from datetime import datetime
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,15 +30,21 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def issue_csrf_token(db: AsyncSession, user_id: int) -> str:
-    """Store a new CSRF token for this user and return the plaintext.
+async def issue_csrf_token(
+    db: AsyncSession,
+    user_id: int,
+    session_id: int,
+    expires_at: datetime,
+) -> str:
+    """Store a new CSRF token for this auth session and return the plaintext.
 
-    Clears the user's expired tokens first. Doesn't commit: the caller's
-    commit carries it, so login's last_login and the token land together.
+    The token belongs to one browser session: the CSRF middleware requires the
+    request's session cookie to match ``session_id``. Clears that session's
+    expired tokens first. Doesn't commit: the caller's commit carries it.
     """
     await db.execute(
         delete(CSRFToken).where(
-            CSRFToken.user_id == user_id,
+            CSRFToken.session_id == session_id,
             CSRFToken.expires_at <= utc_now(),
         )
     )
@@ -46,7 +53,8 @@ async def issue_csrf_token(db: AsyncSession, user_id: int) -> str:
         CSRFToken(
             token=hash_token(token),
             user_id=user_id,
-            expires_at=CSRFToken.get_expiry_time(),
+            session_id=session_id,
+            expires_at=expires_at,
         )
     )
     return token

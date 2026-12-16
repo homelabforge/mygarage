@@ -187,10 +187,6 @@
     "autoArchiveError": "Échec de l’enregistrement du réglage d’archivage automatique",
     "autoArchiveInvalid": "Saisissez un nombre entier de jours, 0 ou plus"
   },
-  "secretKey": {
-    "label": "Clé secrète :",
-    "description": "Générée automatiquement et stockée à {{path}}, ou définie via la variable d’environnement MYGARAGE_SECRET_KEY. La clé est conservée entre les redémarrages de l’application."
-  },
   "secretsStatus": {
     "title": "Certains réglages secrets sont illisibles",
     "keyringUnavailable": "La clé de chiffrement des réglages est indisponible : les réglages secrets ne peuvent pas être enregistrés et ceux qui sont chiffrés ne peuvent pas être lus. Définissez MYGARAGE_SETTINGS_KEY avec une clé valide, ou rendez le répertoire des données accessible en écriture, puis rechargez cette page.",

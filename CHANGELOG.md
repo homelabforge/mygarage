@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade note
+
+Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` need a separate API-token mechanism, which this change does not provide.
+
+Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
+
 ### Added
 - Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
 - The Recalls tab can link to an official national register when the country profile names one. Portugal opens the ACAP/IMT RECALL register in a new tab; it is a lookup link only, so no VIN or plate is sent and no result is imported.
+- Local accounts can enroll an authenticator app for two-factor authentication, with one-time recovery codes that can be regenerated from Settings > System > Account security.
+- Admins can require local two-factor authentication for administrators or for all local password accounts. The default is optional, and OIDC sign-ins continue under the identity provider's policy.
+- A password or email change on an account with two-factor authentication asks for a current TOTP or recovery code. Account security, available to every signed-in person, can also sign out every other browser session and change their own password.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
+- Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 180 days at most by default, survive restarts, and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, or a full backup restore.
+- Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
+- CSRF tokens now belong to the session that issued them, and logout requires the token. Admin enforcement changes immediately revoke local sessions that have not completed two-factor authentication.
 
 ## [3.12.1] - 2026-12-15
 
@@ -3867,5 +3879,3 @@ odometer per tire, on its mount, restores the estimate.
 - **v1.x:** Initial development phases (7 major phases + 12 feature phases)
 
 ---
-
-

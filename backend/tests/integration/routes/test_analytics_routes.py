@@ -29,8 +29,8 @@ from app.models import (
 )
 from app.models.insurance import InsurancePolicy, InsurancePolicyVehicle
 from app.models.user import User
-from app.services.auth import create_access_token
 from tests._users import TEST_PASSWORD_HASH
+from tests.auth_helpers import session_headers
 
 
 @asynccontextmanager
@@ -803,8 +803,8 @@ async def isolated_owner(
             )
             await session.commit()
             vins.append(vin)
-            token = create_access_token(data={"sub": str(user.id), "username": user.username})
-        return vin, {"Authorization": f"Bearer {token}"}
+            headers = await session_headers(session, user)
+        return vin, headers
 
     yield make
 

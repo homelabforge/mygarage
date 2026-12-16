@@ -33,7 +33,8 @@ from app.database import get_db
 from app.main import app
 from app.models.user import User
 from app.routes import auth as auth_routes
-from app.services.auth import create_access_token, get_current_admin_user
+from app.services.auth import get_current_admin_user
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -77,7 +78,7 @@ async def made_users(db_session: AsyncSession) -> AsyncIterator[list[int]]:
 async def _user(
     db_session: AsyncSession, made_users: list[int], *, active: bool, admin: bool = True
 ) -> _Account:
-    """A user with a known name, an admin unless told otherwise, with a bearer token of its own."""
+    """A user with a known name, an admin unless told otherwise, and its own session."""
     tag = uuid.uuid4().hex[:10]
     user = User(
         username=f"lastadmin_{tag}",
@@ -90,8 +91,7 @@ async def _user(
     db_session.add(user)
     await db_session.commit()
     made_users.append(user.id)
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return _Account(user.id, {"Authorization": f"Bearer {token}"})
+    return _Account(user.id, await session_headers(db_session, user))
 
 
 async def _stored(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> _Stored | None:

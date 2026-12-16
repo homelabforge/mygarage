@@ -3,6 +3,8 @@
 from app.models.address_book import AddressBookEntry
 from app.models.attachment import Attachment
 from app.models.audit_log import AuditLog
+from app.models.auth_challenge import AuthChallenge
+from app.models.auth_session import AuthSession
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.csrf_token import CSRFToken
 from app.models.def_record import DEFRecord
@@ -44,6 +46,7 @@ from app.models.supply import Supply, SupplyPurchase, SupplyUsage
 from app.models.tax import TaxRecord
 from app.models.tire import Tire, TireReading
 from app.models.toll import TollTag, TollTransaction
+from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
 from app.models.vehicle import TrailerDetails, Vehicle
 from app.models.vehicle_dtc import VehicleDTC
@@ -122,6 +125,11 @@ __all__ = [
     "ServiceLineItem",
     # Integrations
     "WidgetApiKey",
+    # Authentication
+    "AuthSession",
+    "AuthChallenge",
+    "UserTwoFactor",
+    "UserRecoveryCode",
     # Previously missing from the registry
     "AuditLog",
     "OIDCPendingLink",

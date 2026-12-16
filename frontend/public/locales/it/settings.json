@@ -187,10 +187,6 @@
     "autoArchiveError": "Impossibile salvare l'impostazione di archiviazione automatica",
     "autoArchiveInvalid": "Inserisci un numero intero di giorni, 0 o più"
   },
-  "secretKey": {
-    "label": "Chiave segreta:",
-    "description": "Generata automaticamente e memorizzata in {{path}}, oppure impostata tramite la variabile d'ambiente MYGARAGE_SECRET_KEY. La chiave persiste tra i riavvii dell'applicazione."
-  },
   "secretsStatus": {
     "title": "Alcune impostazioni riservate non possono essere lette",
     "keyringUnavailable": "La chiave di crittografia delle impostazioni non è disponibile, quindi le impostazioni riservate non possono essere salvate e quelle cifrate non possono essere lette. Imposta MYGARAGE_SETTINGS_KEY su una chiave valida, oppure rendi scrivibile la cartella dati, poi ricarica questa pagina.",

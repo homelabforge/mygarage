@@ -59,11 +59,10 @@ async def _get_or_create_user(db: AsyncSession, username: str, *, is_admin: bool
     return user
 
 
-def _headers(user: User) -> dict[str, str]:
-    from app.services.auth import create_access_token
+async def _headers(db_session: AsyncSession, user: User) -> dict[str, str]:
+    from tests.auth_helpers import session_headers
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+    return await session_headers(db_session, user)
 
 
 # --- Users -------------------------------------------------------------------
@@ -201,29 +200,29 @@ async def owned_vehicle(
 # --- Header fixtures ----------------------------------------------------------
 
 
-@pytest.fixture
-def owner_headers(owner_user: User) -> dict[str, str]:
-    return _headers(owner_user)
+@pytest_asyncio.fixture
+async def owner_headers(db_session: AsyncSession, owner_user: User) -> dict[str, str]:
+    return await _headers(db_session, owner_user)
 
 
-@pytest.fixture
-def reader_headers(reader_user: User) -> dict[str, str]:
-    return _headers(reader_user)
+@pytest_asyncio.fixture
+async def reader_headers(db_session: AsyncSession, reader_user: User) -> dict[str, str]:
+    return await _headers(db_session, reader_user)
 
 
-@pytest.fixture
-def writer_headers(writer_user: User) -> dict[str, str]:
-    return _headers(writer_user)
+@pytest_asyncio.fixture
+async def writer_headers(db_session: AsyncSession, writer_user: User) -> dict[str, str]:
+    return await _headers(db_session, writer_user)
 
 
-@pytest.fixture
-def unrelated_headers(unrelated_user: User) -> dict[str, str]:
-    return _headers(unrelated_user)
+@pytest_asyncio.fixture
+async def unrelated_headers(db_session: AsyncSession, unrelated_user: User) -> dict[str, str]:
+    return await _headers(db_session, unrelated_user)
 
 
-@pytest.fixture
-def admin_user_headers(admin_user: User) -> dict[str, str]:
-    return _headers(admin_user)
+@pytest_asyncio.fixture
+async def admin_user_headers(db_session: AsyncSession, admin_user: User) -> dict[str, str]:
+    return await _headers(db_session, admin_user)
 
 
 # --- auth_mode helper ---------------------------------------------------------

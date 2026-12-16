@@ -181,3 +181,5 @@ migrations must swallow their own operational errors.
 | `169_trailer_brake_axles` | **FATAL**: Let the brake tables take trailers: middle and single axles, no brakes, and SL/SR/ML/MR. |
 | `170_add_decimal_separator` | **FATAL**: Add users.decimal_separator: the decimal mark a person types and reads (#332). |
 | `171_repair_fill_fuel_type` | Relabel plug-in fill-ups the form saved with the car's fuel instead of the pump's. |
+| `172_auth_sessions` | **FATAL**: Add server-side browser sessions and challenge-gated sign-in. |
+| `173_two_factor` | **FATAL**: Add per-user TOTP credentials, recovery codes, and the policy setting. |
