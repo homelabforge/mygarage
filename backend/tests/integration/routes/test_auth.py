@@ -4,29 +4,27 @@ Integration tests for authentication routes.
 Tests user registration, login, logout, and protected endpoints.
 """
 
-import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
 
-import jwt
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from joserfc import jws
-from joserfc import jwt as jose_jwt
-from joserfc.jwk import OctKey
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import settings
 from app.database import Base, configure_sqlite_engine, get_db
 from app.main import app
+from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from app.services.hashed_tokens import hash_token
+from app.utils.datetime_utils import utc_now
 from tests._users import TEST_PASSWORD_HASH
+from tests.auth_helpers import session_headers
 
 _REGISTRATION_DISABLED = (
     "Registration is disabled. Please contact an administrator to create an account."
@@ -35,8 +33,17 @@ _BAD_CREDENTIALS = "Could not validate credentials"
 _NEW_PASSWORD = "NewSecureP@ss1"
 
 
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+async def _session_for_token(db_session: AsyncSession, token: str) -> AuthSession:
+    """The stored session a cookie token resolves to."""
+    result = await db_session.execute(
+        select(AuthSession).where(AuthSession.token_hash == hash_token(token))
+    )
+    return result.scalar_one()
+
+
+async def _session_for_headers(db_session: AsyncSession, headers: dict[str, str]) -> AuthSession:
+    token = headers["Cookie"].split("=", 1)[1]
+    return await _session_for_token(db_session, token)
 
 
 @pytest_asyncio.fixture
@@ -244,11 +251,20 @@ class TestUserLogin:
 
         assert response.status_code == 200
         data = response.json()
-        assert "access_token" in data
-        assert data["token_type"] == "bearer"
+        assert data["status"] == "authenticated"
+        assert data["user"]["username"] == test_user["username"]
+        assert data["csrf_token"]
+        # The browser gets an HttpOnly cookie, never a bearer token in the body.
+        assert "access_token" not in data
+        assert "token_type" not in data
+        assert "expires_in" not in data
 
-        # Check that JWT cookie was set
-        assert settings.jwt_cookie_name in response.cookies
+        # Check that the session cookie was set
+        assert settings.session_cookie_name in response.cookies
+        cookie_header = response.headers.get("set-cookie", "").lower()
+        assert "httponly" in cookie_header
+        assert "samesite=lax" in cookie_header
+        assert f"max-age={settings.session_absolute_timeout_days * 86400}" in cookie_header
 
     async def test_login_wrong_password(self, client: AsyncClient, test_user):
         """Test login fails with wrong password."""
@@ -376,105 +392,86 @@ class TestProtectedEndpoints:
         assert "could not validate credentials" in response.json()["detail"].lower()
 
     async def test_get_current_user_invalid_token(self, client: AsyncClient):
-        """Test accessing /me endpoint with invalid token."""
+        """An unknown session cookie is rejected like any missing credential."""
         response = await client.get(
             "/api/auth/me",
-            headers={"Authorization": "Bearer invalid_token_here"},
+            headers={"Cookie": f"{settings.session_cookie_name}=invalid_token_here"},
         )
 
         assert response.status_code == 401
-
-    async def test_get_current_user_expired_token(self, client: AsyncClient, test_user):
-        """An expired token for a real user gets 401, and a live one for them gets 200.
-
-        It used to mint for user 999, who doesn't exist, so the user lookup
-        answered 401 and the expiry check never had to.
-        """
-        claims = {"sub": str(test_user["id"]), "username": str(test_user["username"])}
-        live = create_access_token(claims)
-        expired = create_access_token(claims, expires_delta=timedelta(seconds=-100))
-
-        control = await client.get("/api/auth/me", headers=_bearer(live))
-        assert control.status_code == 200
-        assert control.json()["id"] == test_user["id"]
-
-        response = await client.get("/api/auth/me", headers=_bearer(expired))
-
-        assert response.status_code == 401
         assert response.json()["detail"] == _BAD_CREDENTIALS
 
-    async def test_token_without_exp_is_refused(self, client: AsyncClient, test_user):
-        """A signed token with no exp claim gets 401 instead of never expiring.
-
-        The control is the same token with an exp, so the 401 can only be the
-        missing claim, not a bad signature.
-        """
-        claims: dict[str, object] = {
-            "sub": str(test_user["id"]),
-            "username": str(test_user["username"]),
-        }
-        key = OctKey.import_key(settings.secret_key)
-        header = {"alg": settings.algorithm}
-        with_exp = jose_jwt.encode(header, {**claims, "exp": int(time.time()) + 600}, key)
-        without_exp = jose_jwt.encode(header, claims, key)
-
-        control = await client.get("/api/auth/me", headers=_bearer(with_exp))
-        assert control.status_code == 200
-        assert control.json()["id"] == test_user["id"]
-
-        response = await client.get("/api/auth/me", headers=_bearer(without_exp))
-
-        assert response.status_code == 401
-        assert response.json()["detail"] == _BAD_CREDENTIALS
-
-    # 10**400 is a whole number too big for a float, so isfinite can't take it.
-    @pytest.mark.parametrize(
-        "exp_json", ['"9"', "Infinity", "NaN", "1" + "0" * 400], ids=["text", "inf", "nan", "1e400"]
-    )
-    async def test_token_with_a_non_finite_or_non_numeric_exp_is_refused(
-        self, client: AsyncClient, test_user, exp_json: str
+    async def test_get_current_user_expired_session(
+        self, client: AsyncClient, test_user, db_session: AsyncSession
     ):
-        """A signed token whose exp isn't a finite number gets 401.
+        """An idle-expired session for a real user gets 401, and a live one gets 200.
 
-        A string used to blow up the comparison (500), and `now > inf` or
-        `now > nan` is False, so those tokens never expired. The payload is
-        written as raw JSON so it really carries the bare Infinity/NaN tokens.
+        The control session is live, so the 401 can only come from the stored
+        activity time.
         """
-        claims = f'"sub": "{test_user["id"]}", "username": "{test_user["username"]}"'
-        key = OctKey.import_key(settings.secret_key)
-        header = {"alg": settings.algorithm}
+        headers = await session_headers(db_session, test_user)
 
-        def sign(exp: str) -> str:
-            return jws.serialize_compact(header, f"{{{claims}, {exp}}}".encode(), key)
-
-        control = await client.get(
-            "/api/auth/me", headers=_bearer(sign(f'"exp": {int(time.time()) + 600}'))
-        )
+        control = await client.get("/api/auth/me", headers=headers)
         assert control.status_code == 200
         assert control.json()["id"] == test_user["id"]
 
-        response = await client.get("/api/auth/me", headers=_bearer(sign(f'"exp": {exp_json}')))
+        session = await _session_for_headers(db_session, headers)
+        session.last_seen_at = utc_now() - timedelta(days=31)
+        await db_session.commit()
+
+        response = await client.get("/api/auth/me", headers=headers)
+
+        assert response.status_code == 401
+        assert response.json()["detail"] == _BAD_CREDENTIALS
+
+    async def test_a_session_cookie_without_a_matching_row_is_refused(
+        self, client: AsyncClient, test_user, db_session: AsyncSession
+    ):
+        """A cookie the server never issued gets 401.
+
+        The control uses the same request shape with a real session row, so the
+        401 can only be the missing server-side session.
+        """
+        headers = await session_headers(db_session, test_user)
+
+        control = await client.get("/api/auth/me", headers=headers)
+        assert control.status_code == 200
+        assert control.json()["id"] == test_user["id"]
+
+        response = await client.get(
+            "/api/auth/me",
+            headers={"Cookie": f"{settings.session_cookie_name}=not-a-real-session-token"},
+        )
+
+        assert response.status_code == 401
+        assert response.json()["detail"] == _BAD_CREDENTIALS
+
+    async def test_a_tampered_session_token_is_refused(
+        self, client: AsyncClient, test_user, db_session: AsyncSession
+    ):
+        """Changing one character of the cookie no longer finds its session row."""
+        headers = await session_headers(db_session, test_user)
+        token = headers["Cookie"].split("=", 1)[1]
+
+        control = await client.get("/api/auth/me", headers=headers)
+        assert control.status_code == 200
+        assert control.json()["id"] == test_user["id"]
+
+        tampered = {"Cookie": f"{settings.session_cookie_name}={token[:-5]}XXXXX"}
+        response = await client.get("/api/auth/me", headers=tampered)
 
         assert response.status_code == 401
         assert response.json()["detail"] == _BAD_CREDENTIALS
 
     async def test_get_current_user_auth_mode_none_returns_null(
-        self, client: AsyncClient, db_session
+        self, client: AsyncClient, set_auth_mode
     ):
         """In auth_mode='none' there is no user, so /me returns 200 with a null
         body — not 401. A 401 here is what bounced auth-disabled users to the
         login page (bug #98); the endpoint uses the mode-aware require_auth
         dependency so it never raises when authentication is turned off.
         """
-        from app.models.settings import Setting
-
-        result = await db_session.execute(select(Setting).where(Setting.key == "auth_mode"))
-        auth_setting = result.scalar_one_or_none()
-        if auth_setting:
-            auth_setting.value = "none"
-        else:
-            db_session.add(Setting(key="auth_mode", value="none"))
-        await db_session.commit()
+        await set_auth_mode("none")
 
         response = await client.get("/api/auth/me")
 
@@ -488,10 +485,11 @@ class TestProtectedEndpoints:
 class TestLogout:
     """Test user logout endpoint."""
 
-    async def test_logout_success(self, client: AsyncClient, auth_headers):
-        """Test successful logout clears JWT cookie."""
-        # Use auth_headers fixture (creates token directly, bypasses rate-limited login)
-        # Logout is exempt from CSRF (idempotent operation, protected by JWT)
+    async def test_logout_success(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession
+    ):
+        """Logout revokes the server-side session and clears its cookie."""
+        session = await _session_for_headers(db_session, auth_headers)
         response = await client.post(
             "/api/auth/logout",
             headers=auth_headers,
@@ -501,11 +499,15 @@ class TestLogout:
         data = response.json()
         assert "logged out" in data["message"].lower()
 
-        # Check that JWT cookie was cleared (set to empty with max_age=0)
+        # Check that the session cookie was cleared (set to empty with max_age=0)
         cookie_header = response.headers.get("set-cookie", "")
-        assert settings.jwt_cookie_name in cookie_header
+        assert settings.session_cookie_name in cookie_header
         # Cookie should be cleared (max-age=0 or expires in past)
         assert "max-age=0" in cookie_header.lower() or "expires=" in cookie_header.lower()
+        # The browser cookie is dead and the stored session behind it is gone.
+        remaining = await db_session.get(AuthSession, session.id)
+        assert remaining is None
+        assert (await client.get("/api/auth/me", headers=auth_headers)).status_code == 401
 
     async def test_logout_without_auth(self, client: AsyncClient):
         """Test logout without authentication returns 401."""
@@ -548,6 +550,7 @@ class TestCookieSecureFlag:
         retain the cookie, mirroring browser behavior.
         """
         # Ensure auto-detection mode (no explicit override)
+        monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
         monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
 
         # Login — test client runs over http://test (conftest.py:135)
@@ -562,7 +565,7 @@ class TestCookieSecureFlag:
 
         # Verify Set-Cookie does NOT contain Secure flag
         cookie_header = login_response.headers.get("set-cookie", "")
-        assert settings.jwt_cookie_name in cookie_header
+        assert settings.session_cookie_name in cookie_header
         # The Secure flag should NOT be present for HTTP connections
         assert "; secure" not in cookie_header.lower()
 
@@ -580,6 +583,7 @@ class TestCookieSecureFlag:
         the Secure flag since the browser-to-proxy connection is HTTPS.
         """
         # Ensure auto-detection mode
+        monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
         monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
 
         # Login with X-Forwarded-Proto: https header
@@ -595,7 +599,7 @@ class TestCookieSecureFlag:
 
         # Verify Set-Cookie DOES contain Secure flag
         cookie_header = login_response.headers.get("set-cookie", "")
-        assert settings.jwt_cookie_name in cookie_header
+        assert settings.session_cookie_name in cookie_header
         assert "; secure" in cookie_header.lower()
 
 
@@ -732,10 +736,10 @@ class TestDuplicateUserChecks:
         """PUT /me with someone else's email is a 400, and the caller's email stays."""
         me_id, me = await _make_user(db_session, made_users)
         _, other = await _make_user(db_session, made_users)
-        token = create_access_token(data={"sub": str(me_id), "username": me})
+        headers = await session_headers(db_session, {"id": me_id})
 
         response = await client.put(
-            "/api/auth/me", json={"email": f"{other}@example.com"}, headers=_bearer(token)
+            "/api/auth/me", json={"email": f"{other}@example.com"}, headers=headers
         )
 
         assert response.status_code == 400
@@ -772,10 +776,10 @@ class TestDuplicateUserChecks:
 @pytest.mark.auth
 @pytest.mark.asyncio
 class TestSessionLifetime:
-    """Test that JWT, cookie, and CSRF lifetimes are aligned."""
+    """The cookie, the stored session and its CSRF token share one hard limit."""
 
     async def test_login_cookie_max_age(self, client: AsyncClient, test_user):
-        """Test login response cookie Max-Age matches configured lifetime."""
+        """The cookie's Max-Age is the session's absolute timeout."""
         response = await client.post(
             "/api/auth/login",
             json={"username": test_user["username"], "password": "testpassword123"},
@@ -783,28 +787,30 @@ class TestSessionLifetime:
         assert response.status_code == 200
 
         cookie_header = response.headers.get("set-cookie", "")
-        assert f"max-age={settings.jwt_cookie_max_age}" in cookie_header.lower()
+        assert f"max-age={settings.session_absolute_timeout_days * 86400}" in cookie_header.lower()
 
-    async def test_login_jwt_exp(self, client: AsyncClient, test_user):
-        """Test login JWT exp claim matches configured lifetime."""
+    async def test_login_issues_an_opaque_session_token(
+        self, client: AsyncClient, db_session: AsyncSession, test_user
+    ):
+        """The cookie holds a random token backed by a stored session, not a JWT."""
         response = await client.post(
             "/api/auth/login",
             json={"username": test_user["username"], "password": "testpassword123"},
         )
         assert response.status_code == 200
 
-        token = response.json()["access_token"]
-        payload = jwt.decode(token, options={"verify_signature": False})
+        token = response.cookies[settings.session_cookie_name]
+        assert "." not in token
+        session = await _session_for_token(db_session, token)
+        assert session.user_id == test_user["id"]
+        assert session.auth_method == "local"
+        assert session.two_factor_verified is False
 
-        expected_seconds = settings.access_token_expire_minutes * 60
-        actual_seconds = payload["exp"] - payload.get("iat", payload["exp"] - expected_seconds)
-        assert abs(actual_seconds - expected_seconds) < 5
-
-    async def test_login_csrf_expiry(self, client: AsyncClient, test_user, db_session):
-        """Test CSRF token expiry matches configured lifetime."""
+    async def test_login_csrf_expiry_matches_the_sessions_hard_limit(
+        self, client: AsyncClient, test_user, db_session
+    ):
+        """The CSRF token is bound to the session and dies at its absolute limit."""
         from app.models.csrf_token import CSRFToken
-        from app.services.hashed_tokens import hash_token
-        from app.utils.datetime_utils import utc_now
 
         response = await client.post(
             "/api/auth/login",
@@ -812,22 +818,29 @@ class TestSessionLifetime:
         )
         assert response.status_code == 200
 
+        cookie_token = response.cookies[settings.session_cookie_name]
+        session = await _session_for_token(db_session, cookie_token)
         csrf_token_value = response.json()["csrf_token"]
         result = await db_session.execute(
             select(CSRFToken).where(CSRFToken.token == hash_token(csrf_token_value))
         )
         csrf_record = result.scalar_one()
+        assert csrf_record.session_id == session.id
 
-        now = utc_now()
-        expected_minutes = settings.access_token_expire_minutes
-        delta_minutes = (csrf_record.expires_at - now).total_seconds() / 60
-        assert abs(delta_minutes - expected_minutes) < 1
+        expected_expiry = session.created_at + timedelta(
+            days=settings.session_absolute_timeout_days
+        )
+        assert abs((csrf_record.expires_at - expected_expiry).total_seconds()) < 1
 
-    async def test_login_expires_in_matches_config(self, client: AsyncClient, test_user):
-        """Test login response expires_in matches configured lifetime."""
+    async def test_login_response_has_no_legacy_token_fields(self, client: AsyncClient, test_user):
+        """Login answers with the discriminated session result, never bearer fields."""
         response = await client.post(
             "/api/auth/login",
             json={"username": test_user["username"], "password": "testpassword123"},
         )
         assert response.status_code == 200
-        assert response.json()["expires_in"] == settings.access_token_expire_minutes * 60
+        body = response.json()
+        assert body["status"] == "authenticated"
+        assert body["csrf_token"]
+        for legacy in ("access_token", "token_type", "expires_in"):
+            assert legacy not in body

@@ -40,12 +40,7 @@ const A = { id: 1, username: 'alice', is_admin: false, decimal_separator: null }
 const B = { id: 2, username: 'bob', is_admin: false }
 const C = { id: 3, username: 'carol', is_admin: false }
 
-// What the backend signs: the subject is the account id.
-function jwtFor(id: number): string {
-  const encode = (value: unknown): string =>
-    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: String(id) })}.sig`
-}
+const LOGIN_USERS: Record<number, object> = { 1: A, 2: B, 3: C }
 
 // A fake server, routed by method and URL. A queued answer goes first, then
 // the route's standing one. 'hold' keeps the request out until the test
@@ -98,7 +93,14 @@ const count = (key: string): number => calls.filter((call) => call.key === key).
 
 const settings = (mode: string): Reply => ({ data: { settings: [{ key: 'auth_mode', value: mode }] } })
 const rowsFor = (mode: string): unknown => ({ settings: [{ key: 'auth_mode', value: mode }] })
-const loginReply = (id: number): Reply => ({ data: { access_token: jwtFor(id), csrf_token: `csrf-${id}` } })
+const loginData = (id: number): object => ({
+  status: 'authenticated',
+  user: LOGIN_USERS[id] ?? C,
+  csrf_token: `csrf-${id}`,
+})
+const loginReply = (id: number): Reply => ({
+  data: loginData(id),
+})
 const UNAUTHORIZED = { response: { status: 401 } }
 const OFFLINE = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
 
@@ -483,7 +485,7 @@ describe('one loader decides who is signed in', () => {
     // red: the logout POST went out at once.
     expect(calls.filter((call) => call.key.startsWith('POST')).map((call) => call.key)).toEqual(['POST /auth/login'])
 
-    await act(async () => post.resolve(loginReply(1)))
+    await act(async () => post.resolve(loginData(1)))
     await waitFor(() => expect(logout.state).toBe('resolved'))
     await waitFor(() => expect(login.state).toBe('rejected'))
     await settle()
@@ -601,7 +603,7 @@ describe('one loader decides who is signed in', () => {
 
     await act(async () => winner.resolve(A))
     await waitFor(() => expect(login.state).toBe('resolved'))
-    expect(login.value).toMatchObject({ id: 1 })
+    expect(login.value).toMatchObject({ status: 'authenticated', user: { id: 1 } })
     expect(state()).toBe('false|1')
   })
 
@@ -648,7 +650,7 @@ describe('one loader decides who is signed in', () => {
 
     // red: the failed retry rejected the login.
     await waitFor(() => expect(login.state).toBe('resolved'))
-    expect(login.value).toMatchObject({ id: 1 })
+    expect(login.value).toMatchObject({ status: 'authenticated', user: { id: 1 } })
   })
 
   // R1-M2: login's second failure while boot was overtaken left loading on.
@@ -745,7 +747,7 @@ describe('one loader decides who is signed in', () => {
 
     // red
     expect(loginB.state).toBe('rejected')
-    expect(loginC.value).toMatchObject({ id: 3 })
+    expect(loginC.value).toMatchObject({ status: 'authenticated', user: { id: 3 } })
     expect(state()).toBe('false|3')
   })
 
@@ -904,7 +906,7 @@ describe('one loader decides who is signed in', () => {
 
     // red
     expect(login.state).toBe('resolved')
-    expect(login.value).toMatchObject({ id: 2 })
+    expect(login.value).toMatchObject({ status: 'authenticated', user: { id: 2 } })
     expect(state()).toBe('false|2')
     expect(localStorage.getItem(MARKER)).toBe('2')
     // A never came back once the POST took it down.
@@ -1141,11 +1143,11 @@ describe('one loader decides who is signed in', () => {
     expect(vi.mocked(setApiAuthMode).mock.lastCall).toEqual(['none'])
   })
 
-  // A token that won't decode says nothing about whose cookie it is, so a
-  // login that then can't confirm anyone takes whoever was up down.
-  it("P14f: a login whose token won't decode and whose reads fail leaves nobody", async () => {
+  // A response that names no account says nothing about whose cookie it is, so
+  // a login that then can't confirm anyone takes whoever was up down.
+  it('P14f: a login that names no account and whose reads fail leaves nobody', async () => {
     await bootAs(A)
-    answer('POST /auth/login', { data: { access_token: 't', csrf_token: 'c' } })
+    answer('POST /auth/login', { data: { status: 'authenticated', csrf_token: 'c' } })
     answer('GET /auth/me', { error: OFFLINE }, { error: OFFLINE })
 
     const login = track(() => auth().login('bob', 'pw'))
@@ -1258,13 +1260,13 @@ describe('one loader decides who is signed in', () => {
     expect(localStorage.getItem('vehicle-cache-2-VIN1')).toBe('b-copy')
   })
 
-  it("P30: a login whose token won't decode releases the marker, even with nobody up", async () => {
+  it('P30: a login that names no account releases the marker, even with nobody up', async () => {
     always('GET /settings/public', settings('local'))
     answer('GET /auth/me', { error: UNAUTHORIZED })
     localStorage.setItem(MARKER, '1')
     boot()
     await waitFor(() => expect(state()).toBe('false|none'))
-    answer('POST /auth/login', { data: { access_token: 'not-a-jwt', csrf_token: 'csrf-x' } })
+    answer('POST /auth/login', { data: { status: 'authenticated', csrf_token: 'csrf-x' } })
     answer('GET /auth/me', 'hold')
     const login = track(() => auth().login('who', 'pw'))
     const own = await nextHeld('GET /auth/me')

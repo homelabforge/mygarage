@@ -57,6 +57,15 @@ vi.mock('@/components/modals/OIDCModal', () => ({
   },
 }))
 vi.mock('@/components/modals/FamilyManagementModal', () => ({ default: () => null }))
+const localAuthModal = vi.hoisted(() => ({
+  props: null as Record<string, unknown> | null,
+}))
+vi.mock('@/components/modals/LocalAuthModal', () => ({
+  default: (props: Record<string, unknown>) => {
+    localAuthModal.props = props
+    return null
+  },
+}))
 
 import api from '@/services/api'
 import { toast } from 'sonner'
@@ -234,6 +243,25 @@ describe('SettingsSystemTab: a save sends only what changed', () => {
     await waitPastAutoSave()
     expect(mockedApi.post).not.toHaveBeenCalled()
     expect(mockedApi.put).not.toHaveBeenCalled()
+  })
+
+  it('changes the two-factor policy only after confirming', async () => {
+    mockSettings([
+      { key: 'auth_mode', value: 'local' },
+      { key: 'two_factor_policy', value: 'off' },
+    ])
+    renderTab()
+    const select = (await screen.findByLabelText('twoFactorPolicy.label')) as HTMLSelectElement
+    await waitFor(() => expect(select).toBeEnabled())
+
+    fireEvent.change(select, { target: { value: 'admins' } })
+    await answerConfirm('confirm')
+
+    await waitFor(() =>
+      expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', {
+        settings: { two_factor_policy: 'admins' },
+      }),
+    )
   })
 })
 
@@ -767,5 +795,28 @@ describe('SettingsSystemTab: auto-archive days', () => {
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', { settings: { auto_archive_inactive_days: '90' } }),
     )
+  })
+})
+
+describe('SettingsSystemTab: self-service account security', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localAuthModal.props = null
+  })
+
+  it('offers a signed-in person the account security dialog', async () => {
+    serveSettings('local')
+    renderTab()
+
+    await waitFor(() => expect(screen.getByText('auth.localTitle')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'accountSecurity.open' }))
+
+    expect(localAuthModal.props).toMatchObject({
+      isOpen: true,
+      selfService: true,
+      title: 'accountSecurity.title',
+      userCount: 0,
+      users: [],
+    })
   })
 })

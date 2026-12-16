@@ -19,7 +19,6 @@ import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
 import { claimOfflineData, forgetOfflineData, ownsOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
-import { tokenAccount } from '../utils/tokenAccount'
 
 /**
  * The user shape comes from the generated schema, not from a hand-maintained
@@ -29,6 +28,30 @@ import { tokenAccount } from '../utils/tokenAccount'
  * Migration 093 can now write 'custom', a value that union never admitted.
  */
 type User = components['schemas']['UserResponse']
+
+type SignInStatus = 'authenticated' | 'totp_required' | 'enrollment_required'
+
+interface SignInPayload {
+  status: SignInStatus
+  user?: User
+  csrf_token?: string
+  recovery_codes?: string[] | null
+}
+
+export type LoginOutcome =
+  | { status: 'authenticated'; user: User }
+  | { status: 'totp_required' }
+  | { status: 'enrollment_required' }
+
+export interface RequiredEnrollmentStart {
+  secret: string
+  otpauthUri: string
+}
+
+export interface RequiredEnrollmentComplete {
+  user: User
+  recoveryCodes: string[]
+}
 
 interface AuthContextType {
   user: User | null
@@ -70,7 +93,10 @@ interface AuthContextType {
    * See `useResolvedCountry`.
    */
   defaultCountry: string | null
-  login: (username: string, password: string) => Promise<User>
+  login: (username: string, password: string) => Promise<LoginOutcome>
+  verifyLoginCode: (code: string) => Promise<User>
+  beginRequiredEnrollment: () => Promise<RequiredEnrollmentStart>
+  confirmRequiredEnrollment: (code: string) => Promise<RequiredEnrollmentComplete>
   register: (username: string, email: string, password: string) => Promise<void>
   /**
    * Sign out. Resolves false when the server couldn't be told, and then
@@ -590,55 +616,64 @@ export function AuthProvider({ children }: { children: ReactNode}) {
   // Login/register deliberately do NOT catch-and-rewrap. The original AxiosError
   // (with its `.response.data.detail`, an array on a 422) has to reach the
   // caller intact: Login.tsx/Register.tsx call `applyServerErrors`, which needs
-  // a real AxiosError for `parseApiError` to populate `fieldErrors`. Collapsing
-  // it to `new Error(string)` here previously (a) stringified a 422's array
-  // detail into literal "[object Object],[object Object]" text, and (b) made
-  // the per-field error path permanently dead code, since `parseApiError` only
-  // parses `fieldErrors` from a real AxiosError.
-  const login = async (username: string, password: string): Promise<User> => {
-    // The POST takes its turn at the cookie. A failed one supersedes nothing,
-    // and its error reaches the caller as is; one with no answer at all also
-    // takes whoever's up down (below).
-    const { response, csrfFailure } = await takeTurn(async () => {
-      const response = await api.post('/auth/login', { username, password }, { timeout: SESSION_WRITE_TIMEOUT_MS })
-      // The server set the cookie by now, so a CSRF store that fails comes out
-      // with the response: the last account still has to come down.
-      try {
-        const csrfToken = response.data.csrf_token // Security Enhancement v2.10.0
-        // Store CSRF token for state-changing requests
-        if (csrfToken) {
-          setCSRFToken(csrfToken)
-          // Verify token was stored successfully
-          if (getCSRFToken() !== csrfToken) {
-            console.error('[Auth] Failed to store CSRF token in sessionStorage')
-            throw new Error('Failed to initialize session. Please try again or check browser settings.')
-          }
-        }
-        return { response, csrfFailure: null as unknown }
-      } catch (error: unknown) {
-        return { response, csrfFailure: error }
+  // a real AxiosError for `parseApiError` to populate `fieldErrors`.
+  const storeSignInCsrf = (token: string | undefined): unknown => {
+    try {
+      if (!token) throw new Error('Failed to initialize session. Please try again or check browser settings.')
+      setCSRFToken(token)
+      if (getCSRFToken() !== token) {
+        console.error('[Auth] Failed to store CSRF token in sessionStorage')
+        throw new Error('Failed to initialize session. Please try again or check browser settings.')
       }
+      return null
+    } catch (error: unknown) {
+      return error
+    }
+  }
+
+  const submitSignIn = (
+    url: string,
+    body: unknown,
+  ): Promise<{ data: SignInPayload; csrfFailure: unknown; operation: Operation | null }> => {
+    // Every sign-in step takes its turn at the cookie. A step with no answer
+    // at all also takes whoever's up down: the server may have set the new
+    // cookie, so neither identity nor the offline marker can be trusted.
+    return takeTurn(async () => {
+      const response = await api.post(url, body, { timeout: SESSION_WRITE_TIMEOUT_MS })
+      const data = response.data as SignInPayload
+      if (data.status !== 'authenticated') {
+        return { data, csrfFailure: null as unknown, operation: null }
+      }
+      const csrfFailure = storeSignInCsrf(data.csrf_token)
+      // Claim the operation before this turn releases the cookie queue. A
+      // logout queued behind this POST must then supersede this sign-in, not
+      // race it into publishing an account after the sign-out.
+      return { data, csrfFailure, operation: begin() }
     }).catch((error: unknown) => {
-      // No answer at all (the timeout, a dropped connection): the server may
-      // still have set the new cookie, so neither whoever's up nor the marker
-      // can be trusted. Both go; the form shows the error and a retry, or the
-      // next load, says who it is (#332). No reload from here: it could
-      // publish an account while a retry's POST is out.
       if (statusOf(error) === undefined && authModeRef.current !== 'none') {
         clearIdentity()
         releaseOfflineData()
       }
       throw error
     })
+  }
 
-    const op = begin()
-    // Who this login is for, from the token. A later /auth/me can answer for
-    // a newer login's cookie, so that's never the yardstick.
-    let account: number | null = null
+  const completeAuthenticatedSignIn = async (
+    data: SignInPayload,
+    csrfFailure: unknown,
+    op: Operation | null,
+  ): Promise<{ user: User; recoveryCodes: string[] | null }> => {
+    if (op === null) throw nobodySignedIn()
+    // The final response names the account whose session cookie was just set.
+    const account: number | null = data.user?.id ?? null
     let shown: User | null | undefined
     let failure: unknown = null
     try {
-      account = tokenAccount(response.data?.access_token)
+      // A sign-out or another sign-in queued behind this POST is part of the
+      // same cookie turn. Let it settle before publishing this account, so a
+      // completed sign-out can still supersede this sign-in.
+      await sessionWriteRef.current
+      if (!op.current()) throw nobodySignedIn()
       // The browser holds this account's cookie now, so another account on
       // screen is wrong from here on, whatever happens next.
       const before = publishedRef.current
@@ -646,8 +681,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       // Nothing answered under this cookie may be filed as whoever the marker
       // named, so it goes unless it names this account already, whoever this
       // tab had up. Other tabs follow it.
-      // Not with sign-in off: the copies there are the open instance's, the
-      // same whoever signs in.
       if (authModeRef.current !== 'none' && (account === null || !ownsOfflineData(String(account)))) {
         releaseOfflineData()
       }
@@ -676,7 +709,6 @@ export function AuthProvider({ children }: { children: ReactNode}) {
         try {
           return await readMine()
         } catch (error: unknown) {
-          // Browser may not have processed Set-Cookie yet; retry after a tick
           await new Promise((resolve) => setTimeout(resolve, 50))
           if (!op.current()) throw error
           return await readMine()
@@ -690,7 +722,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }
 
     if (op.current()) {
-      if (shown && (account === null || shown.id === account)) return shown
+      if (shown && (account === null || shown.id === account)) {
+        return { user: shown, recoveryCodes: data.recovery_codes ?? null }
+      }
       // Nothing confirmed this login, so nothing of it stays. Signing in again
       // as the account already up keeps it up, unless the cookie's dead (401).
       const now = publishedRef.current
@@ -705,8 +739,45 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     // ended, so Login.tsx only moves on when it's this account.
     await newestSettled()
     const now = publishedRef.current
-    if (now !== null && account !== null && now.id === account) return now
+    if (now !== null && account !== null && now.id === account) {
+      return { user: now, recoveryCodes: data.recovery_codes ?? null }
+    }
     throw failure ?? nobodySignedIn()
+  }
+
+  const login = async (username: string, password: string): Promise<LoginOutcome> => {
+    const { data, csrfFailure, operation } = await submitSignIn('/auth/login', { username, password })
+    if (data.status !== 'authenticated') return { status: data.status }
+    const { user } = await completeAuthenticatedSignIn(data, csrfFailure, operation)
+    return { status: 'authenticated', user }
+  }
+
+  const verifyLoginCode = async (code: string): Promise<User> => {
+    const { data, csrfFailure, operation } = await submitSignIn('/auth/login/2fa', { code })
+    if (data.status !== 'authenticated') throw nobodySignedIn()
+    const { user } = await completeAuthenticatedSignIn(data, csrfFailure, operation)
+    return user
+  }
+
+  const beginRequiredEnrollment = async (): Promise<RequiredEnrollmentStart> => {
+    const response = await api.post(
+      '/auth/login/enroll',
+      undefined,
+      { timeout: SESSION_WRITE_TIMEOUT_MS },
+    )
+    return {
+      secret: response.data.secret,
+      otpauthUri: response.data.otpauth_uri,
+    }
+  }
+
+  const confirmRequiredEnrollment = async (
+    code: string,
+  ): Promise<RequiredEnrollmentComplete> => {
+    const { data, csrfFailure, operation } = await submitSignIn('/auth/login/enroll/confirm', { code })
+    if (data.status !== 'authenticated') throw nobodySignedIn()
+    const { user, recoveryCodes } = await completeAuthenticatedSignIn(data, csrfFailure, operation)
+    return { user, recoveryCodes: recoveryCodes ?? [] }
   }
 
   const register = async (username: string, email: string, password: string) => {
@@ -740,6 +811,9 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     defaultCountry,
     publicSettingsLoaded,
     login,
+    verifyLoginCode,
+    beginRequiredEnrollment,
+    confirmRequiredEnrollment,
     register,
     logout,
     refreshUser,

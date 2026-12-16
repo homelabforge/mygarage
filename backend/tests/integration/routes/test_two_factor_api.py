@@ -1,0 +1,354 @@
+"""End-to-end auth API behavior for local TOTP two-factor authentication."""
+
+from __future__ import annotations
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pyotp.totp import TOTP
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.main import app
+from app.models.auth_challenge import AuthChallenge
+from app.models.auth_session import AuthSession
+from app.models.settings import Setting
+from app.models.two_factor import UserRecoveryCode, UserTwoFactor
+from app.models.user import User
+from app.services.auth_sessions import create_auth_session
+from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
+from tests._users import TEST_PASSWORD_HASH
+
+PASSWORD = "testpassword123"
+LOCAL_USERNAME = "mfa_api_user"
+
+
+@pytest.fixture(autouse=True)
+async def _local_user(db_session: AsyncSession):
+    target = (
+        await db_session.execute(select(User).where(User.username == LOCAL_USERNAME))
+    ).scalar_one_or_none()
+    if target is None:
+        target = User(
+            username=LOCAL_USERNAME,
+            email="mfa-api-user@example.com",
+            hashed_password=TEST_PASSWORD_HASH,
+            is_active=True,
+            is_admin=False,
+        )
+        db_session.add(target)
+        await db_session.commit()
+        await db_session.refresh(target)
+    else:
+        target.email = "mfa-api-user@example.com"
+        target.hashed_password = TEST_PASSWORD_HASH
+        target.is_active = True
+        target.is_admin = False
+        await db_session.commit()
+
+    admin = (
+        await db_session.execute(select(User).where(User.username == "testuser"))
+    ).scalar_one_or_none()
+    await db_session.execute(delete(UserRecoveryCode))
+    await db_session.execute(delete(UserTwoFactor))
+    await db_session.execute(delete(AuthChallenge))
+    await db_session.execute(delete(AuthSession))
+    await db_session.execute(delete(Setting).where(Setting.key == "two_factor_policy"))
+    await db_session.commit()
+
+    target_id = target.id
+    admin_id = admin.id if admin is not None else None
+    yield target
+
+    await db_session.rollback()
+    await db_session.execute(delete(UserRecoveryCode))
+    await db_session.execute(delete(UserTwoFactor))
+    await db_session.execute(delete(AuthChallenge))
+    await db_session.execute(delete(AuthSession))
+    await db_session.execute(delete(Setting).where(Setting.key == "two_factor_policy"))
+    target = await db_session.get(User, target_id)
+    if target is not None:
+        target.email = "mfa-api-user@example.com"
+        target.hashed_password = TEST_PASSWORD_HASH
+        target.is_active = True
+        target.is_admin = False
+    admin = await db_session.get(User, admin_id) if admin_id is not None else None
+    if admin is not None:
+        admin.hashed_password = TEST_PASSWORD_HASH
+        admin.is_active = True
+        admin.is_admin = True
+    await db_session.commit()
+
+
+async def _login(client: AsyncClient, username: str = LOCAL_USERNAME):
+    return await client.post("/api/auth/login", json={"username": username, "password": PASSWORD})
+
+
+async def _enable(client: AsyncClient, db_session: AsyncSession, target: User):
+    assert (await _login(client)).status_code == 200
+    setup = await client.post("/api/auth/2fa/setup", json={"current_password": PASSWORD})
+    assert setup.status_code == 200, setup.text
+    secret = setup.json()["secret"]
+    confirmed = await client.post(
+        "/api/auth/2fa/setup/confirm",
+        json={"code": TOTP(secret).now()},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    codes = confirmed.json()["recovery_codes"]
+    assert len(codes) == 10
+    await db_session.refresh(target)
+    return secret, codes
+
+
+async def _insert_policy(db_session: AsyncSession, value: str) -> None:
+    db_session.add(
+        Setting(
+            key="two_factor_policy",
+            value=value,
+            category="security",
+            description="Require local two-factor authentication",
+            encrypted=False,
+        )
+    )
+    await db_session.commit()
+
+
+async def test_required_enrollment_creates_no_session_until_enrollment_is_confirmed(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    await _insert_policy(db_session, "all")
+    await create_auth_session(db_session, _local_user)
+    await db_session.commit()
+    login = await _login(client)
+    assert login.status_code == 200
+    assert login.json() == {"status": "enrollment_required"}
+    assert login.headers["cache-control"] == "no-store"
+    assert client.cookies.get(settings.session_cookie_name) is None
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+    setup = await client.post("/api/auth/login/enroll")
+    assert setup.status_code == 200, setup.text
+    assert setup.headers["cache-control"] == "no-store"
+    secret = setup.json()["secret"]
+    confirm = await client.post(
+        "/api/auth/login/enroll/confirm",
+        json={"code": TOTP(secret).now()},
+    )
+    assert confirm.status_code == 200, confirm.text
+    payload = confirm.json()
+    assert payload["status"] == "authenticated"
+    assert payload["user"]["username"] == LOCAL_USERNAME
+    assert len(payload["recovery_codes"]) == 10
+    assert confirm.headers["cache-control"] == "no-store"
+    assert (await client.get("/api/auth/me")).json()["username"] == LOCAL_USERNAME
+    sessions = (
+        (await db_session.execute(select(AuthSession).where(AuthSession.user_id == _local_user.id)))
+        .scalars()
+        .all()
+    )
+    assert len(sessions) == 1
+    assert sessions[0].two_factor_verified is True
+
+
+async def test_an_unknown_challenge_error_still_clears_the_cookie(client: AsyncClient) -> None:
+    client.cookies.set(LOGIN_CHALLENGE_COOKIE_NAME, "stale-challenge")
+
+    response = await client.post("/api/auth/login/2fa", json={"code": "123456"})
+
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+    cookie_header = response.headers.get("set-cookie", "")
+    assert f"{LOGIN_CHALLENGE_COOKIE_NAME}=" in cookie_header
+    assert "Max-Age=0" in cookie_header
+
+
+async def test_a_confirmed_factor_gates_login_and_recovery_codes_complete_it(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    logout = await client.post("/api/auth/logout")
+    assert logout.status_code == 200
+
+    login = await _login(client)
+    assert login.status_code == 200
+    assert login.json() == {"status": "totp_required"}
+    assert client.cookies.get(settings.session_cookie_name) is None
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+    completed = await client.post("/api/auth/login/2fa", json={"code": codes[0]})
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "authenticated"
+    assert (await client.get("/api/auth/me")).json()["username"] == LOCAL_USERNAME
+
+    # The same recovery code cannot finish a second sign-in.
+    await client.post("/api/auth/logout")
+    assert (await _login(client)).status_code == 200
+    reused = await client.post("/api/auth/login/2fa", json={"code": codes[0]})
+    assert reused.status_code == 401
+
+
+async def test_a_confirmed_factor_also_accepts_a_fresh_totp_at_login(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    secret, _ = await _enable(client, db_session, _local_user)
+    await client.post("/api/auth/logout")
+    record = await db_session.get(UserTwoFactor, _local_user.id)
+    assert record is not None
+    record.last_used_step = None
+    await db_session.commit()
+
+    assert (await _login(client)).status_code == 200
+    completed = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
+    assert completed.status_code == 200, completed.text
+
+
+async def test_policy_change_signs_out_unverified_local_sessions(
+    client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    assert (await _login(client, "testuser")).status_code == 200
+
+    changed = await client.post(
+        "/api/settings/batch", json={"settings": {"two_factor_policy": "all"}}
+    )
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+    login = await _login(client, "testuser")
+    assert login.status_code == 200
+    assert login.json() == {"status": "enrollment_required"}
+
+
+async def test_the_admins_policy_only_gates_administrators(
+    client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    await _insert_policy(db_session, "admins")
+
+    admin = await _login(client, "testuser")
+    assert admin.json() == {"status": "enrollment_required"}
+    client.cookies.clear()
+
+    member = await _login(client)
+    assert member.status_code == 200, member.text
+    assert member.json()["status"] == "authenticated"
+    assert member.json()["user"]["username"] == LOCAL_USERNAME
+
+
+async def test_policy_update_route_enforces_immediately(
+    client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    await _insert_policy(db_session, "off")
+    assert (await _login(client, "testuser")).status_code == 200
+
+    changed = await client.put("/api/settings/two_factor_policy", json={"value": "all"})
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_creating_the_policy_setting_enforces_it(
+    client: AsyncClient, test_user: dict[str, object]
+) -> None:
+    assert (await _login(client, "testuser")).status_code == 200
+
+    created = await client.post(
+        "/api/settings",
+        json={"key": "two_factor_policy", "value": "all", "category": "security"},
+    )
+    assert created.status_code == 201, created.text
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_policy_prevents_disabling_an_enrolled_factor(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    user_id = _local_user.id
+    _, codes = await _enable(client, db_session, _local_user)
+    await _insert_policy(db_session, "all")
+
+    disabled = await client.post(
+        "/api/auth/2fa/disable",
+        json={"current_password": PASSWORD, "code": codes[0]},
+    )
+    assert disabled.status_code == 403
+    assert await db_session.get(UserTwoFactor, user_id) is not None
+
+
+async def test_password_change_requires_a_factor_and_revokes_other_sessions(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    other = await create_auth_session(db_session, _local_user)
+    other_id = other.session.id
+    await db_session.commit()
+
+    missing = await client.put(
+        "/api/auth/me/password",
+        json={"current_password": PASSWORD, "new_password": "NewPassword123!"},
+    )
+    assert missing.status_code == 400
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    changed = await client.put(
+        "/api/auth/me/password",
+        json={
+            "current_password": PASSWORD,
+            "new_password": "NewPassword123!",
+            "two_factor_code": codes[0],
+        },
+    )
+    assert changed.status_code == 204, changed.text
+    assert await db_session.get(AuthSession, other_id) is None
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+
+async def test_email_change_requires_a_factor_and_revokes_other_sessions(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    other = await create_auth_session(db_session, _local_user)
+    other_id = other.session.id
+    await db_session.commit()
+
+    missing = await client.put("/api/auth/me", json={"email": "new-mfa@example.com"})
+    assert missing.status_code == 400
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    changed = await client.put(
+        "/api/auth/me",
+        json={
+            "email": "new-mfa@example.com",
+            "current_password": PASSWORD,
+            "two_factor_code": codes[0],
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["email"] == "new-mfa@example.com"
+    assert await db_session.get(AuthSession, other_id) is None
+
+
+async def test_admin_can_reset_another_users_factor_and_sessions(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    await _enable(client, db_session, _local_user)
+    admin_client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    async with admin_client:
+        assert (await _login(admin_client, "testuser")).status_code == 200
+        reset = await admin_client.post(f"/api/auth/users/{_local_user.id}/2fa/reset")
+        assert reset.status_code == 204, reset.text
+
+    assert await db_session.get(UserTwoFactor, _local_user.id) is None
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_revoke_other_sessions_keeps_the_current_browser_signed_in(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    assert (await _login(client)).status_code == 200
+    other = await create_auth_session(db_session, _local_user)
+    other_id = other.session.id
+    await db_session.commit()
+
+    revoked = await client.post("/api/auth/sessions/revoke-others")
+    assert revoked.status_code == 200
+    assert revoked.json()["revoked"] == 1
+    assert await db_session.get(AuthSession, other_id) is None
+    assert (await client.get("/api/auth/me")).status_code == 200

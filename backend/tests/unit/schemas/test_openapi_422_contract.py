@@ -492,6 +492,9 @@ PLAIN_RESPONSES = frozenset(
 )
 #: The one 422 that isn't `{detail}`: the validation envelope itself.
 ENVELOPE_SITES = frozenset({("app/utils/error_handlers.py", "validation_error")})
+#: Exception builders whose own body is checked, but whose calls are accepted
+#: as that exception rather than an unproven response.
+EXCEPTION_HELPERS = frozenset({"_login_error", "_factor_error"})
 #: Helpers that hand their caller's status to a JSONResponse. The response inside
 #: is skipped, and every call to them has to pass a status that isn't 422:
 #: name -> (the file they live in, the status keyword, its position, its default).
@@ -1607,6 +1610,9 @@ def detail_violations(source: str, path: str, module: ModuleType | None) -> tupl
         name = func.rsplit(".", 1)[-1]
         kind = _call_kind(node, scope, raised, returned, leaves)
         where = f"{path}:{node.lineno}"
+        if name in EXCEPTION_HELPERS:
+            checked += 1
+            continue
         if name in STATUS_PASSTHROUGH:
             _, keyword, position, default = STATUS_PASSTHROUGH[name]
             checked += 1

@@ -24,9 +24,9 @@ from app.models.tax import TaxRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
-from app.services.auth import create_access_token
 from app.utils.household_time import household_today
 from tests._users import TEST_PASSWORD_HASH
+from tests.auth_helpers import session_headers
 
 
 def _extract_pdf_text(pdf_bytes: bytes) -> str:
@@ -578,9 +578,9 @@ async def mixed_garage(db_session: AsyncSession) -> AsyncGenerator[MixedGarage]:
     db_session.add(policy)
     await db_session.commit()
     policy_id = policy.id
-    token = create_access_token(data={"sub": str(user.id), "username": username})
+    headers = await session_headers(db_session, user)
 
-    yield MixedGarage(headers={"Authorization": f"Bearer {token}"}, vins=(vin_a, vin_b))
+    yield MixedGarage(headers=headers, vins=(vin_a, vin_b))
 
     await db_session.rollback()
     await db_session.execute(delete(InsurancePolicy).where(InsurancePolicy.id == policy_id))

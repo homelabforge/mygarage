@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Server, AlertCircle, Info, Shield, Users, AlertTriangle, Key, Wrench, Fuel, Bell, FileText, StickyNote, Camera, Archive, Smartphone } from 'lucide-react'
+import { Server, AlertCircle, Info, Shield, ShieldCheck, Users, AlertTriangle, Key, Wrench, Fuel, Bell, FileText, StickyNote, Camera, Archive, Smartphone } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useCanManageInstance } from '@/hooks/useCanManageInstance'
@@ -12,6 +12,7 @@ import api from '@/services/api'
 import { isSettingOn } from '@/utils/settingSwitch'
 import { toast } from 'sonner'
 import OIDCModal from '@/components/modals/OIDCModal'
+import LocalAuthModal from '@/components/modals/LocalAuthModal'
 import FamilyManagementModal from '@/components/modals/FamilyManagementModal'
 import ArchivedVehiclesList from '@/components/ArchivedVehiclesList'
 import InstanceCountryDefaultCard from '@/components/settings/InstanceCountryDefaultCard'
@@ -28,6 +29,7 @@ type RawSetting = {
 }
 
 type AuthMode = 'none' | 'local' | 'oidc'
+type TwoFactorPolicy = 'off' | 'admins' | 'all'
 type OIDCAdminConfig = components['schemas']['OIDCAdminConfig']
 // What the admin GET returns: the PUT body plus the read-only client_secret_unreadable flag.
 type OIDCAdminConfigResponse = components['schemas']['OIDCAdminConfigResponse']
@@ -66,6 +68,8 @@ export default function SettingsSystemTab() {
   // Saved on their own, never by the auto-save: switching modes and the SSO
   // modal each have a button, because a stray click here can lock people out.
   const [savedAuthMode, setSavedAuthMode] = useState<AuthMode>('none')
+  const [twoFactorPolicy, setTwoFactorPolicy] = useState<TwoFactorPolicy>('off')
+  const [twoFactorPolicySaving, setTwoFactorPolicySaving] = useState(false)
   const [viewedMode, setViewedMode] = useState<AuthMode | null>(null)
   const [switchingMode, setSwitchingMode] = useState(false)
   const [oidcConfig, setOidcConfig] = useState<OIDCAdminConfigResponse | null>(null)
@@ -85,6 +89,7 @@ export default function SettingsSystemTab() {
   // Modal state
   const [showFamilyManagement, setShowFamilyManagement] = useState(false)
   const [showOIDCModal, setShowOIDCModal] = useState(false)
+  const [showAccountSecurity, setShowAccountSecurity] = useState(false)
 
   // Admin-only, so a role change hides it with its text still here.
   const [autoArchiveDays, setAutoArchiveDays] = useCarriedText('0')
@@ -187,6 +192,11 @@ export default function SettingsSystemTab() {
         ? (settingsMap.auth_mode as AuthMode)
         : 'none'
       setSavedAuthMode(mode)
+      setTwoFactorPolicy(
+        settingsMap.two_factor_policy === 'admins' || settingsMap.two_factor_policy === 'all'
+          ? settingsMap.two_factor_policy
+          : 'off',
+      )
       const oidc = await loadOidcConfig()
 
       setAutoArchiveDays(settingsMap.auto_archive_inactive_days || '0')
@@ -385,6 +395,25 @@ export default function SettingsSystemTab() {
     else toast.success(t('auth.switched'))
   }
 
+  const saveTwoFactorPolicy = async (next: TwoFactorPolicy): Promise<void> => {
+    if (next === twoFactorPolicy) return
+    if (!(await confirm({ message: t('twoFactorPolicy.confirm'), confirmLabel: t('common:continue'), tone: 'default' }))) return
+    setTwoFactorPolicySaving(true)
+    try {
+      await api.post('/settings/batch', { settings: { two_factor_policy: next } })
+      setTwoFactorPolicy(next)
+      toast.success(t('twoFactorPolicy.saved'))
+      // If the caller's own session no longer satisfies the new policy, this
+      // refresh receives the 401 and sends them to enroll at the sign-in page.
+      await refreshUser()
+    } catch {
+      toast.error(t('twoFactorPolicy.saveFailed'))
+      await loadSettings()
+    } finally {
+      setTwoFactorPolicySaving(false)
+    }
+  }
+
   const oidcReady = Boolean(oidcConfig?.issuer_url && oidcConfig?.client_id)
   // Going into or out of SSO writes the SSO config, so those switches wait for it.
   // None to local and back doesn't, so a failed config read can't block turning sign-in off.
@@ -449,6 +478,33 @@ export default function SettingsSystemTab() {
             value={dashboardStats.total_photos}
             color="text-(--accent-fg)"
           />
+        </div>
+      )}
+
+      {/* Every signed-in person can manage their own password, email, factor
+          and sessions. The admin's Family Management card is not required. */}
+      {isAuthenticated && (
+        <div className="bg-garage-surface rounded-lg border border-garage-border p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="w-6 h-6 text-(--accent-fg) mt-1" />
+              <div>
+                <h2 className="text-xl font-semibold text-garage-text">
+                  {t('accountSecurity.title')}
+                </h2>
+                <p className="mt-1 text-sm text-garage-text-muted">
+                  {t('accountSecurity.description')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAccountSecurity(true)}
+              className="rounded-lg border border-garage-border px-4 py-2 text-sm font-medium text-garage-text hover:bg-garage-surface-light transition-colors"
+            >
+              {t('accountSecurity.open')}
+            </button>
+          </div>
         </div>
       )}
 
@@ -556,17 +612,6 @@ export default function SettingsSystemTab() {
           <p className="mt-2 text-sm text-garage-text-muted">
             {t('archive.autoArchiveDescription')}
           </p>
-        </div>
-
-        {/* Info Box - Secret Key */}
-        <div className="p-4 bg-primary/10 border border-primary/30 rounded-lg">
-          <div className="flex items-start gap-2">
-            <Info className="w-5 h-5 text-(--accent-fg) mt-0.5 flex-shrink-0" />
-            <div className="text-sm text-garage-text">
-              <strong className="font-semibold">{t('secretKey.label')}</strong>{' '}
-              {t('secretKey.description', { path: '/data/secret.key' })}
-            </div>
-          </div>
         </div>
 
         {loadFailed && (
@@ -878,6 +923,39 @@ export default function SettingsSystemTab() {
       </div>
       )}
 
+      {canManageInstance && savedAuthMode !== 'none' && (
+        <div className="bg-garage-surface rounded-lg border border-garage-border p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <Shield className="w-6 h-6 text-(--accent-fg) mt-1" />
+            <div className="flex-1">
+              <h2 className="text-xl font-semibold text-garage-text mb-2">
+                {t('twoFactorPolicy.title')}
+              </h2>
+              <p className="text-sm text-garage-text-muted">
+                {t('twoFactorPolicy.description')}
+              </p>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="two-factor-policy" className="mb-1.5 block text-sm font-medium text-garage-text">
+              {t('twoFactorPolicy.label')}
+            </label>
+            <select
+              id="two-factor-policy"
+              value={twoFactorPolicy}
+              onChange={(event) => void saveTwoFactorPolicy(event.target.value as TwoFactorPolicy)}
+              disabled={twoFactorPolicySaving || loadedFormData === null}
+              className="w-full rounded-lg border border-garage-border bg-garage-bg px-3 py-2 text-sm text-garage-text focus:border-transparent focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+            >
+              <option value="off">{t('twoFactorPolicy.options.off')}</option>
+              <option value="admins">{t('twoFactorPolicy.options.admins')}</option>
+              <option value="all">{t('twoFactorPolicy.options.all')}</option>
+            </select>
+            <p className="mt-2 text-xs text-garage-text-muted">{t('twoFactorPolicy.hint')}</p>
+          </div>
+        </div>
+      )}
+
       {/* Archive Management Card */}
       <div className="bg-garage-surface rounded-lg border border-garage-border p-6 space-y-6">
         {/* Header */}
@@ -903,6 +981,17 @@ export default function SettingsSystemTab() {
       <FamilyManagementModal
         isOpen={showFamilyManagement}
         onClose={() => setShowFamilyManagement(false)}
+      />
+      <LocalAuthModal
+        isOpen={showAccountSecurity}
+        onClose={() => setShowAccountSecurity(false)}
+        authEverEnabled={isAuthenticated}
+        userCount={0}
+        users={[]}
+        onShowUserManagement={() => {}}
+        onShowAddUser={() => {}}
+        selfService
+        title={t('accountSecurity.title')}
       />
 
       {/* OIDC Modal */}

@@ -26,8 +26,8 @@ from app.models.reminder import Reminder
 from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.user import User
-from app.services.auth import create_access_token
 from app.utils.household_time import household_today
+from tests.auth_helpers import session_headers
 from tests.integration.routes._legacy_reads import read_ok
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -100,8 +100,8 @@ async def test_sso_account_with_a_short_name_and_a_local_email(client, db_sessio
     await db_session.commit()
     user_id = user.id
     try:
-        token = create_access_token(data={"sub": str(user_id), "username": "jo"})
-        me = await read_ok(client, {"Authorization": f"Bearer {token}"}, "/api/auth/me")
+        headers = await session_headers(db_session, user)
+        me = await read_ok(client, headers, "/api/auth/me")
         assert (me["username"], me["email"]) == ("jo", "bob@corp.local")
     finally:
         await db_session.rollback()

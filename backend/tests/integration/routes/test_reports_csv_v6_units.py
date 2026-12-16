@@ -66,7 +66,7 @@ from app.models.service_visit import ServiceVisit
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -169,10 +169,9 @@ ALL_RECORDS_REFUSAL = (
 )
 
 
-def _headers_for(user: User) -> dict[str, str]:
-    """Bearer headers for `user`, matching conftest's `auth_headers`."""
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: User) -> dict[str, str]:
+    """Session headers for `user`, matching conftest's `auth_headers`."""
+    return await session_headers(db_session, user)
 
 
 async def _make_preset_user(
@@ -330,7 +329,9 @@ class TestServiceHistoryCsv:
             owner = await _make_preset_user(db_session, _OWNER, "imperial")
             caller = await _make_preset_user(db_session, _METRIC_CALLER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "service-history-csv")
+            )
             assert rows[0] == SERVICE_HISTORY_METRIC
             assert rows[1] == [
                 "2026-03-01",
@@ -351,7 +352,9 @@ class TestServiceHistoryCsv:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             caller = await _make_preset_user(db_session, _IMPERIAL_CALLER, "imperial")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "service-history-csv")
+            )
             assert rows[0] == SERVICE_HISTORY_IMPERIAL
             assert rows[1] == [
                 "2026-03-01",
@@ -373,7 +376,9 @@ class TestServiceHistoryCsv:
         try:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(owner), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "service-history-csv")
+            )
             assert "units_version" not in rows[0]
             assert "unit_system" not in rows[0]
         finally:
@@ -388,7 +393,9 @@ class TestAllRecordsCsv:
             owner = await _make_preset_user(db_session, _OWNER, "imperial")
             caller = await _make_preset_user(db_session, _METRIC_CALLER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             assert rows[0] == ALL_RECORDS_METRIC
             assert rows[1] == [
                 "2026-03-01",
@@ -428,7 +435,9 @@ class TestAllRecordsCsv:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             caller = await _make_preset_user(db_session, _IMPERIAL_CALLER, "imperial")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             assert rows[0] == ALL_RECORDS_IMPERIAL
             assert rows[1][5] == "7670.827"
             assert rows[1][7] == ""
@@ -448,7 +457,9 @@ class TestAllRecordsCsv:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             caller = await _make_materialised_user(db_session, _UK_CALLER, UK_IMPERIAL)
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             assert rows[0] == ALL_RECORDS_UK
             assert rows[2][7] == "8.7988"
             assert rows[3][7] == "4.3994"
@@ -468,7 +479,9 @@ class TestAllRecordsCsv:
                 db_session, _METRIC_CALLER, "metric", unit_volume="gal_us"
             )
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             assert rows[0][5] == "Odometer (km)"
             assert rows[0][7] == "Volume (gal_us)"
             assert rows[2][5] == "800.00"
@@ -484,7 +497,9 @@ class TestAllRecordsCsv:
         try:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             assert rows[0][:7] == [
                 "Date",
                 "Type",
@@ -507,7 +522,9 @@ class TestAllRecordsCsv:
         try:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             assert rows[1][1] == "Service"
             assert rows[1][7] == ""
         finally:
@@ -525,7 +542,9 @@ class TestTheFuelDescription:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             caller = await _make_preset_user(db_session, _IMPERIAL_CALLER, "imperial")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             assert rows[2][3] == "Premium"
             assert rows[3][3] == "Fuel"
             for row in rows[1:]:
@@ -542,7 +561,9 @@ class TestTheFuelDescription:
         try:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             assert rows[2][7] == "40.000"
             assert Decimal(rows[2][7]) == Decimal("40.000")
         finally:
@@ -597,12 +618,16 @@ class TestAZeroIsARealValue:
             )
             await db_session.commit()
 
-            rows = _rows(await _get(client, _headers_for(owner), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "service-history-csv")
+            )
             zero_row = next(row for row in rows[1:] if row[0] == "2026-02-01")
             assert zero_row[1] == "0.00"
             assert zero_row[4] == "0.00"
 
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             zero_row = next(row for row in rows[1:] if row[0] == "2026-02-01")
             assert zero_row[5] == "0.00"
             assert zero_row[4] == "0.00"
@@ -634,7 +659,9 @@ class TestAZeroIsARealValue:
             )
             await db_session.commit()
 
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             free_row = next(row for row in rows[1:] if row[0] == "2026-02-04")
             assert free_row[1] == "Fuel"
             assert free_row[4] == "0.00"
@@ -665,7 +692,9 @@ class TestAZeroIsARealValue:
             )
             await db_session.commit()
 
-            rows = _rows(await _get(client, _headers_for(caller), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "service-history-csv")
+            )
             zero_row = next(row for row in rows[1:] if row[0] == "2026-02-02")
             assert zero_row[1] == "0.000"
         finally:
@@ -692,12 +721,16 @@ class TestAZeroIsARealValue:
             db_session.add(ServiceLineItem(visit_id=visit.id, description="PDI", cost=None))
             await db_session.commit()
 
-            rows = _rows(await _get(client, _headers_for(owner), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "service-history-csv")
+            )
             blank_row = next(row for row in rows[1:] if row[0] == "2026-02-03")
             assert blank_row[1] == ""
             assert blank_row[4] == ""
 
-            rows = _rows(await _get(client, _headers_for(owner), "all-records-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, owner), "all-records-csv")
+            )
             blank_row = next(row for row in rows[1:] if row[0] == "2026-02-03")
             assert blank_row[5] == ""
             assert blank_row[4] == ""
@@ -720,8 +753,12 @@ class TestCellsAreNumericOnly:
                 db_session, _SHOW_BOTH_CALLER, "imperial", show_both_units=True
             )
             await _seed(db_session, owner)
-            service = _rows(await _get(client, _headers_for(caller), "service-history-csv"))
-            all_records = _rows(await _get(client, _headers_for(caller), "all-records-csv"))
+            service = _rows(
+                await _get(client, await _headers_for(db_session, caller), "service-history-csv")
+            )
+            all_records = _rows(
+                await _get(client, await _headers_for(db_session, caller), "all-records-csv")
+            )
             # The conversion DID happen, so "no counterpart in the cell" is
             # not just "nothing was converted".
             assert service[1][1] == "7670.827"
@@ -743,7 +780,9 @@ class TestCellsAreNumericOnly:
             owner = await _make_preset_user(db_session, _OWNER, "metric")
             caller = await _make_preset_user(db_session, _IMPERIAL_CALLER, "imperial")
             await _seed(db_session, owner)
-            rows = _rows(await _get(client, _headers_for(caller), "service-history-csv"))
+            rows = _rows(
+                await _get(client, await _headers_for(db_session, caller), "service-history-csv")
+            )
             odometer = rows[1][1]
             assert odometer == "7670.827"
             assert "," not in odometer
@@ -781,7 +820,7 @@ class TestTheEmittedReportIsRefusedOnImport:
         try:
             owner = await _make_preset_user(db_session, _OWNER, preference)
             await _seed(db_session, owner)
-            headers = _headers_for(owner)
+            headers = await _headers_for(db_session, owner)
             body = await _get(client, headers, report)
             response = await client.post(
                 f"/api/import/vehicles/{_VIN}/service/csv",

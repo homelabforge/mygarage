@@ -196,7 +196,13 @@ REGISTRY: dict[type[BaseModel], Entry] = {
         baseline={"unit_preference": "imperial"},
         unmapped={"units": "expands to the eleven per-quantity unit columns"},
     ),
-    UserSelfUpdate: Entry(User),
+    UserSelfUpdate: Entry(
+        User,
+        unmapped={
+            "current_password": "step-up proof for an email change; never stored",
+            "two_factor_code": "step-up proof for an email change; never stored",
+        },
+    ),
     VehicleDTCUpdate: Entry(VehicleDTC),
     VehicleShareUpdate: Entry(VehicleShare, baseline={"permission": "read"}),
     VehicleUpdate: Entry(Vehicle),

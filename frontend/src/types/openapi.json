@@ -13961,6 +13961,62 @@
         "title": "LocationTrackingUpdate",
         "type": "object"
       },
+      "LoginAuthenticated": {
+        "description": "A complete sign-in. The credential itself is the HttpOnly cookie.",
+        "properties": {
+          "csrf_token": {
+            "title": "Csrf Token",
+            "type": "string"
+          },
+          "recovery_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Codes"
+          },
+          "status": {
+            "const": "authenticated",
+            "default": "authenticated",
+            "title": "Status",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          }
+        },
+        "required": [
+          "user",
+          "csrf_token"
+        ],
+        "title": "LoginAuthenticated",
+        "type": "object"
+      },
+      "LoginChallenge": {
+        "description": "Passwords succeeded; a TOTP check or enrollment is still required.",
+        "properties": {
+          "status": {
+            "enum": [
+              "totp_required",
+              "enrollment_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "LoginChallenge",
+        "type": "object"
+      },
       "LoginRequest": {
         "description": "Login request schema.",
         "properties": {
@@ -13982,6 +14038,22 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "LoginTwoFactorRequest": {
+        "description": "A TOTP or recovery code for a pending sign-in.",
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "LoginTwoFactorRequest",
         "type": "object"
       },
       "MQTTSettingsResponse": {
@@ -18789,6 +18861,23 @@
         "title": "ReconcileDuplicatesRequest",
         "type": "object"
       },
+      "RecoveryCodesResponse": {
+        "description": "One-time recovery codes; returned once and never retrievable again.",
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "RecoveryCodesResponse",
+        "type": "object"
+      },
       "RecurrenceSpec": {
         "description": "The intervals of a rule. At least one; km and hours never together.",
         "properties": {
@@ -20106,6 +20195,20 @@
           "name"
         ],
         "title": "RenameReminderPackRequest",
+        "type": "object"
+      },
+      "RevokedSessionsResponse": {
+        "description": "How many other browser sessions were signed out.",
+        "properties": {
+          "revoked": {
+            "title": "Revoked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "RevokedSessionsResponse",
         "type": "object"
       },
       "SaveReminderPackRequest": {
@@ -27151,41 +27254,6 @@
         "title": "TireUpdate",
         "type": "object"
       },
-      "Token": {
-        "description": "Token response schema.",
-        "properties": {
-          "access_token": {
-            "title": "Access Token",
-            "type": "string"
-          },
-          "csrf_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Csrf Token"
-          },
-          "expires_in": {
-            "title": "Expires In",
-            "type": "integer"
-          },
-          "token_type": {
-            "default": "bearer",
-            "title": "Token Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "access_token",
-          "expires_in"
-        ],
-        "title": "Token",
-        "type": "object"
-      },
       "TokenGenerateResponse": {
         "description": "Schema for token generation response.\n\nToken is shown ONCE on generation, then stored hashed.",
         "properties": {
@@ -28828,6 +28896,109 @@
         "title": "TripSummary",
         "type": "object"
       },
+      "TwoFactorCodeRequest": {
+        "description": "A TOTP or recovery code for an account-security action.",
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TwoFactorCodeRequest",
+        "type": "object"
+      },
+      "TwoFactorCredentialRequest": {
+        "description": "Password plus a current factor for disabling or regenerating codes.",
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "current_password": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "code"
+        ],
+        "title": "TwoFactorCredentialRequest",
+        "type": "object"
+      },
+      "TwoFactorSetupRequest": {
+        "description": "Re-authenticate before starting a factor enrollment.",
+        "properties": {
+          "current_password": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password"
+        ],
+        "title": "TwoFactorSetupRequest",
+        "type": "object"
+      },
+      "TwoFactorSetupResponse": {
+        "description": "The pending secret and the URI used to render its QR code.",
+        "properties": {
+          "otpauth_uri": {
+            "title": "Otpauth Uri",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "title": "TwoFactorSetupResponse",
+        "type": "object"
+      },
+      "TwoFactorStatusResponse": {
+        "description": "The caller's (or an admin's target's) local factor state.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "recovery_codes_remaining": {
+            "title": "Recovery Codes Remaining",
+            "type": "integer"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "enabled",
+          "required",
+          "recovery_codes_remaining"
+        ],
+        "title": "TwoFactorStatusResponse",
+        "type": "object"
+      },
       "UnitPreferenceUpdate": {
         "additionalProperties": false,
         "description": "Schema for the dedicated unit-preference mutation (spec D9b).\n\nD3 requires that selecting a preset writes eleven explicit nulls in one\nstep, derived from the preset rather than sent field by field, which is\nwhy unit preferences do not ride the generic profile route.\n\nThe `units` field is required for `custom` and forbidden otherwise. A\npartial custom would leave some columns resolving from the base preset,\nwhich is the masking this phase exists to remove; a preset carrying a set\nwould make the request's intent unknowable.",
@@ -29157,6 +29328,18 @@
             "minLength": 8,
             "title": "New Password",
             "type": "string"
+          },
+          "two_factor_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Factor Code"
           }
         },
         "required": [
@@ -29627,6 +29810,18 @@
             ],
             "title": "Currency Code"
           },
+          "current_password": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
           "dashboard_sort": {
             "anyOf": [
               {
@@ -29780,6 +29975,18 @@
               }
             ],
             "title": "Time Format"
+          },
+          "two_factor_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Factor Code"
           }
         },
         "title": "UserSelfUpdate",
@@ -37587,12 +37794,6 @@
         "title": "WindowStickerTestResponse",
         "type": "object"
       }
-    },
-    "securitySchemes": {
-      "HTTPBearer": {
-        "scheme": "bearer",
-        "type": "http"
-      }
     }
   },
   "info": {
@@ -37691,11 +37892,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Entries",
         "tags": [
           "address-book"
@@ -37743,11 +37939,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Entry",
         "tags": [
           "address-book"
@@ -37791,11 +37982,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Entry",
         "tags": [
           "address-book"
@@ -37844,11 +38030,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Entry",
         "tags": [
           "address-book"
@@ -37907,11 +38088,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Entry",
         "tags": [
           "address-book"
@@ -38004,11 +38180,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Address Book Fuel Prices",
         "tags": [
           "Fuel prices"
@@ -38031,11 +38202,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Garage Analytics",
         "tags": [
           "analytics"
@@ -38118,11 +38284,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Garage Analytics Pdf",
         "tags": [
           "analytics"
@@ -38224,11 +38385,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Analytics",
         "tags": [
           "analytics"
@@ -38351,11 +38507,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Compare Periods",
         "tags": [
           "analytics"
@@ -38447,11 +38598,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Analytics Pdf",
         "tags": [
           "analytics"
@@ -38502,11 +38648,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Seasonal Analytics",
         "tags": [
           "analytics"
@@ -38557,11 +38698,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Tire Analytics",
         "tags": [
           "analytics"
@@ -38612,11 +38748,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vendor Analytics",
         "tags": [
           "analytics"
@@ -38660,11 +38791,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Attachment",
         "tags": [
           "Attachments"
@@ -38713,11 +38839,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Attachment",
         "tags": [
           "Attachments"
@@ -38766,20 +38887,226 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "View Attachment",
         "tags": [
           "Attachments"
         ]
       }
     },
+    "/api/auth/2fa": {
+      "get": {
+        "description": "Whether this account has 2FA, whether policy requires it, and code count.",
+        "operationId": "get_two_factor_status_api_auth_2fa_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Two Factor Status",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/2fa/disable": {
+      "post": {
+        "description": "Remove the factor after password and current-code verification.",
+        "operationId": "disable_two_factor_api_auth_2fa_disable_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Disable Two Factor",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/2fa/recovery-codes": {
+      "post": {
+        "description": "Replace recovery codes after password and current-factor verification.",
+        "operationId": "replace_recovery_codes_api_auth_2fa_recovery_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Replace Recovery Codes",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/2fa/setup": {
+      "post": {
+        "description": "Start an authenticator-app enrollment after re-entering the password.",
+        "operationId": "setup_two_factor_api_auth_2fa_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorSetupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Setup Two Factor",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/2fa/setup/confirm": {
+      "post": {
+        "description": "Confirm enrollment, revoke other sessions, and show recovery codes once.",
+        "operationId": "confirm_two_factor_api_auth_2fa_setup_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Confirm Two Factor",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/auth/csrf-token": {
       "get": {
-        "description": "Get a fresh CSRF token for the current session.\n\nThis allows recovery when sessionStorage loses the token\nwithout requiring full re-authentication. When auth is enabled,\nrequires valid JWT cookie. When auth_mode='none', returns null.",
+        "description": "Get a fresh CSRF token for the current session.\n\nThis allows recovery when sessionStorage loses the token\nwithout requiring full re-authentication. When auth is enabled,\nrequires a live session cookie. When auth_mode='none', returns null.",
         "operationId": "refresh_csrf_token_api_auth_csrf_token_get",
         "responses": {
           "200": {
@@ -38791,11 +39118,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Refresh Csrf Token",
         "tags": [
           "Authentication"
@@ -38804,7 +39126,7 @@
     },
     "/api/auth/login": {
       "post": {
-        "description": "Authenticate user and set JWT token in httpOnly cookie.",
+        "description": "Authenticate a password and start its session or second step.",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -38821,7 +39143,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Token"
+                  "discriminator": {
+                    "mapping": {
+                      "authenticated": "#/components/schemas/LoginAuthenticated",
+                      "enrollment_required": "#/components/schemas/LoginChallenge",
+                      "totp_required": "#/components/schemas/LoginChallenge"
+                    },
+                    "propertyName": "status"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LoginAuthenticated"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoginChallenge"
+                    }
+                  ],
+                  "title": "Response Login Api Auth Login Post"
                 }
               }
             },
@@ -38851,9 +39189,129 @@
         ]
       }
     },
+    "/api/auth/login/2fa": {
+      "post": {
+        "description": "Complete a password sign-in with a TOTP or recovery code.",
+        "operationId": "complete_two_factor_login_api_auth_login_2fa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginTwoFactorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginAuthenticated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Complete Two Factor Login",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/login/enroll": {
+      "post": {
+        "description": "Return the pending secret for a sign-in that policy requires to enroll.",
+        "operationId": "begin_required_enrollment_api_auth_login_enroll_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorSetupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Begin Required Enrollment",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/login/enroll/confirm": {
+      "post": {
+        "description": "Confirm policy-required enrollment and finish the sign-in.",
+        "operationId": "confirm_required_enrollment_api_auth_login_enroll_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginAuthenticated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Confirm Required Enrollment",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/auth/logout": {
       "post": {
-        "description": "Logout user by clearing the authentication cookie and CSRF tokens.",
+        "description": "Logout the current browser session and clear its cookie.",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "200": {
@@ -38865,11 +39323,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Logout",
         "tags": [
           "Authentication"
@@ -38900,11 +39353,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Current User Info",
         "tags": [
           "Authentication"
@@ -38952,11 +39400,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Current User",
         "tags": [
           "Authentication"
@@ -38999,11 +39442,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Password",
         "tags": [
           "Authentication"
@@ -39053,11 +39491,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Current User Units",
         "tags": [
           "Authentication"
@@ -39080,11 +39513,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Widget Keys",
         "tags": [
           "widget-keys"
@@ -39132,11 +39560,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Widget Key",
         "tags": [
           "widget-keys"
@@ -39180,11 +39603,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Revoke Widget Key",
         "tags": [
           "widget-keys"
@@ -39316,11 +39734,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Oidc Admin Config",
         "tags": [
           "oidc"
@@ -39366,11 +39779,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Put Oidc Admin Config",
         "tags": [
           "oidc"
@@ -39487,11 +39895,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Oidc Connection",
         "tags": [
           "oidc"
@@ -39567,6 +39970,28 @@
         ]
       }
     },
+    "/api/auth/sessions/revoke-others": {
+      "post": {
+        "description": "Sign out every other browser session for this account.",
+        "operationId": "revoke_other_sessions_api_auth_sessions_revoke_others_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedSessionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Revoke Other Sessions",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/auth/users": {
       "get": {
         "description": "List all users (admin only).",
@@ -39629,11 +40054,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Users",
         "tags": [
           "Authentication"
@@ -39681,11 +40101,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create User",
         "tags": [
           "Authentication"
@@ -39728,11 +40143,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Shareable Users",
         "tags": [
           "Authentication"
@@ -39776,11 +40186,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete User",
         "tags": [
           "Authentication"
@@ -39829,11 +40234,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get User",
         "tags": [
           "Authentication"
@@ -39892,12 +40292,100 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
+        "summary": "Update User",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/users/{user_id}/2fa": {
+      "get": {
+        "description": "An administrator's view of another account's local 2FA state.",
+        "operationId": "get_user_two_factor_status_api_auth_users__user_id__2fa_get",
+        "parameters": [
           {
-            "HTTPBearer": []
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
           }
         ],
-        "summary": "Update User",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Get User Two Factor Status",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/users/{user_id}/2fa/reset": {
+      "post": {
+        "description": "Clear another account's factor and sign out all of its sessions.",
+        "operationId": "admin_reset_two_factor_api_auth_users__user_id__2fa_reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Admin Reset Two Factor",
         "tags": [
           "Authentication"
         ]
@@ -39947,11 +40435,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Cancel Oidc Relink",
         "tags": [
           "Authentication"
@@ -40000,11 +40483,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Allow Oidc Relink",
         "tags": [
           "Authentication"
@@ -40058,11 +40536,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Admin Reset User Password",
         "tags": [
           "Authentication"
@@ -40087,11 +40560,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Settings Backup",
         "tags": [
           "Backup"
@@ -40116,11 +40584,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Full Backup",
         "tags": [
           "Backup"
@@ -40169,11 +40632,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Backup",
         "tags": [
           "Backup"
@@ -40227,11 +40685,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Backups",
         "tags": [
           "Backup"
@@ -40256,11 +40709,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Cancel Pending Restore",
         "tags": [
           "Backup"
@@ -40313,11 +40761,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Restore Backup",
         "tags": [
           "Backup"
@@ -40342,11 +40785,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Stats",
         "tags": [
           "Backup"
@@ -40398,11 +40836,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Backup",
         "tags": [
           "Backup"
@@ -40455,11 +40888,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Backup",
         "tags": [
           "Backup"
@@ -40575,11 +41003,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Calendar Events",
         "tags": [
           "calendar"
@@ -40693,11 +41116,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Calendar Ical",
         "tags": [
           "calendar"
@@ -40724,11 +41142,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Country Profiles",
         "tags": [
           "country-profiles"
@@ -40780,11 +41193,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Country Profile",
         "tags": [
           "country-profiles"
@@ -40807,11 +41215,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Dashboard",
         "tags": [
           "dashboard"
@@ -40832,11 +41235,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Household Insurance Csv",
         "tags": [
           "export"
@@ -40904,11 +41302,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Def Records Csv",
         "tags": [
           "export"
@@ -40957,11 +41350,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Financing Records Csv",
         "tags": [
           "export"
@@ -41029,11 +41417,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Fuel Records Csv",
         "tags": [
           "export"
@@ -41082,11 +41465,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Hours Records Csv",
         "tags": [
           "export"
@@ -41135,11 +41513,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Insurance Csv",
         "tags": [
           "export"
@@ -41188,11 +41561,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Vehicle Json",
         "tags": [
           "export"
@@ -41241,11 +41609,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Notes Csv",
         "tags": [
           "export"
@@ -41313,11 +41676,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Odometer Records Csv",
         "tags": [
           "export"
@@ -41385,11 +41743,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Service Records Csv",
         "tags": [
           "export"
@@ -41438,11 +41791,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Tax Records Csv",
         "tags": [
           "export"
@@ -41510,11 +41858,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Tires Csv",
         "tags": [
           "export"
@@ -41582,11 +41925,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Warranties Csv",
         "tags": [
           "export"
@@ -41609,11 +41947,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List External Vehicles",
         "tags": [
           "external-vehicles"
@@ -41661,11 +41994,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create External Vehicle",
         "tags": [
           "external-vehicles"
@@ -41708,11 +42036,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete External Vehicle",
         "tags": [
           "external-vehicles"
@@ -41760,11 +42083,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get External Vehicle",
         "tags": [
           "external-vehicles"
@@ -41822,11 +42140,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update External Vehicle",
         "tags": [
           "external-vehicles"
@@ -41849,11 +42162,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Family Dashboard",
         "tags": [
           "Family"
@@ -41880,11 +42188,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Dashboard Members",
         "tags": [
           "Family"
@@ -41945,11 +42248,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Dashboard Member",
         "tags": [
           "Family"
@@ -41993,11 +42291,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Revoke Share",
         "tags": [
           "Family"
@@ -42056,11 +42349,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Share",
         "tags": [
           "Family"
@@ -42115,11 +42403,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Eligible Recipients",
         "tags": [
           "Family"
@@ -42170,11 +42453,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Shares",
         "tags": [
           "Family"
@@ -42233,11 +42511,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Share Vehicle",
         "tags": [
           "Family"
@@ -42298,11 +42571,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Transfer Vehicle",
         "tags": [
           "Family"
@@ -42353,11 +42621,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Transfer History",
         "tags": [
           "Family"
@@ -42463,11 +42726,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Fuel Prices Nearby",
         "tags": [
           "Fuel prices"
@@ -42543,11 +42801,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Def Csv",
         "tags": [
           "import"
@@ -42606,11 +42859,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Fuel Csv",
         "tags": [
           "import"
@@ -42669,11 +42917,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Drivvo Csv",
         "tags": [
           "import"
@@ -42732,11 +42975,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import External Fuel Csv",
         "tags": [
           "import"
@@ -42795,11 +43033,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Fuelio Csv",
         "tags": [
           "import"
@@ -42858,11 +43091,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Tesla Csv",
         "tags": [
           "import"
@@ -42921,11 +43149,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Hours Csv",
         "tags": [
           "import"
@@ -42984,11 +43207,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Insurance Csv",
         "tags": [
           "import"
@@ -43047,11 +43265,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Vehicle Json",
         "tags": [
           "import"
@@ -43110,11 +43323,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Notes Csv",
         "tags": [
           "import"
@@ -43173,11 +43381,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Odometer Csv",
         "tags": [
           "import"
@@ -43236,11 +43439,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Service Csv",
         "tags": [
           "import"
@@ -43299,11 +43497,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Tax Csv",
         "tags": [
           "import"
@@ -43362,11 +43555,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Tires Csv",
         "tags": [
           "import"
@@ -43425,11 +43613,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Warranties Csv",
         "tags": [
           "import"
@@ -43534,11 +43717,6 @@
             "description": "Validation error, or a document read the server refused or couldn't finish"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Parse Insurance Pdf",
         "tags": [
           "Insurance"
@@ -43563,11 +43741,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Insurance Parsers",
         "tags": [
           "Insurance"
@@ -43650,11 +43823,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Policies",
         "tags": [
           "Insurance"
@@ -43702,11 +43870,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Policy",
         "tags": [
           "Insurance"
@@ -43749,11 +43912,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Policy",
         "tags": [
           "Insurance"
@@ -43801,11 +43959,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Read Policy",
         "tags": [
           "Insurance"
@@ -43863,11 +44016,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Policy",
         "tags": [
           "Insurance"
@@ -43922,11 +44070,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Policy History",
         "tags": [
           "Insurance"
@@ -43987,11 +44130,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Renew Policy",
         "tags": [
           "Insurance"
@@ -44052,11 +44190,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Replace Policy",
         "tags": [
           "Insurance"
@@ -44116,11 +44249,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Attach Vehicle",
         "tags": [
           "Insurance"
@@ -44179,11 +44307,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Detach Vehicle",
         "tags": [
           "Insurance"
@@ -44250,11 +44373,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Policy Vehicle",
         "tags": [
           "Insurance"
@@ -44326,11 +44444,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Parse Insurance Pdf",
         "tags": [
           "Insurance"
@@ -44353,11 +44466,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Devices",
         "tags": [
           "LiveLink Admin"
@@ -44405,11 +44513,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Device",
         "tags": [
           "LiveLink Admin"
@@ -44453,11 +44556,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Device",
         "tags": [
           "LiveLink Admin"
@@ -44506,11 +44604,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Device",
         "tags": [
           "LiveLink Admin"
@@ -44569,11 +44662,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Device",
         "tags": [
           "LiveLink Admin"
@@ -44624,11 +44712,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Trigger Backfill",
         "tags": [
           "LiveLink Admin"
@@ -44689,11 +44772,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Send Device Command",
         "tags": [
           "LiveLink Admin"
@@ -44744,11 +44822,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Unskip Firmware Version",
         "tags": [
           "LiveLink Admin"
@@ -44807,11 +44880,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Skip Firmware Version",
         "tags": [
           "LiveLink Admin"
@@ -44866,11 +44934,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Device Param Keys",
         "tags": [
           "LiveLink Admin"
@@ -44921,11 +44984,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Device Readings",
         "tags": [
           "LiveLink Admin"
@@ -44986,11 +45044,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Set Sd Config",
         "tags": [
           "LiveLink Admin"
@@ -45034,11 +45087,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Revoke Device Token",
         "tags": [
           "LiveLink Admin"
@@ -45087,11 +45135,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Device Token Info",
         "tags": [
           "LiveLink Admin"
@@ -45140,11 +45183,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Generate Device Token",
         "tags": [
           "LiveLink Admin"
@@ -45207,11 +45245,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Search Dtc Definitions",
         "tags": [
           "LiveLink Admin"
@@ -45262,11 +45295,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Lookup Dtc Definition",
         "tags": [
           "LiveLink Admin"
@@ -45319,11 +45347,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Trigger Firmware Check",
         "tags": [
           "LiveLink Admin"
@@ -45350,11 +45373,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Device Firmware Status",
         "tags": [
           "LiveLink Admin"
@@ -45407,11 +45425,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Latest Firmware",
         "tags": [
           "LiveLink Admin"
@@ -45434,11 +45447,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Integrations",
         "tags": [
           "LiveLink Admin"
@@ -45461,11 +45469,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Restart Mqtt Subscriber",
         "tags": [
           "LiveLink Admin"
@@ -45488,11 +45491,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Mqtt Settings",
         "tags": [
           "LiveLink Admin"
@@ -45540,11 +45538,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Mqtt Settings",
         "tags": [
           "LiveLink Admin"
@@ -45567,11 +45560,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Mqtt Status",
         "tags": [
           "LiveLink Admin"
@@ -45594,11 +45582,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Mqtt Connection",
         "tags": [
           "LiveLink Admin"
@@ -45621,11 +45604,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Parameters",
         "tags": [
           "LiveLink Admin"
@@ -45676,11 +45654,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Parameter",
         "tags": [
           "LiveLink Admin"
@@ -45739,11 +45712,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Parameter",
         "tags": [
           "LiveLink Admin"
@@ -45770,11 +45738,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Presets",
         "tags": [
           "LiveLink Admin"
@@ -45835,11 +45798,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Apply Preset",
         "tags": [
           "LiveLink Admin"
@@ -45862,11 +45820,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Livelink Settings",
         "tags": [
           "LiveLink Admin"
@@ -45914,11 +45867,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Livelink Settings",
         "tags": [
           "LiveLink Admin"
@@ -45946,11 +45894,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Sources",
         "tags": [
           "LiveLink Admin"
@@ -45973,11 +45916,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Regenerate Global Token",
         "tags": [
           "LiveLink Admin"
@@ -46032,11 +45970,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Discover Topics",
         "tags": [
           "LiveLink Admin"
@@ -46098,11 +46031,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Topic Maps",
         "tags": [
           "LiveLink Admin"
@@ -46150,11 +46078,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Topic Map",
         "tags": [
           "LiveLink Admin"
@@ -46198,11 +46121,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Topic Map",
         "tags": [
           "LiveLink Admin"
@@ -46261,11 +46179,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Topic Map",
         "tags": [
           "LiveLink Admin"
@@ -46292,11 +46205,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Maintenance Types",
         "tags": [
           "Maintenance"
@@ -46319,11 +46227,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Notification Inbox",
         "tags": [
           "Notifications"
@@ -46346,11 +46249,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Telegram Fuel Status",
         "tags": [
           "Notifications"
@@ -46375,11 +46273,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Discord Connection",
         "tags": [
           "Notifications"
@@ -46404,11 +46297,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Email Connection",
         "tags": [
           "Notifications"
@@ -46433,11 +46321,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Gotify Connection",
         "tags": [
           "Notifications"
@@ -46462,11 +46345,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Matrix Connection",
         "tags": [
           "Notifications"
@@ -46491,11 +46369,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Ntfy Connection",
         "tags": [
           "Notifications"
@@ -46520,11 +46393,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Pushover Connection",
         "tags": [
           "Notifications"
@@ -46549,11 +46417,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Slack Connection",
         "tags": [
           "Notifications"
@@ -46578,11 +46441,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Telegram Connection",
         "tags": [
           "Notifications"
@@ -46649,11 +46507,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Geocode Address",
         "tags": [
           "POI Discovery"
@@ -46697,11 +46550,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Increment Poi Usage",
         "tags": [
           "POI Discovery"
@@ -46771,11 +46619,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Poi Recommendations",
         "tags": [
           "POI Discovery"
@@ -46825,11 +46668,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Save Discovered Poi",
         "tags": [
           "POI Discovery"
@@ -46879,11 +46717,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Search Nearby Pois",
         "tags": [
           "POI Discovery"
@@ -46906,11 +46739,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Quick Entry Vehicles",
         "tags": [
           "Quick Entry"
@@ -47013,11 +46841,6 @@
             "description": "Validation error, or a document read the server refused or couldn't finish"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Parse Registration Certificate",
         "tags": [
           "registration-certificate"
@@ -47081,11 +46904,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Reminder Packs",
         "tags": [
           "Reminders"
@@ -47133,11 +46951,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Save Reminder Pack",
         "tags": [
           "Reminders"
@@ -47181,11 +46994,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Reminder Pack",
         "tags": [
           "Reminders"
@@ -47244,11 +47052,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Rename Reminder Pack",
         "tags": [
           "Reminders"
@@ -47307,11 +47110,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Overwrite Reminder Pack",
         "tags": [
           "Reminders"
@@ -47378,11 +47176,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Global Search",
         "tags": [
           "Search"
@@ -47405,11 +47198,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Service Descriptions",
         "tags": [
           "Service Visits"
@@ -47460,11 +47248,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Service Visit Attachments",
         "tags": [
           "Attachments"
@@ -47523,11 +47306,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Service Visit Attachment",
         "tags": [
           "Attachments"
@@ -47550,11 +47328,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Settings",
         "tags": [
           "Settings"
@@ -47602,11 +47375,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Setting",
         "tags": [
           "Settings"
@@ -47656,11 +47424,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Batch Update Settings",
         "tags": [
           "Settings"
@@ -47681,11 +47444,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Poi Providers",
         "tags": [
           "Settings"
@@ -47731,11 +47489,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Poi Provider",
         "tags": [
           "Settings"
@@ -47784,11 +47537,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Poi Provider",
         "tags": [
           "Settings"
@@ -47845,11 +47593,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Poi Provider",
         "tags": [
           "Settings"
@@ -47910,11 +47653,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Poi Provider",
         "tags": [
           "Settings"
@@ -47959,11 +47697,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Secrets Status",
         "tags": [
           "Settings"
@@ -47986,11 +47719,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get System Info",
         "tags": [
           "Settings"
@@ -48013,11 +47741,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Llm Endpoint",
         "tags": [
           "Settings"
@@ -48040,11 +47763,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Upload Limits",
         "tags": [
           "Settings"
@@ -48088,11 +47806,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Setting",
         "tags": [
           "Settings"
@@ -48141,11 +47854,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Setting",
         "tags": [
           "Settings"
@@ -48204,11 +47912,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Setting",
         "tags": [
           "Settings"
@@ -48276,11 +47979,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Supplies",
         "tags": [
           "supplies"
@@ -48328,11 +48026,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Supply",
         "tags": [
           "supplies"
@@ -48376,11 +48069,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Supply",
         "tags": [
           "supplies"
@@ -48429,11 +48117,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Supply",
         "tags": [
           "supplies"
@@ -48492,11 +48175,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Supply",
         "tags": [
           "supplies"
@@ -48557,11 +48235,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Adjustment",
         "tags": [
           "supplies"
@@ -48614,11 +48287,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Adjustment",
         "tags": [
           "supplies"
@@ -48669,11 +48337,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Supply History",
         "tags": [
           "supplies"
@@ -48734,11 +48397,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Purchase",
         "tags": [
           "supplies"
@@ -48791,11 +48449,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Purchase",
         "tags": [
           "supplies"
@@ -48848,11 +48501,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Receipt",
         "tags": [
           "supplies"
@@ -48908,11 +48556,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Receipt",
         "tags": [
           "supplies"
@@ -48980,11 +48623,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Receipt",
         "tags": [
           "supplies"
@@ -49539,11 +49177,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicles",
         "tags": [
           "Vehicles"
@@ -49591,11 +49224,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Vehicle",
         "tags": [
           "Vehicles"
@@ -49645,11 +49273,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Bulk Archive Vehicles",
         "tags": [
           "Vehicles"
@@ -49714,11 +49337,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Archived Vehicles",
         "tags": [
           "Vehicles"
@@ -49741,11 +49359,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Ocr Status",
         "tags": [
           "window-sticker"
@@ -49772,11 +49385,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Parsers",
         "tags": [
           "window-sticker"
@@ -49820,11 +49428,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Vehicle",
         "tags": [
           "Vehicles"
@@ -49873,11 +49476,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle",
         "tags": [
           "Vehicles"
@@ -49936,11 +49534,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Vehicle",
         "tags": [
           "Vehicles"
@@ -50001,11 +49594,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Archive Vehicle",
         "tags": [
           "Vehicles"
@@ -50065,11 +49653,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Toggle Archived Visibility",
         "tags": [
           "Vehicles"
@@ -50130,11 +49713,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Garage Assistant Chat",
         "tags": [
           "Garage Assistant"
@@ -50185,11 +49763,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Brakes",
         "tags": [
           "brakes"
@@ -50265,11 +49838,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Brake Axle",
         "tags": [
           "brakes"
@@ -50330,11 +49898,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Brake Job",
         "tags": [
           "brakes"
@@ -50387,11 +49950,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Brake Job",
         "tags": [
           "brakes"
@@ -50459,11 +50017,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Brake Job",
         "tags": [
           "brakes"
@@ -50524,11 +50077,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Log Brake Measurements",
         "tags": [
           "brakes"
@@ -50581,11 +50129,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Brake Measurement",
         "tags": [
           "brakes"
@@ -50653,11 +50196,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Brake Measurement",
         "tags": [
           "brakes"
@@ -50708,11 +50246,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Compliance",
         "tags": [
           "compliance"
@@ -50786,11 +50319,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Def Records",
         "tags": [
           "DEF Records"
@@ -50849,11 +50377,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Def Record",
         "tags": [
           "DEF Records"
@@ -50904,11 +50427,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Def Analytics",
         "tags": [
           "DEF Records"
@@ -50961,11 +50479,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Def Record",
         "tags": [
           "DEF Records"
@@ -51023,11 +50536,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Def Record",
         "tags": [
           "DEF Records"
@@ -51095,11 +50603,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Def Record",
         "tags": [
           "DEF Records"
@@ -51150,11 +50653,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Detail Stats",
         "tags": [
           "Vehicles"
@@ -51205,11 +50703,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Documents",
         "tags": [
           "documents"
@@ -51268,11 +50761,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Document",
         "tags": [
           "documents"
@@ -51325,11 +50813,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Document",
         "tags": [
           "documents"
@@ -51397,11 +50880,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Document",
         "tags": [
           "documents"
@@ -51459,11 +50937,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Document",
         "tags": [
           "documents"
@@ -51514,11 +50987,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Financing Records",
         "tags": [
           "Financing"
@@ -51577,11 +51045,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Financing Record",
         "tags": [
           "Financing"
@@ -51634,11 +51097,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Financing Record",
         "tags": [
           "Financing"
@@ -51696,11 +51154,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Financing Record",
         "tags": [
           "Financing"
@@ -51768,11 +51221,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Financing Record",
         "tags": [
           "Financing"
@@ -51856,11 +51304,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Fuel Records",
         "tags": [
           "Fuel Records"
@@ -51919,11 +51362,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Fuel Record",
         "tags": [
           "Fuel Records"
@@ -51986,11 +51424,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Obc Suggestion",
         "tags": [
           "Fuel Records"
@@ -52063,11 +51496,6 @@
             "description": "Validation error, or a document read the server refused or couldn't finish"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Parse Fuel Receipt",
         "tags": [
           "Fuel Records"
@@ -52120,11 +51548,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Fuel Record",
         "tags": [
           "Fuel Records"
@@ -52182,11 +51605,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Fuel Record",
         "tags": [
           "Fuel Records"
@@ -52254,11 +51672,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Fuel Record",
         "tags": [
           "Fuel Records"
@@ -52318,11 +51731,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Fuel Attachments",
         "tags": [
           "Attachments"
@@ -52390,11 +51798,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Fuel Attachment",
         "tags": [
           "Attachments"
@@ -52468,11 +51871,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Hours Records",
         "tags": [
           "Hours Records"
@@ -52531,11 +51929,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Hours Record",
         "tags": [
           "Hours Records"
@@ -52596,11 +51989,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Nearest Hours Reading",
         "tags": [
           "Hours Records"
@@ -52653,11 +52041,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Hours Record",
         "tags": [
           "Hours Records"
@@ -52715,11 +52098,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Hours Record",
         "tags": [
           "Hours Records"
@@ -52787,11 +52165,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Hours Record",
         "tags": [
           "Hours Records"
@@ -52846,11 +52219,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Insurance",
         "tags": [
           "Insurance"
@@ -52937,11 +52305,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Dtcs",
         "tags": [
           "Vehicle LiveLink"
@@ -53001,11 +52364,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Dtc Detail",
         "tags": [
           "Vehicle LiveLink"
@@ -53073,11 +52431,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Dtc",
         "tags": [
           "Vehicle LiveLink"
@@ -53147,11 +52500,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Clear Dtc",
         "tags": [
           "Vehicle LiveLink"
@@ -53250,11 +52598,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Sessions",
         "tags": [
           "Vehicle LiveLink"
@@ -53357,11 +52700,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Telemetry",
         "tags": [
           "Vehicle LiveLink"
@@ -53422,11 +52760,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Location Tracking",
         "tags": [
           "Vehicle LiveLink"
@@ -53485,11 +52818,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Last Location",
         "tags": [
           "Vehicle LiveLink"
@@ -53540,11 +52868,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Parameters",
         "tags": [
           "Vehicle LiveLink"
@@ -53668,11 +52991,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Sessions",
         "tags": [
           "Vehicle LiveLink"
@@ -53732,11 +53050,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Session Detail",
         "tags": [
           "Vehicle LiveLink"
@@ -53787,11 +53100,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Livelink Status",
         "tags": [
           "Vehicle LiveLink"
@@ -53898,11 +53206,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Telemetry",
         "tags": [
           "Vehicle LiveLink"
@@ -53953,11 +53256,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Torque Sources",
         "tags": [
           "Vehicle LiveLink"
@@ -54016,11 +53314,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Torque Source",
         "tags": [
           "Vehicle LiveLink"
@@ -54073,11 +53366,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Torque Source",
         "tags": [
           "Vehicle LiveLink"
@@ -54142,11 +53430,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Trips",
         "tags": [
           "Vehicle LiveLink"
@@ -54206,11 +53489,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Trip Points",
         "tags": [
           "Vehicle LiveLink"
@@ -54265,11 +53543,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Rules",
         "tags": [
           "Maintenance"
@@ -54328,11 +53601,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Rule",
         "tags": [
           "Maintenance"
@@ -54385,11 +53653,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Rule",
         "tags": [
           "Maintenance"
@@ -54457,11 +53720,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Rule",
         "tags": [
           "Maintenance"
@@ -54512,11 +53770,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Notes",
         "tags": [
           "notes"
@@ -54575,11 +53828,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Note",
         "tags": [
           "notes"
@@ -54632,11 +53880,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Note",
         "tags": [
           "notes"
@@ -54694,11 +53937,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Note",
         "tags": [
           "notes"
@@ -54766,11 +54004,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Note",
         "tags": [
           "notes"
@@ -54844,11 +54077,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Odometer Records",
         "tags": [
           "Odometer Records"
@@ -54907,11 +54135,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Odometer Record",
         "tags": [
           "Odometer Records"
@@ -54972,11 +54195,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Nearest Odometer Record",
         "tags": [
           "Odometer Records"
@@ -55029,11 +54247,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Odometer Record",
         "tags": [
           "Odometer Records"
@@ -55091,11 +54304,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Odometer Record",
         "tags": [
           "Odometer Records"
@@ -55163,11 +54371,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Odometer Record",
         "tags": [
           "Odometer Records"
@@ -55216,11 +54419,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Photos",
         "tags": [
           "Photos"
@@ -55277,11 +54475,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Vehicle Photo",
         "tags": [
           "Photos"
@@ -55339,11 +54532,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Set Main Photo",
         "tags": [
           "Photos"
@@ -55401,11 +54589,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Thumbnail",
         "tags": [
           "Photos"
@@ -55458,11 +54641,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Vehicle Photo",
         "tags": [
           "Photos"
@@ -55518,11 +54696,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vehicle Photo",
         "tags": [
           "Photos"
@@ -55590,11 +54763,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Vehicle Photo Metadata",
         "tags": [
           "Photos"
@@ -55661,11 +54829,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Recalls",
         "tags": [
           "Recalls"
@@ -55724,11 +54887,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Recall",
         "tags": [
           "Recalls"
@@ -55779,11 +54937,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Check Recalls",
         "tags": [
           "Recalls"
@@ -55834,11 +54987,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Check Nhtsa Recalls",
         "tags": [
           "Recalls"
@@ -55891,11 +55039,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Recall",
         "tags": [
           "Recalls"
@@ -55953,11 +55096,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Recall",
         "tags": [
           "Recalls"
@@ -56025,11 +55163,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Recall",
         "tags": [
           "Recalls"
@@ -56135,11 +55268,6 @@
             "description": "Validation error, or a document read the server refused or couldn't finish"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Import Registration Certificate",
         "tags": [
           "registration-certificate"
@@ -56206,11 +55334,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Reminders",
         "tags": [
           "Reminders"
@@ -56269,11 +55392,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Reminder",
         "tags": [
           "Reminders"
@@ -56338,11 +55456,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Apply Reminder Pack",
         "tags": [
           "Reminders"
@@ -56403,11 +55516,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Preview Reminder Pack",
         "tags": [
           "Reminders"
@@ -56462,11 +55570,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Duplicates",
         "tags": [
           "Reminders"
@@ -56521,11 +55624,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Reconcile Reminders",
         "tags": [
           "Reminders"
@@ -56590,11 +55688,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Reconcile Duplicates",
         "tags": [
           "Reminders"
@@ -56647,11 +55740,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Reminder",
         "tags": [
           "Reminders"
@@ -56719,11 +55807,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Reminder",
         "tags": [
           "Reminders"
@@ -56793,11 +55876,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Complete Reminder",
         "tags": [
           "Reminders"
@@ -56857,11 +55935,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Dismiss",
         "tags": [
           "Reminders"
@@ -56921,11 +55994,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Mark Done",
         "tags": [
           "Reminders"
@@ -56995,11 +56063,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Snooze",
         "tags": [
           "Reminders"
@@ -57059,11 +56122,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Unsnooze",
         "tags": [
           "Reminders"
@@ -57131,11 +56189,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download All Records Csv",
         "tags": [
           "Reports"
@@ -57239,11 +56292,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Cost Summary Pdf",
         "tags": [
           "Reports"
@@ -57311,11 +56359,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Sale History Pdf",
         "tags": [
           "Reports"
@@ -57402,11 +56445,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Service History Csv",
         "tags": [
           "Reports"
@@ -57536,11 +56574,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Service History Pdf",
         "tags": [
           "Reports"
@@ -57644,11 +56677,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Tax Deduction Pdf",
         "tags": [
           "Reports"
@@ -57726,11 +56754,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Service Visits",
         "tags": [
           "Service Visits"
@@ -57789,11 +56812,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Service Visit",
         "tags": [
           "Service Visits"
@@ -57911,11 +56929,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Read Invoice",
         "tags": [
           "Service Visits"
@@ -57968,11 +56981,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Service Visit",
         "tags": [
           "Service Visits"
@@ -58030,11 +57038,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Service Visit",
         "tags": [
           "Service Visits"
@@ -58102,11 +57105,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Service Visit",
         "tags": [
           "Service Visits"
@@ -58176,11 +57174,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Line Item",
         "tags": [
           "Service Visits"
@@ -58242,11 +57235,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Line Item",
         "tags": [
           "Service Visits"
@@ -58297,11 +57285,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Spot Rentals",
         "tags": [
           "spot-rentals"
@@ -58360,11 +57343,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Spot Rental",
         "tags": [
           "spot-rentals"
@@ -58417,11 +57395,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Spot Rental",
         "tags": [
           "spot-rentals"
@@ -58479,11 +57452,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Spot Rental",
         "tags": [
           "spot-rentals"
@@ -58551,11 +57519,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Spot Rental",
         "tags": [
           "spot-rentals"
@@ -58615,11 +57578,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Billings",
         "tags": [
           "spot-rental-billings"
@@ -58687,11 +57645,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Billing",
         "tags": [
           "spot-rental-billings"
@@ -58753,11 +57706,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Billing",
         "tags": [
           "spot-rental-billings"
@@ -58834,11 +57782,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Billing",
         "tags": [
           "spot-rental-billings"
@@ -58889,11 +57832,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vehicle Supply Usages",
         "tags": [
           "vehicle-supplies"
@@ -58944,11 +57882,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Tax Records",
         "tags": [
           "tax-records"
@@ -59007,11 +57940,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Tax Record",
         "tags": [
           "tax-records"
@@ -59064,11 +57992,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Tax Record",
         "tags": [
           "tax-records"
@@ -59126,11 +58049,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Tax Record",
         "tags": [
           "tax-records"
@@ -59198,11 +58116,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Tax Record",
         "tags": [
           "tax-records"
@@ -59253,11 +58166,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Tire Sets",
         "tags": [
           "tires"
@@ -59316,11 +58224,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Tire Set",
         "tags": [
           "tires"
@@ -59373,11 +58276,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Tire Set",
         "tags": [
           "tires"
@@ -59445,11 +58343,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Tire Set",
         "tags": [
           "tires"
@@ -59519,11 +58412,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Mount Tire Set",
         "tags": [
           "tires"
@@ -59584,11 +58472,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Tires",
         "tags": [
           "tires"
@@ -59647,11 +58530,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Tire",
         "tags": [
           "tires"
@@ -59712,11 +58590,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create And Mount Tire",
         "tags": [
           "tires"
@@ -59777,11 +58650,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Tire Readings",
         "tags": [
           "tires"
@@ -59842,11 +58710,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Rotate Tires",
         "tags": [
           "tires"
@@ -59899,11 +58762,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Tire",
         "tags": [
           "tires"
@@ -59971,11 +58829,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Tire",
         "tags": [
           "tires"
@@ -60045,11 +58898,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Dismount Tire",
         "tags": [
           "tires"
@@ -60119,11 +58967,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Mount Tire",
         "tags": [
           "tires"
@@ -60193,11 +59036,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Mount Period",
         "tags": [
           "tires"
@@ -60276,11 +59114,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Mount Period",
         "tags": [
           "tires"
@@ -60350,11 +59183,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Add Tire Reading",
         "tags": [
           "tires"
@@ -60416,11 +59244,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Tire Reading",
         "tags": [
           "tires"
@@ -60497,11 +59320,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Tire Reading",
         "tags": [
           "tires"
@@ -60561,11 +59379,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Restore Tire",
         "tags": [
           "tires"
@@ -60635,11 +59448,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Retire Tire",
         "tags": [
           "tires"
@@ -60690,11 +59498,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Toll Tags",
         "tags": [
           "Toll Tags"
@@ -60753,11 +59556,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Toll Tag",
         "tags": [
           "Toll Tags"
@@ -60810,11 +59608,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Toll Tag",
         "tags": [
           "Toll Tags"
@@ -60872,11 +59665,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Toll Tag",
         "tags": [
           "Toll Tags"
@@ -60944,11 +59732,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Toll Tag",
         "tags": [
           "Toll Tags"
@@ -61049,11 +59832,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Toll Transactions",
         "tags": [
           "Toll Transactions"
@@ -61112,11 +59890,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Toll Transaction",
         "tags": [
           "Toll Transactions"
@@ -61199,11 +59972,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Export Toll Transactions Csv",
         "tags": [
           "Toll Transactions"
@@ -61254,11 +60022,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Toll Transaction Summary",
         "tags": [
           "Toll Transactions"
@@ -61311,11 +60074,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Toll Transaction",
         "tags": [
           "Toll Transactions"
@@ -61373,11 +60131,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Toll Transaction",
         "tags": [
           "Toll Transactions"
@@ -61445,11 +60198,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Toll Transaction",
         "tags": [
           "Toll Transactions"
@@ -61504,11 +60252,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Towed Trailers",
         "tags": [
           "Vehicles"
@@ -61559,11 +60302,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Trailer Details",
         "tags": [
           "Vehicles"
@@ -61622,11 +60360,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Trailer Details",
         "tags": [
           "Vehicles"
@@ -61685,11 +60418,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Trailer Details",
         "tags": [
           "Vehicles"
@@ -61740,11 +60468,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Unarchive Vehicle",
         "tags": [
           "Vehicles"
@@ -61799,11 +60522,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Warranties",
         "tags": [
           "Warranties"
@@ -61862,11 +60580,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Warranty",
         "tags": [
           "Warranties"
@@ -61919,11 +60632,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Warranty",
         "tags": [
           "Warranties"
@@ -61981,11 +60689,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Warranty",
         "tags": [
           "Warranties"
@@ -62053,11 +60756,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Warranty",
         "tags": [
           "Warranties"
@@ -62101,11 +60799,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Window Sticker",
         "tags": [
           "window-sticker"
@@ -62154,11 +60847,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Window Sticker",
         "tags": [
           "window-sticker"
@@ -62219,11 +60907,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Window Sticker Data",
         "tags": [
           "window-sticker"
@@ -62272,11 +60955,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Download Window Sticker File",
         "tags": [
           "window-sticker"
@@ -62355,11 +61033,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Window Sticker Extraction",
         "tags": [
           "window-sticker"
@@ -62420,11 +61093,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Upload Window Sticker",
         "tags": [
           "window-sticker"
@@ -62511,11 +61179,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Vendors",
         "tags": [
           "Vendors"
@@ -62563,11 +61226,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Vendor",
         "tags": [
           "Vendors"
@@ -62611,11 +61269,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Vendor",
         "tags": [
           "Vendors"
@@ -62664,11 +61317,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Get Vendor",
         "tags": [
           "Vendors"
@@ -62727,11 +61375,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Update Vendor",
         "tags": [
           "Vendors"
@@ -62781,11 +61424,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Test Autoref Key",
         "tags": [
           "VIN"
@@ -62835,11 +61473,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Decode Autoref Version",
         "tags": [
           "VIN"
@@ -62889,11 +61522,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Decode Vin",
         "tags": [
           "VIN"
@@ -62944,11 +61572,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Decode Vin Get",
         "tags": [
           "VIN"
@@ -63008,11 +61631,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Vin Providers",
         "tags": [
           "VIN"
@@ -63061,11 +61679,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Validate Vin Endpoint",
         "tags": [
           "VIN"

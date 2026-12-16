@@ -18,10 +18,6 @@ os.environ["MYGARAGE_TEST_MODE"] = "true"
 # Tests that swap key sources call settings_crypto._reset_keyring_for_tests().
 os.environ.setdefault("MYGARAGE_SETTINGS_KEY", "bXlnYXJhZ2UgdGVzdCBzZXR0aW5ncyBrZXkgMDAwMSE")
 
-# Same for the JWT key: unset, importing app.config writes /data/secret.key on
-# any host where /data is writable. Same value as docker-compose.test.yml.
-os.environ.setdefault("MYGARAGE_SECRET_KEY", "test-secret-key")
-
 # If TEST_DATABASE_URL is set (e.g. for PostgreSQL), propagate it to the app's
 # database URL so the app engine matches the test engine. Must happen before imports.
 if "TEST_DATABASE_URL" in os.environ:
@@ -366,9 +362,23 @@ def _pymupdf_patches_need_the_thread() -> Iterator[None]:
 
 @pytest_asyncio.fixture
 async def db_session(test_sessionmaker, init_test_db) -> AsyncGenerator[AsyncSession]:
-    """Provide a database session for tests. Depends on init_test_db to ensure tables exist."""
+    """Provide a database session for tests. Depends on init_test_db to ensure tables exist.
+
+    Browser sessions and login challenges are per-test state. The suite shares
+    one database, so a session left behind by one test would remain a valid
+    credential for the next and would pollute the tests that count sessions.
+    """
+    from app.models.auth_challenge import AuthChallenge
+    from app.models.auth_session import AuthSession
+
     async with test_sessionmaker() as session:
-        yield session
+        try:
+            yield session
+        finally:
+            await session.rollback()
+            await session.execute(delete(AuthChallenge))
+            await session.execute(delete(AuthSession))
+            await session.commit()
 
 
 @pytest.fixture
@@ -731,20 +741,16 @@ async def own_vehicle(
         await db_session.commit()
 
 
-@pytest.fixture
-def auth_headers(test_user: dict[str, object]) -> dict[str, str]:
-    """Provide authentication headers for API requests with valid JWT token.
+@pytest_asyncio.fixture
+async def auth_headers(db_session: AsyncSession, test_user: dict[str, object]) -> dict[str, str]:
+    """A real session cookie for the test user.
 
-    Note: For endpoints that require CSRF tokens (POST/PUT/DELETE),
-    use login API to get both JWT and CSRF tokens instead.
+    The suite runs with CSRF validation disabled; state-changing requests use
+    the same protected routes as production but do not need a token header.
     """
-    from app.services.auth import create_access_token
+    from tests.auth_helpers import session_headers
 
-    # Create a valid JWT token for the test user
-    token = create_access_token(
-        data={"sub": str(test_user["id"]), "username": str(test_user["username"])}
-    )
-    return {"Authorization": f"Bearer {token}"}
+    return await session_headers(db_session, test_user)
 
 
 @pytest_asyncio.fixture
@@ -803,15 +809,14 @@ async def non_admin_user(db_session: AsyncSession) -> AsyncGenerator[dict[str, o
     await db_session.commit()
 
 
-@pytest.fixture
-def non_admin_headers(non_admin_user: dict[str, object]) -> dict[str, str]:
-    """Auth headers for the non-admin user. Used for 403 authorization tests."""
-    from app.services.auth import create_access_token
+@pytest_asyncio.fixture
+async def non_admin_headers(
+    db_session: AsyncSession, non_admin_user: dict[str, object]
+) -> dict[str, str]:
+    """A real session cookie for the non-admin user."""
+    from tests.auth_helpers import session_headers
 
-    token = create_access_token(
-        data={"sub": str(non_admin_user["id"]), "username": str(non_admin_user["username"])}
-    )
-    return {"Authorization": f"Bearer {token}"}
+    return await session_headers(db_session, non_admin_user)
 
 
 @pytest.fixture(autouse=True)

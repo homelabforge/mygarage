@@ -9,6 +9,65 @@
     "backupRestore": "Sichern & Wiederherstellen",
     "sections": "Einstellungsbereiche"
   },
+  "accountSecurity": {
+    "title": "Kontosicherheit",
+    "description": "Ändere dein Passwort und deine E-Mail, verwalte die Zwei-Faktor-Authentifizierung und melde andere Sitzungen ab.",
+    "open": "Kontosicherheit öffnen",
+    "emailTitle": "Konto-E-Mail",
+    "emailLabel": "E-Mail-Adresse",
+    "updateEmail": "E-Mail aktualisieren",
+    "emailUpdated": "E-Mail aktualisiert. Andere Sitzungen wurden abgemeldet.",
+    "currentPassword": "Aktuelles Passwort",
+    "codeLabel": "Authentifizierungscode",
+    "twoFactorTitle": "Zwei-Faktor-Authentifizierung",
+    "enabled": "Zwei-Faktor-Authentifizierung ist aktiviert.",
+    "disabled": "Zwei-Faktor-Authentifizierung wurde deaktiviert.",
+    "required": "Erforderlich",
+    "requiredHint": "Dein Administrator verlangt Zwei-Faktor-Authentifizierung, daher kann sie hier nicht deaktiviert werden.",
+    "recoveryRemaining": "Verbleibende Wiederherstellungscodes: {{count}}",
+    "recoveryCodesTitle": "Wiederherstellungscodes speichern",
+    "recoveryCodesHint": "Diese Codes werden nur einmal angezeigt. Jeder funktioniert einmal, falls du keinen Zugriff mehr auf deine Authenticator-App hast.",
+    "copy": "Kopieren",
+    "done": "Fertig",
+    "loading": "Kontosicherheit wird geladen...",
+    "localPasswordRequired": "Zwei-Faktor-Authentifizierung braucht ein lokales Passwort. Dieses Konto meldet sich nur über Single Sign-On an.",
+    "setupPrompt": "Scanne diesen QR-Code mit einer Authenticator-App und gib dann den angezeigten Code ein.",
+    "qrTitle": "QR-Code für deine Authenticator-App",
+    "manualSecret": "Kannst du nicht scannen? Gib diesen Schlüssel in deiner App ein:",
+    "confirm": "Bestätigen",
+    "cancel": "Abbrechen",
+    "enable": "Zwei-Faktor-Authentifizierung aktivieren",
+    "disable": "Zwei-Faktor-Authentifizierung deaktivieren",
+    "regenerate": "Wiederherstellungscodes ersetzen",
+    "notEnabled": "Zwei-Faktor-Authentifizierung ist nicht aktiviert.",
+    "requiredNotEnabled": "Dein Administrator verlangt Zwei-Faktor-Authentifizierung. Richte sie ein, um fortzufahren.",
+    "codesReplaced": "Neue Wiederherstellungscodes wurden generiert.",
+    "sessionsTitle": "Browser-Sitzungen",
+    "signOutOthers": "Andere Sitzungen abmelden",
+    "sessionsRevoked": "{{count}} weitere Sitzung(en) abgemeldet.",
+    "actions": {
+      "updateEmail": "die E-Mail aktualisieren",
+      "setup": "die Zwei-Faktor-Einrichtung starten",
+      "confirm": "die Zwei-Faktor-Authentifizierung bestätigen",
+      "disable": "die Zwei-Faktor-Authentifizierung deaktivieren",
+      "regenerate": "die Wiederherstellungscodes ersetzen",
+      "signOutOthers": "andere Sitzungen abmelden"
+    }
+  },
+  "twoFactorPolicy": {
+    "title": "Richtlinie zur Zwei-Faktor-Authentifizierung",
+    "description": "Lege fest, wer beim Anmelden mit einem lokalen Passwort eine Authenticator-App verwenden muss.",
+    "label": "Anforderung",
+    "options": {
+      "off": "Für alle optional",
+      "admins": "Für Administratoren erforderlich",
+      "all": "Für alle lokalen Konten erforderlich"
+    },
+    "hint": "Gilt für Anmeldungen mit lokalem Passwort. Single-Sign-On-Konten folgen der Richtlinie ihres Identitätsanbieters. Wird eine Anforderung aktiviert, werden betroffene Sitzungen sofort abgemeldet, die die Zwei-Faktor-Authentifizierung noch nicht abgeschlossen haben.",
+    "confirm": "Zwei-Faktor-Anforderung ändern? Betroffene Benutzer werden möglicherweise sofort abgemeldet und bei der nächsten Anmeldung gebeten, eine Authenticator-App einzurichten.",
+    "saved": "Zwei-Faktor-Richtlinie aktualisiert.",
+    "saveFailed": "Die Zwei-Faktor-Richtlinie konnte nicht aktualisiert werden."
+  },
   "systemConfig": {
     "title": "Systemkonfiguration",
     "description": "Konfiguriere zentrale Systemeinstellungen wie die Zeitzone und die Garagenbereiche.",
@@ -186,10 +245,6 @@
     "autoArchiveSaved": "Einstellung für automatische Archivierung gespeichert",
     "autoArchiveError": "Einstellung für automatische Archivierung konnte nicht gespeichert werden",
     "autoArchiveInvalid": "Gib eine ganze Anzahl von Tagen ein, 0 oder mehr"
-  },
-  "secretKey": {
-    "label": "Geheimer Schlüssel:",
-    "description": "Automatisch generiert und unter {{path}} gespeichert oder über die Umgebungsvariable MYGARAGE_SECRET_KEY gesetzt. Der Schlüssel bleibt über Anwendungsneustarts hinweg erhalten."
   },
   "secretsStatus": {
     "title": "Einige geheime Einstellungen können nicht gelesen werden",

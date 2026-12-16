@@ -13,7 +13,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.auth, pytest.mark.asyncio]
 
@@ -102,14 +102,14 @@ async def test_login_as_an_sso_only_account_is_a_401(
 
 
 async def test_sso_only_account_cannot_change_a_password_it_does_not_have(
-    client: AsyncClient, sso_only_user: User, set_auth_mode
+    client: AsyncClient, db_session: AsyncSession, sso_only_user: User, set_auth_mode
 ) -> None:
     await set_auth_mode("local")
-    token = create_access_token(data={"sub": str(sso_only_user.id), "username": _SSO})
+    headers = await session_headers(db_session, sso_only_user)
     response = await client.put(
         "/api/auth/me/password",
         json={"current_password": "anything", "new_password": "NewPassword123!"},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=headers,
     )
 
     assert response.status_code == 400

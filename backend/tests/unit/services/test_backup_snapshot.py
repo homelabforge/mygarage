@@ -881,7 +881,7 @@ async def test_a_staged_restore_that_doesnt_fit_waits_and_can_be_cancelled(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("killed_after", range(1, 14))
+@pytest.mark.parametrize("killed_after", range(1, 15))
 async def test_a_start_killed_after_any_change_finishes_the_job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -889,16 +889,17 @@ async def test_a_start_killed_after_any_change_finishes_the_job(
     killed_after: int,
     db_session: AsyncSession,
 ) -> None:
-    """A start killed right after any of the apply's 13 changes: the next start lands on the restored state.
+    """A start killed right after any of the apply's 14 changes: the next start lands on the restored state.
 
     The changes, in order:
     - (1) the safety archive;
     - (2) the applying marker;
-    - (3, 4) the live -wal and -shm;
-    - (5) the database;
-    - (6 to 11) each folder set aside and moved in, for photos, documents and attachments;
-    - (12) the marker gone;
-    - (13) the manifest gone.
+    - (3) the post-restore cleanup marker;
+    - (4, 5) the live -wal and -shm;
+    - (6) the database;
+    - (7 to 12) each folder set aside and moved in, for photos, documents and attachments;
+    - (13) the applying marker gone;
+    - (14) the manifest gone.
 
     A guard; mutants:
     - unlink without the existence check (3);
@@ -908,7 +909,7 @@ async def test_a_start_killed_after_any_change_finishes_the_job(
     The archive mutants (written with the marker down, no existence check, no cleanup-only path)
     leave the archive alone here, so their own tests below kill them.
 
-    After 13 the restore is in and only the cleanup is left, so the log says so: a WARNING that
+    After 14 the restore is in and only the cleanup is left, so the log says so: a WARNING that
     the restore was discarded would send someone to restore it again. Mutant: log the old WARNING.
     """
     service, db_path = _live_and_archive(tmp_path)
@@ -920,10 +921,10 @@ async def test_a_start_killed_after_any_change_finishes_the_job(
 
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="app.services.restore_staging"):
-        # Up to 12 the manifest is still there, so the next start resumes; after 13 only cleanup is left.
-        assert service.apply_pending_restore() == (STAGED if killed_after < 13 else None)
+        # Up to 13 the manifest is still there, so the next start resumes; after 14 only cleanup is left.
+        assert service.apply_pending_restore() == (STAGED if killed_after < 14 else None)
 
-    if killed_after == 13:
+    if killed_after == 14:
         staging_logs = [
             (r.levelno, r.getMessage())
             for r in caplog.records
@@ -947,7 +948,7 @@ async def test_a_start_killed_after_any_change_finishes_the_job(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("killed_after", [5, 6], ids=["database_replaced", "photos_set_aside"])
+@pytest.mark.parametrize("killed_after", [6, 7], ids=["database_replaced", "photos_set_aside"])
 @pytest.mark.parametrize("problem", ["other_database", "unreadable_manifest"])
 async def test_a_half_applied_restore_that_cant_finish_stops_the_start(
     tmp_path: Path,
@@ -1612,11 +1613,11 @@ async def test_a_missing_pre_restore_archive_stops_a_half_applied_restore(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("killed_after", [3, 4])
+@pytest.mark.parametrize("killed_after", [4, 5])
 async def test_a_marker_deleted_by_hand_keeps_the_pre_restore_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, killed_after: int, db_session: AsyncSession
 ) -> None:
-    """Killed after the live -wal (3) or -shm (4) went, then the marker deleted by hand: the archive is kept.
+    """Killed after the live -wal (4) or -shm (5) went, then the marker deleted by hand: the archive is kept.
 
     It is the only copy of the rows that lived in that -wal. The next start finds no marker
     and every staged piece in place, so it takes the first-start path, and the writer must
@@ -1642,7 +1643,7 @@ async def test_a_marker_deleted_by_hand_keeps_the_pre_restore_archive(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("killed_after", [6, 10])
+@pytest.mark.parametrize("killed_after", [7, 11])
 async def test_a_swap_begun_and_marker_deleted_by_hand_stops_the_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, killed_after: int, db_session: AsyncSession
 ) -> None:
@@ -1674,7 +1675,7 @@ async def test_a_swap_begun_and_marker_deleted_by_hand_stops_the_start(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("killed_after", [6, 10])
+@pytest.mark.parametrize("killed_after", [7, 11])
 @pytest.mark.parametrize("manifest", ["deleted", "unreadable"])
 async def test_a_swap_begun_with_marker_and_manifest_gone_stops_the_start(
     tmp_path: Path,
@@ -1724,7 +1725,7 @@ async def test_a_swap_begun_with_marker_and_manifest_gone_stops_the_start(
 async def test_a_start_killed_in_the_cleanup_writes_no_new_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_session: AsyncSession
 ) -> None:
-    """Killed after the marker went (change 12), and the archive then deleted: the next start only cleans up.
+    """Killed after the applying marker went (change 13), and the archive then deleted: the next start only cleans up.
 
     Everything is swapped, so a new "pre-restore" archive would hold the restored data. A
     guard; mutant: drop the cleanup-only path (the start takes the first-start path and writes
@@ -1733,7 +1734,7 @@ async def test_a_start_killed_in_the_cleanup_writes_no_new_archive(
     service, db_path = _live_and_archive(tmp_path)
     await service.restore_full_backup(STAGED, db_session, create_safety=False)
     with monkeypatch.context() as patched:
-        _kill_after_changes(patched, 12)
+        _kill_after_changes(patched, 13)
         with pytest.raises(_KilledError):
             service.apply_pending_restore()
     for archive in _prerestore_archives(service):

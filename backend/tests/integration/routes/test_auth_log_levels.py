@@ -1,15 +1,23 @@
 """A 401 the client caused is not a server error.
 
 Every signed-out page load asks /auth/me, and each one logged "No credentials
-provided" at ERROR. A bad or stale token is worth a WARNING, not an ERROR.
+provided" at ERROR. Missing, unknown or stale session credentials are routine
+and stay at DEBUG.
 """
 
 import logging
+from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.auth import create_access_token
+from app.config import settings
+from app.models.auth_session import AuthSession
+from app.services.hashed_tokens import hash_token
+from app.utils.datetime_utils import utc_now
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.auth, pytest.mark.asyncio]
 
@@ -30,45 +38,58 @@ async def test_signed_out_me_logs_at_debug(
     assert _levels(caplog, "No credentials provided") == [logging.DEBUG]
 
 
-async def test_a_token_that_does_not_decode_logs_a_warning(
+async def test_an_unknown_session_cookie_logs_at_debug(
     client: AsyncClient, set_auth_mode, caplog: pytest.LogCaptureFixture
 ) -> None:
     await set_auth_mode("local")
     caplog.set_level(logging.DEBUG, logger="app.services.auth")
 
-    response = await client.get("/api/auth/me", headers={"Authorization": "Bearer not-a-jwt"})
+    response = await client.get(
+        "/api/auth/me",
+        headers={"Cookie": f"{settings.session_cookie_name}=not-a-real-session"},
+    )
 
     assert response.status_code == 401
-    assert _levels(caplog, "JWT decode error") == [logging.WARNING]
+    assert _levels(caplog, "Session token is missing, expired, or unknown") == [logging.DEBUG]
 
 
-async def test_a_token_with_no_user_id_logs_a_warning(
-    client: AsyncClient, set_auth_mode, caplog: pytest.LogCaptureFixture
+async def test_an_idle_expired_session_logs_at_debug(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_user: dict[str, object],
+    set_auth_mode,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     await set_auth_mode("local")
     caplog.set_level(logging.DEBUG, logger="app.services.auth")
-    token = create_access_token({"username": "nobody"})
+    headers = await session_headers(db_session, test_user)
+    token = headers["Cookie"].split("=", 1)[1]
+    session = (
+        await db_session.execute(
+            select(AuthSession).where(AuthSession.token_hash == hash_token(token))
+        )
+    ).scalar_one()
+    session.last_seen_at = utc_now() - timedelta(days=31)
+    await db_session.commit()
 
-    response = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/auth/me", headers=headers)
 
     assert response.status_code == 401
-    assert _levels(caplog, "Token missing user_id or username") == [logging.WARNING]
+    assert _levels(caplog, "Session token is missing, expired, or unknown") == [logging.DEBUG]
 
 
-async def test_a_bad_user_id_logs_a_warning_on_one_line(
+async def test_the_session_token_is_never_logged(
     client: AsyncClient, set_auth_mode, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The id comes from the token, so a newline in it can't start a fake log line."""
+    """The opaque cookie value must not appear in a log line it could inject into."""
     await set_auth_mode("local")
     caplog.set_level(logging.DEBUG, logger="app.services.auth")
-    token = create_access_token({"sub": "abc\ninjected", "username": "nobody"})
+    token = "unknown-session-token-with-a-newline%0Aforged"
 
-    response = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get(
+        "/api/auth/me",
+        headers={"Cookie": f"{settings.session_cookie_name}={token}"},
+    )
 
     assert response.status_code == 401
-    assert _levels(caplog, "Invalid user_id format") == [logging.WARNING]
-    [message] = [
-        r.getMessage() for r in caplog.records if "Invalid user_id format" in r.getMessage()
-    ]
-    assert "\n" not in message
-    assert "abc\\ninjected" in message
+    assert all(token not in r.getMessage() for r in caplog.records)

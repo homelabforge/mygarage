@@ -20,10 +20,14 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 
 from sqlalchemy import select
 from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.config import settings
 from app.database import get_db_context
+from app.models.auth_session import AuthSession
 from app.models.csrf_token import CSRFToken
+from app.services.auth_sessions import session_is_valid
 from app.services.hashed_tokens import hash_token
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
@@ -139,10 +143,9 @@ class CSRFProtectionMiddleware:
 
     Exempt routes:
     - /api/auth/login (token generation happens here)
-    - /api/auth/oidc/* (OIDC flow has its own state protection)
+    - /api/auth/oidc/login, /callback and /link-account (OIDC's own state/token
+      validation; the admin config and test endpoints stay behind CSRF)
     - /api/health (public health check)
-    - /api/backup/* (protected by JWT auth, idempotent operations)
-    - /api/settings/batch (user preferences, protected by JWT auth)
     - GET/HEAD/OPTIONS (safe methods)
 
     Pure ASGI middleware so the response body is not buffered.
@@ -151,12 +154,11 @@ class CSRFProtectionMiddleware:
     EXEMPT_PATHS = (
         "/api/auth/login",
         "/api/auth/register",
-        "/api/auth/logout",
-        "/api/auth/oidc/",
+        "/api/auth/oidc/login",
+        "/api/auth/oidc/callback",
+        "/api/auth/oidc/link-account",
         "/api/health",
         "/api/settings/public",
-        "/api/backup/",
-        "/api/settings/batch",
         "/api/v1/livelink/ingest",
         # Inbound webhooks (Home Assistant, n8n, Telegram) authenticate with the
         # shared webhook_ingest_token header. No browser session, no CSRF token,
@@ -210,24 +212,39 @@ class CSRFProtectionMiddleware:
             )
             return
 
+        raw_session = Request(scope).cookies.get(settings.session_cookie_name)
+        if not raw_session:
+            await _send_json(
+                send,
+                status=403,
+                payload={"detail": "Invalid or expired CSRF token. Please login again."},
+            )
+            return
+
         try:
             async with get_db_context() as db:
                 # The table holds digests, so the token itself never matches a row.
+                # A token only authorizes the session that issued it: the cookie's
+                # digest must match that session, which must still be live.
                 result = await db.execute(
-                    select(CSRFToken).where(
+                    select(CSRFToken, AuthSession)
+                    .join(AuthSession, AuthSession.id == CSRFToken.session_id)
+                    .where(
                         CSRFToken.token == hash_token(csrf_token),
                         CSRFToken.expires_at > utc_now(),
+                        AuthSession.token_hash == hash_token(raw_session),
                     )
                 )
-                token_record = result.scalar_one_or_none()
+                row = result.one_or_none()
 
-                if token_record is None:
+                if row is None or not session_is_valid(row[1]):
                     await _send_json(
                         send,
                         status=403,
                         payload={"detail": ("Invalid or expired CSRF token. Please login again.")},
                     )
                     return
+                token_record = row[0]
 
                 state = scope.setdefault("state", {})
                 if isinstance(state, dict):

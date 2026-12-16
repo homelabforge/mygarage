@@ -48,6 +48,7 @@ from app.models.service_visit import ServiceVisit
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from tests._importer_source import importer_files
+from tests.auth_helpers import session_headers
 
 pytestmark = pytest.mark.integration
 
@@ -757,12 +758,9 @@ async def opposing_users(
         await db_session.commit()
 
 
-def _headers_for(user: dict[str, object]) -> dict[str, str]:
-    """Bearer headers for an arbitrary user id."""
-    from app.services.auth import create_access_token
-
-    token = create_access_token(data={"sub": str(user["id"]), "username": str(user["username"])})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: dict[str, object]) -> dict[str, str]:
+    """Session headers for an arbitrary user."""
+    return await session_headers(db_session, user)
 
 
 class TestImporterIgnoresPreferences:
@@ -787,7 +785,7 @@ class TestImporterIgnoresPreferences:
         results: dict[str, tuple[float, float, float, float]] = {}
         for key, user in opposing_users.items():
             vin = vins[key]
-            headers = _headers_for(user)
+            headers = await _headers_for(db_session, user)
             async with _vehicle(db_session, user["id"], vin):
                 resp = await _post(client, headers, vin, "fuel", self.SENTINEL_CSV)
                 assert resp.status_code == 200, resp.text

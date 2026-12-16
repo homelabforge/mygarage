@@ -21,8 +21,8 @@ from app.models.tire import Tire, TireSet
 from app.models.user import User
 from app.models.vehicle_share import VehicleShare
 from app.routes.import_data import csv_routes
-from app.services.auth import create_access_token
 from tests._users import TEST_PASSWORD_HASH
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -34,9 +34,8 @@ HEADER = (
 SAME_ROW = "8,metric,Nokian,Hakka 10,225/45R17,2324,,stored,,,7.00,2.00,240.00,,"
 
 
-def _headers_for(user: User) -> dict[str, str]:
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: User) -> dict[str, str]:
+    return await session_headers(db_session, user)
 
 
 @pytest_asyncio.fixture
@@ -308,7 +307,9 @@ class TestRoundTrip:
         await _share(db_session, target, in32_bar_user.id, test_user["id"])
         body = await _export(client, auth_headers, source, "metric")
 
-        response = await _import(client, _headers_for(in32_bar_user), target, body)
+        response = await _import(
+            client, await _headers_for(db_session, in32_bar_user), target, body
+        )
 
         assert response.status_code == 200, response.text
         assert [_portable(t) for t in await _tires(db_session, target)] == [
@@ -390,7 +391,7 @@ class TestPrecision:
         await self._seed_fine(db_session, source)
         await _share(db_session, source, in32_bar_user.id, test_user["id"], "read")
         # No ?units: the account's own in32 and bar.
-        body = await _export(client, _headers_for(in32_bar_user), source)
+        body = await _export(client, await _headers_for(db_session, in32_bar_user), source)
         rows = _rows(body)
         assert rows[0]["unit_system"] == "custom"
         assert [(r["Tread Depth (in32)"], r["Pressure (bar)"]) for r in rows] == [

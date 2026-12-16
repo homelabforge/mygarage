@@ -615,7 +615,7 @@ class TestWriteAuthEnforcement:
         lazy-refresh and raise MissingGreenlet under an async session; plain
         values captured here, before any request, do not.
         """
-        from app.services.auth import create_access_token
+        from tests.auth_helpers import session_headers
 
         vehicle_owner = User(
             username="writeauth_owner",
@@ -658,10 +658,7 @@ class TestWriteAuthEnforcement:
         db_session.add(share)
         await db_session.commit()
 
-        token = create_access_token(
-            data={"sub": str(nonadmin_requester.id), "username": nonadmin_requester.username}
-        )
-        nonadmin_headers = {"Authorization": f"Bearer {token}"}
+        nonadmin_headers = await session_headers(db_session, nonadmin_requester)
 
         return vehicle.vin, share.id, vehicle_owner.id, nonadmin_requester.id, nonadmin_headers
 

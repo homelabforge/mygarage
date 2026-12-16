@@ -79,56 +79,81 @@ class TestGetRequestScheme:
 class TestGetCookieSecure:
     """Test get_cookie_secure() cookie Secure flag determination."""
 
+    @staticmethod
+    def _clear_cookie_env(monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
+        monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
+
     def test_explicit_env_true(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Explicit JWT_COOKIE_SECURE=true returns True regardless of scheme."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "true")
+        """Explicit MYGARAGE_SESSION_COOKIE_SECURE=true returns True regardless of scheme."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "true")
         request = _make_request("http")
         assert get_cookie_secure(request) is True
 
     def test_explicit_env_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Explicit JWT_COOKIE_SECURE=false returns False regardless of scheme."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "false")
+        """Explicit MYGARAGE_SESSION_COOKIE_SECURE=false returns False regardless of scheme."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "false")
         request = _make_request("https")
         assert get_cookie_secure(request) is False
 
     def test_explicit_env_yes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """JWT_COOKIE_SECURE=yes is treated as True."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "yes")
+        """MYGARAGE_SESSION_COOKIE_SECURE=yes is treated as True."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "yes")
         request = _make_request("http")
         assert get_cookie_secure(request) is True
 
     def test_explicit_env_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """JWT_COOKIE_SECURE=0 is treated as False."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "0")
+        """MYGARAGE_SESSION_COOKIE_SECURE=0 is treated as False."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "0")
         request = _make_request("https")
         assert get_cookie_secure(request) is False
 
+    def test_the_legacy_jwt_env_name_still_works(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Deployments that still set JWT_COOKIE_SECURE keep their override."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("JWT_COOKIE_SECURE", "true")
+        assert get_cookie_secure(_make_request("http")) is True
+
+    def test_the_session_env_name_wins_over_the_legacy_alias(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("JWT_COOKIE_SECURE", "true")
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "false")
+        assert get_cookie_secure(_make_request("https")) is False
+
     def test_auto_mode_http(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Auto mode on HTTP returns False."""
-        monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
+        self._clear_cookie_env(monkeypatch)
         request = _make_request("http")
         assert get_cookie_secure(request) is False
 
     def test_auto_mode_https(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Auto mode on HTTPS returns True."""
-        monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
+        self._clear_cookie_env(monkeypatch)
         request = _make_request("https")
         assert get_cookie_secure(request) is True
 
     def test_auto_mode_http_with_forwarded_https(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Auto mode behind reverse proxy (X-Forwarded-Proto: https) returns True."""
-        monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
+        self._clear_cookie_env(monkeypatch)
         request = _make_request("http", {"x-forwarded-proto": "https"})
         assert get_cookie_secure(request) is True
 
     def test_env_auto_value_falls_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """JWT_COOKIE_SECURE=auto falls through to scheme detection."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "auto")
+        """MYGARAGE_SESSION_COOKIE_SECURE=auto falls through to scheme detection."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "auto")
         request = _make_request("http")
         assert get_cookie_secure(request) is False
 
     def test_env_unrecognized_value_falls_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Unrecognized JWT_COOKIE_SECURE value falls through to scheme detection."""
-        monkeypatch.setenv("JWT_COOKIE_SECURE", "maybe")
+        """Unrecognized MYGARAGE_SESSION_COOKIE_SECURE value falls through to scheme detection."""
+        self._clear_cookie_env(monkeypatch)
+        monkeypatch.setenv("MYGARAGE_SESSION_COOKIE_SECURE", "maybe")
         request = _make_request("https")
         assert get_cookie_secure(request) is True

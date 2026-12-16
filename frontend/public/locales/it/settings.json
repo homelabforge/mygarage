@@ -9,6 +9,65 @@
     "backupRestore": "Backup e ripristino",
     "sections": "Sezioni impostazioni"
   },
+  "accountSecurity": {
+    "title": "Sicurezza dell'account",
+    "description": "Cambia password ed email, gestisci l'autenticazione a due fattori e disconnetti le altre sessioni.",
+    "open": "Apri la sicurezza dell'account",
+    "emailTitle": "Email dell'account",
+    "emailLabel": "Indirizzo email",
+    "updateEmail": "Aggiorna email",
+    "emailUpdated": "Email aggiornata. Le altre sessioni sono state disconnesse.",
+    "currentPassword": "Password attuale",
+    "codeLabel": "Codice di autenticazione",
+    "twoFactorTitle": "Autenticazione a due fattori",
+    "enabled": "L'autenticazione a due fattori è attiva.",
+    "disabled": "L'autenticazione a due fattori è stata disattivata.",
+    "required": "Obbligatorio",
+    "requiredHint": "Il tuo amministratore richiede l'autenticazione a due fattori, quindi non può essere disattivata qui.",
+    "recoveryRemaining": "Codici di recupero rimasti: {{count}}",
+    "recoveryCodesTitle": "Salva i tuoi codici di recupero",
+    "recoveryCodesHint": "Questi codici vengono mostrati solo una volta. Ognuno funziona una volta se perdi l'accesso alla tua app di autenticazione.",
+    "copy": "Copia",
+    "done": "Fatto",
+    "loading": "Caricamento della sicurezza dell'account...",
+    "localPasswordRequired": "L'autenticazione a due fattori richiede una password locale. Questo account accede solo tramite single sign-on.",
+    "setupPrompt": "Scansiona questo codice QR con un'app di autenticazione, poi inserisci il codice visualizzato.",
+    "qrTitle": "Codice QR per la tua app di autenticazione",
+    "manualSecret": "Non riesci a scansionare? Inserisci questa chiave nella tua app:",
+    "confirm": "Conferma",
+    "cancel": "Annulla",
+    "enable": "Attiva l'autenticazione a due fattori",
+    "disable": "Disattiva l'autenticazione a due fattori",
+    "regenerate": "Sostituisci i codici di recupero",
+    "notEnabled": "L'autenticazione a due fattori non è attiva.",
+    "requiredNotEnabled": "Il tuo amministratore richiede l'autenticazione a due fattori. Configurala per continuare.",
+    "codesReplaced": "Sono stati generati nuovi codici di recupero.",
+    "sessionsTitle": "Sessioni del browser",
+    "signOutOthers": "Disconnetti le altre sessioni",
+    "sessionsRevoked": "Disconnesse {{count}} altre sessioni.",
+    "actions": {
+      "updateEmail": "aggiorna l'email",
+      "setup": "avvia la configurazione dell'autenticazione a due fattori",
+      "confirm": "conferma l'autenticazione a due fattori",
+      "disable": "disattiva l'autenticazione a due fattori",
+      "regenerate": "sostituisci i codici di recupero",
+      "signOutOthers": "disconnetti le altre sessioni"
+    }
+  },
+  "twoFactorPolicy": {
+    "title": "Politica di autenticazione a due fattori",
+    "description": "Scegli chi deve usare un'app di autenticazione quando accede con una password locale.",
+    "label": "Requisito",
+    "options": {
+      "off": "Facoltativa per tutti",
+      "admins": "Obbligatoria per gli amministratori",
+      "all": "Obbligatoria per tutti gli account locali"
+    },
+    "hint": "Si applica agli accessi con password locale. Gli account con single sign-on seguono la politica del loro provider di identità. Attivare un requisito disconnette subito le sessioni interessate che non hanno completato l'autenticazione a due fattori.",
+    "confirm": "Cambiare il requisito di autenticazione a due fattori? Gli utenti interessati potrebbero essere disconnessi subito e invitati a configurare un'app di autenticazione al prossimo accesso.",
+    "saved": "Politica di autenticazione a due fattori aggiornata.",
+    "saveFailed": "Impossibile aggiornare la politica di autenticazione a due fattori."
+  },
   "systemConfig": {
     "title": "Configurazione di sistema",
     "description": "Configura le impostazioni di base del sistema come il fuso orario e le sezioni del garage.",
@@ -186,10 +245,6 @@
     "autoArchiveSaved": "Impostazione archiviazione automatica salvata",
     "autoArchiveError": "Impossibile salvare l'impostazione di archiviazione automatica",
     "autoArchiveInvalid": "Inserisci un numero intero di giorni, 0 o più"
-  },
-  "secretKey": {
-    "label": "Chiave segreta:",
-    "description": "Generata automaticamente e memorizzata in {{path}}, oppure impostata tramite la variabile d'ambiente MYGARAGE_SECRET_KEY. La chiave persiste tra i riavvii dell'applicazione."
   },
   "secretsStatus": {
     "title": "Alcune impostazioni riservate non possono essere lette",

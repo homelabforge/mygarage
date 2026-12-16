@@ -164,6 +164,14 @@ describe('SettingsSystemTab: a non-admin', () => {
     expect(screen.queryByText('auth.title')).toBeNull()
   })
 
+  it('can open their own account security dialog', async () => {
+    renderTab()
+
+    expect(
+      await screen.findByRole('button', { name: 'accountSecurity.open' }),
+    ).toBeInTheDocument()
+  })
+
   it('asks the server for nothing it would refuse', async () => {
     renderTab()
     await screen.findByText('mobile.title')

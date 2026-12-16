@@ -29,8 +29,9 @@ from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.models.vehicle_transfer import VehicleTransfer
 from app.schemas.family import FamilyMemberUpdateRequest
-from app.services.auth import create_access_token, verify_password
+from app.services.auth import verify_password
 from app.services.family_dashboard_service import FamilyDashboardService
+from tests.auth_helpers import session_headers
 from tests.integration.routes.conftest import AUTHZ_VIN
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -49,12 +50,7 @@ class _Made:
 
     id: int
     name: str
-
-    @property
-    def headers(self) -> dict[str, str]:
-        """A bearer token of its own."""
-        token = create_access_token(data={"sub": str(self.id), "username": self.name})
-        return {"Authorization": f"Bearer {token}"}
+    headers: dict[str, str]
 
 
 async def _user(
@@ -77,7 +73,7 @@ async def _user(
     db_session.add(user)
     await db_session.commit()
     made_users.append(name)
-    return _Made(user.id, name)
+    return _Made(user.id, name, await session_headers(db_session, user))
 
 
 async def _share_id(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> int | None:

@@ -231,7 +231,11 @@ describe('AuthContext', () => {
 
     // Mock login response
     mockedApi.post.mockResolvedValueOnce({
-      data: { access_token: 'jwt-token', csrf_token: 'csrf-abc' },
+      data: {
+        status: 'authenticated',
+        user: { id: 1, username: 'testuser', email: 'test@test.com', is_admin: false },
+        csrf_token: 'csrf-abc',
+      },
     })
     // Mock getCSRFToken to return the stored token
     vi.mocked(getCSRFToken).mockReturnValue('csrf-abc')
@@ -745,7 +749,13 @@ describe('AuthContext and /auth/me reads that cross', () => {
     )
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
     const bootRejecter = rejectBoot
-    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    mockedApi.post.mockResolvedValueOnce({
+      data: {
+        status: 'authenticated',
+        user: { id: 3, username: 'carol', is_admin: false },
+        csrf_token: 'c',
+      },
+    })
     vi.mocked(getCSRFToken).mockReturnValue('c')
     mockedApi.get.mockImplementation((url: string) =>
       url === '/auth/me'
@@ -1407,7 +1417,13 @@ describe('AuthContext claims the offline copies before anyone sees the user', ()
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/auth/me', { [AUTH_READ]: true }))
     expect(localStorage.getItem('vehicle-cache-V1')).toBe('{"owner":1}')
 
-    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    mockedApi.post.mockResolvedValueOnce({
+      data: {
+        status: 'authenticated',
+        user: { id: 2, username: 'bob', is_admin: false },
+        csrf_token: 'c',
+      },
+    })
     vi.mocked(getCSRFToken).mockReturnValue('c')
     mockedApi.get.mockImplementation((url: string) =>
       url === '/auth/me'
@@ -1597,7 +1613,13 @@ describe('AuthContext keeps one account from landing on another', () => {
     expect(client.getQueryData(['vehicles'])).toEqual([{ vin: 'ALICE1' }])
 
     // Bob signs in on top, without a logout in between.
-    mockedApi.post.mockResolvedValueOnce({ data: { access_token: 't', csrf_token: 'c' } })
+    mockedApi.post.mockResolvedValueOnce({
+      data: {
+        status: 'authenticated',
+        user: { id: 2, username: 'bob', is_admin: false },
+        csrf_token: 'c',
+      },
+    })
     vi.mocked(getCSRFToken).mockReturnValue('c')
     serve('local', () => Promise.resolve({ data: BOB }))
     await act(async () => {

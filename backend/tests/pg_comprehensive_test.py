@@ -9,7 +9,7 @@ Tests all backend changes from the PostgreSQL compatibility push:
 Run with:
     docker exec mygarage-pg-test psql -U mygarage -d mygarage_test \
         -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-    MYGARAGE_SECRET_KEY=test MYGARAGE_TEST_MODE=true \
+    MYGARAGE_TEST_MODE=true \
     TEST_DATABASE_URL="postgresql+asyncpg://mygarage:testpass@localhost:15432/mygarage_test" \
     PYTHONPATH=. python3 -m pytest tests/pg_comprehensive_test.py -v --override-ini="addopts="
 """
@@ -444,6 +444,7 @@ class TestTimestampModels:
 
     async def test_csrf_token_timestamp(self, pg_session):
         """CSRFToken model created_at via server default."""
+        from app.models.auth_session import AuthSession
         from app.models.csrf_token import CSRFToken
         from app.models.user import User
 
@@ -457,9 +458,18 @@ class TestTimestampModels:
         pg_session.add(user)
         await pg_session.flush()
 
+        session = AuthSession(
+            user_id=user.id,
+            token_hash="pg_csrf_session_hash_12345",
+            auth_method="local",
+        )
+        pg_session.add(session)
+        await pg_session.flush()
+
         token = CSRFToken(
             token="test_csrf_token_12345",
             user_id=user.id,
+            session_id=session.id,
             expires_at=datetime(2026, 12, 31),
         )
         pg_session.add(token)

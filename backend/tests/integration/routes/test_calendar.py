@@ -28,6 +28,7 @@ from app.models.insurance import InsurancePolicyVehicle
 from app.models.service_line_item import ServiceLineItem
 from app.utils.datetime_utils import utc_now
 from app.utils.household_time import household_today
+from tests.auth_helpers import session_headers
 
 
 async def _isolated_vehicle(
@@ -45,7 +46,6 @@ async def _isolated_vehicle(
     import uuid
 
     from app.models.user import User
-    from app.services.auth import create_access_token
 
     suffix = uuid.uuid4().hex[:12]
     password_hash = (
@@ -77,8 +77,7 @@ async def _isolated_vehicle(
     )
     await db_session.commit()
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return vin, {"Authorization": f"Bearer {token}"}
+    return vin, await session_headers(db_session, user)
 
 
 async def _reminder_events(client: AsyncClient, headers: dict[str, str], title: str) -> list[dict]:

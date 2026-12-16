@@ -102,6 +102,7 @@ def test_a_staged_restore_is_in_place_before_init_db(
             conn.close()
         seen["photos"] = sorted(p.name for p in (data_dir / "photos").iterdir())
         seen["staged"] = (data_dir / ".restore-pending").exists()
+        seen["post_restore"] = (data_dir / ".restore-postprocess").exists()
         seen["safety"] = sorted(p.name for p in backups.glob("*.tar.gz"))
         raise _StopStartupError
 
@@ -115,6 +116,7 @@ def test_a_staged_restore_is_in_place_before_init_db(
         "rows": [("restored",)],
         "photos": ["new.jpg"],
         "staged": False,
+        "post_restore": True,
         "safety": [PRERESTORE],
     }
 

@@ -25,7 +25,7 @@ from app.models.settings import Setting
 from app.models.toll import TollTransaction
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -130,11 +130,13 @@ async def test_the_amount_is_bare_and_the_header_names_the_users_currency(
     vin: str | None = None
     try:
         user_id, username, vin = await _seed(db_session, "HUF")
-        token = create_access_token(data={"sub": str(user_id), "username": username})
+        user = await db_session.get(User, user_id)
+        assert user is not None
+        headers = await session_headers(db_session, user)
 
         response = await client.get(
             f"/api/vehicles/{vin}/toll-transactions/export/csv",
-            headers={"Authorization": f"Bearer {token}"},
+            headers=headers,
         )
 
         assert response.status_code == 200, response.text

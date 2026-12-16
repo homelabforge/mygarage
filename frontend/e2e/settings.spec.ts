@@ -1,7 +1,11 @@
 import { type Locator, type Page, type Response, request as apiRequest } from '@playwright/test'
 
 import { test, expect } from './helpers/fixtures'
-import { adminSessionFromStorageState, type AdminSession } from './helpers/seed'
+import {
+  adminSessionFromStorageState,
+  reauthenticateStoredAdmin,
+  type AdminSession,
+} from './helpers/seed'
 import { TEST_VEHICLE } from './helpers/selectors'
 
 /**
@@ -83,9 +87,9 @@ async function expectUnitWriteAccepted(pending: Promise<Response>): Promise<void
  * The storageState the setup project wrote, which this file borrows API
  * credentials from rather than logging in for itself.
  *
- * Mirrors `global.setup.ts`'s `AUTH_FILE`. Logging in here instead cost two of
- * the five auth attempts a minute the backend allows and 429'd every test in
- * this file in the full-suite run, while passing when the file was run alone.
+ * Mirrors `global.setup.ts`'s `AUTH_FILE`. Logging in here instead ties the
+ * whole file to the auth rate limit and made it pass alone but 429 in the
+ * full-suite run.
  */
 const AUTH_FILE = './e2e/.auth/user.json'
 
@@ -415,6 +419,15 @@ test.describe('Settings: units (auth_mode=none)', () => {
 
   test.afterAll(async () => {
     await setAuthMode('local')
+    // Switching modes revoked the session this file borrowed. The specs that
+    // sort after it read the stored session, so give them a live one.
+    const context = await apiRequest.newContext({ baseURL: ROOT_BASE_URL })
+    try {
+      await reauthenticateStoredAdmin(context, API_BASE, AUTH_FILE)
+    } finally {
+      await context.dispose()
+    }
+    cachedAdmin = null
   })
 
   test('a client with no account keeps its per-quantity choice', async ({ page }) => {

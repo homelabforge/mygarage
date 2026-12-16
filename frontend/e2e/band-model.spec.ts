@@ -1,6 +1,6 @@
-import type { APIRequestContext, Page } from '@playwright/test'
+import { request as apiRequest, type APIRequestContext, type Page } from '@playwright/test'
 import { test, expect } from './helpers/fixtures'
-import { adminSessionFromStorageState } from './helpers/seed'
+import { adminSessionFromStorageState, reauthenticateStoredAdmin } from './helpers/seed'
 
 const API_BASE = 'http://localhost:8686/api'
 const AUTH_FILE = './e2e/.auth/user.json'
@@ -203,6 +203,18 @@ test.describe('P10 mobile account access', () => {
   // out, and this is the only test that would catch it. Going straight to "/" instead
   // races the redirect — the click lands, then the gate unmounts the whole shell and the
   // Logout button detaches mid-click.
+  //
+  // Logout revokes the server-side session, and the next specs borrow the
+  // stored session, so replace it immediately after this test.
+  test.afterAll(async () => {
+    const request = await apiRequest.newContext()
+    try {
+      await reauthenticateStoredAdmin(request, API_BASE, AUTH_FILE)
+    } finally {
+      await request.dispose()
+    }
+  })
+
   test('logout is reachable via Quick Settings at phone width', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 900 })
     await page.goto('/')

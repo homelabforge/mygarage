@@ -1,17 +1,10 @@
-"""Authentication service for JWT token management."""
+"""Authentication service for server-side browser sessions."""
 
-import math
 import secrets
-from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from joserfc import jwt
-from joserfc.errors import JoseError
-from joserfc.jwk import OctKey
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,34 +13,8 @@ from app.database import get_db
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.schemas.user import TokenData
+from app.services.auth_sessions import authenticate_session
 from app.utils.logging_utils import sanitize_for_log
-
-# HTTP Bearer token
-security = HTTPBearer(auto_error=False)
-
-
-def get_token_from_request(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),
-) -> str | None:
-    """Extract JWT token from cookie or Authorization header.
-
-    Priority:
-    1. Cookie (primary method as of v2.9.0)
-    2. Authorization header (backward compatibility)
-    """
-    # Try cookie first (new method)
-    token = request.cookies.get(settings.jwt_cookie_name)
-    if token:
-        return token
-
-    # Fall back to Authorization header (backward compatibility)
-    if credentials:
-        return credentials.credentials
-
-    return None
-
 
 # Initialize Argon2 password hasher with recommended parameters
 # time_cost=2, memory_cost=102400 (100MB), parallelism=8
@@ -109,34 +76,16 @@ def hash_password(password: str) -> str:
     return ph.hash(password)
 
 
-def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
-    """Create a JWT access token."""
-    to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.now(UTC) + expires_delta
-    else:
-        expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
-
-    to_encode.update({"exp": expire, "iat": datetime.now(UTC)})
-    header = {"alg": settings.algorithm}
-    key = OctKey.import_key(settings.secret_key)
-    return jwt.encode(header, to_encode, key)
-
-
-def _finite(value: int | float) -> bool:
-    """isfinite, except an int too big for a float (10**400) is refused, not a 500."""
-    try:
-        return math.isfinite(value)
-    except OverflowError:
-        return False
-
-
 async def get_current_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User:
-    """Get the current authenticated user from JWT token (cookie or header)."""
+    """Get the current user from the HttpOnly server-session cookie.
+
+    A session is live only while its stored activity and creation timestamps
+    are inside the configured limits. Activity is written at most once per
+    touch interval; that commit happens before the route's own writes.
+    """
     import logging
 
     logger = logging.getLogger(__name__)
@@ -144,60 +93,19 @@ async def get_current_user(
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
     )
 
+    token = request.cookies.get(settings.session_cookie_name)
     if not token:
         # Every signed-out page load lands here through /auth/me. Routine.
         logger.debug("No credentials provided - %s %s", request.method, request.url.path)
         raise credentials_exception
 
-    # Security: Do not log token data
-    logger.debug("Processing authentication token")
-
-    try:
-        key = OctKey.import_key(settings.secret_key)
-        claims = jwt.decode(token, key).claims
-
-        # jwt.decode doesn't check exp, so this is the only expiry check. Every
-        # token we mint has one, so a token without it would never expire. A
-        # string would 500 the compare, and inf/nan never compare as past.
-        exp = claims.get("exp")
-        if exp is None:
-            logger.debug("Token has no expiry")
-            raise credentials_exception
-        if isinstance(exp, bool) or not isinstance(exp, int | float) or not _finite(exp):
-            logger.debug("Token expiry isn't a finite number")
-            raise credentials_exception
-        if datetime.now(UTC).timestamp() > exp:
-            logger.debug("Token has expired")
-            raise credentials_exception
-
-        user_id_str: str | None = claims.get("sub")
-        username: str | None = claims.get("username")
-
-        if user_id_str is None or username is None:
-            logger.warning("Token missing user_id or username")
-            raise credentials_exception
-
-        try:
-            user_id = int(user_id_str)
-        except ValueError, TypeError:
-            logger.warning("Invalid user_id format: %s", sanitize_for_log(user_id_str))
-            raise credentials_exception
-
-        # Security: Do not log decoded token contents
-        logger.debug("Token decoded successfully")
-        token_data = TokenData(user_id=user_id, username=username)
-    except JoseError as e:
-        logger.warning("JWT decode error: %s", e)
+    resolved = await authenticate_session(db, token)
+    if resolved is None:
+        logger.debug("Session token is missing, expired, or unknown")
         raise credentials_exception
-
-    result = await db.execute(select(User).where(User.id == token_data.user_id))
-    user = result.scalar_one_or_none()
-
-    if user is None:
-        raise credentials_exception
+    user = resolved.user
 
     if not user.is_active:
         raise HTTPException(
@@ -205,25 +113,27 @@ async def get_current_user(
             detail="User account is inactive",
         )
 
+    request.state.auth_session = resolved.session
+    if resolved.touched:
+        await db.commit()
+
     return user
 
 
 async def get_optional_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User | None:
     """Get the current user if credentials are provided, None otherwise.
 
     This is useful for endpoints that need to be accessible without authentication
     but should still validate credentials if they are provided.
     """
-    if not token:
+    if not request.cookies.get(settings.session_cookie_name):
         return None
 
-    # Token provided - validate it using get_current_user
     try:
-        return await get_current_user(request, db, token)
+        return await get_current_user(request, db)
     except HTTPException:
         # Invalid token - return None instead of raising
         return None
@@ -265,7 +175,6 @@ def acts_as_admin(user: User | None) -> bool:
 async def get_current_admin_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User | None:
     """Get the current admin user.
 
@@ -281,7 +190,7 @@ async def get_current_admin_user(
         return None
 
     # Auth is enabled - get current user
-    current_user = await get_current_user(request, db, token)
+    current_user = await get_current_user(request, db)
 
     # Check admin privileges
     if not acts_as_admin(current_user):
@@ -348,17 +257,16 @@ async def authenticate_user(db: AsyncSession, username: str, password: str) -> U
 async def get_current_user_optional(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User | None:
     """Get the current user, but return None if no authentication is provided.
 
     This is useful for endpoints that work differently when authenticated vs not.
     """
-    if not token:
+    if not request.cookies.get(settings.session_cookie_name):
         return None
 
     try:
-        return await get_current_user(request, db, token)
+        return await get_current_user(request, db)
     except HTTPException:
         return None
 
@@ -380,7 +288,6 @@ async def get_auth_mode(db: AsyncSession) -> str:
 async def optional_auth(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User | None:
     """Optional authentication based on auth_mode setting.
 
@@ -393,11 +300,11 @@ async def optional_auth(
         return None
 
     # Auth optional - try to get current user, but don't raise if missing
-    if not token:
+    if not request.cookies.get(settings.session_cookie_name):
         return None
 
     try:
-        return await get_current_user(request, db, token)
+        return await get_current_user(request, db)
     except HTTPException:
         return None
 
@@ -405,7 +312,6 @@ async def optional_auth(
 async def require_auth(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(get_token_from_request),
 ) -> User | None:
     """Require authentication - checks auth_mode setting.
 
@@ -420,7 +326,7 @@ async def require_auth(
         return None
 
     # Auth is enabled - enforce authentication
-    return await get_current_user(request, db, token)
+    return await get_current_user(request, db)
 
 
 def visible_vehicles_filter(current_user: User | None) -> ColumnElement[bool] | None:
