@@ -14,6 +14,8 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { formatAPITimestamp } from '../utils/parseAPITimestamp'
 import { useRecallRecords, useDeleteRecallRecord, useCheckRecalls, useToggleRecallResolved } from '../hooks/queries/useRecallRecords'
+import { useCountryProfile } from '../hooks/queries/useCountryProfile'
+import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, EmptyState, Mono, Chip, Select, useConfirm } from './ui'
 import { serviceItemSearch } from '../constants/serviceVisit'
@@ -38,6 +40,9 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
   const dateLocale = useDateLocale()
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'resolved'>('all')
   const [vehicle, setVehicle] = useState<Vehicle | null>(null)
+  const country = useResolvedCountry(vehicle)
+  const { data: countryProfile } = useCountryProfile(country)
+  const recallLookup = countryProfile?.data_sources?.recall_lookup ?? null
   // Both switches are public, so a non-admin reads them too (/settings is
   // admin-only). NHTSA reads as on until it says otherwise, matching the
   // backend default, so a failed read never disables the button; the
@@ -187,6 +192,11 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
           ) : !nhtsaEnabled && (
             <p className="mt-1 text-sm text-text-mute">{t('recallList.nhtsaSwitchedOff')}</p>
           )}
+          {recallLookup && (
+            <p className="mt-1 text-sm text-text-mute">
+              {t('recallList.officialRegisterHint', { name: recallLookup.name })}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Select
@@ -198,6 +208,17 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
               { value: 'resolved', label: t('recallList.resolvedOnly') },
             ]}
           />
+          {recallLookup && (
+            <a
+              href={recallLookup.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ui-focus-ring ui-motion inline-flex items-center justify-center gap-2 rounded-control whitespace-nowrap h-btn-md px-4 text-sm bg-surface-2 text-text border border-border ui-hover-line"
+            >
+              <ExternalLink aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {t('recallList.openOfficialRegister', { name: recallLookup.name })}
+            </a>
+          )}
           <Button variant="secondary" icon={RefreshCw} onClick={handleCheck} loading={checkMutation.isPending} title={t('recallList.checkAllTitle')}>
             {checkMutation.isPending ? t('recallList.checking') : t('recallList.checkAll')}
           </Button>

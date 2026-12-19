@@ -419,6 +419,7 @@ INPUT_MODELS_REUSED: dict[str, str] = {
     "TaxRules": _COUNTRY_PROFILE_SHIPPED_DATA,
     "RegistrationCertificateRules": _COUNTRY_PROFILE_SHIPPED_DATA,
     "InsuranceRules": _COUNTRY_PROFILE_SHIPPED_DATA,
+    "RecallLookup": _COUNTRY_PROFILE_SHIPPED_DATA,
 }
 
 

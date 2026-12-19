@@ -1042,6 +1042,8 @@
     "nhtsaSwitchedOff": "I richiami NHTSA sono disattivati in Impostazioni > Integrazioni.",
     "noRecords": "Nessun richiamo trovato",
     "notes": "Note",
+    "officialRegisterHint": "Il link apre il registro ufficiale di {{name}} in una nuova scheda. Cerca lì il VIN o la targa.",
+    "openOfficialRegister": "Apri {{name}}",
     "remedy": "Rimedio",
     "researchCommonIssues": "Ricerca problemi comuni",
     "resolved": "Risolto",

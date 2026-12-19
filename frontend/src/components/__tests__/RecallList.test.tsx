@@ -29,6 +29,24 @@ vi.mock('../../services/api', () => ({ default: { get: apiGet } }))
 vi.mock('../../hooks/useDateLocale', () => ({ useDateLocale: () => 'en-US' }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
 
+// The country profile an official recall register would come from. Null is
+// "no national profile", which keeps the existing tests on their current
+// behaviour; the official-register tests below set it explicitly.
+const countryState = vi.hoisted(() => ({
+  country: 'PT' as string | null,
+  profile: null as {
+    data_sources?: { recall_lookup?: { name: string; url: string } | null } | null
+  } | null,
+}))
+vi.mock('../../hooks/useResolvedCountry', () => ({
+  useResolvedCountry: () => countryState.country,
+}))
+vi.mock('../../hooks/queries/useCountryProfile', () => ({
+  useCountryProfile: (country: string | null) => ({
+    data: country ? countryState.profile : null,
+  }),
+}))
+
 import { toast } from 'sonner'
 import RecallList from '../RecallList'
 import { answerConfirm } from '../../__tests__/confirmHelpers'
@@ -64,6 +82,8 @@ const PROPS = { vin: 'V1', onAddClick, onEditClick, onRefresh: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  countryState.country = 'PT'
+  countryState.profile = null
   serve()
   useRecallRecordsMock.mockReturnValue({ data: { recalls: [active], total: 1, active_count: 1, resolved_count: 0 }, isLoading: false, error: null })
 })
@@ -336,5 +356,52 @@ describe('RecallList: a vehicle without a VIN (#226)', () => {
     renderWithQueryClient(<RecallList {...PROPS} />)
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/vehicles/V1'))
     expect(screen.queryByText('recallList.noVinNote')).not.toBeInTheDocument()
+  })
+})
+
+describe('RecallList — official recall register', () => {
+  const LOOKUP = { name: 'ACAP RECALL', url: 'https://recall.motordata.pt/' }
+
+  beforeEach(() => {
+    countryState.profile = { data_sources: { recall_lookup: LOOKUP } }
+  })
+
+  it('opens the official register in a new tab and explains that it is a lookup', async () => {
+    renderWithQueryClient(<RecallList {...PROPS} />)
+    const link = await screen.findByRole('link', { name: 'recallList.openOfficialRegister' })
+    expect(link).toHaveAttribute('href', LOOKUP.url)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.getByText('recallList.officialRegisterHint')).toBeInTheDocument()
+    await vehicleLoaded()
+  })
+
+  it('does not show a register link when the profile has none', async () => {
+    countryState.profile = { data_sources: {} }
+    renderWithQueryClient(<RecallList {...PROPS} />)
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/vehicles/V1'))
+    expect(screen.queryByRole('link', { name: 'recallList.openOfficialRegister' })).not.toBeInTheDocument()
+  })
+
+  it('does not show a register link without a resolved country', async () => {
+    countryState.country = null
+    renderWithQueryClient(<RecallList {...PROPS} />)
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/vehicles/V1'))
+    expect(screen.queryByRole('link', { name: 'recallList.openOfficialRegister' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the register link for a vehicle without a VIN', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/settings/public') return Promise.resolve({ data: { settings: [] } })
+      if (url === '/vehicles/V1') {
+        return Promise.resolve({ data: { ...VEHICLE, identifier_type: 'serial', has_vin: false } })
+      }
+      return Promise.reject({ response: { status: 403 } })
+    })
+    renderWithQueryClient(<RecallList {...PROPS} />)
+    await screen.findByText('recallList.noVinNote')
+    const link = screen.getByRole('link', { name: 'recallList.openOfficialRegister' })
+    expect(link).toHaveAttribute('href', LOOKUP.url)
+    expect(link.getAttribute('href')).not.toContain('V1')
   })
 })

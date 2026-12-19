@@ -1038,6 +1038,8 @@
     "nhtsaSwitchedOff": "Panggilan balik NHTSA dimatikan di Tetapan > Integrasi.",
     "noRecords": "Tiada panggilan balik ditemui",
     "notes": "Nota",
+    "officialRegisterHint": "Pautan membuka daftar rasmi {{name}} dalam tab baharu. Cari di sana dengan VIN atau nombor plat.",
+    "openOfficialRegister": "Buka {{name}}",
     "remedy": "Penyelesaian",
     "researchCommonIssues": "Selidik Isu Lazim",
     "resolved": "Selesai",

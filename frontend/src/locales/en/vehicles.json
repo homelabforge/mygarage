@@ -1040,6 +1040,8 @@
     "nhtsaSwitchedOff": "NHTSA recalls are switched off in Settings > Integrations.",
     "noRecords": "No recalls found",
     "notes": "Notes",
+    "officialRegisterHint": "Opens the official {{name}} register in a new tab. Search there by VIN or plate.",
+    "openOfficialRegister": "Open {{name}}",
     "remedy": "Remedy",
     "researchCommonIssues": "Research Common Issues",
     "resolved": "Resolved",
