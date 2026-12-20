@@ -37,8 +37,10 @@ from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploa
 from app.services.fuel_service import FuelRecordService, build_fuel_response
 from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
+from app.utils.default_unit_prefs import load_default_unit_prefs
 from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.household_time import household_wall_clock_to_utc
+from app.utils.unit_resolution import resolve_units
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +149,8 @@ async def parse_fuel_receipt(
             )
         file_bytes = await file.read()
 
+    # The volume unit a receipt that prints none is read in: the caller's own.
+    units = resolve_units(current_user) if current_user else await load_default_unit_prefs(db)
     # One 90 s deadline for OCR plus the model, so a slow read answers our own
     # 422 before Cloudflare's default 100 s proxy timeout.
     async with read_budget():
@@ -154,6 +158,7 @@ async def parse_fuel_receipt(
             db,
             text=text,
             file_bytes=file_bytes,
+            household_volume_unit={"L": "L", "gal_us": "gal"}.get(units.volume),
         )
     # The attachment upload's own checks, so the form only offers what it takes.
     attachable = False
