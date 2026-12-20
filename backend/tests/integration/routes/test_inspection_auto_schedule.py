@@ -266,6 +266,33 @@ class TestRecordedInspections:
         assert mine[0]["rule"]["interval_months"] == 12
         assert mine[0]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
 
+    async def test_marking_the_inspection_done_at_the_yearly_age_opens_a_yearly_cycle(
+        self, client, auth_headers
+    ):
+        # Same car, but ticked off on the reminder with no visit logged.
+        first = _today() + relativedelta(days=20) - relativedelta(years=8)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        [pending] = await _pending(client, auth_headers, vin)
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{pending['id']}/complete",
+            headers=auth_headers,
+            json={"completed_date": _today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        due = (_today() + relativedelta(months=12)).isoformat()
+        successor = r.json()["next_reminder"]
+        assert successor["due_date"] == due
+        assert successor["rule"]["interval_months"] == 12
+
+        mine = await _pending(client, auth_headers, vin)
+        assert len(mine) == 1
+        assert mine[0]["id"] == successor["id"]
+        assert mine[0]["due_date"] == due
+        assert mine[0]["rule"]["interval_months"] == 12
+
     async def test_a_failed_inspection_is_due_again_within_two_months(self, client, auth_headers):
         first = _today() - relativedelta(years=11, months=1)
         vin = await _vehicle(client, auth_headers, first_registration=first)

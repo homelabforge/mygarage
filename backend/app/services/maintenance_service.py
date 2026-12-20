@@ -1326,7 +1326,11 @@ async def complete_reminder(
     rule = reminder.rule
     if rule is not None and rule.is_active:
         successor = await reconcile_rule(db, rule)
-    if line_item_id is not None:
+    # A mark-only done on the inspection reminder is still a test on record,
+    # and only the engine's sync knows the next interval (it can change with
+    # the car's age). The source check just skips the full pass for other rules.
+    engine_rule = rule is not None and rule.is_active and rule.source == ENGINE_RULE_SOURCE
+    if line_item_id is not None or engine_rule:
         # The typed line item written above is a service like any other, so
         # every active rule of the vehicle reconciles against it in this
         # transaction (a one-off reminder of a type can sit beside that type's
