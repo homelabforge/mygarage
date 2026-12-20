@@ -83,6 +83,14 @@ class TestAgeAndSteps:
         assert age_in_years(first, date(2024, 1, 15)) == 4
         assert age_in_years(first, date(2026, 10, 7)) == 6
 
+    def test_a_leap_day_registration_ages_on_february_28(self):
+        # Same clamp as add_interval: no 29th, so the birthday is the 28th.
+        first = date(2016, 2, 29)
+        assert age_in_years(first, date(2025, 2, 28)) == 9
+        assert age_in_years(first, date(2025, 2, 27)) == 8
+        assert age_in_years(first, date(2024, 2, 28)) == 7
+        assert age_in_years(first, date(2024, 2, 29)) == 8
+
     def test_luxembourg_steps_by_age(self):
         _profile_, schedule = _schedule("LU")
         assert every_years_at(schedule, 4) == 2
@@ -184,6 +192,43 @@ class TestTheoreticalDueDates:
                 date(2027, 3, 1),
                 [date(2027, 2, 28), date(2029, 2, 28)],
             ),
+            # A 29 February car ages in whole years: a chained 28 February
+            # due is still its birthday, so the step changes on time.
+            (
+                "NL",
+                "gasoline",
+                date(2016, 2, 29),
+                date(2026, 3, 1),
+                [
+                    date(2020, 2, 29),
+                    date(2022, 2, 28),
+                    date(2024, 2, 28),
+                    date(2025, 2, 28),
+                    date(2026, 2, 28),
+                    date(2027, 2, 28),
+                ],
+            ),
+            (
+                "ES",
+                None,
+                date(2016, 2, 29),
+                date(2027, 3, 1),
+                [
+                    date(2020, 2, 29),
+                    date(2022, 2, 28),
+                    date(2024, 2, 28),
+                    date(2026, 2, 28),
+                    date(2027, 2, 28),
+                    date(2028, 2, 28),
+                ],
+            ),
+            (
+                "LU",
+                None,
+                date(2016, 2, 29),
+                date(2023, 3, 1),
+                [date(2020, 2, 29), date(2022, 2, 28), date(2023, 2, 28), date(2024, 2, 28)],
+            ),
         ],
     )
     def test_cadence(self, country, fuel, first, until, expected):
@@ -199,6 +244,17 @@ class TestTheoreticalDueDates:
 
 @pytest.mark.unit
 class TestPlanCycle:
+    def test_a_leap_day_registration_goes_yearly_on_time(self):
+        profile, schedule = _schedule("NL", "Car", "gasoline")
+        plan = plan_cycle(profile, schedule, date(2016, 2, 29), date(2024, 6, 1))
+        assert plan.anchor_date == date(2024, 2, 28)
+        assert plan.due_date == date(2025, 2, 28)
+        assert plan.interval_months == 12
+        before = plan_cycle(profile, schedule, date(2016, 2, 29), date(2023, 6, 1))
+        assert before.anchor_date == date(2022, 2, 28)
+        assert before.due_date == date(2024, 2, 28)
+        assert before.interval_months == 24
+
     def test_france_first_cycle_counts_from_the_registration(self):
         profile, schedule = _schedule("FR")
         plan = plan_cycle(profile, schedule, date(2023, 3, 12), TODAY)
