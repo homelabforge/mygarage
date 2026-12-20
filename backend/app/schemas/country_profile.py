@@ -249,8 +249,8 @@ class RecallLookup(_Strict):
     @classmethod
     def https_url(cls, v: str) -> str:
         parsed = urlparse(v)
-        if parsed.scheme != "https" or not parsed.netloc:
-            raise ValueError("recall lookup URL must use https")
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError("recall lookup URL must use https and name a host")
         return v
 
 

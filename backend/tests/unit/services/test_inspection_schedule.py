@@ -52,11 +52,12 @@ class TestScheduleFor:
         assert schedule_for(_profile("FR"), None) is None
 
     def test_portugal_leaves_motorcycles_out(self):
+        # Lei n.º 25/2025 revoked the periodic inspection of motorcycles.
         assert schedule_for(_profile("PT"), "Motorcycle") is None
 
-    def test_portugal_trucks_start_a_year_after_registration(self):
+    def test_portugal_trucks_start_two_years_after_registration(self):
         truck = schedule_for(_profile("PT"), "Truck")
-        assert truck is not None and truck.steps[0].first_after_years == 1
+        assert truck is not None and truck.steps[0].first_after_years == 2
 
     def test_the_netherlands_pick_the_grid_by_fuel(self):
         profile = _profile("NL")

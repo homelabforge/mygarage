@@ -13,6 +13,7 @@ from app.services.document_parsers.registration import (
     EURegistrationCertificateParser,
     RegistrationData,
     clean_vin,
+    country_from_markers,
     eu_category,
     from_llm_fields,
     iso_date,
@@ -283,7 +284,7 @@ class TestOtherCountries:
         assert data.field_confidence["country"] == "high"
         assert data.field_confidence["plate"] == "high"
 
-    @pytest.mark.parametrize("plate", ["AA-00-AA", "AA-00-00", "12-AB-34"])
+    @pytest.mark.parametrize("plate", ["AA-00-AA", "AA-00-00", "12-AB-34", "12-34-AB"])
     def test_portuguese_plate_formats_are_high_confidence(self, parser, plate):
         data = parser.parse(
             f"A {plate}\nB 12/03/2023\nD.1 RENAULT\nE VF1RFB00X56123456",
@@ -291,6 +292,13 @@ class TestOtherCountries:
         )
         assert data.country == "PT"
         assert data.field_confidence["plate"] == "high"
+
+    def test_portuguese_markers_do_not_claim_spanish_or_italian_headers(self):
+        assert country_from_markers("REINO DE ESPAÑA\nCERTIFICADO DE MATRICULACIÓN") == "ES"
+        assert country_from_markers("REPUBLICA ITALIANA\nDOCUMENTO UNICO") == "IT"
+        # The shorter Italian marker sits inside the Portuguese one; it is not
+        # a second vote that can tie with (or beat) Portugal.
+        assert country_from_markers("DOCUMENTO ÚNICO AUTOMÓVEL") == "PT"
 
     def test_country_falls_back_to_the_plate_format(self, parser):
         data = parser.parse("A AB-123-CD\nB 12/03/2023\nD.1 RENAULT\nE VF1RFB00X56123456")

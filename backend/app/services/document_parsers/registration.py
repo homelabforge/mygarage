@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -322,23 +323,41 @@ def _profile_rules() -> list[tuple[str, list[str], list[re.Pattern[str]]]]:
     return rules
 
 
+def _marker_pattern(marker: str) -> re.Pattern[str]:
+    """A marker is a phrase, never a fragment of a larger word."""
+    return re.compile(rf"(?<![A-Z0-9]){re.escape(marker)}(?![A-Z0-9])")
+
+
 def country_from_markers(text: str) -> str | None:
     """The country whose certificate markers the text carries most of.
 
     Belgium's French-language certificate and France's both print
     « CERTIFICAT D'IMMATRICULATION »; « RÉPUBLIQUE FRANÇAISE » or « ROYAUME
-    DE BELGIQUE » decides. A tie is no answer (the plate format may still
-    tell).
+    DE BELGIQUE » decides. Markers match whole phrases: Spain's
+    « CERTIFICADO DE MATRICULACIÓN » is not Portugal's « CERTIFICADO DE
+    MATRÍCULA ». A marker inside a longer marker that is also present is the
+    longer marker's evidence, so Italy's « DOCUMENTO UNICO » does not compete
+    with Portugal's « DOCUMENTO UNICO AUTOMOVEL ». A tie is no answer (the
+    plate format may still tell).
     """
     folded = fold(text)
-    scores: list[tuple[int, str]] = []
-    for country, markers, _patterns in _profile_rules():
-        hits = sum(1 for marker in markers if marker and marker in folded)
-        if hits:
-            scores.append((hits, country))
+    matched = [
+        (country, marker)
+        for country, markers, _patterns in _profile_rules()
+        for marker in markers
+        if marker and _marker_pattern(marker).search(folded)
+    ]
+    if not matched:
+        return None
+    specific = [
+        (country, marker)
+        for country, marker in matched
+        if not any(marker != other and marker in other for _c, other in matched)
+    ]
+    counts = Counter(country for country, _marker in specific)
+    scores = sorted(((hits, country) for country, hits in counts.items()), reverse=True)
     if not scores:
         return None
-    scores.sort(reverse=True)
     if len(scores) > 1 and scores[0][0] == scores[1][0]:
         return None
     return scores[0][1]

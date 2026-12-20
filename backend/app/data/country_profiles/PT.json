@@ -18,8 +18,8 @@
       },
       {
         "vehicle_types": ["Truck"],
-        "steps": [{ "first_after_years": 1 }, { "every_years": 1 }],
-        "note": "Pesados de mercadorias: primeira inspeção ao ano, depois anual. Ligeiros de mercadorias: primeira aos 2 anos, depois anual. A aplicação não distingue os dois e usa a regra mais cautelosa."
+        "steps": [{ "first_after_years": 2 }, { "every_years": 1 }],
+        "note": "Ligeiros de mercadorias: primeira inspeção aos 2 anos, depois anual. Pesados de mercadorias: primeira ao ano, depois anual. A aplicação trata os Truck como ligeiros de mercadorias (pickup ou furgão)."
       }
     ]
   },
@@ -28,9 +28,10 @@
     "diesel_dyed_distinction": false,
     "grades": [
       { "id": "gasolina_95", "label": "Gasolina 95", "grade": "E5", "octane": 95, "fuel_type": "gasoline" },
-      { "id": "gasolina_98", "label": "Gasolina 98", "grade": "E10", "octane": 98, "fuel_type": "gasoline" },
+      { "id": "gasolina_95_e10", "label": "Gasolina 95 (E10)", "grade": "E10", "octane": 95, "fuel_type": "gasoline" },
+      { "id": "gasolina_98", "label": "Gasolina 98", "grade": "E5", "octane": 98, "fuel_type": "gasoline" },
+      { "id": "gasolina_98_e10", "label": "Gasolina 98 (E10)", "grade": "E10", "octane": 98, "fuel_type": "gasoline" },
       { "id": "gasoleo", "label": "Gasóleo", "grade": "B7", "octane": null, "fuel_type": "diesel" },
-      { "id": "gasoleo_aditivado", "label": "Gasóleo Aditivado", "grade": "B7", "octane": null, "fuel_type": "diesel" },
       { "id": "hvo", "label": "HVO (XTL)", "grade": "XTL", "octane": null, "fuel_type": "diesel" },
       { "id": "gpl_auto", "label": "GPL Auto", "grade": "LPG", "octane": null, "fuel_type": "propane_lpg" },
       { "id": "gnv", "label": "GNV", "grade": "CNG", "octane": null, "fuel_type": "cng" }
@@ -81,7 +82,8 @@
     "plate_patterns": [
       "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$",
       "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[0-9]{2}$",
-      "^[0-9]{2}[- ]?[A-Z]{2}[- ]?[0-9]{2}$"
+      "^[0-9]{2}[- ]?[A-Z]{2}[- ]?[0-9]{2}$",
+      "^[0-9]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$"
     ],
     "energy_codes": {},
     "national_categories": []

@@ -4,8 +4,6 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus, Trash2, Edit, CheckCircle, RefreshCw, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Recall } from '../types/recall'
-import type { Vehicle } from '../types/vehicle'
-import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { isSettingOn } from '../utils/settingSwitch'
 import { hasVin } from '../utils/vehicleIdentifier'
@@ -15,6 +13,7 @@ import { useDateLocale } from '../hooks/useDateLocale'
 import { formatAPITimestamp } from '../utils/parseAPITimestamp'
 import { useRecallRecords, useDeleteRecallRecord, useCheckRecalls, useToggleRecallResolved } from '../hooks/queries/useRecallRecords'
 import { useCountryProfile } from '../hooks/queries/useCountryProfile'
+import { useVehicle } from '../hooks/queries/useVehicle'
 import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, EmptyState, Mono, Chip, Select, useConfirm } from './ui'
@@ -39,8 +38,12 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
   const confirm = useConfirm()
   const dateLocale = useDateLocale()
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'resolved'>('all')
-  const [vehicle, setVehicle] = useState<Vehicle | null>(null)
-  const country = useResolvedCountry(vehicle)
+  const { data: loadedVehicle } = useVehicle(vin)
+  const vehicle = loadedVehicle ?? null
+  const resolvedCountry = useResolvedCountry(vehicle)
+  // Until the vehicle row arrives, do not mistake the viewer's country for
+  // the vehicle's: a Portuguese viewer opening a French car would flash ACAP.
+  const country = vehicle ? resolvedCountry : null
   const { data: countryProfile } = useCountryProfile(country)
   const recallLookup = countryProfile?.data_sources?.recall_lookup ?? null
   // Both switches are public, so a non-admin reads them too (/settings is
@@ -78,20 +81,6 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
       return () => window.removeEventListener('recalls-refresh', refreshHandler)
     }
   }, [onRefresh, vin, queryClient])
-
-  // Fetch vehicle data for the CarComplaints link
-  useEffect(() => {
-    const fetchVehicle = async () => {
-      try {
-        const vehicleResponse = await api.get(`/vehicles/${vin}`)
-        setVehicle(vehicleResponse.data)
-      } catch {
-        // Silent fail - non-critical background operation
-      }
-    }
-
-    fetchVehicle()
-  }, [vin])
 
   // Every source that covers the vehicle's country (#211). The answer says
   // which sources were asked (none: the country has no source yet), how

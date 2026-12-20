@@ -43,6 +43,16 @@ def test_every_shipped_profile_validates():
         assert profile.sources, f"{profile_id} cites no source"
 
 
+def test_no_profile_offers_two_presets_for_the_same_fuel():
+    """The fuel form matches a preset by fuel type, grade and octane; two
+    names for one combination make the dropdown snap back."""
+    for profile_id in svc.available_profile_ids():
+        profile = svc.load_profile(profile_id)
+        assert profile is not None
+        keys = [(g.fuel_type, g.grade, g.octane) for g in profile.fuel.grades]
+        assert len(keys) == len(set(keys)), profile_id
+
+
 def test_extends_replaces_sections_and_concatenates_sources():
     eu = svc.load_profile("EU")
     fr = svc.load_profile("FR")
@@ -84,13 +94,18 @@ def test_pt_profile_facts():
     assert cars.note is not None
     assert "30 dias" in cars.note and "15 dias" in cars.note
     truck = next(s for s in pt.inspection.schedules if "Truck" in s.vehicle_types)
+    assert [s.first_after_years or s.every_years for s in truck.steps] == [2, 1]
     assert truck.note is not None and "2 anos" in truck.note
     assert all("Motorcycle" not in s.vehicle_types for s in pt.inspection.schedules)
     assert pt.fuel.octane_scale == "RON"
     grades = {grade.label: grade for grade in pt.fuel.grades}
     assert grades["Gasolina 95"].grade == "E5"
-    assert grades["Gasolina 98"].grade == "E10"
+    assert grades["Gasolina 95 (E10)"].grade == "E10"
+    # E5/E10 are ethanol labels, independent of the octane rating.
+    assert grades["Gasolina 98"].grade == "E5"
+    assert grades["Gasolina 98 (E10)"].grade == "E10"
     assert grades["Gasóleo"].grade == "B7"
+    assert "Gasóleo Aditivado" not in grades
     assert pt.taxes.names["registration_tax"] == "Imposto sobre Veículos (ISV)"
     assert pt.taxes.names["circulation_tax"] == "Imposto Único de Circulação (IUC)"
     assert pt.insurance.no_claims is not None
@@ -194,6 +209,8 @@ def test_recall_lookup_must_be_an_https_url():
         "ftp://example.org/",
         "javascript:alert(1)",
         "https://",
+        "https://@",
+        "https://:443",
         "recall.motordata.pt",
     ):
         with pytest.raises(ValueError, match="https"):
