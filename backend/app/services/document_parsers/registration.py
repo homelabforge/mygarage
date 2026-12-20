@@ -364,11 +364,17 @@ def country_from_markers(text: str) -> str | None:
 
 
 def country_from_plate(plate: str) -> str | None:
-    """The first country whose plate format the plate matches."""
-    for country, _markers, patterns in _profile_rules():
-        if any(p.match(plate) for p in patterns):
-            return country
-    return None
+    """The one country whose plate format the plate matches, or None.
+
+    Two countries can issue the same shape (Dutch and Portuguese plates
+    overlap), so a tie is no answer, same as with the markers.
+    """
+    matched = {
+        country
+        for country, _markers, patterns in _profile_rules()
+        if any(p.match(plate) for p in patterns)
+    }
+    return matched.pop() if len(matched) == 1 else None
 
 
 def plate_for(value: Any, country: str | None) -> tuple[str, str] | None:

@@ -55,7 +55,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 | `insurance` | `policy_types`, `coverage_keys`, the `no_claims` scheme (CRM, SF-Klasse, classe di merito, bonus-malus) |
 | `tolls` | brand names, for reference (the toll form reads `frontend/src/constants/tollSystems.ts`) |
 | `data_sources` | recall providers (`rappelconso`…), an optional official register link and the fuel price provider |
-| `registration_certificate` | markers that identify the document, plate regexes, field P.3 energy codes, national categories (J.1) |
+| `registration_certificate` | markers that identify the document, plate regexes (as narrow as the national format: a plate that matches two countries detects neither), field P.3 energy codes, national categories (J.1) |
 | `sources` | where every figure comes from: title, URL, date retrieved |
 
 The shape is strict: an unknown key or an out-of-range value fails
@@ -178,8 +178,12 @@ profile without the field shows no such link.
 3. Cite every figure in `sources` with the official page you read and the
    date. Prefer the authority's own site (a ministry, the inspection body,
    the vehicle registry) over secondary guides.
-4. Run `cd backend && pytest tests/unit/services/test_country_profile_service.py`.
-5. Mention the country in `CHANGELOG.md`.
+4. Write `plate_patterns` per real national format, not one loose catch-all,
+   and add the country's sample plates to `PLATE_SAMPLES` in
+   `backend/tests/unit/services/test_registration_parser.py`. A shape another
+   country also issues detects nothing from the plate alone; that's expected.
+5. Run `cd backend && pytest tests/unit/services/test_country_profile_service.py tests/unit/services/test_registration_parser.py`.
+6. Mention the country in `CHANGELOG.md`.
 
 Figures change: an inspection cadence is reformed, a sticker scheme is
 replaced. The UI treats every computed date and badge as indicative and links

@@ -3,11 +3,13 @@ path, and the vehicle patch both feed."""
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
+from app.services.document_parsers import registration
 from app.services.document_parsers.base import DocumentType
 from app.services.document_parsers.registration import (
     EURegistrationCertificateParser,
@@ -15,6 +17,7 @@ from app.services.document_parsers.registration import (
     _profile_rules,
     clean_vin,
     country_from_markers,
+    country_from_plate,
     eu_category,
     from_llm_fields,
     iso_date,
@@ -342,6 +345,11 @@ PLATE_SAMPLES: dict[str, list[str]] = {
 }
 
 
+def _two_countries_one_shape() -> list[tuple[str, list[str], list[re.Pattern[str]]]]:
+    shape = re.compile(r"^[A-Z]{2}-\d{2}-[A-Z]{2}$")
+    return [("AA", [], [shape]), ("BB", [], [shape])]
+
+
 def _countries_matching(plate: str) -> set[str]:
     return {
         country
@@ -366,6 +374,48 @@ class TestPlateCountry:
         [dutch] = [patterns for c, _m, patterns in _profile_rules() if c == "NL"]
         for plate in ("AB-123-CD", "1-ABC-123"):
             assert not any(p.match(plate) for p in dutch), plate
+
+    @pytest.mark.parametrize(
+        "plate",
+        [
+            # NL sidecodes 1-4, which Portugal issues too
+            "HP-12-34",
+            "12-34-HP",
+            "12-HP-34",
+            "HP-12-ZB",
+            # NL and PT
+            "AB-12-CD",
+            "12-AB-34",
+            "AB-12-34",
+            "12-34-AB",
+            # FR and PT
+            "12 AB 34",
+            "12AB34",
+            # LU and PT
+            "AB1234",
+        ],
+    )
+    def test_shapes_two_countries_share_detect_nothing(self, plate):
+        assert len(_countries_matching(plate)) == 2
+        assert country_from_plate(plate) is None
+
+    def test_two_countries_matching_is_no_answer(self, monkeypatch):
+        monkeypatch.setattr(registration, "_profile_rules", _two_countries_one_shape)
+        assert country_from_plate("AB-12-CD") is None
+
+    def test_the_answer_does_not_depend_on_file_order(self, monkeypatch):
+        real = registration._profile_rules
+        monkeypatch.setattr(registration, "_profile_rules", lambda: list(reversed(real())))
+        for country, plates in PLATE_SAMPLES.items():
+            for plate in plates:
+                assert country_from_plate(plate) == country, plate
+
+    def test_an_ambiguous_plate_leaves_the_country_empty(self, parser, monkeypatch):
+        monkeypatch.setattr(registration, "_profile_rules", _two_countries_one_shape)
+        data = parser.parse("A AB-12-CD\nB 12/03/2023\nD.1 RENAULT\nE VF1RFB00X56123456")
+        assert data.plate == "AB-12-CD"
+        assert data.country is None
+        assert "country" not in data.field_confidence
 
 
 class TestValidators:
@@ -464,6 +514,12 @@ class TestModelPath:
         data = from_llm_fields({"A": "AB-123-CD", "E": "VF1RFB00X56123456"})
         assert data.country == "FR"
         assert data.field_confidence["country"] == "medium"
+
+    def test_an_ambiguous_plate_from_the_model_leaves_the_country_empty(self, monkeypatch):
+        monkeypatch.setattr(registration, "_profile_rules", _two_countries_one_shape)
+        data = from_llm_fields({"A": "AB-12-CD"})
+        assert data.plate == "AB-12-CD"
+        assert data.country is None
 
 
 class TestHouseholdToday:
