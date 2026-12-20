@@ -75,6 +75,8 @@ async def test_it_deletes_csrf_rows_without_sqlite_foreign_keys(
 
     await db_session.rollback()
     csrf_rows = (
-        await db_session.execute(select(CSRFToken).where(CSRFToken.user_id == account.id))
-    ).scalars().all()
+        (await db_session.execute(select(CSRFToken).where(CSRFToken.user_id == account.id)))
+        .scalars()
+        .all()
+    )
     assert csrf_rows == []

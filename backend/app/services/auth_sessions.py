@@ -82,9 +82,8 @@ def session_is_valid(session: AuthSession, now: datetime | None = None) -> bool:
     """Whether the session is inside the current idle and absolute limits."""
     current = now or utc_now()
     idle_limit = timedelta(minutes=settings.session_idle_timeout_minutes)
-    return (
-        current - session.last_seen_at < idle_limit
-        and current < session_absolute_expiry(session)
+    return current - session.last_seen_at < idle_limit and current < session_absolute_expiry(
+        session
     )
 
 

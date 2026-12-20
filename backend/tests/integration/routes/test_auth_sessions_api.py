@@ -175,9 +175,7 @@ async def test_a_csrf_token_only_authorizes_the_session_that_issued_it(
     assert right.status_code == 200, right.text
 
 
-async def test_preference_saves_are_not_throttled(
-    client, test_user: dict[str, object]
-) -> None:
+async def test_preference_saves_are_not_throttled(client, test_user: dict[str, object]) -> None:
     """Theme, accent, language and toggle writes share this endpoint."""
     await _sign_in(client)
     for _ in range(35):

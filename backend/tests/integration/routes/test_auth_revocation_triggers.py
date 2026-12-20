@@ -45,9 +45,7 @@ async def target(db_session: AsyncSession):
     await db_session.commit()
 
 
-async def _session_ids(
-    sessionmaker: async_sessionmaker[AsyncSession], user_id: int
-) -> set[int]:
+async def _session_ids(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> set[int]:
     async with sessionmaker() as fresh:
         return set(
             (await fresh.execute(select(AuthSession.id).where(AuthSession.user_id == user_id)))
@@ -76,9 +74,7 @@ async def test_an_admin_role_or_activation_change_revokes_the_users_sessions(
     await create_auth_session(db_session, target)
     await db_session.commit()
 
-    response = await client.put(
-        f"/api/auth/users/{target.id}", json=fields, headers=auth_headers
-    )
+    response = await client.put(f"/api/auth/users/{target.id}", json=fields, headers=auth_headers)
 
     assert response.status_code == 200, response.text
     assert await _session_ids(test_sessionmaker, target.id) == set()

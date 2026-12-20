@@ -137,18 +137,14 @@ def _request(scheme: str) -> Request:
     )
 
 
-def _set_cookie(
-    monkeypatch: pytest.MonkeyPatch, scheme: str, *, auth_method: str = "local"
-) -> str:
+def _set_cookie(monkeypatch: pytest.MonkeyPatch, scheme: str, *, auth_method: str = "local") -> str:
     from app.config import settings
     from app.utils.auth_cookies import set_session_cookie
 
     monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
     monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
     response = Response()
-    set_session_cookie(
-        response, _request(scheme), "session-token", auth_method=auth_method
-    )
+    set_session_cookie(response, _request(scheme), "session-token", auth_method=auth_method)
     assert settings.session_cookie_name in response.headers["set-cookie"]
     return response.headers["set-cookie"].lower()
 

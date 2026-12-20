@@ -258,7 +258,11 @@ async def test_a_sso_config_change_revokes_only_sso_sessions_and_flows(
     )
     await db_session.commit()
 
-    before = {"oidc_enabled": "true", "oidc_issuer_url": "https://old.example", "oidc_client_id": "c"}
+    before = {
+        "oidc_enabled": "true",
+        "oidc_issuer_url": "https://old.example",
+        "oidc_client_id": "c",
+    }
     unchanged = await revoke_sso_sessions_if_needed(db_session, before, dict(before))
     assert unchanged == 0
     assert await db_session.get(AuthSession, sso.session.id) is not None
@@ -271,9 +275,7 @@ async def test_a_sso_config_change_revokes_only_sso_sessions_and_flows(
     await db_session.commit()
 
     assert changed == 1
-    remaining = {
-        row.id for row in (await db_session.execute(select(AuthSession))).scalars().all()
-    }
+    remaining = {row.id for row in (await db_session.execute(select(AuthSession))).scalars().all()}
     assert local.session.id in remaining
     assert sso.session.id not in remaining
     for model in (OIDCState, OIDCPendingLink):

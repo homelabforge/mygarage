@@ -202,9 +202,7 @@ SSO_CONFIG_SETTING_KEYS = ("oidc_enabled", "oidc_issuer_url", "oidc_client_id")
 async def _sso_setting_values(db: AsyncSession) -> dict[str, str | None]:
     """The stored SSO configuration values, read as columns so the map is current."""
     result = await db.execute(
-        select(Setting.key, Setting.stored_value).where(
-            Setting.key.in_(SSO_CONFIG_SETTING_KEYS)
-        )
+        select(Setting.key, Setting.stored_value).where(Setting.key.in_(SSO_CONFIG_SETTING_KEYS))
     )
     return {key: value for key, value in result.all()}
 
@@ -900,9 +898,7 @@ async def create_setting(
     new_sso = dict(old_sso)
     if setting.key in SSO_CONFIG_SETTING_KEYS:
         new_sso[setting.key] = value
-    await _disable_oidc_for_mode_change(
-        db, new_sso, auth_mode_changed, new_auth_mode.lower()
-    )
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode.lower())
     if auth_key:
         await _apply_sso_side_effects(db, old_sso, new_sso)
     if auth_mode_changed:

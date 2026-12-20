@@ -1408,9 +1408,7 @@ class TestSSORateLimit:
         assert response.json()["error"].startswith("Rate limit exceeded")
 
 
-async def _enroll_factor(
-    db_session: AsyncSession, user_id: int
-) -> tuple[str, list[str]]:
+async def _enroll_factor(db_session: AsyncSession, user_id: int) -> tuple[str, list[str]]:
     """A confirmed TOTP factor on the account; returns its secret and recovery codes."""
     user = await db_session.get(User, user_id)
     assert user is not None
@@ -1428,9 +1426,7 @@ async def _enroll_factor(
 
 def _wrong_totp(secret: str, now: dt.datetime) -> str:
     totp = TOTP(secret)
-    accepted = {
-        totp.at(now + dt.timedelta(seconds=offset)) for offset in (-30, 0, 30)
-    }
+    accepted = {totp.at(now + dt.timedelta(seconds=offset)) for offset in (-30, 0, 30)}
     for candidate in range(1_000_000):
         code = f"{candidate:06d}"
         if code not in accepted:
@@ -1486,9 +1482,7 @@ class TestLinkTwoFactor:
         )
         wrong = _wrong_totp(secret, dt.datetime.now(dt.UTC))
 
-        response = await _link(
-            client, token, _PASSWORD, user_agent, two_factor_code=wrong
-        )
+        response = await _link(client, token, _PASSWORD, user_agent, two_factor_code=wrong)
 
         assert response.status_code == 401, response.text
         assert response.json()["detail"].startswith("Invalid authentication code.")
@@ -1516,9 +1510,7 @@ class TestLinkTwoFactor:
             db_session, target.username, _claims(email=target.email), None, {}
         )
 
-        response = await _link(
-            client, token, _PASSWORD, user_agent, two_factor_code=codes[0]
-        )
+        response = await _link(client, token, _PASSWORD, user_agent, two_factor_code=codes[0])
 
         assert response.status_code == 200, response.text
         assert sets_auth_cookie(response)
@@ -1528,9 +1520,9 @@ class TestLinkTwoFactor:
         assert await _stored_pending_link(test_sessionmaker, token) is None
         async with test_sessionmaker() as fresh:
             sessions = (
-                await fresh.execute(
-                    select(AuthSession).where(AuthSession.user_id == target.id)
-                )
-            ).scalars().all()
+                (await fresh.execute(select(AuthSession).where(AuthSession.user_id == target.id)))
+                .scalars()
+                .all()
+            )
         assert len(sessions) == 1
         assert sessions[0].token_hash != prior.session.token_hash

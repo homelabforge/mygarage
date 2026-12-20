@@ -339,9 +339,7 @@ async def plaintext_secret_keys(db: AsyncSession) -> tuple[str, ...]:
     plaintext = [
         key for key, stored in rows.all() if stored and not stored.startswith(CIPHERTEXT_PREFIX)
     ]
-    totp_rows = await db.execute(
-        select(UserTwoFactor.user_id, UserTwoFactor.secret_ciphertext)
-    )
+    totp_rows = await db.execute(select(UserTwoFactor.user_id, UserTwoFactor.secret_ciphertext))
     plaintext.extend(
         two_factor_secret_name(user_id)
         for user_id, stored in totp_rows.all()

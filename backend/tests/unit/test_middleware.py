@@ -230,9 +230,7 @@ def _patch_csrf_lookup(
     """
     mock_db = AsyncMock()
     mock_result = MagicMock()
-    mock_result.one_or_none.return_value = (
-        None if session is None else (session, token_record)
-    )
+    mock_result.one_or_none.return_value = None if session is None else (session, token_record)
     mock_db.execute = AsyncMock(return_value=mock_result)
     ctx = MagicMock()
     ctx.__aenter__ = AsyncMock(return_value=mock_db)
@@ -288,9 +286,7 @@ class TestCSRFProtectionMiddleware:
     async def test_rejects_missing_csrf_token(self, middleware, monkeypatch):
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         now = utc_now()
-        ctx_patch, auth_patch = _patch_csrf_lookup(
-            AuthSession(created_at=now, last_seen_at=now)
-        )
+        ctx_patch, auth_patch = _patch_csrf_lookup(AuthSession(created_at=now, last_seen_at=now))
         with ctx_patch, auth_patch:
             result = await call_asgi(
                 middleware,
@@ -316,9 +312,7 @@ class TestCSRFProtectionMiddleware:
     async def test_admin_browser_writes_are_not_csrf_exempt(self, middleware, monkeypatch, path):
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         now = utc_now()
-        ctx_patch, auth_patch = _patch_csrf_lookup(
-            AuthSession(created_at=now, last_seen_at=now)
-        )
+        ctx_patch, auth_patch = _patch_csrf_lookup(AuthSession(created_at=now, last_seen_at=now))
         with ctx_patch, auth_patch:
             result = await call_asgi(
                 middleware,
@@ -334,9 +328,7 @@ class TestCSRFProtectionMiddleware:
     async def test_rejects_invalid_csrf_token(self, middleware, monkeypatch):
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         now = utc_now()
-        ctx_patch, auth_patch = _patch_csrf_lookup(
-            AuthSession(created_at=now, last_seen_at=now)
-        )
+        ctx_patch, auth_patch = _patch_csrf_lookup(AuthSession(created_at=now, last_seen_at=now))
 
         with ctx_patch, auth_patch:
             result = await call_asgi(
@@ -429,9 +421,7 @@ class TestCSRFProtectionMiddleware:
         """Logout changes server state, so it is no longer on the exempt list."""
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         now = utc_now()
-        ctx_patch, auth_patch = _patch_csrf_lookup(
-            AuthSession(created_at=now, last_seen_at=now)
-        )
+        ctx_patch, auth_patch = _patch_csrf_lookup(AuthSession(created_at=now, last_seen_at=now))
         with ctx_patch, auth_patch:
             result = await call_asgi(
                 middleware,
@@ -444,9 +434,7 @@ class TestCSRFProtectionMiddleware:
         assert b"CSRF token missing" in result["body"]
 
     @pytest.mark.asyncio
-    async def test_logout_of_a_revoked_session_is_401_not_csrf(
-        self, middleware, monkeypatch
-    ):
+    async def test_logout_of_a_revoked_session_is_401_not_csrf(self, middleware, monkeypatch):
         """The browser treats 401 as already signed out and clears its cache."""
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         ctx_patch, auth_patch = _patch_csrf_lookup(None)
@@ -478,9 +466,7 @@ class TestCSRFProtectionMiddleware:
     async def test_unsafe_methods_require_csrf(self, middleware, monkeypatch, method):
         monkeypatch.setenv("MYGARAGE_TEST_MODE", "false")
         now = utc_now()
-        ctx_patch, auth_patch = _patch_csrf_lookup(
-            AuthSession(created_at=now, last_seen_at=now)
-        )
+        ctx_patch, auth_patch = _patch_csrf_lookup(AuthSession(created_at=now, last_seen_at=now))
         with ctx_patch, auth_patch:
             result = await call_asgi(
                 middleware,

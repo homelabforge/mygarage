@@ -64,10 +64,7 @@ def _wrong_totp(secret: str) -> str:
     """A six-digit code outside the accepted current/adjacent windows."""
     totp = TOTP(secret)
     now = datetime.now(UTC)
-    accepted = {
-        totp.at(now + timedelta(seconds=offset))
-        for offset in (-30, 0, 30)
-    }
+    accepted = {totp.at(now + timedelta(seconds=offset)) for offset in (-30, 0, 30)}
     for candidate in range(1_000_000):
         code = f"{candidate:06d}"
         if code not in accepted:
@@ -159,17 +156,15 @@ async def test_switching_from_sso_to_local_disables_oidc_in_the_same_save(
             row.key: row.value
             for row in (
                 await fresh.execute(
-                    select(Setting).where(
-                        Setting.key.in_(("auth_mode", "oidc_enabled"))
-                    )
+                    select(Setting).where(Setting.key.in_(("auth_mode", "oidc_enabled")))
                 )
             ).scalars()
         }
     assert stored == {"auth_mode": "local", "oidc_enabled": "false"}
     async with test_sessionmaker() as fresh:
         remaining = (
-            await fresh.execute(
-                select(AuthSession).where(AuthSession.user_id == user.id)
-            )
-        ).scalars().all()
+            (await fresh.execute(select(AuthSession).where(AuthSession.user_id == user.id)))
+            .scalars()
+            .all()
+        )
     assert remaining == []
