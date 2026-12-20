@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade note
 
-Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them; create a widget API key and send it as `X-API-Key` instead.
+Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them: the rest of the API now needs a signed-in session cookie, and widget API keys only cover the widget endpoints.
 
 Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
@@ -30,6 +30,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Setting your own email or password from the admin user editor is disabled; Account security asks for the current factor when one is enrolled. Admins still change other users' email and passwords, and an email change signs that user out.
 - Saving a profile preference is no longer throttled as a password check.
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable.
+- Switching sign-in to local is refused while no active admin has a password, since nobody could sign in afterwards. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.

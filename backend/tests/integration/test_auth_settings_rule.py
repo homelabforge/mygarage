@@ -60,8 +60,8 @@ RESTORE_REFUSED = (
 
 NO_PASSWORD_ADMIN = (
     "No active admin account has a password, so nobody could sign in after switching "
-    "to local sign-in. Give an admin a password, or create an admin account with one "
-    "in Family Management, then switch."
+    "to local sign-in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then switch."
 )
 RESTORE_LOCAL_REFUSED = (
     "This backup would switch sign-in to local, but no active admin account has a "

@@ -516,11 +516,12 @@ class BackupService:
 
         Takes the sign-in settings lock before its first read, so `db` must not be
         inside a transaction. When the file touched a sign-in key and the result
-        would be SSO mode without usable SSO, it rolls back, deletes the safety
+        would be SSO mode without usable SSO, or a switch to local mode with no
+        active admin who has a password, it rolls back, deletes the safety
         backup it wrote, and raises.
 
         Raises:
-            AuthSettingsConflictError: The restore would leave SSO mode unusable.
+            AuthSettingsConflictError: The restore would leave nobody able to sign in.
             PlaintextSecretsRemain: A secret row is still plaintext. Raised before
                 the safety backup, after rolling back to let go of the lock.
         """

@@ -51,8 +51,8 @@ SWITCH_TO_SSO_DETAIL = (
 )
 LOCAL_MODE_NO_ADMIN_DETAIL = (
     "No active admin account has a password, so nobody could sign in after switching "
-    "to local sign-in. Give an admin a password, or create an admin account with one "
-    "in Family Management, then switch."
+    "to local sign-in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then switch."
 )
 SSO_IN_USE_DETAIL = (
     "Sign-in is set to SSO. Switch sign-in to local or none before turning SSO off "
@@ -61,9 +61,10 @@ SSO_IN_USE_DETAIL = (
 
 
 class AuthSettingsConflictError(Exception):
-    """A write that would leave sign-in set to SSO without usable SSO.
+    """A write that would leave nobody able to sign in.
 
-    `detail` is the sentence the user sees.
+    That's SSO mode without usable SSO, or a switch to local mode with no
+    active admin who has a password. `detail` is the sentence the user sees.
     """
 
     def __init__(self, detail: str) -> None:
