@@ -326,6 +326,7 @@ async def get_oidc_admin_config(
 
 @router.put("/config/admin")
 async def put_oidc_admin_config(
+    request: Request,
     payload: OIDCAdminConfig,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -391,6 +392,8 @@ async def put_oidc_admin_config(
         },
         commit=False,
     )
+    # The admin saving this keeps their session, so a typo can still be fixed.
+    acting = getattr(request.state, "auth_session", None)
     await revoke_sso_sessions_if_needed(
         db,
         {
@@ -403,6 +406,7 @@ async def put_oidc_admin_config(
             "oidc_issuer_url": issuer_url,
             "oidc_client_id": client_id,
         },
+        except_session_id=acting.id if acting is not None else None,
     )
     await db.commit()
 

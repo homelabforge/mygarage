@@ -418,6 +418,22 @@ describe('SettingsSystemTab: switching the mode', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('auth.switchFailed'))
   })
 
+  it('a refused mode write: shows the server reason instead of the generic failure', async () => {
+    const reason = 'No active admin account has a password'
+    mockedApi.post.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { detail: reason } },
+    })
+    serveSettings('oidc')
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: /auth\.local/ }))
+    await clickWhenEnabled('auth.switchToLocal')
+    await answerConfirm('confirm')
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason))
+    expect(toast.error).not.toHaveBeenCalledWith('auth.switchFailed')
+  })
+
   it('the mode landed but turning OIDC off failed: shows the new mode and says SSO is still on', async () => {
     serveSettings('oidc')
     mockedApi.post.mockImplementation(() => {

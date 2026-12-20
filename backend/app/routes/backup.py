@@ -304,7 +304,10 @@ async def restore_backup(
         # validate_filename lets only .json and .tar.gz through.
         if backup_path.name.endswith(".json"):
             # Settings backup (works on all backends)
-            details = await backup_service.restore_settings_backup(filename, db)
+            acting = getattr(request.state, "auth_session", None)
+            details = await backup_service.restore_settings_backup(
+                filename, db, keep_session_id=acting.id if acting is not None else None
+            )
             await AuditLogger.log_event(
                 db,
                 action="settings_restore",

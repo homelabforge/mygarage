@@ -10,6 +10,7 @@ import type { DashboardResponse } from '@/types/dashboard'
 import type { components } from '@/types/api.generated'
 import api from '@/services/api'
 import { isSettingOn } from '@/utils/settingSwitch'
+import { parseApiError } from '@/utils/httpErrorHandler'
 import { toast } from 'sonner'
 import OIDCModal from '@/components/modals/OIDCModal'
 import LocalAuthModal from '@/components/modals/LocalAuthModal'
@@ -352,6 +353,8 @@ export default function SettingsSystemTab() {
     // Whether this switch is the one turning SSO on, so a failed mode write can undo it.
     // Set before the PUT, since a lost reply can still have committed. The re-read decides.
     let turningSsoOn = false
+    // The server's reason when it refused the switch, e.g. no admin has a password.
+    let refusal: string | null = null
     setSwitchingMode(true)
     try {
       // Into SSO: turn OIDC on before the mode, or the mode points at nothing.
@@ -364,8 +367,10 @@ export default function SettingsSystemTab() {
       // Leaving SSO makes the server turn OIDC off in the mode-change
       // transaction. A follow-up write would fail: that save signs this
       // browser out and invalidates its CSRF token.
-    } catch {
-      // The re-read below says what actually landed.
+    } catch (err) {
+      // The re-read below says what actually landed. A 409 also says why.
+      const parsed = parseApiError(err)
+      if (parsed.status === 409 && parsed.detail) refusal = parsed.detail
     }
     // The server is the truth now, success or not: a write can commit and its
     // reply still get lost. AuthContext first, so a 401 redirects before the card re-reads.
@@ -390,7 +395,7 @@ export default function SettingsSystemTab() {
     // /settings 401s and the page is off to /login. A real failure still shows the error box.
     if (now === null && from === 'none' && target !== 'none') return
     if (ssoLeftOn) toast.error(t('auth.ssoLeftOn'))
-    else if (now?.mode !== target) toast.error(t('auth.switchFailed'))
+    else if (now?.mode !== target) toast.error(refusal ?? t('auth.switchFailed'))
     else if (target !== 'oidc' && now.oidc?.enabled) toast.warning(t('auth.ssoStillOn'))
     else toast.success(t('auth.switched'))
   }

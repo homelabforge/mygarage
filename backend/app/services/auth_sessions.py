@@ -201,16 +201,23 @@ async def revoke_auth_sessions_for_user(
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
-async def revoke_sso_auth_state(db: AsyncSession) -> int:
+async def revoke_sso_auth_state(db: AsyncSession, *, except_session_id: int | None = None) -> int:
     """Delete every SSO session and in-flight OIDC flow. The caller commits.
 
     Used when SSO is turned off or its issuer or client ID changes: those
     sessions were issued by an identity provider MyGarage no longer trusts.
     Local sessions are left alone, since the password flow did not change.
+
+    `except_session_id` keeps the admin who made the change signed in. Without
+    it, an SSO-only admin who saves a typo in the client ID is signed out and
+    can't sign back in to fix it.
     """
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
-    result = await db.execute(delete(AuthSession).where(AuthSession.auth_method == "oidc"))
+    statement = delete(AuthSession).where(AuthSession.auth_method == "oidc")
+    if except_session_id is not None:
+        statement = statement.where(AuthSession.id != except_session_id)
+    result = await db.execute(statement)
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 

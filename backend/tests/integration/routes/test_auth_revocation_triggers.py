@@ -14,6 +14,24 @@ from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth_sessions import create_auth_session
 from tests._users import TEST_PASSWORD_HASH
+from tests.auth_helpers import session_headers
+
+# Every row the OIDC admin PUT writes, so a test that sends one puts them all back.
+OIDC_PUT_KEYS = (
+    "auth_mode",
+    "oidc_enabled",
+    "oidc_issuer_url",
+    "oidc_client_id",
+    "oidc_provider_name",
+    "oidc_client_secret",
+    "oidc_scopes",
+    "oidc_auto_create_users",
+    "oidc_admin_group",
+    "oidc_username_claim",
+    "oidc_email_claim",
+    "oidc_full_name_claim",
+    "oidc_redirect_uri",
+)
 
 
 async def _set_setting(db_session: AsyncSession, key: str, value: str) -> None:
@@ -187,7 +205,7 @@ async def test_the_oidc_config_put_revokes_sso_sessions_on_a_client_change(
     target: User,
     keep_rows,
 ) -> None:
-    await keep_rows("auth_mode", "oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+    await keep_rows(*OIDC_PUT_KEYS)
     await _set_setting(db_session, "auth_mode", "local")
     sso = await create_auth_session(db_session, target, auth_method="oidc")
     local = await create_auth_session(db_session, target, auth_method="local")
@@ -207,3 +225,52 @@ async def test_the_oidc_config_put_revokes_sso_sessions_on_a_client_change(
     remaining = await _session_ids(test_sessionmaker, target.id)
     assert remaining == {local.session.id}
     assert sso.session.id not in remaining
+
+
+@pytest.mark.parametrize("writer", ["settings_batch", "oidc_put"])
+async def test_an_sso_provider_change_keeps_the_acting_admin_signed_in(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    test_user: dict[str, object],
+    target: User,
+    keep_rows,
+    writer: str,
+) -> None:
+    """An SSO-only admin who saves a typo in the client ID can still fix it.
+
+    Everyone else's SSO sessions end, the same admin's other browsers included.
+    """
+    await keep_rows(*OIDC_PUT_KEYS)
+    await _set_setting(db_session, "auth_mode", "local")
+    acting = await session_headers(db_session, test_user, auth_method="oidc")
+    admin = await db_session.get(User, test_user["id"])
+    assert admin is not None
+    other_browser = await create_auth_session(db_session, admin, auth_method="oidc")
+    await create_auth_session(db_session, target, auth_method="oidc")
+    await db_session.commit()
+    client_id = f"client-{uuid.uuid4().hex[:10]}"
+
+    if writer == "settings_batch":
+        response = await client.post(
+            "/api/settings/batch",
+            json={"settings": {"oidc_client_id": client_id}},
+            headers=acting,
+        )
+    else:
+        response = await client.put(
+            "/api/auth/oidc/config/admin",
+            headers=acting,
+            json={
+                "enabled": True,
+                "issuer_url": "https://idp.example.com",
+                "client_id": client_id,
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    me = await client.get("/api/auth/me", headers=acting)
+    assert me.status_code == 200, me.text
+    assert me.json()["username"] == "testuser"
+    assert other_browser.session.id not in await _session_ids(test_sessionmaker, admin.id)
+    assert await _session_ids(test_sessionmaker, target.id) == set()

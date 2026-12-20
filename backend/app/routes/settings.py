@@ -8,7 +8,7 @@ from collections.abc import Container
 from enum import Enum
 from typing import Final
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +40,7 @@ from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
     disable_sso_for_non_sso_mode,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
     revoke_sso_sessions_if_needed,
@@ -185,13 +186,16 @@ def _reject_unwritable_key(key: str) -> None:
 
 
 async def _refuse_unusable_sso(db: AsyncSession, pending: dict[str, str | None]) -> None:
-    """409 when these writes would leave sign-in set to SSO without usable SSO (S1c-01).
+    """409 when these writes would leave nobody able to sign in (S1c-01).
 
-    Only for a request that took `lock_auth_settings`; `pending` holds the
-    values the route is about to write, None for a row it deletes.
+    That's SSO mode without usable SSO, or a switch to local mode with no admin
+    who has a password. Only for a request that took `lock_auth_settings`;
+    `pending` holds the values the route is about to write, None for a row it
+    deletes.
     """
     try:
         await ensure_sso_mode_usable(db, pending)
+        await ensure_local_mode_usable(db, pending)
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
 
@@ -211,9 +215,17 @@ async def _apply_sso_side_effects(
     db: AsyncSession,
     before: dict[str, str | None],
     after: dict[str, str | None],
+    request: Request,
 ) -> None:
-    """Sign out SSO sessions when the SSO configuration changes."""
-    await revoke_sso_sessions_if_needed(db, before, after)
+    """Sign out SSO sessions when the SSO configuration changes.
+
+    The admin making the change keeps their session, so a typo in the issuer
+    or client ID can still be fixed. No session means auth_mode is none.
+    """
+    acting = getattr(request.state, "auth_session", None)
+    await revoke_sso_sessions_if_needed(
+        db, before, after, except_session_id=acting.id if acting is not None else None
+    )
 
 
 async def _disable_oidc_for_mode_change(
@@ -856,6 +868,7 @@ async def get_setting(
 
 @router.post("", response_model=SettingResponse, status_code=201)
 async def create_setting(
+    request: Request,
     setting: SettingCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -900,7 +913,7 @@ async def create_setting(
         new_sso[setting.key] = value
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode.lower())
     if auth_key:
-        await _apply_sso_side_effects(db, old_sso, new_sso)
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -924,6 +937,7 @@ async def create_setting(
 
 @router.put("/{key}", response_model=SettingResponse)
 async def update_setting(
+    request: Request,
     key: str,
     setting_update: SettingUpdate,
     db: AsyncSession = Depends(get_db),
@@ -984,7 +998,7 @@ async def update_setting(
         new_sso[key] = setting.value
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if key in AUTH_KEYS:
-        await _apply_sso_side_effects(db, old_sso, new_sso)
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -1010,6 +1024,7 @@ async def update_setting(
 
 @router.post("/batch", response_model=SettingsListResponse)
 async def batch_update_settings(
+    request: Request,
     batch: SettingsBatchUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -1093,7 +1108,7 @@ async def batch_update_settings(
             new_sso[key] = resolved
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if auth_batch:
-        await _apply_sso_side_effects(db, old_sso, new_sso)
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -1126,6 +1141,7 @@ async def batch_update_settings(
 
 @router.delete("/{key}", status_code=204)
 async def delete_setting(
+    request: Request,
     key: str,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -1159,7 +1175,7 @@ async def delete_setting(
         new_sso.pop(key, None)
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, "local")
     if key in AUTH_KEYS:
-        await _apply_sso_side_effects(db, old_sso, new_sso)
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:

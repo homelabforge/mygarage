@@ -24,6 +24,7 @@ from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
     disable_sso_for_non_sso_mode,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
     revoke_sso_sessions_if_needed,
@@ -61,6 +62,10 @@ SETTINGS_BACKUP_VERSION = "2.1"
 RESTORE_SSO_REFUSED_DETAIL = (
     "This backup would leave sign-in set to SSO with SSO off or missing its issuer URL "
     "or client ID, so nothing was restored."
+)
+RESTORE_LOCAL_REFUSED_DETAIL = (
+    "This backup would switch sign-in to local, but no active admin account has a "
+    "password, so nobody could sign in. Nothing was restored."
 )
 
 #: What the restore did with one secret setting from the file.
@@ -485,7 +490,11 @@ class BackupService:
         }
 
     async def restore_settings_backup(
-        self, filename: str, db: AsyncSession, create_safety: bool = True
+        self,
+        filename: str,
+        db: AsyncSession,
+        create_safety: bool = True,
+        keep_session_id: int | None = None,
     ) -> dict[str, Any]:
         """Restore settings from a backup file.
 
@@ -493,6 +502,8 @@ class BackupService:
             filename: Name of backup file to restore
             db: Database session
             create_safety: Whether to create a safety backup first
+            keep_session_id: The acting admin's session, kept when the restore
+                changes the SSO provider (an auth-mode change still ends it)
 
         Returns:
             Details about restore operation. `skipped_secret_keys` lists the
@@ -671,8 +682,11 @@ class BackupService:
         # state still restores a file that leaves those alone (F1-1).
         if touched_sign_in:
             await db.flush()
+            refused_detail = RESTORE_SSO_REFUSED_DETAIL
             try:
                 await ensure_sso_mode_usable(db, {})
+                refused_detail = RESTORE_LOCAL_REFUSED_DETAIL
+                await ensure_local_mode_usable(db, {}, old_mode=old_auth_mode)
             except AuthSettingsConflictError as exc:
                 await db.rollback()
                 # Nothing changed, so the safety copy is a stray (R12).
@@ -686,10 +700,11 @@ class BackupService:
                             unlink_error,
                         )
                 logger.warning(
-                    "Refused settings restore from %s: it would leave SSO mode unusable",
+                    "Refused settings restore from %s: %s",
                     sanitize_for_log(filename),
+                    exc.detail,
                 )
-                raise AuthSettingsConflictError(RESTORE_SSO_REFUSED_DETAIL) from exc
+                raise AuthSettingsConflictError(refused_detail) from exc
 
         auth_mode_changed = False
         policy_changed = False
@@ -710,7 +725,9 @@ class BackupService:
             policy_changed = new_policy != old_policy
             if policy_changed:
                 sessions_revoked += await enforce_two_factor_policy(db, new_policy)
-        sessions_revoked += await revoke_sso_sessions_if_needed(db, old_sso, new_sso)
+        sessions_revoked += await revoke_sso_sessions_if_needed(
+            db, old_sso, new_sso, except_session_id=keep_session_id
+        )
 
         await db.commit()
 
