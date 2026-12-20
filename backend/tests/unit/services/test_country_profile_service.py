@@ -89,7 +89,7 @@ def test_pt_profile_facts():
     assert pt.inspection.retest_window_months == 1
     cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
-    assert cars.steps[1].until_age_years == 8
+    assert cars.steps[1].until_age_years == 7
     assert set(cars.vehicle_types) == {"Car", "SUV", "Electric", "Hybrid", "RV"}
     assert cars.note is not None
     assert "30 dias" in cars.note and "15 dias" in cars.note
@@ -124,7 +124,9 @@ def test_nl_schedules_are_fuel_dependent():
     diesel = next(s for s in nl.inspection.schedules if "diesel" in s.fuel_types)
     petrol = next(s for s in nl.inspection.schedules if "gasoline" in s.fuel_types)
     assert diesel.steps[0].first_after_years == 3
-    assert petrol.steps[1].until_age_years == 8
+    assert petrol.steps[1].until_age_years == 7
+    assert [s.until_age_years for s in petrol.steps[1:]] == [7, 30, None]
+    assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
 
 
 def test_profile_id_resolution():

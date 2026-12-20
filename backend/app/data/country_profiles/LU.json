@@ -8,12 +8,12 @@
   "currency": "EUR",
   "inspection": {
     "name": "Contrôle technique (SNCT)",
-    "lead_window_months": 0,
+    "lead_window_months": 1,
     "retest_window_months": null,
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
-        "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 6 }, { "every_years": 1 }],
+        "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 5 }, { "every_years": 1 }],
         "note": "Voitures particulières : premier contrôle au plus tard quatre ans après la première mise en circulation, deuxième au plus tard deux ans plus tard, puis tous les ans. La SNCT envoie une convocation environ deux mois avant l'échéance."
       }
     ]
@@ -74,6 +74,11 @@
       "title": "Guichet.lu : Contrôle technique périodique pour véhicule",
       "url": "https://guichet.public.lu/fr/citoyens/transport/transports-individuels/vehicule-motorise/controle-technique-pneumatiques/controle-technique-obligatoire-vehicule.html",
       "retrieved": "2026-10-07"
+    },
+    {
+      "title": "Loi modifiée du 14 février 1955, art. 4bis",
+      "url": "https://data.legilux.public.lu/eli/etat/leg/loi/1955/02/14/n3/consolide/20261127/fr/html",
+      "retrieved": "2026-12-19"
     }
   ]
 }

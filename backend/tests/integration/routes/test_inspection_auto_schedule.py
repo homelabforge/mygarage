@@ -253,6 +253,19 @@ class TestRecordedInspections:
         assert mine[0]["anchor_kind"] == "service"
         assert mine[0]["due_date"] == (done_on + relativedelta(months=24)).isoformat()
 
+    async def test_an_early_eight_year_apk_opens_a_yearly_cycle(self, client, auth_headers):
+        # Due in 20 days, done today while the car is still 7: yearly.
+        first = _today() + relativedelta(days=20) - relativedelta(years=8)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+
+        mine = await _pending(client, auth_headers, vin)
+        assert len(mine) == 1
+        assert mine[0]["rule"]["interval_months"] == 12
+        assert mine[0]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+
     async def test_a_failed_inspection_is_due_again_within_two_months(self, client, auth_headers):
         first = _today() - relativedelta(years=11, months=1)
         vin = await _vehicle(client, auth_headers, first_registration=first)
@@ -317,7 +330,7 @@ class TestPreferenceAndCountry:
         assert lu["title"] == "Contrôle technique (SNCT)"
         assert lu["due_date"] == (first + relativedelta(years=7)).isoformat()
         assert lu["rule"]["interval_months"] == 12
-        assert lu["rule"]["lead_days"] is None
+        assert lu["rule"]["lead_days"] == 30
 
         # The United States: no profile, the engine stands down.
         r = await client.put(

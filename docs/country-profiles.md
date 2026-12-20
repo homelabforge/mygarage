@@ -73,16 +73,28 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   until what vehicle age that rhythm applies (`until_age_years`, exclusive);
 - the next due date is the previous one plus `every_years` of the first step
   whose `until_age_years` is null or above the vehicle's age at the previous
-  due date.
+  due date;
+- after a recorded test, the cycle's length comes from the vehicle's age on
+  the test date, and the next test is due that long after it.
+
+Write `until_age_years` as the age on the day of the test. The Netherlands'
+"fewer than seven years at the test" is `7`. A law that switches at the test
+on the Nth anniversary, which may be done a little early, is `N-1`:
+Luxembourg's second test is `5`. Don't do that on a guess: Spain stays `10`
+because its decree doesn't say which day counts.
 
 Examples:
 
 | Country | Steps | Due at ages |
 |---|---|---|
 | France, cars | `4` then every `2` | 4, 6, 8, 10… |
-| Luxembourg | `4`, every `2` until `6`, then every `1` | 4, 6, 7, 8… |
-| Netherlands, petrol | `4`, every `2` until `8`, then every `1` | 4, 6, 8, 9, 10… |
+| Luxembourg | `4`, every `2` until `5`, then every `1` | 4, 6, 7, 8… |
+| Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
+
+A recorded test starts the next cycle on the test date. Where the law carries
+an early test over to the old due date (NL, ES, LU), the reminder can come up
+to the lead window early.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

@@ -14,14 +14,19 @@
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
         "fuel_types": ["gasoline", "electric", "hybrid", "plugin_hybrid", "e85", "cng", "hydrogen"],
-        "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 8 }, { "every_years": 1 }],
-        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks."
+        "steps": [
+          { "first_after_years": 4 },
+          { "every_years": 2, "until_age_years": 7 },
+          { "every_years": 1, "until_age_years": 30 },
+          { "every_years": 2 }
+        ],
+        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK (behalve taxi's en bussen)."
       },
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
         "fuel_types": ["diesel", "propane_lpg"],
-        "steps": [{ "first_after_years": 3 }, { "every_years": 1 }],
-        "note": "Diesel en LPG: eerste APK drie jaar na de eerste toelating, daarna jaarlijks."
+        "steps": [{ "first_after_years": 3 }, { "every_years": 1, "until_age_years": 30 }, { "every_years": 2 }],
+        "note": "Diesel en LPG: eerste APK drie jaar na de eerste toelating, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK (behalve taxi's en bussen)."
       }
     ]
   },
@@ -77,6 +82,16 @@
     "national_categories": []
   },
   "sources": [
+    {
+      "title": "Besluit voertuigen, art. 15-16 (geldigheidsduur keuringsbewijs)",
+      "url": "https://wetten.overheid.nl/BWBR0025554",
+      "retrieved": "2026-12-19"
+    },
+    {
+      "title": "RDW: Over de APK",
+      "url": "https://www.rdw.nl/apk/over-de-apk",
+      "retrieved": "2026-12-19"
+    },
     {
       "title": "Business.gov.nl: Periodic motor vehicle test (APK)",
       "url": "https://business.gov.nl/regulation/periodic-motor-vehicle-test-apk/",

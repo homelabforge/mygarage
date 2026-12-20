@@ -94,7 +94,9 @@ class TestAgeAndSteps:
     def test_luxembourg_steps_by_age(self):
         _profile_, schedule = _schedule("LU")
         assert every_years_at(schedule, 4) == 2
-        assert every_years_at(schedule, 5) == 2
+        # 5 on the test day is the second test (done up to 8 weeks early):
+        # Luxembourg's law gives every test after the first one year.
+        assert every_years_at(schedule, 5) == 1
         assert every_years_at(schedule, 6) == 1
         assert every_years_at(schedule, 12) == 1
 
@@ -385,7 +387,7 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2026, 1, 15)
         assert plan.interval_months == 12
         assert plan.due_date == date(2027, 1, 15)
-        assert plan.lead_days is None
+        assert plan.lead_days == 30
 
     def test_netherlands_diesel_is_overdue_when_the_theoretical_date_passed_this_year(self):
         profile, schedule = _schedule("NL", "Car", "diesel")
@@ -417,6 +419,88 @@ class TestPlanCycle:
         assert early.due_date == date(2029, 6, 1)
         assert early.interval_months == 60
         assert early.first_cycle is True
+
+    def test_netherlands_two_years_stop_at_seven_on_the_test_date(self):
+        profile, schedule = _schedule("NL", "Car", "gasoline")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2026, 2, 15)
+        )
+        assert plan.interval_months == 12
+        assert plan.due_date == date(2027, 2, 15)
+
+    def test_netherlands_an_early_test_before_eight_is_yearly(self):
+        # The #339 example: due 2026-05-01, done a month early at 7.
+        profile, schedule = _schedule("NL", "Car", "gasoline")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2026, 4, 1)
+        )
+        assert plan.anchor_kind == "service"
+        assert plan.interval_months == 12
+        assert plan.due_date == date(2027, 4, 1)
+
+    @pytest.mark.parametrize("fuel", ["gasoline", "diesel"])
+    def test_netherlands_two_years_again_from_thirty(self, fuel):
+        profile, schedule = _schedule("NL", "Car", fuel)
+        day_before = plan_cycle(
+            profile, schedule, date(1996, 6, 1), TODAY, last_inspection=date(2026, 5, 31)
+        )
+        assert day_before.interval_months == 12
+        assert day_before.due_date == date(2027, 5, 31)
+        birthday = plan_cycle(
+            profile, schedule, date(1996, 6, 1), TODAY, last_inspection=date(2026, 6, 1)
+        )
+        assert birthday.interval_months == 24
+        assert birthday.due_date == date(2028, 6, 1)
+
+    @pytest.mark.parametrize("fuel", ["gasoline", "diesel"])
+    def test_netherlands_a_car_past_thirty_is_two_yearly_on_schedule(self, fuel):
+        profile, schedule = _schedule("NL", "Car", fuel)
+        plan = plan_cycle(profile, schedule, date(1994, 6, 1), TODAY)
+        assert plan.anchor_date == date(2026, 6, 1)
+        assert plan.due_date == date(2028, 6, 1)
+        assert plan.interval_months == 24
+
+    def test_luxembourg_an_early_second_test_is_yearly(self):
+        profile, schedule = _schedule("LU")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2024, 3, 15)
+        )
+        assert plan.interval_months == 12
+        assert plan.due_date == date(2025, 3, 15)
+
+    def test_luxembourg_the_first_test_gets_two_years(self):
+        profile, schedule = _schedule("LU")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2022, 5, 1)
+        )
+        assert plan.interval_months == 24
+        assert plan.due_date == date(2024, 5, 1)
+
+    def test_portugal_an_early_eight_year_test_is_yearly(self):
+        profile, schedule = _schedule("PT")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2026, 3, 15)
+        )
+        assert plan.interval_months == 12
+        assert plan.due_date == date(2027, 3, 15)
+
+    def test_spain_a_test_at_nine_stays_two_yearly(self):
+        # Spain's decree doesn't say which day the age is read on, so a test
+        # at 9 stays biennial (see docs/country-profiles.md).
+        profile, schedule = _schedule("ES")
+        plan = plan_cycle(
+            profile, schedule, date(2016, 6, 1), TODAY, last_inspection=date(2025, 8, 10)
+        )
+        assert plan.interval_months == 24
+        assert plan.due_date == date(2027, 8, 10)
+
+    def test_a_late_test_counts_its_own_age(self):
+        profile, schedule = _schedule("NL", "Car", "gasoline")
+        plan = plan_cycle(
+            profile, schedule, date(2018, 5, 1), TODAY, last_inspection=date(2024, 6, 15)
+        )
+        assert plan.interval_months == 24
+        assert plan.due_date == date(2026, 6, 15)
 
     def test_germany_three_then_two(self):
         profile, schedule = _schedule("DE")

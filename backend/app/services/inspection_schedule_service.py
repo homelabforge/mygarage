@@ -175,7 +175,7 @@ def theoretical_due_dates(
 
     France, car registered 2023-03-12, until 2026-10-07: [2027-03-12].
     Luxembourg, 2020-01-15, until 2026-10-07: [2024-01-15, 2026-01-15,
-    2027-01-15] (4 years, then 2 until age 6, then yearly).
+    2027-01-15] (4 years, then 2 until age 5, then yearly).
     """
     first = schedule.steps[0].first_after_years
     assert first is not None
@@ -220,9 +220,10 @@ def plan_cycle(
     1. The last inspection failed and the profile has a retest window: the
        re-test is due that many months after it.
     2. An inspection is on record: the next one is due the cycle length (at
-       the vehicle's age at that inspection) after it. Validity runs from the
-       test date in every profiled country, so an early test moves the next
-       due date earlier too.
+       the vehicle's age at that inspection) after it. We count from the test
+       date, but NL, ES and LU carry an early test over to the old due date
+       and PT keeps fixed anniversaries, so there the reminder can land up to
+       the lead window early.
     3. Nothing on record: the theoretical cadence from the first registration.
        The reminder counts from the last theoretical due date (the owner is
        assumed to have passed it) and is due on the next one; before the first
