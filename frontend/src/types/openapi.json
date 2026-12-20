@@ -8718,6 +8718,18 @@
               }
             ],
             "title": "Station Name"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time of day printed on the receipt, HH:MM",
+            "title": "Time"
           }
         },
         "title": "FuelReceiptDraft",
