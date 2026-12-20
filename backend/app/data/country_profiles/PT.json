@@ -80,10 +80,10 @@
   "registration_certificate": {
     "markers": ["CERTIFICADO DE MATRÍCULA", "DOCUMENTO ÚNICO AUTOMÓVEL", "REPÚBLICA PORTUGUESA"],
     "plate_patterns": [
-      "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$",
-      "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[0-9]{2}$",
-      "^[0-9]{2}[- ]?[A-Z]{2}[- ]?[0-9]{2}$",
-      "^[0-9]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$"
+      "^[A-Z]{2}([- ]?)[0-9]{2}\\1[A-Z]{2}$",
+      "^[A-Z]{2}([- ]?)[0-9]{2}\\1[0-9]{2}$",
+      "^[0-9]{2}([- ]?)[A-Z]{2}\\1[0-9]{2}$",
+      "^[0-9]{2}([- ]?)[0-9]{2}\\1[A-Z]{2}$"
     ],
     "energy_codes": {},
     "national_categories": []

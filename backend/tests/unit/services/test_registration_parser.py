@@ -12,6 +12,7 @@ from app.services.document_parsers.base import DocumentType
 from app.services.document_parsers.registration import (
     EURegistrationCertificateParser,
     RegistrationData,
+    _profile_rules,
     clean_vin,
     country_from_markers,
     eu_category,
@@ -313,6 +314,58 @@ class TestOtherCountries:
         # The plate does not match Spain's format: kept, with a doubt.
         assert data.plate == "XX 999"
         assert data.field_confidence["plate"] == "low"
+
+
+# Sample plates for every profile that ships plate patterns, one per format.
+# NL only lists sidecodes 5-14 here: 1-4 are shapes Portugal issues too (see
+# test_shapes_two_countries_share_detect_nothing).
+PLATE_SAMPLES: dict[str, list[str]] = {
+    "BE": ["1-ABC-123", "ABC-123"],
+    "DE": ["M-AB 1234"],
+    "ES": ["1234 ABC"],
+    "FR": ["AB-123-CD", "123 ABC 75"],
+    "IT": ["AB 123 CD", "AB123CD"],
+    "LU": ["AB 1234", "12345"],
+    "NL": [
+        "HP-ZB-12",
+        "12-HP-ZB",
+        "12-HPB-3",
+        "1-HPB-23",
+        "HP-123-B",
+        "H-123-PB",
+        "HPB-12-Z",
+        "H-12-PBZ",
+        "1-HP-234",
+        "123-HP-4",
+    ],
+    "PT": ["AB 12 CD", "AB12CD", "AB 12 34", "12 34 AB", "1234AB"],
+}
+
+
+def _countries_matching(plate: str) -> set[str]:
+    return {
+        country
+        for country, _markers, patterns in _profile_rules()
+        if any(p.match(plate) for p in patterns)
+    }
+
+
+class TestPlateCountry:
+    def test_every_profile_with_plate_patterns_has_samples(self):
+        # A new profile with plate patterns adds its samples above.
+        assert {c for c, _m, patterns in _profile_rules() if patterns} == set(PLATE_SAMPLES)
+
+    @pytest.mark.parametrize(
+        ("country", "plate"),
+        [(c, plate) for c, plates in PLATE_SAMPLES.items() for plate in plates],
+    )
+    def test_each_sample_matches_only_its_own_country(self, country, plate):
+        assert _countries_matching(plate) == {country}
+
+    def test_the_dutch_format_no_longer_swallows_french_or_belgian_plates(self):
+        [dutch] = [patterns for c, _m, patterns in _profile_rules() if c == "NL"]
+        for plate in ("AB-123-CD", "1-ABC-123"):
+            assert not any(p.match(plate) for p in dutch), plate
 
 
 class TestValidators:
