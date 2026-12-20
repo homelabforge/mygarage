@@ -25,7 +25,7 @@ never hides a feature.
 ## Which file a country reads
 
 - A code with its own file reads it: `FR.json`, `LU.json`, `DE.json`,
-  `BE.json`, `IT.json`, `NL.json`, `ES.json`.
+  `BE.json`, `IT.json`, `NL.json`, `ES.json`, `PT.json`.
 - A member state of the European Union without a file reads the **`EU.json`
   baseline**: EU law harmonises the registration certificate (Directive
   1999/37/EC), the fuel labels (EN 16942) and the minimum roadworthiness
@@ -54,7 +54,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 | `lez` | low-emission-zone `scheme` (`critair`, `umweltplakette`, `lez_registration`, `ztl`, `dgt_label`), `name`, `url` |
 | `insurance` | `policy_types`, `coverage_keys`, the `no_claims` scheme (CRM, SF-Klasse, classe di merito, bonus-malus) |
 | `tolls` | brand names, for reference (the toll form reads `frontend/src/constants/tollSystems.ts`) |
-| `data_sources` | recall providers (`rappelconso`…) and the fuel price provider |
+| `data_sources` | recall providers (`rappelconso`…), an optional official register link and the fuel price provider |
 | `registration_certificate` | markers that identify the document, plate regexes, field P.3 energy codes, national categories (J.1) |
 | `sources` | where every figure comes from: title, URL, date retrieved |
 
@@ -144,6 +144,17 @@ earlier vehicles unclassified); without a recorded Euro class it is estimated
 from the first registration date, and the answer says so. The other schemes
 only show the class a person sets by hand on the vehicle (`lez_class`), which
 always wins. Everything is indicative: the UI links to the official site.
+
+### Official recall registers
+
+A profile can name an official register the owner can check:
+`data_sources.recall_lookup`, with a proper `name` and an `https` URL. It is a
+link, not a provider, and the Recalls tab shows it whenever the profile names
+one, whether or not an automatic provider also covers the country. It opens in
+a new tab and tells the owner to search there by VIN or plate; MyGarage sends
+no vehicle data to the register and imports no results. Portugal points at
+ACAP/IMT RECALL (`https://recall.motordata.pt/`), which has no public API. A
+profile without the field shows no such link.
 
 ## Adding a country
 

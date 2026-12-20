@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -238,11 +239,29 @@ class TollRules(_Strict):
     systems: list[str] = Field(default_factory=list)
 
 
+class RecallLookup(_Strict):
+    """A national register the owner can check when no provider can query it."""
+
+    name: str = Field(..., min_length=1, max_length=100)
+    url: str = Field(..., min_length=8, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def https_url(cls, v: str) -> str:
+        parsed = urlparse(v)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError("recall lookup URL must use https and name a host")
+        return v
+
+
 class DataSources(_Strict):
     #: Recall provider ids (``nhtsa``, ``rappelconso``); empty means none.
     recalls: list[str] = Field(default_factory=list)
     #: Fuel price provider id, or null.
     fuel_prices: str | None = None
+    #: The official register to open in a new tab for a country with no
+    #: automatic provider. A link only: it never queries the register.
+    recall_lookup: RecallLookup | None = None
 
 
 class RegistrationCertificateRules(_Strict):

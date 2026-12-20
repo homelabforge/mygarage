@@ -4,8 +4,6 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus, Trash2, Edit, CheckCircle, RefreshCw, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Recall } from '../types/recall'
-import type { Vehicle } from '../types/vehicle'
-import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { isSettingOn } from '../utils/settingSwitch'
 import { hasVin } from '../utils/vehicleIdentifier'
@@ -14,6 +12,9 @@ import { formatDateForDisplay } from '../utils/dateUtils'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { formatAPITimestamp } from '../utils/parseAPITimestamp'
 import { useRecallRecords, useDeleteRecallRecord, useCheckRecalls, useToggleRecallResolved } from '../hooks/queries/useRecallRecords'
+import { useCountryProfile } from '../hooks/queries/useCountryProfile'
+import { useVehicle } from '../hooks/queries/useVehicle'
+import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, EmptyState, Mono, Chip, Select, useConfirm } from './ui'
 import { serviceItemSearch } from '../constants/serviceVisit'
@@ -37,7 +38,14 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
   const confirm = useConfirm()
   const dateLocale = useDateLocale()
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'resolved'>('all')
-  const [vehicle, setVehicle] = useState<Vehicle | null>(null)
+  const { data: loadedVehicle } = useVehicle(vin)
+  const vehicle = loadedVehicle ?? null
+  const resolvedCountry = useResolvedCountry(vehicle)
+  // Until the vehicle row arrives, do not mistake the viewer's country for
+  // the vehicle's: a Portuguese viewer opening a French car would flash ACAP.
+  const country = vehicle ? resolvedCountry : null
+  const { data: countryProfile } = useCountryProfile(country)
+  const recallLookup = countryProfile?.data_sources?.recall_lookup ?? null
   // Both switches are public, so a non-admin reads them too (/settings is
   // admin-only). NHTSA reads as on until it says otherwise, matching the
   // backend default, so a failed read never disables the button; the
@@ -73,20 +81,6 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
       return () => window.removeEventListener('recalls-refresh', refreshHandler)
     }
   }, [onRefresh, vin, queryClient])
-
-  // Fetch vehicle data for the CarComplaints link
-  useEffect(() => {
-    const fetchVehicle = async () => {
-      try {
-        const vehicleResponse = await api.get(`/vehicles/${vin}`)
-        setVehicle(vehicleResponse.data)
-      } catch {
-        // Silent fail - non-critical background operation
-      }
-    }
-
-    fetchVehicle()
-  }, [vin])
 
   // Every source that covers the vehicle's country (#211). The answer says
   // which sources were asked (none: the country has no source yet), how
@@ -187,6 +181,11 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
           ) : !nhtsaEnabled && (
             <p className="mt-1 text-sm text-text-mute">{t('recallList.nhtsaSwitchedOff')}</p>
           )}
+          {recallLookup && (
+            <p className="mt-1 text-sm text-text-mute">
+              {t('recallList.officialRegisterHint', { name: recallLookup.name })}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Select
@@ -198,6 +197,17 @@ export default function RecallList({ vin, onAddClick, onEditClick, onRefresh }: 
               { value: 'resolved', label: t('recallList.resolvedOnly') },
             ]}
           />
+          {recallLookup && (
+            <a
+              href={recallLookup.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ui-focus-ring ui-motion inline-flex items-center justify-center gap-2 rounded-control whitespace-nowrap h-btn-md px-4 text-sm bg-surface-2 text-text border border-border ui-hover-line"
+            >
+              <ExternalLink aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {t('recallList.openOfficialRegister', { name: recallLookup.name })}
+            </a>
+          )}
           <Button variant="secondary" icon={RefreshCw} onClick={handleCheck} loading={checkMutation.isPending} title={t('recallList.checkAllTitle')}>
             {checkMutation.isPending ? t('recallList.checking') : t('recallList.checkAll')}
           </Button>

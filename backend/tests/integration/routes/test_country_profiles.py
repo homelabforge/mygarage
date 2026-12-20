@@ -12,6 +12,7 @@ class TestCountryProfileRoutes:
         assert response.status_code == 200
         rows = {row["country"]: row for row in response.json()}
         assert "EU" in rows and "FR" in rows
+        assert "PT" in rows
         assert rows["FR"]["has_inspection"] is True
         assert rows["FR"]["lez_scheme"] == "critair"
         assert rows["FR"]["names"]["inspection"] == "Contrôle technique"
@@ -26,6 +27,18 @@ class TestCountryProfileRoutes:
         assert body["fuel"]["octane_scale"] == "RON"
         assert any(g["id"] == "sp95_e10" for g in body["fuel"]["grades"])
         assert body["sources"]
+
+    async def test_get_pt(self, client: AsyncClient, auth_headers):
+        response = await client.get("/api/country-profiles/PT", headers=auth_headers)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["country"] == "PT"
+        assert body["inspection"]["name"] == "Inspeção periódica"
+        assert body["inspection"]["lead_window_months"] == 3
+        assert body["data_sources"]["recall_lookup"] == {
+            "name": "ACAP RECALL",
+            "url": "https://recall.motordata.pt/",
+        }
 
     async def test_member_state_without_file_reads_the_eu_baseline(
         self, client: AsyncClient, auth_headers

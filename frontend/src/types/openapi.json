@@ -5899,6 +5899,16 @@
             ],
             "title": "Fuel Prices"
           },
+          "recall_lookup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallLookup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recalls": {
             "items": {
               "type": "string"
@@ -18436,6 +18446,30 @@
           "resolved_count"
         ],
         "title": "RecallListResponse",
+        "type": "object"
+      },
+      "RecallLookup": {
+        "additionalProperties": false,
+        "description": "A national register the owner can check when no provider can query it.",
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "RecallLookup",
         "type": "object"
       },
       "RecallResponse": {

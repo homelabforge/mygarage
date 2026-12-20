@@ -51,6 +51,14 @@ class TestScheduleFor:
         assert schedule_for(_profile("FR"), "Boat") is None
         assert schedule_for(_profile("FR"), None) is None
 
+    def test_portugal_leaves_motorcycles_out(self):
+        # Lei n.º 25/2025 revoked the periodic inspection of motorcycles.
+        assert schedule_for(_profile("PT"), "Motorcycle") is None
+
+    def test_portugal_trucks_start_two_years_after_registration(self):
+        truck = schedule_for(_profile("PT"), "Truck")
+        assert truck is not None and truck.steps[0].first_after_years == 2
+
     def test_the_netherlands_pick_the_grid_by_fuel(self):
         profile = _profile("NL")
         petrol = schedule_for(profile, "Car", "gasoline")
@@ -149,6 +157,21 @@ class TestTheoreticalDueDates:
                     date(2025, 9, 20),
                     date(2026, 9, 20),
                     date(2027, 9, 20),
+                ],
+            ),
+            (
+                "PT",
+                None,
+                date(2016, 5, 1),
+                date(2027, 6, 1),
+                [
+                    date(2020, 5, 1),
+                    date(2022, 5, 1),
+                    date(2024, 5, 1),
+                    date(2025, 5, 1),
+                    date(2026, 5, 1),
+                    date(2027, 5, 1),
+                    date(2028, 5, 1),
                 ],
             ),
             # A leap-day registration clamps to the 28th; the walk stops at

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
+- The Recalls tab can link to an official national register when the country profile names one. Portugal opens the ACAP/IMT RECALL register in a new tab; it is a lookup link only, so no VIN or plate is sent and no result is imported.
+
+### Changed
+- Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
+
 ## [3.12.1] - 2026-12-15
 
 ### Fixed
