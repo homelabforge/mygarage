@@ -51,7 +51,7 @@ export default function LinkAccount() {
     }
 
     if (twoFactorRequired && !twoFactorCode.trim()) {
-      setError(t('twoFactor.prompt'))
+      setError(t('login.twoFactor.prompt'))
       return
     }
 
@@ -132,9 +132,9 @@ export default function LinkAccount() {
 
             {twoFactorRequired ? (
               <div>
-                <p className="mb-3 text-sm text-garage-text-muted">{t('twoFactor.prompt')}</p>
+                <p className="mb-3 text-sm text-garage-text-muted">{t('login.twoFactor.prompt')}</p>
                 <label htmlFor="two-factor-code" className="block text-sm font-medium text-garage-text mb-2">
-                  {t('twoFactor.codeLabel')}
+                  {t('login.twoFactor.codeLabel')}
                 </label>
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-garage-text-muted" />
@@ -195,7 +195,7 @@ export default function LinkAccount() {
                     {t('linkAccountPage.linking')}
                   </>
                 ) : (
-                  twoFactorRequired ? t('twoFactor.verify') : t('oidc.linkAccount')
+                  twoFactorRequired ? t('login.twoFactor.verify') : t('oidc.linkAccount')
                 )}
               </button>
             </div>

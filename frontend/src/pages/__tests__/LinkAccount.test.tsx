@@ -157,13 +157,13 @@ describe('LinkAccount: an account with two-factor authentication', () => {
     vi.stubGlobal('location', page)
     await user.click(screen.getByRole('button', { name: 'oidc.linkAccount' }))
 
-    const code = await screen.findByLabelText('twoFactor.codeLabel')
+    const code = await screen.findByLabelText('login.twoFactor.codeLabel')
     expect(h.post).toHaveBeenCalledWith('/auth/oidc/link-account', {
       token: 'pending-abc',
       password: 'testpassword123',
     })
     await user.type(code, '123456')
-    await user.click(screen.getByRole('button', { name: 'twoFactor.verify' }))
+    await user.click(screen.getByRole('button', { name: 'login.twoFactor.verify' }))
 
     await waitFor(() => expect(page.href).toBe('/'))
     expect(h.post).toHaveBeenLastCalledWith('/auth/oidc/link-account', {
