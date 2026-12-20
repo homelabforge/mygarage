@@ -129,12 +129,16 @@ async def get_oidc_config(db: AsyncSession) -> dict[str, str]:
     return config
 
 
-async def write_oidc_config(db: AsyncSession, payload: dict[str, str]) -> None:
+async def write_oidc_config(
+    db: AsyncSession, payload: dict[str, str], *, commit: bool = True
+) -> None:
     """Atomically persist OIDC settings.
 
     Keys are stored with the `oidc_` prefix in the generic settings table.
     Caller is responsible for enforcing the §5.4 contract (mask handling,
-    issuer rstrip, etc.); this is the raw KV writer.
+    issuer rstrip, etc.); this is the raw KV writer. With ``commit=False`` the
+    rows are only flushed, so the caller can revoke SSO sessions in the same
+    transaction.
     """
     now = utc_now()
     for clean_key, value in payload.items():
@@ -146,7 +150,9 @@ async def write_oidc_config(db: AsyncSession, payload: dict[str, str]) -> None:
             setting.updated_at = now
         else:
             db.add(Setting(key=full_key, value=value, updated_at=now))
-    await db.commit()
+    await db.flush()
+    if commit:
+        await db.commit()
 
 
 async def get_provider_metadata(issuer_url: str) -> dict[str, Any] | None:

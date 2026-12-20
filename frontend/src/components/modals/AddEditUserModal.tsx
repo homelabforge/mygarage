@@ -36,6 +36,7 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
   const user = useLastWhile(userProp ?? null, isOpen)
   const isEditMode = !!user
   const isOidc = isEditMode && user?.auth_method === 'oidc'
+  const isSelf = isEditMode && user?.id === currentUserId
   // The last active admin can't be disabled, whoever it is, not only you.
   // The server refuses it too.
   const isLastActiveAdmin = !!user && user.is_admin && user.is_active && activeAdminCount === 1
@@ -275,9 +276,15 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
             type={isOidc ? 'text' : 'email'}
             value={formData.email}
             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            disabled={isSelf}
             required
             className="w-full px-3 py-2 bg-garage-bg border border-garage-border rounded-lg text-garage-text focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
           />
+          {isSelf && (
+            <p className="mt-1 text-xs text-garage-text-muted">
+              {t('settings:accountSecurity.title')}: {t('settings:accountSecurity.description')}
+            </p>
+          )}
         </div>
 
         {/* Full Name */}
@@ -295,8 +302,8 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
           {isOidc && <p className="text-xs text-garage-text-muted mt-1">{t('modal.managedByOidc')}</p>}
         </div>
 
-        {/* Password (hidden for OIDC users) */}
-        {!isOidc && (
+        {/* Password (hidden for OIDC users and for your own account) */}
+        {!isOidc && !isSelf && (
           <div>
             <label className="block text-sm font-medium text-garage-text mb-1.5">
               {t('modal.password')} {!isEditMode && <span className="text-danger">*</span>}
@@ -322,8 +329,8 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
           </div>
         )}
 
-        {/* Confirm Password (hidden for OIDC users) */}
-        {!isOidc && (!isEditMode || formData.password) && (
+        {/* Confirm Password (hidden for OIDC users and for your own account) */}
+        {!isOidc && !isSelf && (!isEditMode || formData.password) && (
           <div>
             <label className="block text-sm font-medium text-garage-text mb-1.5">
               {t('modal.confirmPassword')} <span className="text-danger">*</span>

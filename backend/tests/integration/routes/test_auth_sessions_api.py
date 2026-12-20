@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 
 import pytest
+from joserfc import jwt
+from joserfc.jwk import OctKey
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,9 +72,16 @@ async def test_login_sets_an_http_only_session_and_never_returns_a_token(
 
 
 async def test_a_jwt_bearer_token_no_longer_authenticates(client) -> None:
-    response = await client.get(
-        "/api/auth/me", headers={"Authorization": "Bearer not-a-session-token"}
+    """A structurally valid JWT signed the old way is not a session cookie."""
+    now = int(time.time())
+    legacy = jwt.encode(
+        {"alg": "HS256"},
+        {"sub": "testuser", "exp": now + 7200, "iat": now},
+        OctKey.import_key("legacy-jwt-signing-secret"),
     )
+    assert len(legacy.split(".")) == 3
+
+    response = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {legacy}"})
     assert response.status_code == 401
 
 
@@ -105,7 +115,7 @@ async def test_the_absolute_limit_ends_an_active_session(
 ) -> None:
     await _sign_in(client)
     session = (await db_session.execute(select(AuthSession))).scalars().one()
-    session.created_at = utc_now() - timedelta(days=181)
+    session.created_at = utc_now() - timedelta(days=91)
     session.last_seen_at = utc_now()
     await db_session.commit()
 
@@ -165,13 +175,35 @@ async def test_a_csrf_token_only_authorizes_the_session_that_issued_it(
     assert right.status_code == 200, right.text
 
 
-async def test_self_service_profile_updates_are_rate_limited(
+async def test_preference_saves_are_not_throttled(
     client, test_user: dict[str, object]
 ) -> None:
+    """Theme, accent, language and toggle writes share this endpoint."""
     await _sign_in(client)
-    for _ in range(30):
+    for _ in range(35):
         response = await client.put("/api/auth/me", json={})
         assert response.status_code == 200, response.text
 
-    blocked = await client.put("/api/auth/me", json={})
-    assert blocked.status_code == 429
+
+@pytest.mark.usefixtures("csrf_enforced")
+async def test_logging_out_of_an_already_revoked_session_is_401_not_csrf(
+    client, test_user: dict[str, object]
+) -> None:
+    login = await client.post(
+        "/api/auth/login", json={"username": "testuser", "password": PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    token = login.cookies[settings.session_cookie_name]
+    csrf = login.json()["csrf_token"]
+
+    first = await client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf})
+    assert first.status_code == 200, first.text
+    again = await client.post(
+        "/api/auth/logout",
+        headers={
+            "Cookie": f"{settings.session_cookie_name}={token}",
+            "X-CSRF-Token": csrf,
+        },
+    )
+    assert again.status_code == 401, again.text
+    assert again.json()["detail"] == "Could not validate credentials"

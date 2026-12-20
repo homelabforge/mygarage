@@ -42,6 +42,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient, Response
 from joserfc.errors import JoseError
+from pyotp.totp import TOTP
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -50,13 +51,16 @@ from app.constants.oidc import SSOError
 from app.exceptions import OIDCLoginRefusedError
 from app.main import app
 from app.models.audit_log import AuditLog
+from app.models.auth_session import AuthSession
 from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
 from app.models.user import User
+from app.services.auth_sessions import create_auth_session
 from app.services.oidc import create_pending_link_token, store_oidc_state
 from app.services.oidc import linking as oidc_linking
+from app.services.two_factor import begin_enrollment, confirm_enrollment
 from app.utils.datetime_utils import utc_now
 from tests._logged import CaplogOnly, problems
 from tests.integration._csrf import assert_csrf_hashed_and_enforced, sha256_hex
@@ -299,10 +303,20 @@ async def _callback(client: AsyncClient, user_agent: str) -> Response:
     )
 
 
-async def _link(client: AsyncClient, token: str, password: str, user_agent: str) -> Response:
+async def _link(
+    client: AsyncClient,
+    token: str,
+    password: str,
+    user_agent: str,
+    *,
+    two_factor_code: str | None = None,
+) -> Response:
+    body: dict[str, str] = {"token": token, "password": password}
+    if two_factor_code is not None:
+        body["two_factor_code"] = two_factor_code
     return await client.post(
         "/api/auth/oidc/link-account",
-        json={"token": token, "password": password},
+        json=body,
         headers={"user-agent": user_agent},
     )
 
@@ -1392,3 +1406,131 @@ class TestSSORateLimit:
 
         assert response.status_code == 429, response.text
         assert response.json()["error"].startswith("Rate limit exceeded")
+
+
+async def _enroll_factor(
+    db_session: AsyncSession, user_id: int
+) -> tuple[str, list[str]]:
+    """A confirmed TOTP factor on the account; returns its secret and recovery codes."""
+    user = await db_session.get(User, user_id)
+    assert user is not None
+    now = utc_now()
+    started = await begin_enrollment(db_session, user, now=now)
+    codes = await confirm_enrollment(
+        db_session,
+        user,
+        TOTP(started.secret).at(now.replace(tzinfo=dt.UTC)),
+        now=now,
+    )
+    await db_session.commit()
+    return started.secret, codes
+
+
+def _wrong_totp(secret: str, now: dt.datetime) -> str:
+    totp = TOTP(secret)
+    accepted = {
+        totp.at(now + dt.timedelta(seconds=offset)) for offset in (-30, 0, 30)
+    }
+    for candidate in range(1_000_000):
+        code = f"{candidate:06d}"
+        if code not in accepted:
+            return code
+    raise AssertionError("no wrong TOTP code available")
+
+
+class TestLinkTwoFactor:
+    """Linking an account with a confirmed factor needs that factor first."""
+
+    async def test_password_alone_asks_for_the_factor_and_changes_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[_Account],
+        user_agent: str,
+    ) -> None:
+        target = await _account(db_session, made_users)
+        await _enroll_factor(db_session, target.id)
+        user = await db_session.get(User, target.id)
+        assert user is not None
+        prior = await create_auth_session(db_session, user)
+        await db_session.commit()
+        token = await create_pending_link_token(
+            db_session, target.username, _claims(email=target.email), None, {}
+        )
+
+        response = await _link(client, token, _PASSWORD, user_agent)
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"requires_two_factor": True}
+        assert not sets_auth_cookie(response)
+        stored = await _stored_user(test_sessionmaker, target.id)
+        assert stored.oidc_subject is None
+        assert stored.auth_method == "local"
+        assert await _stored_pending_link(test_sessionmaker, token) is not None
+        async with test_sessionmaker() as fresh:
+            assert await fresh.get(AuthSession, prior.session.id) is not None
+
+    async def test_a_wrong_factor_code_does_not_link_and_keeps_the_token(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[_Account],
+        user_agent: str,
+    ) -> None:
+        target = await _account(db_session, made_users)
+        secret, _ = await _enroll_factor(db_session, target.id)
+        token = await create_pending_link_token(
+            db_session, target.username, _claims(email=target.email), None, {}
+        )
+        wrong = _wrong_totp(secret, dt.datetime.now(dt.UTC))
+
+        response = await _link(
+            client, token, _PASSWORD, user_agent, two_factor_code=wrong
+        )
+
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"].startswith("Invalid authentication code.")
+        assert not sets_auth_cookie(response)
+        stored = await _stored_user(test_sessionmaker, target.id)
+        assert stored.oidc_subject is None
+        assert stored.auth_method == "local"
+        assert await _stored_pending_link(test_sessionmaker, token) is not None
+
+    async def test_a_recovery_code_links_and_signs_out_the_accounts_other_sessions(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[_Account],
+        user_agent: str,
+    ) -> None:
+        target = await _account(db_session, made_users)
+        _, codes = await _enroll_factor(db_session, target.id)
+        user = await db_session.get(User, target.id)
+        assert user is not None
+        prior = await create_auth_session(db_session, user)
+        await db_session.commit()
+        token = await create_pending_link_token(
+            db_session, target.username, _claims(email=target.email), None, {}
+        )
+
+        response = await _link(
+            client, token, _PASSWORD, user_agent, two_factor_code=codes[0]
+        )
+
+        assert response.status_code == 200, response.text
+        assert sets_auth_cookie(response)
+        linked = await _stored_user(test_sessionmaker, target.id)
+        assert linked.oidc_subject is not None
+        assert linked.auth_method == "oidc"
+        assert await _stored_pending_link(test_sessionmaker, token) is None
+        async with test_sessionmaker() as fresh:
+            sessions = (
+                await fresh.execute(
+                    select(AuthSession).where(AuthSession.user_id == target.id)
+                )
+            ).scalars().all()
+        assert len(sessions) == 1
+        assert sessions[0].token_hash != prior.session.token_hash

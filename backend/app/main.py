@@ -80,6 +80,30 @@ def _configure_logging() -> None:
 _configure_logging()
 logger = logging.getLogger(__name__)
 
+#: Environment variables the old JWT auth read, and what replaced them.
+_REMOVED_AUTH_ENV_VARS: tuple[tuple[str, str], ...] = (
+    (
+        "MYGARAGE_SECRET_KEY",
+        "browser sessions no longer use a JWT signing key; remove it",
+    ),
+    (
+        "MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES",
+        "use MYGARAGE_SESSION_IDLE_TIMEOUT_MINUTES and "
+        "MYGARAGE_SESSION_ABSOLUTE_TIMEOUT_DAYS for browser session lifetimes",
+    ),
+    (
+        "MYGARAGE_JWT_COOKIE_SAMESITE",
+        "the session cookie always uses SameSite=Lax",
+    ),
+)
+
+
+def warn_removed_auth_env_vars() -> None:
+    """Warn once per removed JWT variable that an operator still has set."""
+    for name, replacement in _REMOVED_AUTH_ENV_VARS:
+        if os.environ.get(name, "").strip():
+            logger.warning("%s is set but is no longer used: %s", name, replacement)
+
 
 # Match a Granian access log line and capture the request path and status code.
 # Granian's default access format is similar to the Apache combined format:
@@ -135,6 +159,7 @@ async def lifespan(app: FastAPI):
 
     # Up here so it shows in maintenance mode too.
     log_proxy_settings()
+    warn_removed_auth_env_vars()
 
     # The data folder comes first: the restore below takes its lock there.
     try:

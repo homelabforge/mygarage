@@ -36,11 +36,11 @@ The `main` branch is development and not recommended for production.
   recovery codes somewhere safe. OIDC sign-ins follow the identity provider's
   own two-factor policy.
 - **Browser sign-ins are database-backed sessions.** They expire after 30 days
-  idle and 180 days absolute by default, both configurable. Password, email,
-  factor, role, activation and auth-mode changes revoke the affected sessions
-  immediately, and a full database restore revokes every browser login.
-  Widget API keys, LiveLink and webhook credentials are separate and are not
-  affected.
+  idle and 90 days absolute by default, both configurable; SSO sessions are
+  capped at 7 days. Password, email, factor, role, activation, auth-mode and
+  SSO provider changes revoke the affected sessions immediately, and a full
+  database restore revokes every browser login. Widget API keys, LiveLink and
+  webhook credentials are separate and are not affected.
 - **Protect the settings encryption key.** TOTP secrets are encrypted with the
   key in `settings.key`, so a backup without that key cannot read them. Keep
   the key separate from database backups as you would for other secrets.

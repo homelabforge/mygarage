@@ -16,7 +16,7 @@ from app.services.audit_logger import AuditLogger
 from app.services.auth import get_current_admin_user
 from app.services.auth_settings import AuthSettingsConflictError
 from app.services.backup_service import BackupService
-from app.services.restore_staging import RestoreInProgressError
+from app.services.restore_staging import POST_RESTORE_NAME, RestoreInProgressError
 from app.services.settings_secrets import ensure_secrets_encrypted
 from app.utils.backup_names import backup_stamp
 from app.utils.datetime_utils import utc_from_timestamp
@@ -339,7 +339,10 @@ async def restore_backup(
                         "PostgreSQL restore is not supported via the API. "
                         "To restore, stop the application and run: "
                         "pg_restore --clean --if-exists --no-owner --no-privileges "
-                        "-d <dbname> mygarage.pgdump"
+                        "-d <dbname> mygarage.pgdump. New backups leave browser "
+                        "auth state out; if you restore an older dump, create the "
+                        f"empty file {settings.data_dir / POST_RESTORE_NAME} before "
+                        "starting MyGarage so restored sessions are purged."
                     ),
                 )
 

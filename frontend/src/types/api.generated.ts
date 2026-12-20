@@ -806,6 +806,8 @@ export interface paths {
          *     Raises:
          *         HTTPException: 401 if token invalid/expired or password wrong
          *         HTTPException: 403 if user account is disabled
+         *         HTTPException: 429 when the factor is temporarily locked
+         *         HTTPException: 503 when the factor can't be verified for a server-side reason
          */
         post: operations["link_oidc_account_api_auth_oidc_link_account_post"];
         delete?: never;
@@ -13604,6 +13606,8 @@ export interface components {
             password: string;
             /** Token */
             token: string;
+            /** Two Factor Code */
+            two_factor_code?: string | null;
         };
         /**
          * LinkedRecall

@@ -146,6 +146,26 @@ describe('AddEditUserModal active status', () => {
   })
 })
 
+describe('AddEditUserModal self edits', () => {
+  it('locks email and password and points at account security', async () => {
+    renderEdit(account({ auth_method: 'local', oidc_provider: null }), { currentUserId: 7 })
+
+    const email = screen.getByDisplayValue('dana@example.com')
+    expect(email).toBeDisabled()
+    expect(
+      screen.getByText(
+        'settings:accountSecurity.title: settings:accountSecurity.description',
+      ),
+    ).toBeInTheDocument()
+    expect(document.querySelector('input[type="password"]')).toBeNull()
+
+    fireEvent.click(activeBox())
+    const body = await save()
+    expect(body).toHaveProperty('is_active', false)
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 describe('AddEditUserModal SSO email and name', () => {
   it("lets an admin change an SSO user's email, and saves it", async () => {
     renderEdit(account())

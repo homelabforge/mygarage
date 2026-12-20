@@ -1,8 +1,9 @@
-"""Bringing every stored secret setting up to the current key (D5a).
+"""Bringing every stored secret up to the current key (D5a).
 
 ``encrypt_secret_rows`` is the encrypt step: it encrypts plaintext secret rows,
 re-encrypts rows under an older key id, leaves current-key rows alone, and lists
-the rows that can't be decrypted. It flushes and leaves the commit to its
+the rows that can't be decrypted. It covers both secret setting rows and the
+per-account TOTP secrets bound to ``user_totp:<user_id>``. It flushes and leaves the commit to its
 caller, so the backup preflight can run it inside its own transaction.
 
 ``sweep_secret_settings`` runs it once at every start. It is idempotent and
@@ -27,6 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor, two_factor_secret_name
 from app.utils.secret_setting_keys import SECRET_SETTING_KEYS
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -34,6 +36,7 @@ from app.utils.settings_crypto import (
     SettingsKeyUnavailable,
     current_kid,
     decrypt,
+    encrypt,
     keyring_fix_advice,
 )
 from app.utils.settings_errors import PlaintextSecretsRemain
@@ -52,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class SweepReport:
-    """What one pass over the secret rows did, by setting key name (each sorted).
+    """What one pass over the secret rows did, by setting key or ``user_totp:<id>`` (sorted).
 
     Attributes:
         encrypted: Plaintext rows now stored as current-key ciphertext.
@@ -71,7 +74,7 @@ class SweepReport:
 
 
 async def encrypt_secret_rows(db: AsyncSession) -> SweepReport:
-    """Encrypt plaintext secret rows and re-key old ones, in the caller's transaction.
+    """Encrypt plaintext secret rows and TOTP secrets, and re-key old ones, in the caller's transaction.
 
     Each secret row is classified by decrypting its stored value. Plaintext is
     encrypted and an older key id is re-encrypted, both through the model's
@@ -96,9 +99,12 @@ async def encrypt_secret_rows(db: AsyncSession) -> SweepReport:
         .scalars()
         .all()
     )
+    totp_rows = (await db.execute(select(UserTwoFactor))).scalars().all()
     kid = current_kid()
     to_encrypt: list[tuple[Setting, str]] = []
     to_rekey: list[tuple[Setting, str]] = []
+    totp_to_encrypt: list[tuple[UserTwoFactor, str, str]] = []
+    totp_to_rekey: list[tuple[UserTwoFactor, str, str]] = []
     unreadable: list[str] = []
     for row in rows:
         stored = row.stored_value
@@ -112,16 +118,45 @@ async def encrypt_secret_rows(db: AsyncSession) -> SweepReport:
         elif result.kid != kid and result.plaintext is not None:
             to_rekey.append((row, result.plaintext))
 
+    for totp_row in totp_rows:
+        stored = totp_row.secret_ciphertext
+        if not stored:
+            continue
+        name = two_factor_secret_name(totp_row.user_id)
+        result = decrypt(name, stored)
+        if result.status is DecryptStatus.LEGACY:
+            totp_to_encrypt.append((totp_row, stored, name))
+        elif result.status is DecryptStatus.UNREADABLE:
+            unreadable.append(name)
+        elif result.kid != kid and result.plaintext is not None:
+            totp_to_rekey.append((totp_row, result.plaintext, name))
+
     # Plaintext first: without a keyring the first of these raises, and nothing has changed yet.
     for row, plaintext in (*to_encrypt, *to_rekey):
         row.value = plaintext
+    for totp_row, plaintext, name in (*totp_to_encrypt, *totp_to_rekey):
+        totp_row.secret_ciphertext = encrypt(name, plaintext)
     for row in rows:
         if not row.encrypted:
             row.encrypted = True
     await db.flush()
     return SweepReport(
-        encrypted=tuple(sorted(row.key for row, _ in to_encrypt)),
-        rekeyed=tuple(sorted(row.key for row, _ in to_rekey)),
+        encrypted=tuple(
+            sorted(
+                [
+                    *(row.key for row, _ in to_encrypt),
+                    *(name for _row, _plaintext, name in totp_to_encrypt),
+                ]
+            )
+        ),
+        rekeyed=tuple(
+            sorted(
+                [
+                    *(row.key for row, _ in to_rekey),
+                    *(name for _row, _plaintext, name in totp_to_rekey),
+                ]
+            )
+        ),
         unreadable=tuple(sorted(unreadable)),
     )
 
@@ -289,7 +324,7 @@ async def ensure_secrets_encrypted(db: AsyncSession) -> SweepReport:
 
 
 async def plaintext_secret_keys(db: AsyncSession) -> tuple[str, ...]:
-    """The secret keys whose raw column is non-empty and not ciphertext, sorted.
+    """The secret keys (including ``user_totp:<id>``) whose raw column is plaintext, sorted.
 
     The backup service checks this too, so a caller that skipped the preflight
     still can't write a backup holding plaintext.
@@ -301,11 +336,18 @@ async def plaintext_secret_keys(db: AsyncSession) -> tuple[str, ...]:
     rows = await db.execute(
         select(Setting.key, Setting.stored_value).where(Setting.key.in_(SECRET_SETTING_KEYS))
     )
-    return tuple(
-        sorted(
-            key for key, stored in rows.all() if stored and not stored.startswith(CIPHERTEXT_PREFIX)
-        )
+    plaintext = [
+        key for key, stored in rows.all() if stored and not stored.startswith(CIPHERTEXT_PREFIX)
+    ]
+    totp_rows = await db.execute(
+        select(UserTwoFactor.user_id, UserTwoFactor.secret_ciphertext)
     )
+    plaintext.extend(
+        two_factor_secret_name(user_id)
+        for user_id, stored in totp_rows.all()
+        if stored and not stored.startswith(CIPHERTEXT_PREFIX)
+    )
+    return tuple(sorted(plaintext))
 
 
 async def _checkpoint_wal(db: AsyncSession) -> None:

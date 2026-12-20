@@ -223,3 +223,23 @@ async def test_policy_revokes_only_local_sessions_without_a_second_factor(
     assert unverified.session.id not in remaining
     assert verified.session.id in remaining
     assert oidc.session.id in remaining
+
+
+async def test_non_ascii_digits_are_rejected_codes_not_server_errors(
+    db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    """Arabic-Indic digits satisfy isdigit() but not a six-digit TOTP."""
+    user = await _user(db_session, test_user)
+    await _enroll(db_session, user)
+    non_ascii = "\u0661\u0662\u0663\u0664\u0665\u0666"
+
+    with pytest.raises(InvalidTwoFactorCode):
+        await verify_second_factor(db_session, user, non_ascii, now=NOW)
+
+    # Enrollment confirmation passes the code straight to the TOTP comparer.
+    await db_session.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
+    await db_session.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user.id))
+    await db_session.commit()
+    await begin_enrollment(db_session, user, now=NOW)
+    with pytest.raises(InvalidTwoFactorCode):
+        await confirm_enrollment(db_session, user, non_ascii, now=NOW)

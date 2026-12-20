@@ -147,7 +147,7 @@ class TestSessionTokens:
         await db_session.commit()
 
         now = utc_now()
-        issued.session.created_at = now - timedelta(days=181)
+        issued.session.created_at = now - timedelta(days=91)
         issued.session.last_seen_at = now - timedelta(minutes=1)
         await db_session.commit()
 

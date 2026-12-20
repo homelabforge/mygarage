@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -188,69 +188,82 @@ class CSRFProtectionMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # If auth is disabled, skip CSRF validation entirely.
         try:
             from app.services.auth import get_auth_mode
 
             async with get_db_context() as db:
-                auth_mode = await get_auth_mode(db)
-                if auth_mode == "none":
-                    await self.app(scope, receive, send)
-                    return
-        except Exception:
-            # If we can't determine auth mode, fall through to validation.
-            pass
+                # If auth is disabled, skip CSRF validation entirely.
+                if await get_auth_mode(db) != "none":
+                    raw_session = Request(scope).cookies.get(settings.session_cookie_name)
+                    if not raw_session:
+                        await _send_json(
+                            send,
+                            status=401,
+                            payload={"detail": "Could not validate credentials"},
+                        )
+                        return
 
-        csrf_token = _get_header(scope, b"x-csrf-token")
-        if not csrf_token:
-            await _send_json(
-                send,
-                status=403,
-                payload={
-                    "detail": ("CSRF token missing. Include X-CSRF-Token header with your request.")
-                },
-            )
-            return
-
-        raw_session = Request(scope).cookies.get(settings.session_cookie_name)
-        if not raw_session:
-            await _send_json(
-                send,
-                status=403,
-                payload={"detail": "Invalid or expired CSRF token. Please login again."},
-            )
-            return
-
-        try:
-            async with get_db_context() as db:
-                # The table holds digests, so the token itself never matches a row.
-                # A token only authorizes the session that issued it: the cookie's
-                # digest must match that session, which must still be live.
-                result = await db.execute(
-                    select(CSRFToken, AuthSession)
-                    .join(AuthSession, AuthSession.id == CSRFToken.session_id)
-                    .where(
-                        CSRFToken.token == hash_token(csrf_token),
-                        CSRFToken.expires_at > utc_now(),
-                        AuthSession.token_hash == hash_token(raw_session),
+                    # The table holds digests, so the token itself never matches a row.
+                    # A token only authorizes the session that issued it: the cookie's
+                    # digest must match that session, which must still be live.
+                    csrf_token = _get_header(scope, b"x-csrf-token")
+                    result = await db.execute(
+                        select(AuthSession, CSRFToken)
+                        .outerjoin(
+                            CSRFToken,
+                            and_(
+                                CSRFToken.session_id == AuthSession.id,
+                                CSRFToken.token == hash_token(csrf_token or ""),
+                                CSRFToken.expires_at > utc_now(),
+                            ),
+                        )
+                        .where(AuthSession.token_hash == hash_token(raw_session))
                     )
-                )
-                row = result.one_or_none()
+                    row = result.one_or_none()
 
-                if row is None or not session_is_valid(row[1]):
-                    await _send_json(
-                        send,
-                        status=403,
-                        payload={"detail": ("Invalid or expired CSRF token. Please login again.")},
-                    )
-                    return
-                token_record = row[0]
+                    # An unknown or expired session is an authentication failure,
+                    # not a CSRF failure. The browser relies on that distinction:
+                    # a 401 signs it out and clears its offline copy, while a 403
+                    # only refreshes the CSRF token. Logging out an already revoked
+                    # session used to get a 403 because the CSRF lookup included the
+                    # now-missing session row.
+                    if row is None or not session_is_valid(row[0]):
+                        await _send_json(
+                            send,
+                            status=401,
+                            payload={"detail": "Could not validate credentials"},
+                        )
+                        return
 
-                state = scope.setdefault("state", {})
-                if isinstance(state, dict):
-                    state["csrf_validated_user_id"] = token_record.user_id
-                else:
-                    state.csrf_validated_user_id = token_record.user_id
+                    if not csrf_token:
+                        await _send_json(
+                            send,
+                            status=403,
+                            payload={
+                                "detail": (
+                                    "CSRF token missing. Include X-CSRF-Token header with "
+                                    "your request."
+                                )
+                            },
+                        )
+                        return
+
+                    token_record = row[1]
+                    if token_record is None:
+                        await _send_json(
+                            send,
+                            status=403,
+                            payload={
+                                "detail": ("Invalid or expired CSRF token. Please login again.")
+                            },
+                        )
+                        return
+
+                    state = scope.setdefault("state", {})
+                    if isinstance(state, dict):
+                        state["csrf_validated_user_id"] = token_record.user_id
+                    else:
+                        state.csrf_validated_user_id = token_record.user_id
         except Exception as e:
             logger.error("CSRF validation error: %s", e, exc_info=True)
             await _send_json(

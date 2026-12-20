@@ -23,8 +23,10 @@ from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
+    disable_sso_for_non_sso_mode,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    revoke_sso_sessions_if_needed,
 )
 from app.services.oidc.tokens import MASKED_SECRET_PLACEHOLDER
 from app.services.setting_rules import (
@@ -63,6 +65,29 @@ RESTORE_SSO_REFUSED_DETAIL = (
 
 #: What the restore did with one secret setting from the file.
 type _SecretRestore = Literal["restored", "placeholder", "skipped"]
+
+_SSO_CONFIG_KEYS = ("oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+
+#: Browser auth state that must never survive a database restore. A SQLite
+#: restore is applied by MyGarage itself and purges these after the swap; a
+#: PostgreSQL restore runs `pg_restore` outside the app, so the dump leaves
+#: their rows out instead. The tables are still created (empty) by the schema.
+_PG_EPHEMERAL_AUTH_TABLES = (
+    "auth_sessions",
+    "auth_challenges",
+    "csrf_tokens",
+    "oidc_states",
+    "oidc_pending_links",
+)
+
+
+async def _sso_config_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored SSO configuration, as the settings routes read it."""
+    values: dict[str, str | None] = {}
+    for key in _SSO_CONFIG_KEYS:
+        row = await SettingsService.get(db, key)
+        values[key] = row.value if row is not None else None
+    return values
 
 
 def _settings_backup_rows(settings: list[Setting]) -> list[dict[str, Any]]:
@@ -184,6 +209,9 @@ class BackupService:
     def _pg_dump(self, output_path: Path) -> None:
         """Run pg_dump to create a PostgreSQL database dump.
 
+        Row data for browser auth state (sessions, challenges, CSRF and OIDC
+        flows) is excluded: those rows are not restorable credentials.
+
         Args:
             output_path: Path to write the dump file
 
@@ -208,6 +236,11 @@ class BackupService:
                     "--format=custom",
                     "-f",
                     str(output_path),
+                    *(
+                        argument
+                        for table in _PG_EPHEMERAL_AUTH_TABLES
+                        for argument in ("--exclude-table-data", table)
+                    ),
                 ],
                 env=env,
                 check=True,
@@ -542,6 +575,7 @@ class BackupService:
         old_auth_mode = (
             (old_auth_mode_row.value if old_auth_mode_row is not None else None) or "local"
         ).lower()
+        old_sso = await _sso_config_values(db)
         old_policy = await get_two_factor_policy(db)
         for setting_data in backup_data["settings"]:
             try:
@@ -660,12 +694,15 @@ class BackupService:
         auth_mode_changed = False
         policy_changed = False
         sessions_revoked = 0
+        new_sso = await _sso_config_values(db)
         if touched_auth_mode:
             new_auth_mode_row = await SettingsService.get(db, "auth_mode")
             new_auth_mode = (
                 (new_auth_mode_row.value if new_auth_mode_row is not None else None) or "local"
             ).lower()
             auth_mode_changed = new_auth_mode != old_auth_mode
+            if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_auth_mode):
+                new_sso["oidc_enabled"] = "false"
             if auth_mode_changed:
                 sessions_revoked += await revoke_all_auth_sessions(db)
         if touched_policy:
@@ -673,6 +710,7 @@ class BackupService:
             policy_changed = new_policy != old_policy
             if policy_changed:
                 sessions_revoked += await enforce_two_factor_policy(db, new_policy)
+        sessions_revoked += await revoke_sso_sessions_if_needed(db, old_sso, new_sso)
 
         await db.commit()
 

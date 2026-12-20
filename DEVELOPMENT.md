@@ -331,9 +331,10 @@ MYGARAGE_DEBUG=true
 
 The auth mode (none, local or OIDC) and the OIDC client details aren't env vars. Set
 them in Settings; they live in the database. Browser sessions are stored there too:
-they slide forward while they're used, default to a 30-day idle limit and a 180-day
-absolute limit, and survive a server restart. `MYGARAGE_SESSION_IDLE_TIMEOUT_MINUTES`
-and `MYGARAGE_SESSION_ABSOLUTE_TIMEOUT_DAYS` change those limits.
+they slide forward while they're used, default to a 30-day idle limit and a 90-day
+absolute limit, and survive a server restart. SSO sessions are capped at 7 days.
+`MYGARAGE_SESSION_IDLE_TIMEOUT_MINUTES` and `MYGARAGE_SESSION_ABSOLUTE_TIMEOUT_DAYS`
+change those limits.
 
 TOTP secrets are encrypted with the settings encryption key, so preserve
 `settings.key` with a backup just as you already do for the other encrypted secrets.

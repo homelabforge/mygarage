@@ -361,9 +361,9 @@ export default function SettingsSystemTab() {
         await api.put('/auth/oidc/config/admin', ssoPayload(oidcConfig, true))
       }
       await api.post('/settings/batch', { settings: { auth_mode: target } })
-      if (target !== 'oidc' && oidcConfig?.enabled) {
-        await api.put('/auth/oidc/config/admin', ssoPayload(oidcConfig, false))
-      }
+      // Leaving SSO makes the server turn OIDC off in the mode-change
+      // transaction. A follow-up write would fail: that save signs this
+      // browser out and invalidates its CSRF token.
     } catch {
       // The re-read below says what actually landed.
     }

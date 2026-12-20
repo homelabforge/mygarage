@@ -16,14 +16,22 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.oidc import SSO_ACCOUNT_DISABLED, SSOError
-from app.exceptions import OIDCLoginRefusedError
+from app.exceptions import OIDCLinkTwoFactorRequiredError, OIDCLoginRefusedError
 from app.models.audit_log import AuditLog
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth import verify_password
+from app.services.auth_sessions import revoke_auth_sessions_for_user
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token
 from app.services.oidc.config import effective_oidc_value, get_oidc_config
+from app.services.two_factor import (
+    InvalidTwoFactorCode,
+    TwoFactorError,
+    get_two_factor_record,
+    is_two_factor_enabled,
+    verify_second_factor,
+)
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -109,6 +117,7 @@ async def validate_and_consume_pending_link(
     token: str,
     password: str,
     *,
+    two_factor_code: str | None = None,
     ip_address: str | None = None,
     user_agent: str | None = None,
 ) -> tuple[User | None, str | None]:
@@ -125,16 +134,21 @@ async def validate_and_consume_pending_link(
     - User has password (not OIDC-only)
     - User not already linked to different oidc_subject
     - Password verification passes
+    - When the account has a confirmed local factor, a current TOTP or recovery
+      code is supplied and passes; the code requirement is reported as
+      ``OIDCLinkTwoFactorRequired`` before anything is linked
 
     Every refusal deletes the pending link, except a wrong password with
     attempts left. A link is audited as ``oidc_account_linked`` in the same
     commit as the link and the token's delete, so one can't land without the
-    other.
+    other. A verified factor also signs out the account's existing sessions
+    in that same commit.
 
     Args:
         db: Database session
         token: Pending link token from URL
         password: Password provided by user
+        two_factor_code: Current TOTP or recovery code when the account has a factor
         ip_address: Where the link request came from, for the audit row
         user_agent: The link request's user agent, for the audit row
 
@@ -145,6 +159,8 @@ async def validate_and_consume_pending_link(
     Raises:
         OIDCLoginRefusedError: The matched account is disabled. The pending
             link is already deleted and committed when it's raised.
+        OIDCLinkTwoFactorRequired: The account has a confirmed factor and no
+            code was supplied. The pending link is still live.
     """
     # Clean up expired tokens first
     await _cleanup_expired_pending_links(db)
@@ -266,6 +282,36 @@ async def validate_and_consume_pending_link(
         sanitize_for_log(pending_link.username),
     )
 
+    two_factor_method: str | None = None
+    revoked_sessions = 0
+    if is_two_factor_enabled(await get_two_factor_record(db, user.id)):
+        if not two_factor_code or not two_factor_code.strip():
+            raise OIDCLinkTwoFactorRequiredError(user.username)
+        try:
+            two_factor_method = await verify_second_factor(db, user, two_factor_code)
+        except InvalidTwoFactorCode:
+            pending_link.attempt_count += 1
+            await db.commit()
+            remaining = max_attempts - pending_link.attempt_count
+            logger.warning(
+                "Invalid two-factor code attempt for username: %s (%s/%s)",
+                sanitize_for_log(pending_link.username),
+                pending_link.attempt_count,
+                max_attempts,
+            )
+            if remaining <= 0:
+                await db.delete(pending_link)
+                await db.commit()
+                return (None, "Too many failed attempts. Please log in again.")
+            return (None, f"Invalid authentication code. {remaining} attempt(s) remaining.")
+        except TwoFactorError:
+            # The verifier may have flushed a failure counter or a lockout.
+            await db.commit()
+            raise
+        # Linking changes the account's identity, so nothing signed in before it
+        # keeps a session once the factor proved the owner.
+        revoked_sessions = await revoke_auth_sessions_for_user(db, user.id)
+
     # Merge claims
     all_claims = {**claims}
     if userinfo:
@@ -285,6 +331,17 @@ async def validate_and_consume_pending_link(
     # They proved the account with its password, so an open relink isn't needed.
     user.oidc_relink_until = None
 
+    link_details: dict[str, object] = {
+        "provider": user.oidc_provider,
+        "oidc_subject": user.oidc_subject,
+    }
+    if two_factor_method is not None:
+        link_details.update(
+            {
+                "two_factor_method": two_factor_method,
+                "sessions_revoked": revoked_sessions,
+            }
+        )
     db.add(
         AuditLog(
             user_id=user.id,
@@ -292,7 +349,7 @@ async def validate_and_consume_pending_link(
             action="oidc_account_linked",
             resource_type="user",
             resource_id=str(user.id),
-            details={"provider": user.oidc_provider, "oidc_subject": user.oidc_subject},
+            details=link_details,
             ip_address=ip_address,
             user_agent=user_agent,
             timestamp=utc_now(),

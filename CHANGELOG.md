@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade note
 
-Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` need a separate API-token mechanism, which this change does not provide.
+Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them; create a widget API key and send it as `X-API-Key` instead.
 
 Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
@@ -19,12 +19,25 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Local accounts can enroll an authenticator app for two-factor authentication, with one-time recovery codes that can be regenerated from Settings > System > Account security.
 - Admins can require local two-factor authentication for administrators or for all local password accounts. The default is optional, and OIDC sign-ins continue under the identity provider's policy.
 - A password or email change on an account with two-factor authentication asks for a current TOTP or recovery code. Account security, available to every signed-in person, can also sign out every other browser session and change their own password.
+- Linking an SSO identity to an account with a confirmed factor asks for a TOTP or recovery code and signs out that account's other sessions.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
-- Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 180 days at most by default, survive restarts, and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, or a full backup restore.
+- Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 90 days at most by default, while SSO sessions are capped at 7 days. They survive restarts and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, an SSO provider change, or a full backup restore.
 - Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
 - CSRF tokens now belong to the session that issued them, and logout requires the token. Admin enforcement changes immediately revoke local sessions that have not completed two-factor authentication.
+- Saving a sign-in mode other than SSO turns SSO off in the same save, and changing SSO's issuer or client ID signs out existing SSO sessions.
+- Setting your own email or password from the admin user editor is disabled; Account security asks for the current factor when one is enrolled. Admins still change other users' email and passwords, and an email change signs that user out.
+- Saving a profile preference is no longer throttled as a password check.
+- Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable.
+
+### Fixed
+- A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
+- A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.
+- Logging out of an already revoked session returns 401, so the browser clears its offline copy instead of stopping at a CSRF error.
+- The break-glass two-factor reset tool deletes session-bound CSRF rows explicitly on SQLite.
+- PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker described in the restore instructions.
+- The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`) log a startup warning when still set.
 
 ## [3.12.1] - 2026-12-15
 

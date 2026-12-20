@@ -11,6 +11,8 @@ import { readHashParam } from '../utils/hashParams'
 export default function LinkAccount() {
   const { t } = useTranslation('common')
   const [password, setPassword] = useState('')
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false)
+  const [twoFactorCode, setTwoFactorCode] = useState('')
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const navigate = useNavigate()
@@ -48,13 +50,24 @@ export default function LinkAccount() {
       return
     }
 
+    if (twoFactorRequired && !twoFactorCode.trim()) {
+      setError(t('twoFactor.prompt'))
+      return
+    }
+
     setIsLoading(true)
 
     try {
       const response = await api.post('/auth/oidc/link-account', {
         token,
         password,
+        ...(twoFactorRequired ? { two_factor_code: twoFactorCode.trim() } : {}),
       })
+
+      if (response.data.requires_two_factor) {
+        setTwoFactorRequired(true)
+        return
+      }
 
       // Set CSRF token from response
       if (response.data.csrf_token) {
@@ -117,27 +130,49 @@ export default function LinkAccount() {
               </div>
             )}
 
-            {/* Password Field */}
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-garage-text mb-2">
-                {t('login.password')}
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-garage-text-muted" />
-                <input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-garage-bg border border-garage-border rounded-lg text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                  placeholder={t('linkAccountPage.passwordPlaceholder')}
-                  autoComplete="current-password"
-                  autoFocus
-                  disabled={isLoading}
-                  required
-                />
+            {twoFactorRequired ? (
+              <div>
+                <p className="mb-3 text-sm text-garage-text-muted">{t('twoFactor.prompt')}</p>
+                <label htmlFor="two-factor-code" className="block text-sm font-medium text-garage-text mb-2">
+                  {t('twoFactor.codeLabel')}
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-garage-text-muted" />
+                  <input
+                    id="two-factor-code"
+                    type="text"
+                    value={twoFactorCode}
+                    onChange={(e) => setTwoFactorCode(e.target.value)}
+                    className="w-full pl-10 pr-4 py-3 bg-garage-bg border border-garage-border rounded-lg text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    disabled={isLoading}
+                    required
+                  />
+                </div>
               </div>
-            </div>
+            ) : (
+              <div>
+                <label htmlFor="password" className="block text-sm font-medium text-garage-text mb-2">
+                  {t('login.password')}
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-garage-text-muted" />
+                  <input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-10 pr-4 py-3 bg-garage-bg border border-garage-border rounded-lg text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                    placeholder={t('linkAccountPage.passwordPlaceholder')}
+                    autoComplete="current-password"
+                    autoFocus
+                    disabled={isLoading}
+                    required
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Buttons */}
             <div className="flex gap-3">
@@ -160,7 +195,7 @@ export default function LinkAccount() {
                     {t('linkAccountPage.linking')}
                   </>
                 ) : (
-                  t('oidc.linkAccount')
+                  twoFactorRequired ? t('twoFactor.verify') : t('oidc.linkAccount')
                 )}
               </button>
             </div>

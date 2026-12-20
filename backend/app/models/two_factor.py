@@ -11,6 +11,11 @@ from app.database import Base
 from app.utils.datetime_utils import utc_now
 
 
+def two_factor_secret_name(user_id: int) -> str:
+    """Associated data binding a TOTP ciphertext to its account."""
+    return f"user_totp:{user_id}"
+
+
 class UserTwoFactor(Base):
     """One TOTP factor per user, with an encrypted, recoverable secret.
 

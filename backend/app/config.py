@@ -243,10 +243,10 @@ class Settings(BaseSettings):
 
     # Server-side browser sessions. A session may be idle for this long and
     # never outlives the absolute limit. Both apply to existing sessions as
-    # soon as they change.
+    # soon as they change. SSO sessions have a shorter hard cap in auth_sessions.
     session_cookie_name: str = "mygarage_session"
     session_idle_timeout_minutes: int = Field(default=30 * 24 * 60, gt=0)
-    session_absolute_timeout_days: int = Field(default=180, gt=0)
+    session_absolute_timeout_days: int = Field(default=90, gt=0)
 
     @model_validator(mode="after")
     def _check_session_timeouts(self) -> Self:
@@ -281,7 +281,6 @@ class Settings(BaseSettings):
     rate_limit_uploads: str = "20/minute"
     rate_limit_auth: str = "5/minute"  # Strict limit for auth endpoints to prevent brute force
     rate_limit_exports: str = "5/minute"  # Strict limit for expensive export operations (PDF/CSV)
-    rate_limit_self_service: str = "30/minute"  # Current-password checks on self-service changes
     rate_limit_webhooks: str = "60/minute"  # Shared-secret ingest, brute-force ceiling
 
     # CSV Import Settings

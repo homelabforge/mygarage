@@ -12,12 +12,12 @@ class TestSettingsDefaults:
     """Test default Settings values."""
 
     def test_default_session_lifetimes(self):
-        """The defaults are the long-lived browser session chosen for v3.12."""
+        """The browser defaults are 30 days idle and 90 days absolute."""
         from app.config import Settings
 
         s = Settings()
         assert s.session_idle_timeout_minutes == 30 * 24 * 60
-        assert s.session_absolute_timeout_days == 180
+        assert s.session_absolute_timeout_days == 90
         assert s.session_cookie_name == "mygarage_session"
 
     def test_removed_jwt_settings_are_gone(self):
@@ -137,14 +137,18 @@ def _request(scheme: str) -> Request:
     )
 
 
-def _set_cookie(monkeypatch: pytest.MonkeyPatch, scheme: str) -> str:
+def _set_cookie(
+    monkeypatch: pytest.MonkeyPatch, scheme: str, *, auth_method: str = "local"
+) -> str:
     from app.config import settings
     from app.utils.auth_cookies import set_session_cookie
 
     monkeypatch.delenv("MYGARAGE_SESSION_COOKIE_SECURE", raising=False)
     monkeypatch.delenv("JWT_COOKIE_SECURE", raising=False)
     response = Response()
-    set_session_cookie(response, _request(scheme), "session-token")
+    set_session_cookie(
+        response, _request(scheme), "session-token", auth_method=auth_method
+    )
     assert settings.session_cookie_name in response.headers["set-cookie"]
     return response.headers["set-cookie"].lower()
 
@@ -160,6 +164,12 @@ class TestSessionCookieTransport:
         assert "httponly" in header
         assert "samesite=lax" in header
         assert f"max-age={settings.session_absolute_timeout_days * 86400}" in header
+
+    def test_an_sso_session_cookie_is_capped_at_seven_days(self, monkeypatch):
+        header = _set_cookie(monkeypatch, "http", auth_method="oidc")
+
+        assert "httponly" in header
+        assert f"max-age={7 * 86400}" in header
 
     def test_http_cookie_is_not_secure(self, monkeypatch):
         assert "; secure" not in _set_cookie(monkeypatch, "http")

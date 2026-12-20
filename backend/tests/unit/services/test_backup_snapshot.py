@@ -551,6 +551,37 @@ def test_pg_dump_names_the_database_the_engine_opens() -> None:
     assert service._parse_pg_url()["dbname"] == make_url(url).database == "myAdb"
 
 
+def test_pg_dump_excludes_ephemeral_auth_table_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manual pg_restore never writes the purge marker; the dump must not carry sessions."""
+    captured: dict[str, list[str]] = {}
+
+    def fake_run(command: list[str], **kwargs: Any) -> None:
+        captured["command"] = command
+
+    monkeypatch.setattr("app.services.backup_service.subprocess.run", fake_run)
+    service = BackupService(
+        backup_dir=tmp_path,
+        database_path=None,
+        data_dir=tmp_path,
+        database_url="postgresql+asyncpg://u:p@h/db",
+        is_sqlite=False,
+    )
+
+    service._pg_dump(tmp_path / "dump.pgdump")
+
+    command = captured["command"]
+    for table in (
+        "auth_sessions",
+        "auth_challenges",
+        "csrf_tokens",
+        "oidc_states",
+        "oidc_pending_links",
+    ):
+        assert command[command.index(table) - 1] == "--exclude-table-data"
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_a_full_restore_leaves_the_live_data_alone_until_the_restart(

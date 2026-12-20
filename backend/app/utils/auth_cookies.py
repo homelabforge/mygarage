@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import Request, Response
 
 from app.config import settings
+from app.services.auth_sessions import SSO_SESSION_MAX_AGE
 from app.utils.request_scheme import get_cookie_secure
 
 COOKIE_PATH = "/"
@@ -41,18 +42,23 @@ def _delete_cookie(response: Response, request: Request, key: str) -> None:
     )
 
 
-def set_session_cookie(response: Response, request: Request, token: str) -> None:
+def set_session_cookie(
+    response: Response, request: Request, token: str, *, auth_method: str = "local"
+) -> None:
     """Persist a completed sign-in until its hard maximum.
 
     Idle expiry is enforced by the server against the stored activity time, so
     the cookie itself need not be reissued on every request.
     """
+    max_age = settings.session_absolute_timeout_days * 24 * 60 * 60
+    if auth_method == "oidc":
+        max_age = min(max_age, int(SSO_SESSION_MAX_AGE.total_seconds()))
     _set_cookie(
         response,
         request,
         settings.session_cookie_name,
         token,
-        settings.session_absolute_timeout_days * 24 * 60 * 60,
+        max_age,
     )
 
 

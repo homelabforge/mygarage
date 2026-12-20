@@ -39,8 +39,10 @@ from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
+    disable_sso_for_non_sso_mode,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    revoke_sso_sessions_if_needed,
 )
 from app.services.document_reader_service import reading_enabled as document_reading_enabled
 from app.services.file_upload_service import (
@@ -192,6 +194,36 @@ async def _refuse_unusable_sso(db: AsyncSession, pending: dict[str, str | None])
         await ensure_sso_mode_usable(db, pending)
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
+
+
+SSO_CONFIG_SETTING_KEYS = ("oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+
+
+async def _sso_setting_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored SSO configuration values, read as columns so the map is current."""
+    result = await db.execute(
+        select(Setting.key, Setting.stored_value).where(
+            Setting.key.in_(SSO_CONFIG_SETTING_KEYS)
+        )
+    )
+    return {key: value for key, value in result.all()}
+
+
+async def _apply_sso_side_effects(
+    db: AsyncSession,
+    before: dict[str, str | None],
+    after: dict[str, str | None],
+) -> None:
+    """Sign out SSO sessions when the SSO configuration changes."""
+    await revoke_sso_sessions_if_needed(db, before, after)
+
+
+async def _disable_oidc_for_mode_change(
+    db: AsyncSession, after: dict[str, str | None], auth_mode_changed: bool, new_mode: str
+) -> None:
+    """Turn OIDC off with the auth-mode write when leaving SSO mode."""
+    if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_mode):
+        after["oidc_enabled"] = "false"
 
 
 def _reject_unwritable_value(key: str, value: str | None) -> None:
@@ -846,6 +878,9 @@ async def create_setting(
     _reject_unwritable_value(setting.key, value)
     if auth_key:
         await _refuse_unusable_sso(db, {setting.key: value})
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
 
     # Create new setting
     db_setting = Setting(
@@ -862,6 +897,14 @@ async def create_setting(
     new_policy = (value if setting.key == "two_factor_policy" else old_policy) or "off"
     auth_mode_changed = setting.key == "auth_mode" and old_auth_mode != new_auth_mode.lower()
     policy_changed = setting.key == "two_factor_policy" and old_policy != new_policy.lower()
+    new_sso = dict(old_sso)
+    if setting.key in SSO_CONFIG_SETTING_KEYS:
+        new_sso[setting.key] = value
+    await _disable_oidc_for_mode_change(
+        db, new_sso, auth_mode_changed, new_auth_mode.lower()
+    )
+    if auth_key:
+        await _apply_sso_side_effects(db, old_sso, new_sso)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -894,6 +937,9 @@ async def update_setting(
     _reject_unwritable_key(key)
     if key in AUTH_KEYS:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -937,6 +983,12 @@ async def update_setting(
     auth_mode_changed = key == "auth_mode" and old_auth_mode != new_auth_mode
     policy_changed = key == "two_factor_policy" and old_policy != new_policy
 
+    new_sso = dict(old_sso)
+    if key in SSO_CONFIG_SETTING_KEYS:
+        new_sso[key] = setting.value
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
+    if key in AUTH_KEYS:
+        await _apply_sso_side_effects(db, old_sso, new_sso)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -979,6 +1031,9 @@ async def batch_update_settings(
     auth_batch = not AUTH_KEYS.isdisjoint(batch.settings)
     if auth_batch:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
 
     # Resolve and validate EVERY key before mutating any row. A rejection raised
     # halfway through the apply loop would leave the earlier keys mutated on a
@@ -1036,6 +1091,13 @@ async def batch_update_settings(
     auth_mode_changed = "auth_mode" in written and old_auth_mode != new_auth_mode
     policy_changed = "two_factor_policy" in written and old_policy != new_policy
 
+    new_sso = dict(old_sso)
+    for key, resolved, _setting in resolved_writes:
+        if key in SSO_CONFIG_SETTING_KEYS:
+            new_sso[key] = resolved
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
+    if auth_batch:
+        await _apply_sso_side_effects(db, old_sso, new_sso)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:
@@ -1078,6 +1140,9 @@ async def delete_setting(
     _reject_unwritable_key(key)
     if key in AUTH_KEYS:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -1093,6 +1158,12 @@ async def delete_setting(
     policy_changed = key == "two_factor_policy" and old_policy != "off"
 
     await db.delete(setting)
+    new_sso = dict(old_sso)
+    if key in SSO_CONFIG_SETTING_KEYS:
+        new_sso.pop(key, None)
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, "local")
+    if key in AUTH_KEYS:
+        await _apply_sso_side_effects(db, old_sso, new_sso)
     if auth_mode_changed:
         await revoke_all_auth_sessions(db)
     if policy_changed:

@@ -25,6 +25,7 @@ from app.database import Base  # noqa: E402
 from app.models.audit_log import AuditLog  # noqa: E402
 from app.models.auth_challenge import AuthChallenge  # noqa: E402
 from app.models.auth_session import AuthSession  # noqa: E402
+from app.models.csrf_token import CSRFToken  # noqa: E402
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.utils.datetime_utils import utc_now  # noqa: E402
@@ -33,6 +34,7 @@ from tools._tool_db import create_tool_engine  # noqa: E402
 _USERS = Base.metadata.tables[User.__tablename__]
 _SESSIONS = Base.metadata.tables[AuthSession.__tablename__]
 _CHALLENGES = Base.metadata.tables[AuthChallenge.__tablename__]
+_CSRF = Base.metadata.tables[CSRFToken.__tablename__]
 _FACTORS = Base.metadata.tables[UserTwoFactor.__tablename__]
 _RECOVERY = Base.metadata.tables[UserRecoveryCode.__tablename__]
 _AUDIT = Base.metadata.tables[AuditLog.__tablename__]
@@ -62,6 +64,9 @@ def reset_two_factor(conn: Connection, username: str) -> bool:
     conn.execute(delete(_RECOVERY).where(_RECOVERY.c.user_id == user_id))
     conn.execute(delete(_FACTORS).where(_FACTORS.c.user_id == user_id))
     conn.execute(delete(_CHALLENGES).where(_CHALLENGES.c.user_id == user_id))
+    # SQLite opens tools without foreign keys, so the AuthSession cascade
+    # doesn't run: delete the session-bound CSRF rows explicitly.
+    conn.execute(delete(_CSRF).where(_CSRF.c.user_id == user_id))
     conn.execute(delete(_SESSIONS).where(_SESSIONS.c.user_id == user_id))
     conn.execute(
         insert(_AUDIT).values(

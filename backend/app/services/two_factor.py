@@ -25,7 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth_session import AuthSession
 from app.models.settings import Setting
-from app.models.two_factor import UserRecoveryCode, UserTwoFactor
+from app.models.two_factor import (
+    UserRecoveryCode,
+    UserTwoFactor,
+    two_factor_secret_name,
+)
 from app.models.user import User
 from app.services.auth import acts_as_admin
 from app.services.hashed_tokens import hash_token
@@ -83,11 +87,6 @@ class EnrollmentStart:
     otpauth_uri: str
 
 
-def _secret_name(user_id: int) -> str:
-    """Associated data binding a ciphertext to this account."""
-    return f"user_totp:{user_id}"
-
-
 def _new_secret() -> str:
     return pyotp.random_base32()
 
@@ -105,13 +104,13 @@ def normalize_recovery_code(code: str) -> str:
 
 def _encrypt_secret(user_id: int, secret: str) -> str:
     try:
-        return encrypt(_secret_name(user_id), secret)
+        return encrypt(two_factor_secret_name(user_id), secret)
     except SettingsKeyUnavailable as error:
         raise TwoFactorUnavailable(str(error)) from error
 
 
 def _decrypt_secret(user_id: int, ciphertext: str) -> str:
-    result = decrypt(_secret_name(user_id), ciphertext)
+    result = decrypt(two_factor_secret_name(user_id), ciphertext)
     if result.status is not DecryptStatus.DECRYPTED or result.plaintext is None:
         raise TwoFactorUnavailable("The stored two-factor secret cannot be read")
     return result.plaintext
@@ -134,6 +133,8 @@ def _current_step(now: datetime) -> int:
 
 def _code_matches(secret: str, code: str, now: datetime) -> int | None:
     """Return the newest accepted time step for ``code``, or None."""
+    if len(code) != TWO_FACTOR_DIGITS or not (code.isascii() and code.isdigit()):
+        return None
     totp = TOTP(
         secret,
         digits=TWO_FACTOR_DIGITS,
@@ -344,7 +345,7 @@ async def verify_second_factor(
         raise TwoFactorLocked
 
     submitted = code.strip()
-    if len(submitted) == TWO_FACTOR_DIGITS and submitted.isdigit():
+    if len(submitted) == TWO_FACTOR_DIGITS and submitted.isascii() and submitted.isdigit():
         await _accept_totp(db, record, submitted, current)
         return "totp"
     await _consume_recovery_code(db, record, submitted, current)

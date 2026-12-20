@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +33,11 @@ SESSION_TOUCH_INTERVAL = timedelta(minutes=5)
 
 #: A password sign-in has this long to finish its second step.
 AUTH_CHALLENGE_TTL = timedelta(minutes=10)
+
+#: An SSO session can never live longer than this, whatever the absolute
+#: browser-session setting says. The identity provider owns the sign-in, but
+#: MyGarage still puts a hard ceiling on how long that assertion lasts here.
+SSO_SESSION_MAX_AGE = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -77,16 +82,18 @@ def session_is_valid(session: AuthSession, now: datetime | None = None) -> bool:
     """Whether the session is inside the current idle and absolute limits."""
     current = now or utc_now()
     idle_limit = timedelta(minutes=settings.session_idle_timeout_minutes)
-    absolute_limit = timedelta(days=settings.session_absolute_timeout_days)
     return (
         current - session.last_seen_at < idle_limit
-        and current - session.created_at < absolute_limit
+        and current < session_absolute_expiry(session)
     )
 
 
 def session_absolute_expiry(session: AuthSession) -> datetime:
     """When this session's hard maximum ends, under the current settings."""
-    return session.created_at + timedelta(days=settings.session_absolute_timeout_days)
+    expiry = session.created_at + timedelta(days=settings.session_absolute_timeout_days)
+    if session.auth_method == "oidc":
+        expiry = min(expiry, session.created_at + SSO_SESSION_MAX_AGE)
+    return expiry
 
 
 async def create_auth_session(
@@ -195,6 +202,19 @@ async def revoke_auth_sessions_for_user(
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
+async def revoke_sso_auth_state(db: AsyncSession) -> int:
+    """Delete every SSO session and in-flight OIDC flow. The caller commits.
+
+    Used when SSO is turned off or its issuer or client ID changes: those
+    sessions were issued by an identity provider MyGarage no longer trusts.
+    Local sessions are left alone, since the password flow did not change.
+    """
+    await db.execute(delete(OIDCState))
+    await db.execute(delete(OIDCPendingLink))
+    result = await db.execute(delete(AuthSession).where(AuthSession.auth_method == "oidc"))
+    return int(cast(CursorResult[Any], result).rowcount or 0)
+
+
 async def revoke_all_auth_sessions(db: AsyncSession) -> int:
     """Delete every browser login, challenge, CSRF, and OIDC flow for the instance.
 
@@ -214,11 +234,16 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
     current = now or utc_now()
     idle_cutoff = current - timedelta(minutes=settings.session_idle_timeout_minutes)
     absolute_cutoff = current - timedelta(days=settings.session_absolute_timeout_days)
+    sso_cutoff = current - SSO_SESSION_MAX_AGE
     sessions = await db.execute(
         delete(AuthSession).where(
             or_(
                 AuthSession.last_seen_at < idle_cutoff,
                 AuthSession.created_at < absolute_cutoff,
+                and_(
+                    AuthSession.auth_method == "oidc",
+                    AuthSession.created_at < sso_cutoff,
+                ),
             )
         )
     )

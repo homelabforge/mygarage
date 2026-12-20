@@ -22,8 +22,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
-from app.services.settings_service import parse_bool
+from app.services.auth_sessions import revoke_sso_auth_state
+from app.services.settings_service import SettingsService, parse_bool
 from app.services.vehicle_lock import is_lock_contention, sqlite_begin_immediate
+from app.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +103,55 @@ def _sso_usable(values: Mapping[str, str | None]) -> bool:
         and bool((values.get("oidc_issuer_url") or "").strip().rstrip("/"))
         and bool((values.get("oidc_client_id") or "").strip())
     )
+
+
+def _sso_identity(values: Mapping[str, str | None]) -> tuple[bool, str, str]:
+    """The parts of the SSO configuration existing sessions depend on."""
+    return (
+        parse_bool(values.get("oidc_enabled"), default=False),
+        (values.get("oidc_issuer_url") or "").strip().rstrip("/"),
+        (values.get("oidc_client_id") or "").strip(),
+    )
+
+
+def sso_sessions_must_end(
+    before: Mapping[str, str | None], after: Mapping[str, str | None]
+) -> bool:
+    """Whether ending the current SSO configuration invalidates its sessions."""
+    before_enabled, before_issuer, before_client = _sso_identity(before)
+    after_enabled, after_issuer, after_client = _sso_identity(after)
+    return (
+        (before_enabled and not after_enabled)
+        or before_issuer != after_issuer
+        or before_client != after_client
+    )
+
+
+async def revoke_sso_sessions_if_needed(
+    db: AsyncSession, before: Mapping[str, str | None], after: Mapping[str, str | None]
+) -> int:
+    """Sign out SSO sessions when SSO is turned off or changes provider. Caller commits."""
+    if not sso_sessions_must_end(before, after):
+        return 0
+    return await revoke_sso_auth_state(db)
+
+
+async def disable_sso_for_non_sso_mode(db: AsyncSession, new_auth_mode: str) -> bool:
+    """Turn OIDC off in the same transaction when auth_mode leaves SSO.
+
+    Saving ``auth_mode`` revokes every browser session, so the client cannot
+    send the follow-up SSO-config write that turns OIDC off. Doing it here
+    keeps the stored mode and the SSO switch consistent atomically.
+    """
+    if _is_oidc(new_auth_mode):
+        return False
+    setting = await SettingsService.get(db, "oidc_enabled")
+    if setting is None or not parse_bool(setting.value, default=False):
+        return False
+    setting.value = "false"
+    setting.updated_at = utc_now()
+    await db.flush()
+    return True
 
 
 def _is_oidc(mode: str | None) -> bool:

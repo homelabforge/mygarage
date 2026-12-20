@@ -354,7 +354,7 @@ describe('SettingsSystemTab: switching the mode', () => {
     expect(mockedApi.put.mock.calls[0][1]).not.toHaveProperty('client_secret_unreadable')
   })
 
-  it('away from SSO: saves the mode first, then turns OIDC off', async () => {
+  it('away from SSO: saves the mode and lets the server turn OIDC off in that save', async () => {
     serveSettings('oidc')
     renderTab()
     fireEvent.click(await screen.findByRole('button', { name: /auth\.local/ }))
@@ -362,13 +362,10 @@ describe('SettingsSystemTab: switching the mode', () => {
     await answerConfirm('confirm')
 
     await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(1))
-    expect(mockedApi.post.mock.invocationCallOrder[0]).toBeLessThan(
-      mockedApi.put.mock.invocationCallOrder[0],
-    )
-    expect(mockedApi.put).toHaveBeenCalledWith(
-      '/auth/oidc/config/admin',
-      expect.objectContaining({ enabled: false }),
-    )
+    expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', {
+      settings: { auth_mode: 'local' },
+    })
+    expect(mockedApi.put).not.toHaveBeenCalled()
   })
 
   it('a cancelled confirm writes nothing', async () => {

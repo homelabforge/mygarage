@@ -114,10 +114,19 @@ def _with_response_headers(exc: HTTPException, response: Response) -> HTTPExcept
     return exc
 
 
-def _factor_error(exc: TwoFactorError) -> HTTPException:
-    """Turn a factor refusal into the API's answer without exposing secrets."""
+def _factor_error(
+    exc: TwoFactorError,
+    *,
+    invalid_code_status: int = status.HTTP_401_UNAUTHORIZED,
+) -> HTTPException:
+    """Turn a factor refusal into the API's answer without exposing secrets.
+
+    ``invalid_code_status`` is 400 on routes the caller already signed in to:
+    the frontend treats every 401 as an expired session. The sign-in steps keep
+    401 for a wrong code.
+    """
     if isinstance(exc, InvalidTwoFactorCode):
-        return _login_error("Invalid authentication code")
+        return _login_error("Invalid authentication code", invalid_code_status)
     if isinstance(exc, TwoFactorLocked):
         return HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -209,7 +218,7 @@ async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) 
         if isinstance(exc, InvalidTwoFactorCode):
             # The failure counter must survive the request's rollback.
             await db.commit()
-        raise _factor_error(exc) from exc
+        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
 
 
 async def _finish_login(
@@ -715,7 +724,7 @@ async def confirm_two_factor(
     except TwoFactorError as exc:
         if isinstance(exc, InvalidTwoFactorCode):
             await db.commit()
-        raise _factor_error(exc) from exc
+        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
 
     session = _current_auth_session(request)
     session.two_factor_verified = True
@@ -762,7 +771,7 @@ async def disable_two_factor(
     except TwoFactorError as exc:
         if isinstance(exc, InvalidTwoFactorCode):
             await db.commit()
-        raise _factor_error(exc) from exc
+        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
 
     session = _current_auth_session(request)
     session.two_factor_verified = False
@@ -802,7 +811,7 @@ async def replace_recovery_codes(
     except TwoFactorError as exc:
         if isinstance(exc, InvalidTwoFactorCode):
             await db.commit()
-        raise _factor_error(exc) from exc
+        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
     await db.commit()
     await _audit(
         db,
@@ -858,7 +867,6 @@ async def get_current_user_info(
 
 
 @router.put("/me", response_model=UserResponse)
-@limiter.limit(settings.rate_limit_self_service)
 async def update_current_user(
     request: Request,
     user_update: UserSelfUpdate,
@@ -1255,6 +1263,13 @@ async def update_user(
     # null for an emptied name or a "None" relationship said saved and stayed.
     changes = user_update.model_dump(exclude_unset=True)
     requested_fields = sorted(changes)
+    is_self = current_user is not None and user.id == current_user.id
+    email_changing = "email" in changes and changes["email"] != user.email
+    if is_self and email_changing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Change your own email in Account security settings",
+        )
     if "email" in changes:
         # Check if email is already taken
         result = await db.execute(
@@ -1305,9 +1320,10 @@ async def update_user(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
 
     revoked_sessions = 0
-    if user.is_active != was_active or user.is_admin != was_admin:
+    if email_changing or user.is_active != was_active or user.is_admin != was_admin:
         # A role or activation change is a new authorization context. Nobody
-        # keeps a session issued under the old one.
+        # keeps a session issued under the old one. An email change follows the
+        # self-service rule too: every other session proves itself again.
         revoked_sessions = await revoke_auth_sessions_for_user(db, user.id)
 
     await db.commit()
@@ -1478,6 +1494,12 @@ async def admin_reset_user_password(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot reset password for OIDC users. Password is managed by identity provider.",
+        )
+
+    if current_user is not None and current_user.id == user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Use Account security settings to change your own password",
         )
 
     # Update password (validation handled by AdminPasswordReset schema)
