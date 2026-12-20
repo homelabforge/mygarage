@@ -399,6 +399,11 @@ class TestPlateCountry:
         assert len(_countries_matching(plate)) == 2
         assert country_from_plate(plate) is None
 
+    @pytest.mark.parametrize("plate", ["AB-12 CD", "AB 12-CD", "AB 12CD", "12-34 AB"])
+    def test_a_portuguese_plate_uses_one_separator(self, plate):
+        [portuguese] = [patterns for c, _m, patterns in _profile_rules() if c == "PT"]
+        assert not any(p.match(plate) for p in portuguese)
+
     def test_two_countries_matching_is_no_answer(self, monkeypatch):
         monkeypatch.setattr(registration, "_profile_rules", _two_countries_one_shape)
         assert country_from_plate("AB-12-CD") is None

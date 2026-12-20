@@ -80,7 +80,8 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 Write `until_age_years` as the age on the day of the test. The Netherlands'
 "fewer than seven years at the test" is `7`. A law that switches at the test
 on the Nth anniversary, which may be done a little early, is `N-1`:
-Luxembourg's second test is `5`. Don't do that on a guess: Spain stays `10`
+Luxembourg's second test is `5`, and Portugal's yearly tests from the eighth
+anniversary are `7`. Don't do that on a guess: Spain stays `10`
 because its decree doesn't say which day counts.
 
 Examples:
@@ -93,8 +94,9 @@ Examples:
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
 A recorded test starts the next cycle on the test date. Where the law carries
-an early test over to the old due date (NL, ES, LU), the reminder can come up
-to the lead window early.
+an early test over to the old due date (NL, ES, LU) or keeps fixed
+anniversaries (PT), the reminder can come early, and each early test pulls it
+a bit further forward.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

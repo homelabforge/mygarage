@@ -53,6 +53,21 @@ def test_no_profile_offers_two_presets_for_the_same_fuel():
         assert len(keys) == len(set(keys)), profile_id
 
 
+def test_no_age_limit_is_a_multiple_of_four():
+    """A 29 February car tested on a leap-year 28 February reads a year younger
+    than the walk says, which only matters if a limit sits on a multiple of 4
+    (see `theoretical_due_dates`)."""
+    for profile_id in svc.available_profile_ids():
+        profile = svc.load_profile(profile_id)
+        assert profile is not None
+        if profile.inspection is None:
+            continue
+        for schedule in profile.inspection.schedules:
+            for step in schedule.steps:
+                if step.until_age_years is not None:
+                    assert step.until_age_years % 4, (profile_id, step)
+
+
 def test_extends_replaces_sections_and_concatenates_sources():
     eu = svc.load_profile("EU")
     fr = svc.load_profile("FR")

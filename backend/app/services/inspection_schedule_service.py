@@ -222,8 +222,8 @@ def plan_cycle(
     2. An inspection is on record: the next one is due the cycle length (at
        the vehicle's age at that inspection) after it. We count from the test
        date, but NL, ES and LU carry an early test over to the old due date
-       and PT keeps fixed anniversaries, so there the reminder can land up to
-       the lead window early.
+       and PT keeps fixed anniversaries, so there the reminder can come early,
+       and each early test pulls it a bit further forward.
     3. Nothing on record: the theoretical cadence from the first registration.
        The reminder counts from the last theoretical due date (the owner is
        assumed to have passed it) and is due on the next one; before the first

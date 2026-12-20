@@ -20,13 +20,13 @@
           { "every_years": 1, "until_age_years": 30 },
           { "every_years": 2 }
         ],
-        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK (behalve taxi's en bussen)."
+        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg, taxi's en bussen volgen een eigen schema dat de app niet berekent."
       },
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
         "fuel_types": ["diesel", "propane_lpg"],
         "steps": [{ "first_after_years": 3 }, { "every_years": 1, "until_age_years": 30 }, { "every_years": 2 }],
-        "note": "Diesel en LPG: eerste APK drie jaar na de eerste toelating, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK (behalve taxi's en bussen)."
+        "note": "Diesel en LPG: eerste APK drie jaar na de eerste toelating, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg, taxi's en bussen volgen een eigen schema dat de app niet berekent."
       }
     ]
   },

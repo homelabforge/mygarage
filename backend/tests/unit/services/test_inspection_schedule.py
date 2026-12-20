@@ -13,6 +13,7 @@ from datetime import date
 
 import pytest
 
+from app.schemas.country_profile import InspectionSchedule, InspectionStep
 from app.services.country_profile_service import load_profile
 from app.services.inspection_schedule_service import (
     age_in_years,
@@ -103,6 +104,24 @@ class TestAgeAndSteps:
 
 @pytest.mark.unit
 class TestTheoreticalDueDates:
+    def test_a_leap_day_walk_counts_ages_not_dates(self):
+        # A made-up limit on a multiple of 4: 2024-02-28 is the car's 8th
+        # birthday in the walk even though the date says it's still 7.
+        schedule = InspectionSchedule(
+            vehicle_types=["Car"],
+            steps=[
+                InspectionStep(first_after_years=4),
+                InspectionStep(every_years=2, until_age_years=8),
+                InspectionStep(every_years=1),
+            ],
+        )
+        assert theoretical_due_dates(schedule, date(2016, 2, 29), date(2024, 12, 31)) == [
+            date(2020, 2, 29),
+            date(2022, 2, 28),
+            date(2024, 2, 28),
+            date(2025, 2, 28),
+        ]
+
     @pytest.mark.parametrize(
         "country,fuel,first,until,expected",
         [
