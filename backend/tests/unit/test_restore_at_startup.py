@@ -19,6 +19,7 @@ from starlette.testclient import TestClient
 from app import main as app_main
 from app.config import settings
 from app.routes import backup as backup_routes
+from app.services import audit_logger, auth_sessions, settings_init
 
 MEDIA = ("photos", "documents", "attachments")
 PRERESTORE = "mygarage-full-safety-prerestore-2026-10-02-120000.tar.gz"
@@ -102,6 +103,7 @@ def test_a_staged_restore_is_in_place_before_init_db(
             conn.close()
         seen["photos"] = sorted(p.name for p in (data_dir / "photos").iterdir())
         seen["staged"] = (data_dir / ".restore-pending").exists()
+        seen["post_restore"] = (data_dir / ".restore-postprocess").exists()
         seen["safety"] = sorted(p.name for p in backups.glob("*.tar.gz"))
         raise _StopStartupError
 
@@ -115,6 +117,7 @@ def test_a_staged_restore_is_in_place_before_init_db(
         "rows": [("restored",)],
         "photos": ["new.jpg"],
         "staged": False,
+        "post_restore": True,
         "safety": [PRERESTORE],
     }
 
@@ -173,3 +176,62 @@ def test_a_staged_database_with_no_staging_in_the_data_folder_waits(
     assert (tmp_path / "garage.db.restore-pending").exists()
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("MYGARAGE_DATA_DIR" in message for message in errors), errors
+
+
+def test_a_post_restore_marker_purges_restored_sessions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The restore marker drives the auth purge after init_db, whatever the source."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    marker = data_dir / ".restore-postprocess"
+    marker.write_text(json.dumps({"source_backup": "mygarage-full-restored.tar.gz"}))
+    monkeypatch.setattr(settings, "data_dir", data_dir)
+    for name in MEDIA:
+        monkeypatch.setattr(settings, f"{name}_dir", data_dir / name)
+
+    calls: dict[str, object] = {}
+
+    class _Ctx:
+        async def __aenter__(self) -> object:
+            return object()
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+    class _BackupService:
+        def apply_pending_restore(self) -> None:
+            return None
+
+    async def _init_db() -> None:
+        return None
+
+    async def _revoke(_db: object) -> int:
+        calls["revocated"] = True
+        return 3
+
+    async def _log_event(_db: object, **kwargs: object) -> None:
+        calls["action"] = kwargs.get("action")
+        calls["details"] = kwargs.get("details")
+
+    async def _stop(_db: object) -> None:
+        raise _StopStartupError
+
+    monkeypatch.setattr(app_main, "init_db", _init_db)
+    monkeypatch.setattr(app_main, "get_db_context", lambda: _Ctx())
+    monkeypatch.setattr(backup_routes, "get_backup_service", lambda: _BackupService())
+    monkeypatch.setattr(auth_sessions, "revoke_all_auth_sessions", _revoke)
+    monkeypatch.setattr(audit_logger.AuditLogger, "log_event", _log_event)
+    monkeypatch.setattr(settings_init, "initialize_default_settings", _stop)
+
+    with pytest.raises(_StopStartupError):
+        with TestClient(app_main.app):
+            pass
+
+    assert calls["revocated"] is True
+    assert calls["action"] == "full_restore_applied"
+    assert calls["details"] == {
+        "source_backup": "mygarage-full-restored.tar.gz",
+        "sessions_revoked": 3,
+    }
+    assert not marker.exists()

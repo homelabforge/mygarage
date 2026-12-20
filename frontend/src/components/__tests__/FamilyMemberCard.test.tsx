@@ -188,7 +188,7 @@ describe('FamilyMemberCard disable and delete', () => {
     expect(screen.queryByTitle('familyCard.disableUser')).not.toBeInTheDocument()
   })
 
-  // One tap would lock you out mid-session. Edit User still lets you do it on purpose.
+  // One tap would lock you out mid-session. Manage your own account security instead.
   it.each(['local', 'oidc'] as const)('offers no disable on your own card (%s)', (authMethod) => {
     renderActions(user({ auth_method: authMethod, is_admin: true }), { currentUserId: 7 })
     expect(screen.queryByTitle('familyCard.disableUser')).not.toBeInTheDocument()
@@ -212,6 +212,12 @@ describe('FamilyMemberCard disable and delete', () => {
   it('offers a password reset to a local user', () => {
     renderActions(user({ auth_method: 'local' }))
     expect(screen.getByTitle('familyCard.resetPassword')).toBeInTheDocument()
+  })
+
+  it('offers no password reset on your own card', () => {
+    const me = user({ auth_method: 'local' })
+    renderActions(me, { currentUserId: me.id })
+    expect(screen.queryByTitle('familyCard.resetPassword')).not.toBeInTheDocument()
   })
 
   // The backend refuses a password reset for SSO users, so the card doesn't offer one.

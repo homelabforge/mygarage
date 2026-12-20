@@ -28,6 +28,7 @@ from app.models import (
     Vehicle,
     WarrantyRecord,
 )
+from app.services.auth_sessions import purge_expired_auth_state
 from app.services.notifications.dispatcher import NotificationDispatcher
 from app.services.settings_service import SettingsService
 from app.tasks.livelink_tasks import (
@@ -75,6 +76,19 @@ async def reset_daily_limits() -> None:
                 logger.info("Reset daily usage for provider: %s", provider)
             except Exception as e:
                 logger.error("Failed to reset usage for %s: %s", provider, str(e))
+
+
+async def cleanup_expired_auth_state() -> None:
+    """Delete expired auth sessions/challenges and their CSRF rows."""
+    async with AsyncSessionLocal() as db:
+        try:
+            removed = await purge_expired_auth_state(db)
+            await db.commit()
+            if removed:
+                logger.info("Purged %s expired authentication sessions", removed)
+        except Exception as exc:  # noqa: BLE001 - one scheduled task must not stop the rest
+            await db.rollback()
+            logger.error("Failed to purge expired authentication sessions: %s", exc)
 
 
 async def reset_monthly_limits() -> None:
@@ -834,6 +848,15 @@ def start_scheduler() -> None:
         hour=0,
         minute=0,
         id="reset_daily_limits",
+        replace_existing=True,
+    )
+
+    scheduler.add_job(
+        cleanup_expired_auth_state,
+        "cron",
+        hour=3,
+        minute=15,
+        id="cleanup_expired_auth_state",
         replace_existing=True,
     )
 

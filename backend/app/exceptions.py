@@ -97,3 +97,16 @@ class OIDCLoginRefusedError(Exception):
         self.username = username
         self.details = details
         super().__init__(message)
+
+
+class OIDCLinkTwoFactorRequiredError(Exception):
+    """The matched account has a confirmed local factor; linking needs its code.
+
+    Raised after the account's password was verified. Nothing has been linked
+    and the pending link token is still live, so the page can ask for a TOTP or
+    recovery code and retry.
+    """
+
+    def __init__(self, username: str):
+        self.username = username
+        super().__init__(f"Two-factor verification is required to link {username}")

@@ -19,13 +19,12 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.models.vehicle_transfer import VehicleTransfer  # noqa: F401
+from tests.auth_helpers import session_headers
 
 
 @pytest_asyncio.fixture
 async def family_admin(db_session) -> dict:
     """Create or get an admin user for family tests."""
-    from app.services.auth import create_access_token
-
     result = await db_session.execute(select(User).where(User.username == "family_admin"))
     user = result.scalar_one_or_none()
 
@@ -43,19 +42,17 @@ async def family_admin(db_session) -> dict:
         await db_session.commit()
         await db_session.refresh(user)
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
+    headers = await session_headers(db_session, user)
     return {
         "id": user.id,
         "username": user.username,
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headers": headers,
     }
 
 
 @pytest_asyncio.fixture
 async def family_member(db_session) -> dict:
     """Create or get a family member user."""
-    from app.services.auth import create_access_token
-
     result = await db_session.execute(select(User).where(User.username == "family_member"))
     user = result.scalar_one_or_none()
 
@@ -75,11 +72,11 @@ async def family_member(db_session) -> dict:
         await db_session.commit()
         await db_session.refresh(user)
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
+    headers = await session_headers(db_session, user)
     return {
         "id": user.id,
         "username": user.username,
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headers": headers,
     }
 
 

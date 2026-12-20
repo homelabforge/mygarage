@@ -9,6 +9,65 @@
     "backupRestore": "Backup & Restore",
     "sections": "Settings sections"
   },
+  "accountSecurity": {
+    "title": "Account security",
+    "description": "Change your password and email, manage two-factor authentication, and sign out other sessions.",
+    "open": "Open account security",
+    "emailTitle": "Account email",
+    "emailLabel": "Email address",
+    "updateEmail": "Update email",
+    "emailUpdated": "Email updated. Other sessions were signed out.",
+    "currentPassword": "Current password",
+    "codeLabel": "Authentication code",
+    "twoFactorTitle": "Two-factor authentication",
+    "enabled": "Two-factor authentication is enabled.",
+    "disabled": "Two-factor authentication was disabled.",
+    "required": "Required",
+    "requiredHint": "Your administrator requires two-factor authentication, so it cannot be disabled here.",
+    "recoveryRemaining": "Recovery codes left: {{count}}",
+    "recoveryCodesTitle": "Save your recovery codes",
+    "recoveryCodesHint": "These codes are shown only once. Each works once if you lose access to your authenticator app.",
+    "copy": "Copy",
+    "done": "Done",
+    "loading": "Loading account security...",
+    "localPasswordRequired": "Two-factor authentication needs a local password. This account only signs in through single sign-on.",
+    "setupPrompt": "Scan this QR code with an authenticator app, then enter the code it shows.",
+    "qrTitle": "QR code for your authenticator app",
+    "manualSecret": "Can't scan? Enter this key in your app:",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "enable": "Enable two-factor authentication",
+    "disable": "Disable two-factor authentication",
+    "regenerate": "Replace recovery codes",
+    "notEnabled": "Two-factor authentication is not enabled.",
+    "requiredNotEnabled": "Your administrator requires two-factor authentication. Set it up to continue.",
+    "codesReplaced": "New recovery codes were generated.",
+    "sessionsTitle": "Browser sessions",
+    "signOutOthers": "Sign out other sessions",
+    "sessionsRevoked": "Signed out {{count}} other session(s).",
+    "actions": {
+      "updateEmail": "update the email",
+      "setup": "start two-factor setup",
+      "confirm": "confirm two-factor authentication",
+      "disable": "disable two-factor authentication",
+      "regenerate": "replace recovery codes",
+      "signOutOthers": "sign out other sessions"
+    }
+  },
+  "twoFactorPolicy": {
+    "title": "Two-factor authentication policy",
+    "description": "Choose who must use an authenticator app when signing in with a local password.",
+    "label": "Requirement",
+    "options": {
+      "off": "Optional for everyone",
+      "admins": "Required for administrators",
+      "all": "Required for all local accounts"
+    },
+    "hint": "Applies to local password sign-ins. Single sign-on accounts follow their identity provider's policy. Turning a requirement on immediately signs out affected sessions that have not finished two-factor authentication.",
+    "confirm": "Change the two-factor requirement? Affected users may be signed out immediately and asked to set up an authenticator app on their next sign-in.",
+    "saved": "Two-factor policy updated.",
+    "saveFailed": "Could not update the two-factor policy."
+  },
   "systemConfig": {
     "title": "System Configuration",
     "description": "Configure core system settings like the timezone and garage sections.",
@@ -186,10 +245,6 @@
     "autoArchiveSaved": "Auto-archive setting saved",
     "autoArchiveError": "Failed to save auto-archive setting",
     "autoArchiveInvalid": "Enter a whole number of days, 0 or more"
-  },
-  "secretKey": {
-    "label": "Secret Key:",
-    "description": "Automatically generated and stored at {{path}}, or set via the MYGARAGE_SECRET_KEY environment variable. The key persists across application restarts."
   },
   "secretsStatus": {
     "title": "Some secret settings can't be read",

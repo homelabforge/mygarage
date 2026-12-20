@@ -57,6 +57,15 @@ vi.mock('@/components/modals/OIDCModal', () => ({
   },
 }))
 vi.mock('@/components/modals/FamilyManagementModal', () => ({ default: () => null }))
+const localAuthModal = vi.hoisted(() => ({
+  props: null as Record<string, unknown> | null,
+}))
+vi.mock('@/components/modals/LocalAuthModal', () => ({
+  default: (props: Record<string, unknown>) => {
+    localAuthModal.props = props
+    return null
+  },
+}))
 
 import api from '@/services/api'
 import { toast } from 'sonner'
@@ -235,6 +244,25 @@ describe('SettingsSystemTab: a save sends only what changed', () => {
     expect(mockedApi.post).not.toHaveBeenCalled()
     expect(mockedApi.put).not.toHaveBeenCalled()
   })
+
+  it('changes the two-factor policy only after confirming', async () => {
+    mockSettings([
+      { key: 'auth_mode', value: 'local' },
+      { key: 'two_factor_policy', value: 'off' },
+    ])
+    renderTab()
+    const select = (await screen.findByLabelText('twoFactorPolicy.label')) as HTMLSelectElement
+    await waitFor(() => expect(select).toBeEnabled())
+
+    fireEvent.change(select, { target: { value: 'admins' } })
+    await answerConfirm('confirm')
+
+    await waitFor(() =>
+      expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', {
+        settings: { two_factor_policy: 'admins' },
+      }),
+    )
+  })
 })
 
 describe('SettingsSystemTab: the local-auth card reads has_users', () => {
@@ -326,7 +354,7 @@ describe('SettingsSystemTab: switching the mode', () => {
     expect(mockedApi.put.mock.calls[0][1]).not.toHaveProperty('client_secret_unreadable')
   })
 
-  it('away from SSO: saves the mode first, then turns OIDC off', async () => {
+  it('away from SSO: saves the mode and lets the server turn OIDC off in that save', async () => {
     serveSettings('oidc')
     renderTab()
     fireEvent.click(await screen.findByRole('button', { name: /auth\.local/ }))
@@ -334,13 +362,10 @@ describe('SettingsSystemTab: switching the mode', () => {
     await answerConfirm('confirm')
 
     await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(1))
-    expect(mockedApi.post.mock.invocationCallOrder[0]).toBeLessThan(
-      mockedApi.put.mock.invocationCallOrder[0],
-    )
-    expect(mockedApi.put).toHaveBeenCalledWith(
-      '/auth/oidc/config/admin',
-      expect.objectContaining({ enabled: false }),
-    )
+    expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', {
+      settings: { auth_mode: 'local' },
+    })
+    expect(mockedApi.put).not.toHaveBeenCalled()
   })
 
   it('a cancelled confirm writes nothing', async () => {
@@ -391,6 +416,22 @@ describe('SettingsSystemTab: switching the mode', () => {
     await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(1))
     expect(await screen.findByRole('button', { name: /auth\.local/ })).toHaveTextContent('auth.current')
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('auth.switchFailed'))
+  })
+
+  it('a refused mode write: shows the server reason instead of the generic failure', async () => {
+    const reason = 'No active admin account has a password'
+    mockedApi.post.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { detail: reason } },
+    })
+    serveSettings('oidc')
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: /auth\.local/ }))
+    await clickWhenEnabled('auth.switchToLocal')
+    await answerConfirm('confirm')
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason))
+    expect(toast.error).not.toHaveBeenCalledWith('auth.switchFailed')
   })
 
   it('the mode landed but turning OIDC off failed: shows the new mode and says SSO is still on', async () => {
@@ -767,5 +808,28 @@ describe('SettingsSystemTab: auto-archive days', () => {
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', { settings: { auto_archive_inactive_days: '90' } }),
     )
+  })
+})
+
+describe('SettingsSystemTab: self-service account security', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localAuthModal.props = null
+  })
+
+  it('offers a signed-in person the account security dialog', async () => {
+    serveSettings('local')
+    renderTab()
+
+    await waitFor(() => expect(screen.getByText('auth.localTitle')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'accountSecurity.open' }))
+
+    expect(localAuthModal.props).toMatchObject({
+      isOpen: true,
+      selfService: true,
+      title: 'accountSecurity.title',
+      userCount: 0,
+      users: [],
+    })
   })
 })

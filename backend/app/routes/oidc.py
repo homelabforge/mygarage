@@ -8,7 +8,6 @@ Provides endpoints for OIDC/OpenID Connect authentication flow:
 """
 
 import logging
-from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -24,26 +23,39 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.constants.oidc import SSO_ACCOUNT_DISABLED, SSOError
 from app.database import get_db
-from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError, SSRFProtectionError
+from app.exceptions import (
+    OIDCLinkTwoFactorRequiredError,
+    OIDCLoginRefusedError,
+    PendingLinkRequiredError,
+    SSRFProtectionError,
+)
 from app.models.audit_log import USER_AGENT_MAX_LENGTH, AuditLog
 from app.models.user import User
 from app.services import oidc as oidc_service
-from app.services.auth import create_access_token, get_current_admin_user
+from app.services.auth import get_current_admin_user
+from app.services.auth_sessions import issue_authenticated_session
 from app.services.auth_settings import (
     AuthSettingsConflictError,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    revoke_sso_sessions_if_needed,
 )
-from app.services.hashed_tokens import issue_csrf_token
 from app.services.oidc.config import (
     OIDC_CLIENT_SECRET_KEY,
     checked_redirect_uri,
     effective_oidc_value,
 )
 from app.services.settings_service import SettingsService, parse_bool, reenter_message
+from app.services.two_factor import (
+    TwoFactorError,
+    TwoFactorLocked,
+    TwoFactorNotEnabled,
+    TwoFactorUnavailable,
+)
+from app.utils.auth_cookies import set_session_cookie
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
-from app.utils.request_scheme import get_cookie_secure, get_external_base_url
+from app.utils.request_scheme import get_external_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +245,7 @@ class LinkOIDCAccountRequest(BaseModel):
 
     token: str
     password: str
+    two_factor_code: str | None = Field(default=None, max_length=64)
 
 
 @router.get("/config", response_model=OIDCConfigResponse)
@@ -313,6 +326,7 @@ async def get_oidc_admin_config(
 
 @router.put("/config/admin")
 async def put_oidc_admin_config(
+    request: Request,
     payload: OIDCAdminConfig,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -359,6 +373,7 @@ async def put_oidc_admin_config(
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
 
+    before_config = await oidc_service.get_oidc_config(db)
     await oidc_service.write_oidc_config(
         db,
         {
@@ -375,7 +390,25 @@ async def put_oidc_admin_config(
             "full_name_claim": payload.full_name_claim.strip(),
             **redirect_update,
         },
+        commit=False,
     )
+    # The admin saving this keeps their session, so a typo can still be fixed.
+    acting = getattr(request.state, "auth_session", None)
+    await revoke_sso_sessions_if_needed(
+        db,
+        {
+            "oidc_enabled": before_config.get("enabled"),
+            "oidc_issuer_url": before_config.get("issuer_url"),
+            "oidc_client_id": before_config.get("client_id"),
+        },
+        {
+            "oidc_enabled": enabled,
+            "oidc_issuer_url": issuer_url,
+            "oidc_client_id": client_id,
+        },
+        except_session_id=acting.id if acting is not None else None,
+    )
+    await db.commit()
 
     logger.info(
         "OIDC admin configuration updated by user %s",
@@ -584,15 +617,9 @@ async def oidc_callback(
         await _audit_login_refused(db, request, SSO_ACCOUNT_DISABLED, user.username)
         return _to_login(request, SSOError.ACCOUNT_DISABLED)
 
-    csrf_token_value = await issue_csrf_token(db, user.id)
+    issued = await issue_authenticated_session(db, user, auth_method="oidc")
     await db.commit()
-
-    # Create MyGarage JWT token for the user with explicit expiration
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    jwt_token = create_access_token(
-        data={"sub": str(user.id), "username": user.username},
-        expires_delta=access_token_expires,
-    )
+    csrf_token_value = issued.csrf_token
 
     logger.info("OIDC login successful for user: %s", sanitize_for_log(user.username))
 
@@ -603,14 +630,7 @@ async def oidc_callback(
     redirect_url = f"{frontend_url}/auth/oidc/success#csrf_token={csrf_token_value}"
 
     redirect_response = RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
-    redirect_response.set_cookie(
-        key=settings.jwt_cookie_name,
-        value=jwt_token,
-        httponly=settings.jwt_cookie_httponly,
-        secure=get_cookie_secure(request),
-        samesite=settings.jwt_cookie_samesite,
-        max_age=settings.jwt_cookie_max_age,
-    )
+    set_session_cookie(redirect_response, request, issued.token, auth_method="oidc")
 
     return redirect_response
 
@@ -738,6 +758,8 @@ async def link_oidc_account(
     Raises:
         HTTPException: 401 if token invalid/expired or password wrong
         HTTPException: 403 if user account is disabled
+        HTTPException: 429 when the factor is temporarily locked
+        HTTPException: 503 when the factor can't be verified for a server-side reason
     """
     # Validate and consume pending link token. A link writes its own audit row.
     ip_address, user_agent = _request_origin(request)
@@ -746,13 +768,42 @@ async def link_oidc_account(
             db,
             link_request.token,
             link_request.password,
+            two_factor_code=link_request.two_factor_code,
             ip_address=ip_address,
             user_agent=user_agent,
         )
+    except OIDCLinkTwoFactorRequiredError:
+        # The password was right, but the account has a confirmed local factor.
+        # The pending token stays live for the code step.
+        return {"requires_two_factor": True}
     except OIDCLoginRefusedError as e:
         # A disabled target, refused before its password was checked
         await _audit_login_refused(db, request, e.message, e.username, details=e.details)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message)
+    except TwoFactorLocked as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Try again later.",
+            headers={"Retry-After": "900"},
+        ) from exc
+    except TwoFactorUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Two-factor verification is temporarily unavailable. "
+                "Use a recovery code or contact an administrator."
+            ),
+        ) from exc
+    except TwoFactorNotEnabled as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Two-factor authentication is not enabled",
+        ) from exc
+    except TwoFactorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Two-factor authentication failed",
+        ) from exc
 
     if user is None:
         # Failed - create audit log
@@ -781,27 +832,14 @@ async def link_oidc_account(
         await _audit_login_refused(db, request, SSO_ACCOUNT_DISABLED, user.username)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SSO_ACCOUNT_DISABLED)
 
-    csrf_token_value = await issue_csrf_token(db, user.id)
+    issued = await issue_authenticated_session(db, user, auth_method="oidc")
     await db.commit()
-
-    # Create JWT token for the user
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    jwt_token = create_access_token(
-        data={"sub": str(user.id), "username": user.username},
-        expires_delta=access_token_expires,
-    )
+    csrf_token_value = issued.csrf_token
 
     logger.info("OIDC account linked successfully for user: %s", sanitize_for_log(user.username))
 
     # Set httpOnly cookie
-    response.set_cookie(
-        key=settings.jwt_cookie_name,
-        value=jwt_token,
-        httponly=settings.jwt_cookie_httponly,
-        secure=get_cookie_secure(request),
-        samesite=settings.jwt_cookie_samesite,
-        max_age=settings.jwt_cookie_max_age,
-    )
+    set_session_cookie(response, request, issued.token, auth_method="oidc")
 
     # Return CSRF token and redirect URL
     return {

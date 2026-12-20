@@ -30,9 +30,15 @@ vi.mock('react-i18next', () => {
 // Bypass AuthProvider by mocking the hook directly. Hoisted so a test can
 // make the sign-in fail.
 const loginMock = vi.hoisted(() => vi.fn())
+const verifyLoginCodeMock = vi.hoisted(() => vi.fn())
+const beginRequiredEnrollmentMock = vi.hoisted(() => vi.fn())
+const confirmRequiredEnrollmentMock = vi.hoisted(() => vi.fn())
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({
     login: loginMock,
+    verifyLoginCode: verifyLoginCodeMock,
+    beginRequiredEnrollment: beginRequiredEnrollmentMock,
+    confirmRequiredEnrollment: confirmRequiredEnrollmentMock,
     user: null,
   }),
 }))
@@ -79,7 +85,19 @@ let originalFetch: typeof globalThis.fetch
 
 beforeEach(() => {
   originalFetch = globalThis.fetch
-  loginMock.mockReset().mockResolvedValue({ id: 1, username: 'test' })
+  loginMock.mockReset().mockResolvedValue({
+    status: 'authenticated',
+    user: { id: 1, username: 'test' },
+  })
+  verifyLoginCodeMock.mockReset().mockResolvedValue({ id: 1, username: 'test' })
+  beginRequiredEnrollmentMock.mockReset().mockResolvedValue({
+    secret: 'SECRET',
+    otpauthUri: 'otpauth://totp/MyGarage:test',
+  })
+  confirmRequiredEnrollmentMock.mockReset().mockResolvedValue({
+    user: { id: 1, username: 'test' },
+    recoveryCodes: ['AAAA-BBBB-CCCC-DDDD'],
+  })
 })
 
 afterEach(() => {
@@ -647,5 +665,52 @@ describe('Login Page: a login filled in by a password manager', () => {
     await settle()
 
     expect(loginMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('Login Page: second-factor sign-in', () => {
+  const usernamePlaceholder = /^loginPage\.usernamePlaceholder$/
+  const passwordPlaceholder = /^loginPage\.passwordPlaceholder$/
+
+  async function submitPassword(): Promise<void> {
+    const user = userEvent.setup()
+    await user.type(await screen.findByPlaceholderText(usernamePlaceholder), 'jamey')
+    await user.type(screen.getByPlaceholderText(passwordPlaceholder), 'hunter22')
+    await user.click(screen.getByRole('button', { name: 'login.submit' }))
+  }
+
+  it('asks for a TOTP or recovery code and sends it to the verifier', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    render(<Login />)
+    await submitPassword()
+
+    const code = await screen.findByLabelText('login.twoFactor.codeLabel')
+    expect(screen.getByText('login.twoFactor.prompt')).toBeInTheDocument()
+    fireEvent.change(code, { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'login.twoFactor.verify' }))
+
+    await waitFor(() => expect(verifyLoginCodeMock).toHaveBeenCalledWith('123456'))
+  })
+
+  it('shows the enrollment QR and recovery codes before continuing', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'enrollment_required' })
+    render(<Login />)
+    await submitPassword()
+
+    await waitFor(() => expect(beginRequiredEnrollmentMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('SECRET')).toBeInTheDocument()
+    expect(screen.getByTitle('login.twoFactor.qrTitle')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('login.twoFactor.codeLabel'), {
+      target: { value: '654321' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'login.twoFactor.confirmEnrollment' }))
+
+    await waitFor(() =>
+      expect(confirmRequiredEnrollmentMock).toHaveBeenCalledWith('654321'),
+    )
+    expect(await screen.findByText('AAAA-BBBB-CCCC-DDDD')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'login.twoFactor.continue' })).toBeInTheDocument()
   })
 })

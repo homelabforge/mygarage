@@ -1,22 +1,20 @@
 """
 Unit tests for authentication service.
 
-Tests password hashing, JWT token generation, and token verification.
+Tests password hashing and the server-side session tokens that replaced JWTs.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
-from joserfc import jwt
-from joserfc.errors import JoseError
-from joserfc.jwk import OctKey
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
-from app.services.auth import (
-    create_access_token,
-    hash_password,
-    verify_password,
-)
+from app.models.user import User
+from app.services import auth
+from app.services.auth import hash_password, verify_password
+from app.services.auth_sessions import create_auth_session, resolve_auth_session
+from app.services.hashed_tokens import hash_token
+from app.utils.datetime_utils import utc_now
 
 
 @pytest.mark.unit
@@ -85,125 +83,72 @@ class TestPasswordHashing:
         assert verify_password("testpassword123", bcrypt_hash) is False
 
 
+async def _user(db_session: AsyncSession, test_user: dict[str, object]) -> User:
+    user = await db_session.get(User, test_user["id"])
+    assert user is not None
+    return user
+
+
 @pytest.mark.unit
 @pytest.mark.auth
-class TestJWTTokens:
-    """Test JWT token creation and validation."""
+class TestSessionTokens:
+    """Server-side sessions replace signed JWTs."""
 
-    def test_create_access_token_basic(self):
-        """Test creating a basic JWT access token."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
+    def test_create_access_token_is_gone(self):
+        """The bearer-token helper was removed with JWT auth."""
+        assert not hasattr(auth, "create_access_token")
 
-        assert isinstance(token, str)
-        assert len(token) > 0
-        assert token.count(".") == 2  # JWT has 3 parts separated by dots
+    async def test_create_auth_session_returns_an_opaque_token_and_stores_a_digest(
+        self, db_session: AsyncSession, test_user: dict[str, object]
+    ) -> None:
+        user = await _user(db_session, test_user)
 
-    def test_create_access_token_with_expiration(self):
-        """Test creating token with custom expiration."""
-        data = {"sub": "123", "username": "testuser"}
-        expires_delta = timedelta(minutes=30)
-        token = create_access_token(data, expires_delta=expires_delta)
+        issued = await create_auth_session(db_session, user)
+        await db_session.commit()
 
-        # Decode token to verify expiration
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-        exp_timestamp = payload["exp"]
+        assert issued.token
+        assert "." not in issued.token
+        assert issued.session.token_hash == hash_token(issued.token)
+        assert issued.session.token_hash != issued.token
+        assert issued.session.user_id == user.id
+        assert issued.session.auth_method == "local"
+        assert issued.session.two_factor_verified is False
 
-        # Expiration should be approximately 30 minutes from now
-        expected_exp = datetime.now(UTC) + expires_delta
-        actual_exp = datetime.fromtimestamp(exp_timestamp, tz=UTC)
+    async def test_resolve_accepts_a_live_token_and_rejects_an_unknown_one(
+        self, db_session: AsyncSession, test_user: dict[str, object]
+    ) -> None:
+        user = await _user(db_session, test_user)
+        issued = await create_auth_session(db_session, user)
+        await db_session.commit()
 
-        # Allow 5 second tolerance for test execution time
-        assert abs((actual_exp - expected_exp).total_seconds()) < 5
+        live = await resolve_auth_session(db_session, issued.token)
+        assert live is not None
+        assert live.id == issued.session.id
+        assert await resolve_auth_session(db_session, "not-a-session") is None
 
-    def test_create_access_token_default_expiration(self):
-        """Test creating token uses default expiration from settings."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
+    async def test_resolve_rejects_an_idle_expired_session(
+        self, db_session: AsyncSession, test_user: dict[str, object]
+    ) -> None:
+        user = await _user(db_session, test_user)
+        issued = await create_auth_session(db_session, user)
+        await db_session.commit()
 
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-        exp_timestamp = payload["exp"]
+        now = utc_now()
+        issued.session.last_seen_at = now - timedelta(days=31)
+        await db_session.commit()
 
-        # Should use default from settings
-        expected_exp = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
-        actual_exp = datetime.fromtimestamp(exp_timestamp, tz=UTC)
+        assert await resolve_auth_session(db_session, issued.token, now=now) is None
 
-        # Allow 5 second tolerance
-        assert abs((actual_exp - expected_exp).total_seconds()) < 5
+    async def test_resolve_rejects_a_session_past_its_absolute_limit(
+        self, db_session: AsyncSession, test_user: dict[str, object]
+    ) -> None:
+        user = await _user(db_session, test_user)
+        issued = await create_auth_session(db_session, user)
+        await db_session.commit()
 
-    def test_create_access_token_includes_iat(self):
-        """Test that token includes 'issued at' (iat) timestamp."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
+        now = utc_now()
+        issued.session.created_at = now - timedelta(days=91)
+        issued.session.last_seen_at = now - timedelta(minutes=1)
+        await db_session.commit()
 
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-        assert "iat" in payload
-        assert "exp" in payload
-
-        # IAT should be before EXP
-        assert payload["iat"] < payload["exp"]
-
-    def test_create_access_token_preserves_data(self):
-        """Test that token preserves the provided data."""
-        data = {
-            "sub": "123",
-            "username": "testuser",
-            "email": "test@example.com",
-        }
-        token = create_access_token(data)
-
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-        assert payload["sub"] == "123"
-        assert payload["username"] == "testuser"
-        assert payload["email"] == "test@example.com"
-
-    def test_decode_token_valid(self):
-        """Test decoding a valid token."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
-
-        # Decode token
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-
-        assert payload["sub"] == "123"
-        assert payload["username"] == "testuser"
-        assert "exp" in payload
-        assert "iat" in payload
-
-    def test_decode_token_invalid_signature(self):
-        """Test that tokens with invalid signatures raise an error."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
-
-        # Try to decode with wrong secret key
-        with pytest.raises(JoseError):
-            jwt.decode(token, OctKey.import_key("wrong-secret-key"))
-
-    def test_decode_token_tampered(self):
-        """Test that tampered tokens raise an error."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
-
-        # Tamper with the token by modifying a character
-        tampered_token = token[:-5] + "XXXXX"
-
-        with pytest.raises(JoseError):
-            jwt.decode(tampered_token, OctKey.import_key(settings.secret_key))
-
-    def test_create_access_token_empty_data(self):
-        """Test creating token with minimal data."""
-        data = {"sub": "123"}
-        token = create_access_token(data)
-
-        payload = jwt.decode(token, OctKey.import_key(settings.secret_key)).claims
-        assert payload["sub"] == "123"
-        assert "exp" in payload
-        assert "iat" in payload
-
-    def test_token_format_is_string(self):
-        """Test that token is returned as string, not bytes."""
-        data = {"sub": "123", "username": "testuser"}
-        token = create_access_token(data)
-
-        assert isinstance(token, str)
-        assert not isinstance(token, bytes)
+        assert await resolve_auth_session(db_session, issued.token, now=now) is None

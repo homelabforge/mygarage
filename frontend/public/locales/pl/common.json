@@ -43,6 +43,22 @@
     "oidcSignIn": "Zaloguj się przez {{provider}}",
     "continueWithPassword": "Lub kontynuuj z hasłem",
     "signInAction": "zalogować się",
+    "twoFactor": {
+      "title": "Uwierzytelnianie dwuskładnikowe",
+      "prompt": "Wprowadź kod z aplikacji uwierzytelniającej lub jeden z kodów odzyskiwania.",
+      "codeLabel": "Kod uwierzytelniający",
+      "verify": "Zweryfikuj",
+      "startOver": "Użyj innego konta",
+      "enrollmentTitle": "Skonfiguruj uwierzytelnianie dwuskładnikowe",
+      "enrollmentPrompt": "Twój administrator wymaga uwierzytelniania dwuskładnikowego. Zeskanuj ten kod QR aplikacją uwierzytelniającą, a następnie wpisz wyświetlony kod.",
+      "qrTitle": "Kod QR dla Twojej aplikacji uwierzytelniającej",
+      "manualSecret": "Nie możesz zeskanować? Wpisz ten klucz w aplikacji:",
+      "confirmEnrollment": "Potwierdź i zaloguj się",
+      "recoveryTitle": "Zapisz kody odzyskiwania",
+      "recoveryPrompt": "Te kody są wyświetlane tylko raz. Każdy działa jednokrotnie, jeśli utracisz dostęp do aplikacji uwierzytelniającej.",
+      "continue": "Przejdź do MyGarage",
+      "copy": "Kopiuj"
+    },
     "ssoError": {
       "account_disabled": "Konto użytkownika jest wyłączone",
       "email_linked_elsewhere": "Ten adres e-mail należy do konta powiązanego z innym sposobem logowania. Poproś administratora o zezwolenie na ponowne powiązanie SSO dla tego konta.",
@@ -486,6 +502,15 @@
   },
   "offlineBanner": {
     "message": "Jesteś offline. Wyświetlane dane mogą pochodzić z ostatniej zapisanej sesji."
+  },
+  "pageOffline": {
+    "title": "Ta strona jest niedostępna offline",
+    "description": "Nie jest jeszcze zapisana na tym urządzeniu, więc potrzebuje połączenia. Otworzy się sama, gdy wrócisz do internetu.",
+    "home": "Przejdź do panelu",
+    "map": "Mapa wymaga połączenia.",
+    "preferences": "Twoje preferencje wymagają połączenia.",
+    "reload": "Odśwież",
+    "backOnline": "Jesteś ponownie online."
   },
   "leafletMap": {
     "yourLocation": "Twoja lokalizacja"

@@ -6,7 +6,6 @@ months. Where it was writable they wrote into the real `/data`. Point the code
 at a tmp dir instead.
 """
 
-import os
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parents[1]
@@ -28,9 +27,10 @@ def test_no_test_module_probes_the_data_dir() -> None:
     assert hits == []
 
 
-def test_the_jwt_key_comes_from_the_env_not_a_data_file() -> None:
-    # Unset, importing app.config writes /data/secret.key wherever /data is writable.
-    from app.config import settings
+def test_auth_sessions_need_no_jwt_signing_key_setting() -> None:
+    """Browser auth is session-backed, so config no longer generates a signing key."""
+    from app.config import Settings, settings
 
-    assert os.environ.get("MYGARAGE_SECRET_KEY")
-    assert settings.secret_key == os.environ["MYGARAGE_SECRET_KEY"]
+    assert "secret_key" not in Settings.model_fields
+    assert not hasattr(settings, "secret_key")
+    assert settings.session_cookie_name

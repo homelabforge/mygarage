@@ -6,12 +6,10 @@ import re
 import tomllib
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-
-from app.utils.secret_key import KEY_FILE_NAME, get_or_create_secret_key
 
 
 def get_version() -> str:
@@ -243,58 +241,19 @@ class Settings(BaseSettings):
         "application/pdf",
     }
 
-    # JWT Authentication
-    # In the data directory, so `MYGARAGE_DATA_DIR` moves the key with the
-    # rest of the data (B2-6). `data_dir` is declared above, so it's validated.
-    secret_key: str = Field(
-        default_factory=lambda data: get_or_create_secret_key(data["data_dir"] / KEY_FILE_NAME)
-    )
-    algorithm: str = "HS256"
-    access_token_expire_minutes: int = 120  # 2 hours
+    # Server-side browser sessions. A session may be idle for this long and
+    # never outlives the absolute limit. Both apply to existing sessions as
+    # soon as they change. SSO sessions have a shorter hard cap in auth_sessions.
+    session_cookie_name: str = "mygarage_session"
+    session_idle_timeout_minutes: int = Field(default=30 * 24 * 60, gt=0)
+    session_absolute_timeout_days: int = Field(default=90, gt=0)
 
-    # JWT Cookie Settings (Security Enhancement v2.10.0)
-    jwt_cookie_name: str = "mygarage_token"
-    jwt_cookie_httponly: bool = True
-    jwt_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
-
-    @field_validator("jwt_cookie_samesite", mode="before")
-    @classmethod
-    def _lowercase_samesite(cls, v: object) -> object:
-        """Accept any case, so an existing ``Lax`` keeps working.
-
-        Starlette asserts this value inside set_cookie, so without the Literal a
-        typo only showed up as a 500 on the first login.
-        """
-        if isinstance(v, str):
-            return v.strip().lower()
-        return v
-
-    @property
-    def jwt_cookie_max_age(self) -> int:
-        """Cookie max-age in seconds, derived from token expiry."""
-        return self.access_token_expire_minutes * 60
-
-    @property
-    def jwt_cookie_secure(self) -> bool:
-        """Auto-detect JWT cookie secure flag based on environment.
-
-        Security defaults:
-        - Production (debug=False): Secure=True (HTTPS only)
-        - Development (debug=True): Secure=False (HTTP allowed)
-        - Explicit override: Set JWT_COOKIE_SECURE env var
-
-        This prevents session token exposure over unencrypted connections
-        in production while allowing local development over HTTP.
-        """
-        env_value = os.getenv("JWT_COOKIE_SECURE", "auto").lower()
-
-        if env_value in ("true", "1", "yes"):
-            return True
-        elif env_value in ("false", "0", "no"):
-            return False
-        else:  # auto mode
-            # Secure by default in production, insecure in debug mode
-            return not self.debug
+    @model_validator(mode="after")
+    def _check_session_timeouts(self) -> Self:
+        """An idle allowance past the hard maximum would be misleading."""
+        if self.session_idle_timeout_minutes > self.session_absolute_timeout_days * 24 * 60:
+            raise ValueError("session idle timeout cannot exceed session absolute timeout")
+        return self
 
     # Security Settings
     cors_origins: list[str] = [

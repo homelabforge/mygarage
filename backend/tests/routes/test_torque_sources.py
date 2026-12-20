@@ -15,7 +15,7 @@ Covers:
 
 Fixtures: ``client`` / ``db_session`` from tests/conftest.py (base conftest).
 Non-admin users are created locally (mirrors test_trips_read.py /
-test_torque_ingest.py) so JWT auth actually enforces vehicle-access
+test_torque_ingest.py) so session auth actually enforces vehicle-access
 permissions -- the base conftest's ``test_user`` is an admin, which bypasses
 the checks these tests exist to prove.
 """
@@ -34,7 +34,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.models.vehicle_telemetry import VehicleTelemetry
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 # LiveLink's master switch gates the ingest pipeline and SD backfill, and it is
 # off by default. Explicit, not inherited from whatever an earlier test left in
@@ -45,9 +45,8 @@ pytestmark = pytest.mark.usefixtures("livelink_enabled")
 _SEQ = itertools.count()
 
 
-def _headers(user: User) -> dict[str, str]:
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers(db_session: AsyncSession, user: User) -> dict[str, str]:
+    return await session_headers(db_session, user)
 
 
 async def _make_owned_vehicle(db_session: AsyncSession) -> tuple[str, dict[str, str]]:
@@ -73,7 +72,7 @@ async def _make_owned_vehicle(db_session: AsyncSession) -> tuple[str, dict[str, 
     db_session.add(vehicle)
     await db_session.commit()
 
-    return vin, _headers(owner)
+    return vin, await _headers(db_session, owner)
 
 
 async def _make_vehicle_with_write_share(
@@ -116,7 +115,7 @@ async def _make_vehicle_with_write_share(
     )
     await db_session.commit()
 
-    return vin, _headers(owner), _headers(writer)
+    return vin, await _headers(db_session, owner), await _headers(db_session, writer)
 
 
 @pytest.mark.asyncio

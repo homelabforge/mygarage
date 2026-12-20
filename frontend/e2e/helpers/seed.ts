@@ -8,10 +8,10 @@
 // parameter (`apiBase`) and the subpath project drives its seed through the
 // prefix-stripping proxy (`http://127.0.0.1:3001/mygarage/api`).
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type APIRequestContext, type Page, expect } from '@playwright/test'
+import { type APIRequestContext, type APIResponse, type Page, expect } from '@playwright/test'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** A real PNG so the backend's Pillow thumbnail step succeeds on upload. */
@@ -24,6 +24,18 @@ export const ADMIN = {
   full_name: 'E2E Test Admin',
 }
 
+export const SESSION_COOKIE_NAME = 'mygarage_session'
+
+/** The session cookie a successful login set, before the browser stores it. */
+export function sessionCookieFromLoginResponse(response: APIResponse): string {
+  for (const header of response.headersArray()) {
+    if (header.name.toLowerCase() !== 'set-cookie') continue
+    const match = header.value.match(new RegExp(`^${SESSION_COOKIE_NAME}=([^;]+)`))
+    if (match) return match[1]
+  }
+  throw new Error('Login response did not set the session cookie')
+}
+
 /**
  * A real admin session, for a spec that has to drive the API directly.
  *
@@ -34,7 +46,7 @@ export const ADMIN = {
 export interface AdminSession {
   /** Cookie + CSRF headers to attach to an API call. */
   headers: Record<string, string>
-  accessToken: string
+  sessionToken: string
   csrfToken: string
 }
 
@@ -42,15 +54,12 @@ export interface AdminSession {
  * Recover the session `seedAndAuthenticate` already established, WITHOUT
  * logging in again.
  *
- * ★ `/api/auth/login` IS RATE LIMITED TO FIVE ATTEMPTS A MINUTE PER IP
- * (`rate_limit_auth`), and the whole suite runs from one address in well under
- * a minute. `auth.spec.ts` spends two of those on purpose (a good login and a
- * bad one) and the setup project spends a third, so a spec that logs in for its
- * own setup passes when run alone and 429s in the full suite. That failure
- * arrives as "Login failed: 429" from a helper, which reads as a broken helper
- * rather than as a budget.
+ * `/api/auth/login` is rate limited in production (`rate_limit_auth`), and the
+ * whole suite runs from one address. The e2e harness raises that budget so one
+ * mode-switch re-authentication cannot exhaust it, but a spec that logs in for
+ * its own setup still competes for the same budget and makes order matter.
  *
- * The cookie in `storageState` is a bearer token that is still valid, and
+ * The session cookie in `storageState` is still valid, and
  * `GET /auth/csrf-token` mints a fresh CSRF token from it with no limiter
  * attached. So a spec needing API credentials takes them from the session that
  * already exists rather than making a new one.
@@ -68,11 +77,11 @@ export async function adminSessionFromStorageState(
   const state = JSON.parse(readFileSync(authFile, 'utf8')) as {
     cookies?: { name: string; value: string }[]
   }
-  const cookie = (state.cookies ?? []).find((entry) => entry.name === 'mygarage_token')
+  const cookie = (state.cookies ?? []).find((entry) => entry.name === SESSION_COOKIE_NAME)
   if (cookie === undefined) {
-    throw new Error(`No mygarage_token cookie in ${authFile}; did the setup project run?`)
+    throw new Error(`No ${SESSION_COOKIE_NAME} cookie in ${authFile}; did the setup project run?`)
   }
-  const cookieHeader = `mygarage_token=${cookie.value}`
+  const cookieHeader = `${SESSION_COOKIE_NAME}=${cookie.value}`
 
   const csrfResp = await request.get(`${apiBase}/auth/csrf-token`, {
     headers: { Cookie: cookieHeader },
@@ -85,16 +94,51 @@ export async function adminSessionFromStorageState(
 
   return {
     headers: { Cookie: cookieHeader, 'X-CSRF-Token': csrfToken ?? '' },
-    accessToken: cookie.value,
+    sessionToken: cookie.value,
     csrfToken: csrfToken ?? '',
   }
 }
 
 /**
+ * Log in again and replace the session cookie the setup project stored.
+ *
+ * A mode switch revokes every browser session server-side, including the one
+ * this suite was borrowing. The specs that sort after such a switch still read
+ * this file for their context, so the replacement has to land there.
+ *
+ * @param request Any Playwright request context.
+ * @param apiBase Absolute API root, e.g. `http://localhost:8686/api`.
+ * @param authFile The storageState file to update in place.
+ * @returns The new session, with the headers an API call needs.
+ */
+export async function reauthenticateStoredAdmin(
+  request: APIRequestContext,
+  apiBase: string,
+  authFile: string,
+): Promise<AdminSession> {
+  const session = await loginAsAdmin(request, apiBase)
+  const state = JSON.parse(readFileSync(authFile, 'utf8')) as {
+    cookies?: { name: string; value: string; expires?: number }[]
+  }
+  const cookie = (state.cookies ?? []).find((entry) => entry.name === SESSION_COOKIE_NAME)
+  if (cookie === undefined) {
+    throw new Error(`No ${SESSION_COOKIE_NAME} cookie in ${authFile}; cannot update the session`)
+  }
+  cookie.value = session.sessionToken
+  // The server keeps the real 180-day absolute limit; this only keeps the
+  // Playwright cookie jar in step with the new cookie's lifetime.
+  cookie.expires = Math.floor(Date.now() / 1000) + 180 * 24 * 60 * 60
+  writeFileSync(authFile, JSON.stringify(state, null, 2))
+  return session
+}
+
+/**
  * Log the seeded admin in over the API.
  *
- * Spends one of the five-per-minute auth attempts, so it is deliberately NOT
- * exported: `adminSessionFromStorageState` is what a spec should use.
+ * Spends an auth attempt, so it is deliberately not exported: specs should use
+ * `adminSessionFromStorageState`, and only a test that deliberately revoked
+ * the stored session (an auth-mode switch or the logout path) uses
+ * `reauthenticateStoredAdmin`.
  *
  * @param request Any Playwright request context.
  * @param apiBase Absolute API root, e.g. `http://localhost:8686/api`.
@@ -109,12 +153,13 @@ async function loginAsAdmin(
   })
   expect(loginResp.ok(), `Login failed: ${loginResp.status()}`).toBeTruthy()
   const loginData = await loginResp.json()
+  const sessionToken = sessionCookieFromLoginResponse(loginResp)
   return {
     headers: {
-      Cookie: `mygarage_token=${loginData.access_token}`,
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}`,
       'X-CSRF-Token': loginData.csrf_token,
     },
-    accessToken: loginData.access_token,
+    sessionToken,
     csrfToken: loginData.csrf_token,
   }
 }
@@ -146,7 +191,7 @@ export interface SeedOptions {
 
 /**
  * Register the first (admin) user, enable local auth, seed the test vehicle,
- * optionally seed media/fuel, set the JWT cookie, and persist storage state.
+ * optionally seed media/fuel, set the session cookie, and persist storage state.
  * Idempotent so the suite can be re-run against a warm DB.
  */
 export async function seedAndAuthenticate(
@@ -167,16 +212,36 @@ export async function seedAndAuthenticate(
   })
   expect([201, 403]).toContain(regResp.status())
 
-  // Step 2: Login for JWT + CSRF token.
-  const session = await loginAsAdmin(request, apiBase)
-  const authHeaders = session.headers
+  // Step 2: Make sign-in local. While auth is off there is no session whose
+  // mode change could revoke; doing it before the login avoids being signed
+  // out by our own mode switch. A DB left in SSO mode needs the signed-in
+  // path and a fresh login after the switch.
+  const publicSettings = await (await request.get(`${apiBase}/settings/public`)).json()
+  const modeSetting = (publicSettings.settings as { key: string; value: string }[]).find(
+    (setting) => setting.key === 'auth_mode',
+  )
+  const mode = modeSetting?.value ?? 'none'
+  if (mode === 'none') {
+    const setLocal = await request.put(`${apiBase}/settings/auth_mode`, {
+      data: { value: 'local' },
+    })
+    expect(setLocal.ok(), `Set auth_mode failed: ${setLocal.status()}`).toBeTruthy()
+  }
 
-  // Step 3: Enable local auth mode (fresh DB defaults to "none").
-  const authModeResp = await request.put(`${apiBase}/settings/auth_mode`, {
-    data: { value: 'local' },
-    headers: authHeaders,
-  })
-  expect(authModeResp.ok(), `Set auth_mode failed: ${authModeResp.status()}`).toBeTruthy()
+  // Step 3: Login for the session cookie + CSRF token.
+  let session = await loginAsAdmin(request, apiBase)
+  let authHeaders = session.headers
+
+  if (mode === 'oidc') {
+    const setLocal = await request.put(`${apiBase}/settings/auth_mode`, {
+      data: { value: 'local' },
+      headers: authHeaders,
+    })
+    expect(setLocal.ok(), `Set auth_mode failed: ${setLocal.status()}`).toBeTruthy()
+    // The mode switch revokes every existing browser session by design.
+    session = await loginAsAdmin(request, apiBase)
+    authHeaders = session.headers
+  }
 
   // Step 4: Seed the test vehicle (idempotent).
   const vehicleResp = await request.post(`${apiBase}/vehicles`, {
@@ -202,12 +267,12 @@ export async function seedAndAuthenticate(
     await seedFuelRecord(request, apiBase, authHeaders)
   }
 
-  // Step 5: Set the JWT cookie on the browser context (path '/' works under a
+  // Step 5: Set the session cookie on the browser context (path '/' works under a
   // prefix — the proxy strips it before the cookie is ever sent upstream).
   await page.context().addCookies([
     {
-      name: 'mygarage_token',
-      value: session.accessToken,
+      name: SESSION_COOKIE_NAME,
+      value: session.sessionToken,
       domain: cookieDomain,
       path: '/',
       httpOnly: true,

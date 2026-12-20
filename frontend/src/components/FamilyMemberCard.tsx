@@ -167,8 +167,9 @@ export default function FamilyMemberCard({
   // Permission matrix
   const canToggleDashboard = showActions && !isInactive && membersLoaded && !!onToggleDashboard
   const canEdit = showActions && !!onEdit
-  const canResetPassword = showActions && !isOidc && !isInactive && !!onResetPassword
-  // Not on your own card: one tap would lock you out. Edit User still can.
+  const canResetPassword = showActions && !isOidc && !isInactive && !isSelf && !!onResetPassword
+  // Not on your own card: one tap would lock you out. Manage your own password
+  // from Account security settings instead.
   const canToggleActive = showActions && !isLastAdmin && !isSelf && !!onToggleActive
   const canDeleteUser = showActions && !isSelf && !!onDelete
   // Offered to active SSO users, since a disabled one is refused before the

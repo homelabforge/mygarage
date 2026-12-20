@@ -19,11 +19,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
 from app.services import restore_staging
+from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
+    disable_sso_for_non_sso_mode,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    revoke_sso_sessions_if_needed,
 )
 from app.services.oidc.tokens import MASKED_SECRET_PLACEHOLDER
 from app.services.setting_rules import (
@@ -34,6 +38,7 @@ from app.services.setting_rules import (
 from app.services.setting_switches import stored_switch_value
 from app.services.settings_secrets import PlaintextSecretsRemain, plaintext_secret_keys
 from app.services.settings_service import SettingsService
+from app.services.two_factor import enforce_two_factor_policy, get_two_factor_policy
 from app.utils.backup_names import backup_stamp
 from app.utils.datetime_utils import utc_from_timestamp
 from app.utils.household_time import EFFECTIVE_TIMEZONE_KEY
@@ -58,9 +63,36 @@ RESTORE_SSO_REFUSED_DETAIL = (
     "This backup would leave sign-in set to SSO with SSO off or missing its issuer URL "
     "or client ID, so nothing was restored."
 )
+RESTORE_LOCAL_REFUSED_DETAIL = (
+    "This backup would switch sign-in to local, but no active admin account has a "
+    "password, so nobody could sign in. Nothing was restored."
+)
 
 #: What the restore did with one secret setting from the file.
 type _SecretRestore = Literal["restored", "placeholder", "skipped"]
+
+_SSO_CONFIG_KEYS = ("oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+
+#: Browser auth state that must never survive a database restore. A SQLite
+#: restore is applied by MyGarage itself and purges these after the swap; a
+#: PostgreSQL restore runs `pg_restore` outside the app, so the dump leaves
+#: their rows out instead. The tables are still created (empty) by the schema.
+_PG_EPHEMERAL_AUTH_TABLES = (
+    "auth_sessions",
+    "auth_challenges",
+    "csrf_tokens",
+    "oidc_states",
+    "oidc_pending_links",
+)
+
+
+async def _sso_config_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored SSO configuration, as the settings routes read it."""
+    values: dict[str, str | None] = {}
+    for key in _SSO_CONFIG_KEYS:
+        row = await SettingsService.get(db, key)
+        values[key] = row.value if row is not None else None
+    return values
 
 
 def _settings_backup_rows(settings: list[Setting]) -> list[dict[str, Any]]:
@@ -182,6 +214,9 @@ class BackupService:
     def _pg_dump(self, output_path: Path) -> None:
         """Run pg_dump to create a PostgreSQL database dump.
 
+        Row data for browser auth state (sessions, challenges, CSRF and OIDC
+        flows) is excluded: those rows are not restorable credentials.
+
         Args:
             output_path: Path to write the dump file
 
@@ -206,6 +241,11 @@ class BackupService:
                     "--format=custom",
                     "-f",
                     str(output_path),
+                    *(
+                        argument
+                        for table in _PG_EPHEMERAL_AUTH_TABLES
+                        for argument in ("--exclude-table-data", table)
+                    ),
                 ],
                 env=env,
                 check=True,
@@ -391,10 +431,11 @@ class BackupService:
         logger.info("Creating full backup: %s", filename)
 
         # An allowlist: the database and the three media folders, nothing else from the
-        # data directory. That keeps both key files out on purpose (D4.2a, F-8):
-        # `settings.key` would make every secret in the archive readable to whoever holds
-        # it, and `secret.key` would let them forge sessions. A same-host restore needs
-        # neither; a new host needs `settings.key` copied over, or the secrets re-entered.
+        # data directory. That keeps the settings encryption key out on purpose (D4.2a,
+        # F-8): `settings.key` would make every secret in the archive readable to whoever
+        # holds it, including the encrypted TOTP secrets. A same-host restore needs
+        # nothing else; a new host needs `settings.key` copied over, or the secrets
+        # re-entered and local 2FA reset.
         # "x" for the same reason as the settings backup: never overwrite one.
         with tarfile.open(backup_path, "x:gz") as tar:
             if self.is_sqlite:
@@ -449,7 +490,11 @@ class BackupService:
         }
 
     async def restore_settings_backup(
-        self, filename: str, db: AsyncSession, create_safety: bool = True
+        self,
+        filename: str,
+        db: AsyncSession,
+        create_safety: bool = True,
+        keep_session_id: int | None = None,
     ) -> dict[str, Any]:
         """Restore settings from a backup file.
 
@@ -457,6 +502,8 @@ class BackupService:
             filename: Name of backup file to restore
             db: Database session
             create_safety: Whether to create a safety backup first
+            keep_session_id: The acting admin's session, kept when the restore
+                changes the SSO provider (an auth-mode change still ends it)
 
         Returns:
             Details about restore operation. `skipped_secret_keys` lists the
@@ -469,11 +516,12 @@ class BackupService:
 
         Takes the sign-in settings lock before its first read, so `db` must not be
         inside a transaction. When the file touched a sign-in key and the result
-        would be SSO mode without usable SSO, it rolls back, deletes the safety
+        would be SSO mode without usable SSO, or a switch to local mode with no
+        active admin who has a password, it rolls back, deletes the safety
         backup it wrote, and raises.
 
         Raises:
-            AuthSettingsConflictError: The restore would leave SSO mode unusable.
+            AuthSettingsConflictError: The restore would leave nobody able to sign in.
             PlaintextSecretsRemain: A secret row is still plaintext. Raised before
                 the safety backup, after rolling back to let go of the lock.
         """
@@ -533,6 +581,14 @@ class BackupService:
         restored_count = 0
         skipped_secret_keys: list[str] = []
         touched_sign_in = False
+        touched_auth_mode = False
+        touched_policy = False
+        old_auth_mode_row = await SettingsService.get(db, "auth_mode")
+        old_auth_mode = (
+            (old_auth_mode_row.value if old_auth_mode_row is not None else None) or "local"
+        ).lower()
+        old_sso = await _sso_config_values(db)
+        old_policy = await get_two_factor_policy(db)
         for setting_data in backup_data["settings"]:
             try:
                 key = setting_data.get("key")
@@ -616,6 +672,8 @@ class BackupService:
                 )
                 restored_count += 1
                 touched_sign_in = touched_sign_in or key in AUTH_KEYS
+                touched_auth_mode = touched_auth_mode or key == "auth_mode"
+                touched_policy = touched_policy or key == "two_factor_policy"
 
             except Exception as e:
                 logger.error("Error restoring setting %s: %s", setting_data.get("key"), e)
@@ -625,8 +683,11 @@ class BackupService:
         # state still restores a file that leaves those alone (F1-1).
         if touched_sign_in:
             await db.flush()
+            refused_detail = RESTORE_SSO_REFUSED_DETAIL
             try:
                 await ensure_sso_mode_usable(db, {})
+                refused_detail = RESTORE_LOCAL_REFUSED_DETAIL
+                await ensure_local_mode_usable(db, {}, old_mode=old_auth_mode)
             except AuthSettingsConflictError as exc:
                 await db.rollback()
                 # Nothing changed, so the safety copy is a stray (R12).
@@ -640,10 +701,34 @@ class BackupService:
                             unlink_error,
                         )
                 logger.warning(
-                    "Refused settings restore from %s: it would leave SSO mode unusable",
+                    "Refused settings restore from %s: %s",
                     sanitize_for_log(filename),
+                    exc.detail,
                 )
-                raise AuthSettingsConflictError(RESTORE_SSO_REFUSED_DETAIL) from exc
+                raise AuthSettingsConflictError(refused_detail) from exc
+
+        auth_mode_changed = False
+        policy_changed = False
+        sessions_revoked = 0
+        new_sso = await _sso_config_values(db)
+        if touched_auth_mode:
+            new_auth_mode_row = await SettingsService.get(db, "auth_mode")
+            new_auth_mode = (
+                (new_auth_mode_row.value if new_auth_mode_row is not None else None) or "local"
+            ).lower()
+            auth_mode_changed = new_auth_mode != old_auth_mode
+            if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_auth_mode):
+                new_sso["oidc_enabled"] = "false"
+            if auth_mode_changed:
+                sessions_revoked += await revoke_all_auth_sessions(db)
+        if touched_policy:
+            new_policy = await get_two_factor_policy(db)
+            policy_changed = new_policy != old_policy
+            if policy_changed:
+                sessions_revoked += await enforce_two_factor_policy(db, new_policy)
+        sessions_revoked += await revoke_sso_sessions_if_needed(
+            db, old_sso, new_sso, except_session_id=keep_session_id
+        )
 
         await db.commit()
 
@@ -661,6 +746,9 @@ class BackupService:
             "safety_backup": safety_filename,
             "source_backup": filename,
             "skipped_secret_keys": sorted(skipped_secret_keys),
+            "auth_mode_changed": auth_mode_changed,
+            "two_factor_policy_changed": policy_changed,
+            "sessions_revoked": sessions_revoked,
         }
 
     @staticmethod

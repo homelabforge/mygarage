@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.fuel import FuelRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -53,13 +53,13 @@ async def _make_user(db: AsyncSession, currency_code: str, *, is_admin: bool) ->
 
 
 async def _anomaly_messages(
-    client: AsyncClient, vin: str, user_id: int, username: str
+    client: AsyncClient, db_session: AsyncSession, vin: str, user_id: int, username: str
 ) -> list[str]:
     """The anomaly messages one user reads for `vin`; exactly the spike month."""
-    token = create_access_token(data={"sub": str(user_id), "username": username})
-    response = await client.get(
-        f"/api/analytics/vehicles/{vin}", headers={"Authorization": f"Bearer {token}"}
-    )
+    user = await db_session.get(User, user_id)
+    assert user is not None
+    headers = await session_headers(db_session, user)
+    response = await client.get(f"/api/analytics/vehicles/{vin}", headers=headers)
     assert response.status_code == 200, response.text
     anomalies = response.json()["cost_analysis"]["anomalies"]
     assert [a["month"] for a in anomalies] == ["2025-07"]
@@ -92,8 +92,8 @@ async def test_a_forint_user_reads_forints_not_dollars(
             )
         await db_session.commit()
 
-        (usd,) = await _anomaly_messages(client, vin, admin_id, admin_name)
-        (huf,) = await _anomaly_messages(client, vin, owner_id, owner_name)
+        (usd,) = await _anomaly_messages(client, db_session, vin, admin_id, admin_name)
+        (huf,) = await _anomaly_messages(client, db_session, vin, owner_id, owner_name)
 
         assert "$" not in usd
         assert "was 80000.00 USD," in usd

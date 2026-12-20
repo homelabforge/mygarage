@@ -37,8 +37,8 @@ from app.models.settings import Setting
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.services.auth import create_access_token
 from app.utils.default_unit_prefs import DEFAULT_UNIT_PREFS_KEY
+from tests.auth_helpers import session_headers
 
 # Pre-computed argon2id hash for "testpassword123", copied from
 # tests/conftest.py: hashing here would need threads these containers
@@ -75,10 +75,9 @@ def _pdf_text(pdf_bytes: bytes) -> str:
         return " ".join("".join(page.get_text() for page in doc).split())  # pyright: ignore[reportArgumentType, reportCallIssue]  # get_text() with no option returns str
 
 
-def _headers_for(user: User) -> dict[str, str]:
-    """Bearer headers for `user`, matching conftest's `auth_headers`."""
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: User) -> dict[str, str]:
+    """Session headers for `user`, matching conftest's `auth_headers`."""
+    return await session_headers(db_session, user)
 
 
 async def _make_user(
@@ -190,7 +189,7 @@ class TestPdfRoutesUseTheCallersUnits:
 
             response = await client.get(
                 f"/api/vehicles/{_VIN}/reports/service-history-pdf",
-                headers=_headers_for(owner),
+                headers=await _headers_for(db_session, owner),
             )
 
             assert response.status_code == 200
@@ -213,7 +212,7 @@ class TestPdfRoutesUseTheCallersUnits:
 
             response = await client.get(
                 f"/api/vehicles/{_VIN}/reports/service-history-pdf",
-                headers=_headers_for(owner),
+                headers=await _headers_for(db_session, owner),
             )
 
             assert response.status_code == 200
@@ -240,7 +239,7 @@ class TestPdfRoutesUseTheCallersUnits:
 
             response = await client.get(
                 f"/api/vehicles/{_VIN}/reports/sale-history-pdf",
-                headers=_headers_for(owner),
+                headers=await _headers_for(db_session, owner),
             )
 
             assert response.status_code == 200
@@ -281,7 +280,7 @@ class TestPdfRoutesUseTheCallersUnits:
 
             response = await client.get(
                 f"/api/vehicles/{_VIN}/reports/service-history-pdf",
-                headers=_headers_for(viewer),
+                headers=await _headers_for(db_session, viewer),
             )
 
             assert response.status_code == 200
@@ -343,7 +342,7 @@ class TestPdfRoutesUseTheCallersUnits:
 
             response = await client.get(
                 f"/api/analytics/vehicles/{_VIN}/export",
-                headers=_headers_for(owner),
+                headers=await _headers_for(db_session, owner),
             )
 
             assert response.status_code == 200

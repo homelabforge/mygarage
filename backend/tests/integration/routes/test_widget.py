@@ -476,7 +476,7 @@ class TestMileageReminderAgreesWithTheDashboard:
 
         from app.models.odometer import OdometerRecord
         from app.models.reminder import Reminder
-        from app.services.auth import create_access_token
+        from tests.auth_helpers import session_headers
 
         await set_auth_mode("local")
         plaintext = await _make_key(db_session, widget_owner)
@@ -495,10 +495,8 @@ class TestMileageReminderAgreesWithTheDashboard:
         )
         await db_session.commit()
 
-        token = create_access_token(
-            data={"sub": str(widget_owner.id), "username": widget_owner.username}
-        )
-        dashboard = await client.get("/api/dashboard", headers={"Authorization": f"Bearer {token}"})
+        headers = await session_headers(db_session, widget_owner)
+        dashboard = await client.get("/api/dashboard", headers=headers)
         assert dashboard.status_code == 200, dashboard.text
         card = next(c for c in dashboard.json()["vehicles"] if c["vin"] == v.vin)
         assert card["overdue_maintenance_count"] == 1

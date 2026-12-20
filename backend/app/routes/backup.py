@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import engine, get_db, is_sqlite, sqlite_database_path
 from app.models.user import User
+from app.services.audit_logger import AuditLogger
 from app.services.auth import get_current_admin_user
 from app.services.auth_settings import AuthSettingsConflictError
 from app.services.backup_service import BackupService
-from app.services.restore_staging import RestoreInProgressError
+from app.services.restore_staging import POST_RESTORE_NAME, RestoreInProgressError
 from app.services.settings_secrets import ensure_secrets_encrypted
 from app.utils.backup_names import backup_stamp
 from app.utils.datetime_utils import utc_from_timestamp
@@ -261,6 +262,7 @@ async def download_backup(
 
 @router.post("/restore/{filename}")
 async def restore_backup(
+    request: Request,
     filename: str,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -271,8 +273,8 @@ async def restore_backup(
     restarts. 503 while a secret setting is still stored as plaintext and can't be encrypted first,
     since the safety backup would copy it.
 
-    409 when a settings backup would leave sign-in set to SSO without usable SSO; nothing is
-    restored then.
+    409 when a settings backup would leave sign-in set to SSO without usable SSO, or would switch
+    it to local with no active admin who has a password; nothing is restored then.
 
     A settings restore that skipped secret keys (ciphertext no key in the keyring opens, or
     plaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names
@@ -302,7 +304,26 @@ async def restore_backup(
         # validate_filename lets only .json and .tar.gz through.
         if backup_path.name.endswith(".json"):
             # Settings backup (works on all backends)
-            details = await backup_service.restore_settings_backup(filename, db)
+            acting = getattr(request.state, "auth_session", None)
+            details = await backup_service.restore_settings_backup(
+                filename, db, keep_session_id=acting.id if acting is not None else None
+            )
+            await AuditLogger.log_event(
+                db,
+                action="settings_restore",
+                user=current_user,
+                resource_type="backup",
+                resource_id=filename,
+                details={
+                    "source_backup": filename,
+                    "restored_count": details["restored_count"],
+                    "skipped_secret_keys": details["skipped_secret_keys"],
+                    "auth_mode_changed": details["auth_mode_changed"],
+                    "two_factor_policy_changed": details["two_factor_policy_changed"],
+                    "sessions_revoked": details["sessions_revoked"],
+                },
+                request=request,
+            )
 
             response: dict[str, Any] = {
                 "success": True,
@@ -321,11 +342,26 @@ async def restore_backup(
                         "PostgreSQL restore is not supported via the API. "
                         "To restore, stop the application and run: "
                         "pg_restore --clean --if-exists --no-owner --no-privileges "
-                        "-d <dbname> mygarage.pgdump"
+                        "-d <dbname> mygarage.pgdump. New backups leave browser "
+                        "auth state out; if you restore an older dump, create the "
+                        f"empty file {settings.data_dir / POST_RESTORE_NAME} before "
+                        "starting MyGarage so restored sessions are purged."
                     ),
                 )
 
             details = await backup_service.restore_full_backup(filename, db)
+            await AuditLogger.log_event(
+                db,
+                action="full_restore_staged",
+                user=current_user,
+                resource_type="backup",
+                resource_id=filename,
+                details={
+                    "source_backup": filename,
+                    "safety_backup": details["safety_backup"],
+                },
+                request=request,
+            )
 
             return {
                 "success": True,

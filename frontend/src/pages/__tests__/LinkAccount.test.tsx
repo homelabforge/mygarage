@@ -142,3 +142,34 @@ describe('LinkAccount: the error banner is an alert', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong password')
   })
 })
+
+describe('LinkAccount: an account with two-factor authentication', () => {
+  it('asks for the code, keeps the password, and finishes the link', async () => {
+    arriveAt('/auth/link-account#token=pending-abc')
+    h.post
+      .mockResolvedValueOnce({ data: { requires_two_factor: true } })
+      .mockResolvedValueOnce({ data: { csrf_token: 'csrf-after-link' } })
+    render(<LinkAccount />)
+    const user = userEvent.setup()
+
+    await user.type(screen.getByLabelText(PASSWORD_LABEL), 'testpassword123')
+    const page = { ...window.location, href: window.location.href }
+    vi.stubGlobal('location', page)
+    await user.click(screen.getByRole('button', { name: 'oidc.linkAccount' }))
+
+    const code = await screen.findByLabelText('login.twoFactor.codeLabel')
+    expect(h.post).toHaveBeenCalledWith('/auth/oidc/link-account', {
+      token: 'pending-abc',
+      password: 'testpassword123',
+    })
+    await user.type(code, '123456')
+    await user.click(screen.getByRole('button', { name: 'login.twoFactor.verify' }))
+
+    await waitFor(() => expect(page.href).toBe('/'))
+    expect(h.post).toHaveBeenLastCalledWith('/auth/oidc/link-account', {
+      token: 'pending-abc',
+      password: 'testpassword123',
+      two_factor_code: '123456',
+    })
+  })
+})

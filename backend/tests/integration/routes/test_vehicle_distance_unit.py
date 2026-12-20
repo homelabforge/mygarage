@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -134,8 +134,7 @@ async def _metric_user(db: AsyncSession) -> tuple[User, dict[str, str]]:
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return user, {"Authorization": f"Bearer {token}"}
+    return user, await session_headers(db, user)
 
 
 async def _drop_user(db: AsyncSession, user_id: int) -> None:

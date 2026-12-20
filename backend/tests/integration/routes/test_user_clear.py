@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -44,9 +44,8 @@ async def fresh_user(db_session: AsyncSession):
     await db_session.commit()
 
 
-def _headers_for(user: User) -> dict[str, str]:
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return {"Authorization": f"Bearer {token}"}
+async def _headers_for(db_session: AsyncSession, user: User) -> dict[str, str]:
+    return await session_headers(db_session, user)
 
 
 async def _stored(db_session: AsyncSession, user_id: int) -> User:
@@ -170,13 +169,17 @@ class TestAdminUserUpdate:
 class TestSelfUpdate:
     @pytest.mark.parametrize("field", ["full_name", "accent_color", "theme"])
     async def test_null_clears(self, client: AsyncClient, db_session, fresh_user, field):
-        r = await client.put("/api/auth/me", json={field: None}, headers=_headers_for(fresh_user))
+        r = await client.put(
+            "/api/auth/me", json={field: None}, headers=await _headers_for(db_session, fresh_user)
+        )
         assert r.status_code == 200, r.text
         assert getattr(await _stored(db_session, fresh_user.id), field) is None
 
     async def test_omitted_fields_are_kept(self, client: AsyncClient, db_session, fresh_user):
         r = await client.put(
-            "/api/auth/me", json={"time_format": "24h"}, headers=_headers_for(fresh_user)
+            "/api/auth/me",
+            json={"time_format": "24h"},
+            headers=await _headers_for(db_session, fresh_user),
         )
         assert r.status_code == 200, r.text
         stored = await _stored(db_session, fresh_user.id)
@@ -197,14 +200,18 @@ class TestSelfUpdate:
             "dashboard_sort",
         ],
     )
-    async def test_null_on_a_required_field_is_a_422(self, client: AsyncClient, fresh_user, field):
-        r = await client.put("/api/auth/me", json={field: None}, headers=_headers_for(fresh_user))
+    async def test_null_on_a_required_field_is_a_422(
+        self, client: AsyncClient, db_session: AsyncSession, fresh_user, field
+    ):
+        r = await client.put(
+            "/api/auth/me", json={field: None}, headers=await _headers_for(db_session, fresh_user)
+        )
         assert r.status_code == 422, r.text
 
     async def test_date_format_is_saved_and_returned(
         self, client: AsyncClient, db_session, fresh_user
     ):
-        headers = _headers_for(fresh_user)
+        headers = await _headers_for(db_session, fresh_user)
         assert (await client.get("/api/auth/me", headers=headers)).json()["date_format"] == "mdy"
 
         r = await client.put("/api/auth/me", json={"date_format": "dmy"}, headers=headers)
@@ -214,9 +221,13 @@ class TestSelfUpdate:
         assert (await _stored(db_session, fresh_user.id)).date_format == "dmy"
 
     @pytest.mark.parametrize("value", ["ymd", "DMY", "24/10/2026", ""])
-    async def test_unknown_date_format_is_a_422(self, client: AsyncClient, fresh_user, value):
+    async def test_unknown_date_format_is_a_422(
+        self, client: AsyncClient, db_session: AsyncSession, fresh_user, value
+    ):
         r = await client.put(
-            "/api/auth/me", json={"date_format": value}, headers=_headers_for(fresh_user)
+            "/api/auth/me",
+            json={"date_format": value},
+            headers=await _headers_for(db_session, fresh_user),
         )
         assert r.status_code == 422, r.text
         # The pattern said no. Without the field, extra="forbid" 422s too.
@@ -225,7 +236,7 @@ class TestSelfUpdate:
     async def test_decimal_separator_is_saved_returned_and_cleared(
         self, client: AsyncClient, db_session, fresh_user
     ):
-        headers = _headers_for(fresh_user)
+        headers = await _headers_for(db_session, fresh_user)
         # Nobody has one until they pick it: null follows the language's mark.
         assert (await client.get("/api/auth/me", headers=headers)).json()[
             "decimal_separator"
@@ -246,9 +257,13 @@ class TestSelfUpdate:
         assert (await _stored(db_session, fresh_user.id)).decimal_separator is None
 
     @pytest.mark.parametrize("value", ["semicolon", "Comma", ",", ".", ""])
-    async def test_unknown_decimal_separator_is_a_422(self, client: AsyncClient, fresh_user, value):
+    async def test_unknown_decimal_separator_is_a_422(
+        self, client: AsyncClient, db_session: AsyncSession, fresh_user, value
+    ):
         r = await client.put(
-            "/api/auth/me", json={"decimal_separator": value}, headers=_headers_for(fresh_user)
+            "/api/auth/me",
+            json={"decimal_separator": value},
+            headers=await _headers_for(db_session, fresh_user),
         )
         assert r.status_code == 422, r.text
         assert "string_pattern_mismatch" in r.text, r.text

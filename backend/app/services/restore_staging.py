@@ -16,6 +16,8 @@ newer version if the image was updated before the restart:
     <data_dir>/.restore-pending/<folder>           photos, documents, attachments
     <data_dir>/.restore-pending/previous/<folder>  a live folder, set aside mid-swap
     <database file, resolved>.restore-pending      the staged database, one self-contained file
+    <data_dir>/.restore-postprocess                set before the swap; the app clears it after
+                                                   its post-restore authentication cleanup
     <data_dir>/.restore-pending.lock               never deleted
 
 Every change is on disk before the next step relies on it. A file's fsync doesn't persist its
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 STAGING_DIRNAME = ".restore-pending"
 MANIFEST_NAME = "manifest.json"
 APPLYING_NAME = "applying"
+POST_RESTORE_NAME = ".restore-postprocess"
 MANIFEST_FORMAT = 1
 MEDIA_DIRS = ("photos", "documents", "attachments")
 _PENDING_SUFFIX = ".restore-pending"
@@ -202,6 +205,21 @@ def pending_restore(data_dir: Path) -> dict[str, str | None] | None:
         "source_backup": source if isinstance(source, str) else None,
         "staged_at": staged_at if isinstance(staged_at, str) else None,
     }
+
+
+def post_restore_pending(data_dir: Path) -> dict[str, str | None] | None:
+    """The restore-applied cleanup that hasn't finished, or None."""
+    marker = data_dir / POST_RESTORE_NAME
+    if not marker.exists():
+        return None
+    data = _read_json(marker) or {}
+    source = data.get("source_backup")
+    return {"source_backup": source if isinstance(source, str) else None}
+
+
+def clear_post_restore(data_dir: Path) -> None:
+    """Forget an applied restore once the app's post-restore work has committed."""
+    _unlink(data_dir / POST_RESTORE_NAME)
 
 
 def discard_pending_restore(data_dir: Path, database_file: Path | None) -> bool:
@@ -463,6 +481,14 @@ def _swap_in(
             f"its pre-restore safety archive {shown} is missing from {backup_dir}",
             f"To finish it, put {shown} back and start MyGarage again. ",
         )
+    try:
+        _write_json(data_dir / POST_RESTORE_NAME, {"source_backup": source})
+    except OSError as exc:
+        raise _cannot_finish(
+            staging,
+            f"its post-restore cleanup marker couldn't be written ({exc})",
+            "Check the data directory and start MyGarage again. ",
+        ) from exc
     try:
         if staged_db.exists():
             # A stale WAL is replayed over whatever file sits beside it, so it goes first.

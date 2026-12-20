@@ -5,12 +5,19 @@ import { toast } from 'sonner'
 import api from '@/services/api'
 import { useLastWhile } from '@/hooks/useLastWhile'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
-import { Button, Drawer, Select } from '@/components/ui'
+import { Button, Drawer, Select, useConfirm } from '@/components/ui'
 import { makePasswordSchema } from '@/schemas/auth'
 import { RELATIONSHIP_PRESETS } from '@/types/family'
 import type { components } from '@/types/api.generated'
 
 type User = components['schemas']['UserResponse']
+
+interface TwoFactorState {
+  enabled: boolean
+  required: boolean
+  available: boolean
+  recovery_codes_remaining: number
+}
 
 interface AddEditUserModalProps {
   isOpen: boolean
@@ -23,11 +30,13 @@ interface AddEditUserModalProps {
 
 export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSave, currentUserId, activeAdminCount }: AddEditUserModalProps) {
   const { t } = useTranslation('forms')
+  const confirm = useConfirm()
   // Family nulls the user in the same render that closes this, so hang on to
   // whoever was showing. Otherwise the slide-out flashes a blank Add user form.
   const user = useLastWhile(userProp ?? null, isOpen)
   const isEditMode = !!user
   const isOidc = isEditMode && user?.auth_method === 'oidc'
+  const isSelf = isEditMode && user?.id === currentUserId
   // The last active admin can't be disabled, whoever it is, not only you.
   // The server refuses it too.
   const isLastActiveAdmin = !!user && user.is_admin && user.is_active && activeAdminCount === 1
@@ -49,6 +58,10 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [twoFactor, setTwoFactor] = useState<TwoFactorState | null>(null)
+  const [twoFactorResetting, setTwoFactorResetting] = useState(false)
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false)
+  const [twoFactorLoading, setTwoFactorLoading] = useState(false)
 
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. It is only read inside the submit handler — it is
@@ -85,7 +98,46 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
       })
     }
     setErrors({})
+    setTwoFactorOpen(false)
+    setTwoFactor(null)
   }, [user, isOpen])
+
+  // Loaded only when the admin opens this section, so editing a name or
+  // password doesn't pay for a request whose answer isn't on screen yet.
+  const loadTwoFactor = async () => {
+    if (!user) return
+    setTwoFactorOpen(true)
+    setTwoFactorLoading(true)
+    try {
+      const response = await api.get(`/auth/users/${user.id}/2fa`)
+      setTwoFactor(response.data)
+    } catch {
+      setTwoFactor(null)
+    } finally {
+      setTwoFactorLoading(false)
+    }
+  }
+
+  const resetTwoFactor = async () => {
+    if (!user) return
+    if (!(await confirm({
+      message: t('modal.resetTwoFactorConfirm', { username: user.username }),
+      confirmLabel: t('modal.resetTwoFactor'),
+      tone: 'danger',
+    }))) return
+    setTwoFactorResetting(true)
+    try {
+      await api.post(`/auth/users/${user.id}/2fa/reset`)
+      setTwoFactor((current) =>
+        current ? { ...current, enabled: false, recovery_codes_remaining: 0 } : current,
+      )
+      toast.success(t('modal.resetTwoFactorSuccess'))
+    } catch (err) {
+      toast.error(getActionErrorMessage(err, t('modal.resetTwoFactorAction')))
+    } finally {
+      setTwoFactorResetting(false)
+    }
+  }
 
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -224,9 +276,15 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
             type={isOidc ? 'text' : 'email'}
             value={formData.email}
             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            disabled={isSelf}
             required
             className="w-full px-3 py-2 bg-garage-bg border border-garage-border rounded-lg text-garage-text focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
           />
+          {isSelf && (
+            <p className="mt-1 text-xs text-garage-text-muted">
+              {t('settings:accountSecurity.title')}: {t('settings:accountSecurity.description')}
+            </p>
+          )}
         </div>
 
         {/* Full Name */}
@@ -244,8 +302,8 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
           {isOidc && <p className="text-xs text-garage-text-muted mt-1">{t('modal.managedByOidc')}</p>}
         </div>
 
-        {/* Password (hidden for OIDC users) */}
-        {!isOidc && (
+        {/* Password (hidden for OIDC users and for your own account) */}
+        {!isOidc && !isSelf && (
           <div>
             <label className="block text-sm font-medium text-garage-text mb-1.5">
               {t('modal.password')} {!isEditMode && <span className="text-danger">*</span>}
@@ -271,8 +329,8 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
           </div>
         )}
 
-        {/* Confirm Password (hidden for OIDC users) */}
-        {!isOidc && (!isEditMode || formData.password) && (
+        {/* Confirm Password (hidden for OIDC users and for your own account) */}
+        {!isOidc && !isSelf && (!isEditMode || formData.password) && (
           <div>
             <label className="block text-sm font-medium text-garage-text mb-1.5">
               {t('modal.confirmPassword')} <span className="text-danger">*</span>
@@ -370,6 +428,50 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
             <p className="mt-1 ml-7 text-xs text-warning">{t('modal.lastActiveAdminDisableWarning')}</p>
           )}
         </div>
+
+        {/* Local two-factor status (fetched only when opened) */}
+        {isEditMode && user && user.id !== currentUserId && (
+          <div>
+            <button
+              type="button"
+              onClick={() => void loadTwoFactor()}
+              disabled={twoFactorLoading || twoFactorResetting}
+              className="rounded-lg border border-garage-border px-3 py-2 text-sm text-garage-text hover:bg-garage-bg disabled:opacity-50"
+            >
+              {twoFactorLoading ? t('modal.twoFactorChecking') : t('modal.manageTwoFactor')}
+            </button>
+            {twoFactorOpen && !twoFactorLoading && (
+              twoFactor?.available ? (
+                <div className="mt-3">
+                  <div className="mb-1.5 text-sm font-medium text-garage-text">
+                    {t('modal.twoFactorStatusLabel')}
+                  </div>
+                  <p className="text-sm text-garage-text-muted">
+                    {twoFactor.enabled
+                      ? t('modal.twoFactorEnabled')
+                      : t('modal.twoFactorNotEnabled')}
+                  </p>
+                  {twoFactor.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => void resetTwoFactor()}
+                      disabled={twoFactorResetting || loading}
+                      className="mt-2 rounded-lg border border-danger-500/50 px-3 py-2 text-xs font-medium text-danger-500 hover:bg-danger-500/10 disabled:opacity-50"
+                    >
+                      {twoFactorResetting
+                        ? t('common:saving')
+                        : t('modal.resetTwoFactor')}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-xs text-garage-text-muted">
+                  {t('modal.twoFactorUnavailable')}
+                </p>
+              )
+            )}
+          </div>
+        )}
 
         {/* OIDC Badge */}
         {isOidc && (

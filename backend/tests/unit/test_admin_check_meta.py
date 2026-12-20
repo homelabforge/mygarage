@@ -36,9 +36,14 @@ HELPERS = frozenset({"restricted_user", "acts_as_admin"})
 UNREAD_SCOPES = (PurePosixPath("models"), PurePosixPath("schemas"))
 
 #: Files whose `.is_admin` reads aren't caller checks: admin bookkeeping in user
-#: management and OIDC provisioning.
+#: management, OIDC provisioning, and the sign-in settings guard that refuses a
+#: switch to local mode when no active admin has a password.
 ALLOWED_FILES = frozenset(
-    {PurePosixPath("routes/auth.py"), PurePosixPath("services/oidc/users.py")}
+    {
+        PurePosixPath("routes/auth.py"),
+        PurePosixPath("services/oidc/users.py"),
+        PurePosixPath("services/auth_settings.py"),
+    }
 )
 
 BOOLOP = "None test beside an is_admin test"

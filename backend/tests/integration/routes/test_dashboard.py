@@ -21,6 +21,7 @@ from app.models import (
     ServiceVisit,
     Vehicle,
 )
+from tests.auth_helpers import session_headers
 
 
 async def _isolated_fleet(
@@ -40,7 +41,6 @@ async def _isolated_fleet(
     import uuid
 
     from app.models.user import User
-    from app.services.auth import create_access_token
 
     suffix = uuid.uuid4().hex[:12]
     # Pre-computed argon2id hash (same constant the conftest user fixtures use).
@@ -73,8 +73,7 @@ async def _isolated_fleet(
     )
     await db_session.commit()
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return vin, {"Authorization": f"Bearer {token}"}
+    return vin, await session_headers(db_session, user)
 
 
 @pytest.mark.integration

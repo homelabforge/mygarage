@@ -23,9 +23,10 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 
 from app.models.settings import Setting
+from app.models.user import User
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -55,6 +56,16 @@ SSO_IN_USE = (
 RESTORE_REFUSED = (
     "This backup would leave sign-in set to SSO with SSO off or missing its issuer URL "
     "or client ID, so nothing was restored."
+)
+
+NO_PASSWORD_ADMIN = (
+    "No active admin account has a password, so nobody could sign in after switching "
+    "to local sign-in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then switch."
+)
+RESTORE_LOCAL_REFUSED = (
+    "This backup would switch sign-in to local, but no active admin account has a "
+    "password, so nobody could sign in. Nothing was restored."
 )
 
 ISSUER = "https://auth.example.com"
@@ -389,6 +400,119 @@ class TestSettingsRestore:
 
         assert response.status_code == 200, response.text
         assert await stored(test_sessionmaker, "ntfy_topic") == "light"
+
+
+@pytest_asyncio.fixture
+async def sso_only_admins(db_session):
+    """Every admin signs in through SSO only, for one test; passwords come back after.
+
+    The acting admin's session cookie still works: a session doesn't need a password.
+    """
+    rows = (
+        await db_session.execute(
+            select(User.id, User.hashed_password).where(
+                User.is_admin.is_(True), User.hashed_password.is_not(None)
+            )
+        )
+    ).all()
+    await db_session.execute(
+        update(User).where(User.id.in_([row.id for row in rows])).values(hashed_password=None)
+    )
+    await db_session.commit()
+    yield
+    await db_session.rollback()
+    for row in rows:
+        await db_session.execute(
+            update(User).where(User.id == row.id).values(hashed_password=row.hashed_password)
+        )
+    await db_session.commit()
+
+
+class TestSwitchingToLocal:
+    """Switching to local mode needs an active admin with a password.
+
+    Leaving SSO signs everyone out and turns SSO off in the same save, so with
+    only SSO admins nobody could sign in again.
+    """
+
+    @pytest.mark.parametrize("endpoint", ["put", "batch", "delete"])
+    @pytest.mark.parametrize("from_mode", ["oidc", "none"])
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_with_no_password_admin_it_is_a_409_and_nothing_changes(
+        self, client, auth_headers, seed, test_sessionmaker, endpoint, from_mode
+    ):
+        await seed(auth_mode=from_mode, **USABLE)
+
+        response = await write(client, auth_headers, endpoint, "auth_mode", "local")
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == NO_PASSWORD_ADMIN
+        assert await stored(test_sessionmaker, "auth_mode") == from_mode
+        assert await stored(test_sessionmaker, "oidc_enabled") == "true"
+        # Refused before anything was revoked, so the admin is still signed in.
+        assert (await client.get("/api/auth/me", headers=auth_headers)).status_code == 200
+
+    @pytest.mark.parametrize("endpoint", ["put", "batch"])
+    async def test_with_a_password_admin_it_switches(
+        self, client, auth_headers, seed, test_sessionmaker, endpoint
+    ):
+        """Guard: the test user is an admin with a password."""
+        await seed(auth_mode="oidc", **USABLE)
+
+        response = await write(client, auth_headers, endpoint, "auth_mode", "local")
+
+        assert response.status_code == SUCCESS[endpoint], response.text
+        assert await stored(test_sessionmaker, "auth_mode") == "local"
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_saving_local_again_is_not_a_switch(
+        self, client, auth_headers, seed, test_sessionmaker
+    ):
+        """Guard: an instance already in local mode can still save its mode."""
+        await seed(auth_mode="local")
+
+        response = await write(client, auth_headers, "put", "auth_mode", "local")
+
+        assert response.status_code == 200, response.text
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_a_restore_that_switches_to_local_is_a_409_and_restores_nothing(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        await seed(auth_mode="oidc", ntfy_topic="dark", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-local.json",
+            {"ntfy_topic": "light", "auth_mode": "local"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == RESTORE_LOCAL_REFUSED
+        assert await stored(test_sessionmaker, "auth_mode") == "oidc"
+        assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
+        assert sorted(p.name for p in backup_dir.iterdir()) == [name]
+
+
+async def test_a_restore_that_changes_the_sso_client_keeps_the_acting_admin_signed_in(
+    client, db_session, test_user, seed, backup_dir
+):
+    """Like the settings routes: the admin who restored can still fix what came back."""
+    from tests.auth_helpers import session_headers
+
+    await seed(auth_mode="local", **USABLE)
+    acting = await session_headers(db_session, test_user, auth_method="oidc")
+    other = await session_headers(db_session, test_user, auth_method="oidc")
+    name = _backup_file(
+        backup_dir, "mygarage-settings-client.json", {"oidc_client_id": "another-client"}
+    )
+
+    response = await client.post(f"/api/backup/restore/{name}", headers=acting)
+
+    assert response.status_code == 200, response.text
+    assert (await client.get("/api/auth/me", headers=acting)).status_code == 200
+    assert (await client.get("/api/auth/me", headers=other)).status_code == 401
 
 
 class _FrozenClock(datetime):

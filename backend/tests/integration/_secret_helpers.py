@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.database import configure_sqlite_engine
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor
 from app.utils.secret_setting_keys import SECRET_SETTING_KEYS
 from app.utils.settings_crypto import encrypt
 from tests._keep_rows import Keep
@@ -115,8 +116,11 @@ async def file_db(tmp_path: Path, *, timeout: float = 30) -> tuple[AsyncEngine, 
 
     settings_table = Setting.__table__
     assert isinstance(settings_table, Table)
+    totp_table = UserTwoFactor.__table__
+    assert isinstance(totp_table, Table)
     async with engine.begin() as conn:
         await conn.run_sync(settings_table.create)
+        await conn.run_sync(totp_table.create)
     async with engine.connect() as conn:
         # The secret first, so later rows sit between it and the free space and
         # its freed cell isn't simply reused by the longer ciphertext.

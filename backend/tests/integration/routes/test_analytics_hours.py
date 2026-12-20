@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FuelRecord, HoursRecord, Vehicle
 from app.models.user import User
-from app.services.auth import create_access_token
+from tests.auth_helpers import session_headers
 
 
 async def _isolated_vehicle(
@@ -60,8 +60,7 @@ async def _isolated_vehicle(
     )
     await db_session.commit()
 
-    token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    return vin, {"Authorization": f"Bearer {token}"}
+    return vin, await session_headers(db_session, user)
 
 
 @pytest.mark.integration

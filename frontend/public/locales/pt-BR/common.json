@@ -43,6 +43,22 @@
     "oidcSignIn": "Entrar com {{provider}}",
     "continueWithPassword": "Ou continue usando a senha",
     "signInAction": "entrar",
+    "twoFactor": {
+      "title": "Autenticação de dois fatores",
+      "prompt": "Digite o código do seu aplicativo autenticador ou um dos seus códigos de recuperação.",
+      "codeLabel": "Código de autenticação",
+      "verify": "Verificar",
+      "startOver": "Usar outra conta",
+      "enrollmentTitle": "Configurar autenticação de dois fatores",
+      "enrollmentPrompt": "Seu administrador exige autenticação de dois fatores. Escaneie este código QR com um aplicativo autenticador e digite o código exibido.",
+      "qrTitle": "Código QR para seu aplicativo autenticador",
+      "manualSecret": "Não consegue escanear? Digite esta chave no seu aplicativo:",
+      "confirmEnrollment": "Confirmar e entrar",
+      "recoveryTitle": "Salvar seus códigos de recuperação",
+      "recoveryPrompt": "Esses códigos são exibidos apenas uma vez. Cada um funciona uma vez se você perder o acesso ao seu aplicativo autenticador.",
+      "continue": "Continuar para o MyGarage",
+      "copy": "Copiar"
+    },
     "ssoError": {
       "account_disabled": "A conta de usuário está desativada",
       "email_linked_elsewhere": "Este e-mail pertence a uma conta vinculada a outro login. Peça a um administrador para permitir uma revinculação de SSO para ela.",
@@ -484,6 +500,15 @@
   },
   "offlineBanner": {
     "message": "Você está offline. Os dados exibidos podem ser da última sessão salva."
+  },
+  "pageOffline": {
+    "title": "Esta página não está disponível offline",
+    "description": "Ela ainda não está salva neste dispositivo, então precisa de uma conexão. Ela abre sozinha quando você voltar a ficar online.",
+    "home": "Ir para o painel",
+    "map": "O mapa precisa de uma conexão.",
+    "preferences": "Suas preferências precisam de uma conexão.",
+    "reload": "Recarregar",
+    "backOnline": "Você está online novamente."
   },
   "leafletMap": {
     "yourLocation": "Sua localização"

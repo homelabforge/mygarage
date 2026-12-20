@@ -11,12 +11,6 @@ PROXIES_ENV = "MYGARAGE_TRUSTED_PROXIES"
 HEADER_ENV = "MYGARAGE_CLIENT_IP_HEADER"
 
 
-@pytest.fixture(autouse=True)
-def _secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep Settings() from going after /data for a secret key, which only spams the log here."""
-    monkeypatch.setenv("MYGARAGE_SECRET_KEY", "test-secret")
-
-
 def test_trusted_proxies_default_to_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
     """Unset trusts nobody."""
     monkeypatch.delenv(PROXIES_ENV, raising=False)

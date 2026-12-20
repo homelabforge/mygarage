@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { useMemo, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { Shield, Info, AlertTriangle, Users, Key, CheckCircle, AlertCircle, Eye, EyeOff, Loader } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/services/api'
@@ -7,6 +7,7 @@ import { makePasswordSchema, getPasswordStrength } from '@/schemas/auth'
 import { withBase } from '@/utils/basePath'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import FormModalWrapper from '../FormModalWrapper'
+import AccountSecurityPanel, { type TwoFactorStatus } from '@/components/settings/AccountSecurityPanel'
 import type { components } from '@/types/api.generated'
 
 type User = components['schemas']['UserResponse']
@@ -19,6 +20,10 @@ interface LocalAuthModalProps {
   users: User[]
   onShowUserManagement: () => void
   onShowAddUser: () => void
+  /** A self-service account dialog, not the admin's family-management one. */
+  selfService?: boolean
+  /** Overrides the local-authentication title for the self-service dialog. */
+  title?: string
 }
 
 export default function LocalAuthModal({
@@ -29,6 +34,8 @@ export default function LocalAuthModal({
   users,
   onShowUserManagement,
   onShowAddUser,
+  selfService = false,
+  title,
 }: LocalAuthModalProps) {
   const { t } = useTranslation('forms')
   const { isAuthenticated, isAdmin } = useAuth()
@@ -42,6 +49,8 @@ export default function LocalAuthModal({
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false)
   const [passwordChangeLoading, setPasswordChangeLoading] = useState(false)
   const [passwordChangeMessage, setPasswordChangeMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
+  const [twoFactorStatus, setTwoFactorStatus] = useState<TwoFactorStatus | null>(null)
+  const [twoFactorCode, setTwoFactorCode] = useState('')
 
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Nothing else depends on it — no fetch, no reset() —
@@ -59,6 +68,20 @@ export default function LocalAuthModal({
         ? t('localAuthModalExtra.strength.medium')
         : t('localAuthModalExtra.strength.weak')
 
+  const refreshTwoFactor = useCallback(async () => {
+    if (!isAuthenticated) return
+    try {
+      const response = await api.get('/auth/2fa')
+      setTwoFactorStatus(response.data)
+    } catch {
+      setTwoFactorStatus(null)
+    }
+  }, [isAuthenticated])
+
+  useEffect(() => {
+    if (isOpen && isAuthenticated) void refreshTwoFactor()
+  }, [isOpen, isAuthenticated, refreshTwoFactor])
+
   // Handle password change
   const handlePasswordChange = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -72,6 +95,10 @@ export default function LocalAuthModal({
 
     if (newPassword !== confirmNewPassword) {
       setPasswordChangeMessage({ type: 'error', text: t('modal.localAuth.passwordsDoNotMatch') })
+      return
+    }
+    if (twoFactorStatus?.enabled && !twoFactorCode.trim()) {
+      setPasswordChangeMessage({ type: 'error', text: t('modal.localAuth.twoFactorCodeRequired') })
       return
     }
 
@@ -99,6 +126,7 @@ export default function LocalAuthModal({
       await api.put('/auth/me/password', {
         current_password: currentPassword,
         new_password: newPassword,
+        ...(twoFactorStatus?.enabled ? { two_factor_code: twoFactorCode } : {}),
       })
 
       setPasswordChangeMessage({ type: 'success', text: t('modal.localAuth.passwordChanged') })
@@ -107,6 +135,7 @@ export default function LocalAuthModal({
       setCurrentPassword('')
       setNewPassword('')
       setConfirmNewPassword('')
+      setTwoFactorCode('')
 
       // Clear message after 5 seconds
       setTimeout(() => setPasswordChangeMessage(null), 5000)
@@ -125,13 +154,14 @@ export default function LocalAuthModal({
     setCurrentPassword('')
     setNewPassword('')
     setConfirmNewPassword('')
+    setTwoFactorCode('')
     setPasswordChangeMessage(null)
     onClose()
   }
 
   return (
     <FormModalWrapper
-      title={t('modal.localAuth.title')}
+      title={title ?? t('modal.localAuth.title')}
       onClose={handleClose}
       isOpen={isOpen}
       nested
@@ -177,7 +207,7 @@ export default function LocalAuthModal({
           {authEverEnabled && isAdmin && isAuthenticated && (
             <>
               {/* User Management Section - Only show if multiple users */}
-              {userCount > 1 && (
+              {!selfService && userCount > 1 && (
                 <div className="p-4 bg-garage-bg border border-garage-border rounded-lg">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
@@ -203,7 +233,7 @@ export default function LocalAuthModal({
               )}
 
               {/* Quick user preview */}
-              {users.length > 0 && (
+              {!selfService && users.length > 0 && (
                 <div className="p-4 bg-garage-bg border border-garage-border rounded-lg">
                   <div className="flex items-center justify-between mb-3">
                     <div className="text-sm font-medium text-garage-text">
@@ -378,6 +408,26 @@ export default function LocalAuthModal({
                         </div>
                       </div>
 
+                      {twoFactorStatus?.enabled && (
+                        <div>
+                          <label htmlFor="two-factor-code-modal" className="block text-xs font-medium text-garage-text mb-1.5">
+                            {t('modal.localAuth.twoFactorCode')}
+                          </label>
+                          <input
+                            id="two-factor-code-modal"
+                            type="text"
+                            value={twoFactorCode}
+                            onChange={(e) => setTwoFactorCode(e.target.value)}
+                            className="w-full px-3 py-2 bg-garage-surface border border-garage-border rounded-lg text-sm text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                            autoComplete="one-time-code"
+                            disabled={passwordChangeLoading}
+                          />
+                          <p className="mt-1 text-xs text-garage-text-muted">
+                            {t('modal.localAuth.twoFactorCodeHint')}
+                          </p>
+                        </div>
+                      )}
+
                       {/* Submit Button */}
                       <button
                         type="submit"
@@ -406,6 +456,7 @@ export default function LocalAuthModal({
           {/* Case 3: Auth enabled, user is regular user (logged in) */}
           {authEverEnabled && !isAdmin && isAuthenticated && (
             <>
+              {!selfService && (
               <div className="p-4 bg-garage-bg border border-garage-border rounded-lg">
                 <div className="flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-garage-text-muted flex-shrink-0 mt-0.5" />
@@ -417,6 +468,7 @@ export default function LocalAuthModal({
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Change Password Section for Regular Users */}
               <div className="p-4 bg-garage-bg border border-garage-border rounded-lg">
@@ -548,6 +600,26 @@ export default function LocalAuthModal({
                         </div>
                       </div>
 
+                      {twoFactorStatus?.enabled && (
+                        <div>
+                          <label htmlFor="two-factor-code-user-modal" className="block text-xs font-medium text-garage-text mb-1.5">
+                            {t('modal.localAuth.twoFactorCode')}
+                          </label>
+                          <input
+                            id="two-factor-code-user-modal"
+                            type="text"
+                            value={twoFactorCode}
+                            onChange={(e) => setTwoFactorCode(e.target.value)}
+                            className="w-full px-3 py-2 bg-garage-surface border border-garage-border rounded-lg text-sm text-garage-text placeholder-garage-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                            autoComplete="one-time-code"
+                            disabled={passwordChangeLoading}
+                          />
+                          <p className="mt-1 text-xs text-garage-text-muted">
+                            {t('modal.localAuth.twoFactorCodeHint')}
+                          </p>
+                        </div>
+                      )}
+
                       {/* Submit Button */}
                       <button
                         type="submit"
@@ -571,6 +643,13 @@ export default function LocalAuthModal({
                 </div>
               </div>
             </>
+          )}
+
+          {authEverEnabled && isAuthenticated && (
+            <AccountSecurityPanel
+              status={twoFactorStatus}
+              onStatusChanged={refreshTwoFactor}
+            />
           )}
 
           {/* Case 4: Auth enabled, user not logged in */}

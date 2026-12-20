@@ -136,7 +136,7 @@ let csrfRefreshPromise: Promise<string | null> | null = null
 /**
  * Refresh CSRF token from server.
  * This allows recovery when sessionStorage loses the token without requiring re-login.
- * Requires valid JWT cookie to be present.
+ * Requires a live session cookie to be present.
  */
 const refreshCSRFToken = async (): Promise<string | null> => {
   try {
@@ -168,7 +168,7 @@ api.interceptors.request.use(
     if (config.method && ['post', 'put', 'patch', 'delete'].includes(config.method.toLowerCase())) {
       let csrfToken = getCSRFToken()
 
-      // If token is missing, try to refresh it (JWT cookie may still be valid)
+      // If token is missing, try to refresh it (the session may still be valid)
       if (!csrfToken) {
         console.log('[CSRF] Token missing, attempting refresh...')
 

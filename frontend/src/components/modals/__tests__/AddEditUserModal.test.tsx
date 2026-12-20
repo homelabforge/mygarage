@@ -12,16 +12,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactNode } from 'react'
 import { render, screen, fireEvent, waitFor } from '../../../__tests__/test-utils'
 import { makeUser, type User } from '@/__tests__/factories'
+import { answerConfirm } from '@/__tests__/confirmHelpers'
 
-const { put, post, t, i18n } = vi.hoisted(() => ({
+const { put, post, get, t, i18n } = vi.hoisted(() => ({
   put: vi.fn(),
   post: vi.fn(),
+  get: vi.fn(),
   // Echoes the provider, so a test can see who the SSO description names.
   t: (key: string, opts?: { provider?: string }): string =>
     opts?.provider ? `${key} ${opts.provider}` : key,
   i18n: { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() },
 }))
-vi.mock('@/services/api', () => ({ default: { put, post } }))
+vi.mock('@/services/api', () => ({ default: { put, post, get } }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t, i18n }),
@@ -81,6 +83,26 @@ const save = async (): Promise<Record<string, unknown>> => {
 beforeEach(() => {
   vi.clearAllMocks()
   put.mockResolvedValue({ data: {} })
+  post.mockResolvedValue({ data: {} })
+  get.mockResolvedValue({
+    data: { available: false, enabled: false, required: false, recovery_codes_remaining: 0 },
+  })
+})
+
+describe('AddEditUserModal local two-factor', () => {
+  it('resets another user factor after the admin confirms', async () => {
+    get.mockResolvedValue({
+      data: { available: true, enabled: true, required: false, recovery_codes_remaining: 8 },
+    })
+    renderEdit(account({ auth_method: 'local' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'modal.manageTwoFactor' }))
+    expect(await screen.findByText('modal.twoFactorEnabled')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'modal.resetTwoFactor' }))
+    await answerConfirm('confirm')
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/auth/users/7/2fa/reset'))
+  })
 })
 
 describe('AddEditUserModal active status', () => {
@@ -121,6 +143,26 @@ describe('AddEditUserModal active status', () => {
   it('names the provider and says active status can be edited', () => {
     renderEdit(account())
     expect(screen.getByText('modal.oidcUserDescriptionEditable Rauthy', { exact: false })).toBeInTheDocument()
+  })
+})
+
+describe('AddEditUserModal self edits', () => {
+  it('locks email and password and points at account security', async () => {
+    renderEdit(account({ auth_method: 'local', oidc_provider: null }), { currentUserId: 7 })
+
+    const email = screen.getByDisplayValue('dana@example.com')
+    expect(email).toBeDisabled()
+    expect(
+      screen.getByText(
+        'settings:accountSecurity.title: settings:accountSecurity.description',
+      ),
+    ).toBeInTheDocument()
+    expect(document.querySelector('input[type="password"]')).toBeNull()
+
+    fireEvent.click(activeBox())
+    const body = await save()
+    expect(body).toHaveProperty('is_active', false)
+    expect(post).not.toHaveBeenCalled()
   })
 })
 

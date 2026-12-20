@@ -43,6 +43,22 @@
     "oidcSignIn": "Se connecter avec {{provider}}",
     "continueWithPassword": "Ou continuer avec un mot de passe",
     "signInAction": "de se connecter",
+    "twoFactor": {
+      "title": "Authentification à deux facteurs",
+      "prompt": "Saisissez le code de votre application d’authentification ou l’un de vos codes de récupération.",
+      "codeLabel": "Code d’authentification",
+      "verify": "Vérifier",
+      "startOver": "Utiliser un autre compte",
+      "enrollmentTitle": "Configurer l’authentification à deux facteurs",
+      "enrollmentPrompt": "Votre administrateur exige l’authentification à deux facteurs. Scannez ce code QR avec une application d’authentification, puis saisissez le code affiché.",
+      "qrTitle": "Code QR pour votre application d’authentification",
+      "manualSecret": "Vous ne pouvez pas scanner ? Saisissez cette clé dans votre application :",
+      "confirmEnrollment": "Confirmer et se connecter",
+      "recoveryTitle": "Enregistrer vos codes de récupération",
+      "recoveryPrompt": "Ces codes ne sont affichés qu’une seule fois. Chacun fonctionne une fois si vous perdez l’accès à votre application d’authentification.",
+      "continue": "Continuer vers MyGarage",
+      "copy": "Copier"
+    },
     "ssoError": {
       "account_disabled": "Le compte utilisateur est désactivé",
       "email_linked_elsewhere": "Cette adresse e-mail appartient à un compte lié à une autre identité de connexion. Demandez à un administrateur d’autoriser une nouvelle liaison SSO pour ce compte.",
@@ -484,6 +500,15 @@
   },
   "offlineBanner": {
     "message": "Vous êtes hors ligne. Les données affichées peuvent provenir de la dernière session enregistrée."
+  },
+  "pageOffline": {
+    "title": "Cette page n’est pas disponible hors ligne",
+    "description": "Elle n’est pas encore enregistrée sur cet appareil et a donc besoin d’une connexion. Elle s’ouvrira toute seule dès votre retour en ligne.",
+    "home": "Aller au tableau de bord",
+    "map": "La carte a besoin d’une connexion.",
+    "preferences": "Vos préférences ont besoin d’une connexion.",
+    "reload": "Recharger",
+    "backOnline": "Vous êtes de nouveau en ligne."
   },
   "leafletMap": {
     "yourLocation": "Votre position"

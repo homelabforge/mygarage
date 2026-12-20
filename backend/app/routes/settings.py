@@ -8,7 +8,7 @@ from collections.abc import Container
 from enum import Enum
 from typing import Final
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,12 +33,17 @@ from app.schemas.settings import (
     UploadStorageDirs,
 )
 from app.services import llm_client
+from app.services.audit_logger import AuditLogger
 from app.services.auth import get_current_admin_user
+from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
     AuthSettingsConflictError,
+    disable_sso_for_non_sso_mode,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    revoke_sso_sessions_if_needed,
 )
 from app.services.document_reader_service import reading_enabled as document_reading_enabled
 from app.services.file_upload_service import (
@@ -55,6 +60,7 @@ from app.services.setting_rules import (
 )
 from app.services.settings_init import SENSITIVE_SETTING_KEYS
 from app.services.settings_service import SettingsService
+from app.services.two_factor import enforce_two_factor_policy
 from app.utils.datetime_utils import utc_now
 from app.utils.error_handlers import ciphertext_value_detail
 from app.utils.household_time import (
@@ -180,15 +186,54 @@ def _reject_unwritable_key(key: str) -> None:
 
 
 async def _refuse_unusable_sso(db: AsyncSession, pending: dict[str, str | None]) -> None:
-    """409 when these writes would leave sign-in set to SSO without usable SSO (S1c-01).
+    """409 when these writes would leave nobody able to sign in (S1c-01).
 
-    Only for a request that took `lock_auth_settings`; `pending` holds the
-    values the route is about to write, None for a row it deletes.
+    That's SSO mode without usable SSO, or a switch to local mode with no admin
+    who has a password. Only for a request that took `lock_auth_settings`;
+    `pending` holds the values the route is about to write, None for a row it
+    deletes.
     """
     try:
         await ensure_sso_mode_usable(db, pending)
+        await ensure_local_mode_usable(db, pending)
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
+
+
+SSO_CONFIG_SETTING_KEYS = ("oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+
+
+async def _sso_setting_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored SSO configuration values, read as columns so the map is current."""
+    result = await db.execute(
+        select(Setting.key, Setting.stored_value).where(Setting.key.in_(SSO_CONFIG_SETTING_KEYS))
+    )
+    return {key: value for key, value in result.all()}
+
+
+async def _apply_sso_side_effects(
+    db: AsyncSession,
+    before: dict[str, str | None],
+    after: dict[str, str | None],
+    request: Request,
+) -> None:
+    """Sign out SSO sessions when the SSO configuration changes.
+
+    The admin making the change keeps their session, so a typo in the issuer
+    or client ID can still be fixed. No session means auth_mode is none.
+    """
+    acting = getattr(request.state, "auth_session", None)
+    await revoke_sso_sessions_if_needed(
+        db, before, after, except_session_id=acting.id if acting is not None else None
+    )
+
+
+async def _disable_oidc_for_mode_change(
+    db: AsyncSession, after: dict[str, str | None], auth_mode_changed: bool, new_mode: str
+) -> None:
+    """Turn OIDC off with the auth-mode write when leaving SSO mode."""
+    if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_mode):
+        after["oidc_enabled"] = "false"
 
 
 def _reject_unwritable_value(key: str, value: str | None) -> None:
@@ -823,6 +868,7 @@ async def get_setting(
 
 @router.post("", response_model=SettingResponse, status_code=201)
 async def create_setting(
+    request: Request,
     setting: SettingCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -843,6 +889,9 @@ async def create_setting(
     _reject_unwritable_value(setting.key, value)
     if auth_key:
         await _refuse_unusable_sso(db, {setting.key: value})
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
 
     # Create new setting
     db_setting = Setting(
@@ -853,7 +902,32 @@ async def create_setting(
     )
 
     db.add(db_setting)
-    await db.commit()
+    old_auth_mode = "local"
+    new_auth_mode = (value if setting.key == "auth_mode" else old_auth_mode) or "local"
+    old_policy = "off"
+    new_policy = (value if setting.key == "two_factor_policy" else old_policy) or "off"
+    auth_mode_changed = setting.key == "auth_mode" and old_auth_mode != new_auth_mode.lower()
+    policy_changed = setting.key == "two_factor_policy" and old_policy != new_policy.lower()
+    new_sso = dict(old_sso)
+    if setting.key in SSO_CONFIG_SETTING_KEYS:
+        new_sso[setting.key] = value
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode.lower())
+    if auth_key:
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy.lower())
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy.lower()},
+        )
+    else:
+        await db.commit()
     _after_write({setting.key})
     await db.refresh(db_setting)
 
@@ -863,6 +937,7 @@ async def create_setting(
 
 @router.put("/{key}", response_model=SettingResponse)
 async def update_setting(
+    request: Request,
     key: str,
     setting_update: SettingUpdate,
     db: AsyncSession = Depends(get_db),
@@ -872,11 +947,16 @@ async def update_setting(
     _reject_unwritable_key(key)
     if key in AUTH_KEYS:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
     if not setting:
         raise HTTPException(status_code=404, detail=f"Setting '{key}' not found")
+
+    old_value = setting.value
 
     # Update fields
     update_data = setting_update.model_dump(exclude_unset=True)
@@ -906,7 +986,35 @@ async def update_setting(
 
     setting.updated_at = utc_now()
 
-    await db.commit()
+    old_auth_mode = ((old_value if key == "auth_mode" else None) or "local").lower()
+    new_auth_mode = ((setting.value if key == "auth_mode" else None) or "local").lower()
+    old_policy = ((old_value if key == "two_factor_policy" else None) or "off").lower()
+    new_policy = ((setting.value if key == "two_factor_policy" else None) or "off").lower()
+    auth_mode_changed = key == "auth_mode" and old_auth_mode != new_auth_mode
+    policy_changed = key == "two_factor_policy" and old_policy != new_policy
+
+    new_sso = dict(old_sso)
+    if key in SSO_CONFIG_SETTING_KEYS:
+        new_sso[key] = setting.value
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
+    if key in AUTH_KEYS:
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy)
+
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy},
+        )
+    else:
+        await db.commit()
     _after_write({key})
     await db.refresh(setting)
 
@@ -916,6 +1024,7 @@ async def update_setting(
 
 @router.post("/batch", response_model=SettingsListResponse)
 async def batch_update_settings(
+    request: Request,
     batch: SettingsBatchUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -933,18 +1042,23 @@ async def batch_update_settings(
     auth_batch = not AUTH_KEYS.isdisjoint(batch.settings)
     if auth_batch:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
 
     # Resolve and validate EVERY key before mutating any row. A rejection raised
     # halfway through the apply loop would leave the earlier keys mutated on a
     # session the request never commits, which is a partial batch reported as a
     # failure. Two passes keep the batch all-or-nothing.
     resolved_writes: list[tuple[str, str | None, Setting | None]] = []
+    old_values: dict[str, str | None] = {}
     # Rows the placeholder keeps as stored: left untouched, still in the response.
     kept: dict[str, Setting] = {}
     for key, value in batch.settings.items():
         _reject_unwritable_key(key)
         result = await db.execute(select(Setting).where(Setting.key == key))
         setting = result.scalar_one_or_none()
+        old_values[key] = setting.value if setting is not None else None
         resolved = _resolve_write_value(key, value)
         if resolved is KEEP_STORED:
             if setting is not None:
@@ -977,7 +1091,40 @@ async def batch_update_settings(
 
     updated_settings = [written[key] if key in written else kept[key] for key in batch.settings]
 
-    await db.commit()
+    old_auth_mode = (old_values.get("auth_mode") or "local").lower()
+    new_auth_mode = (
+        (written["auth_mode"].value if "auth_mode" in written else None) or "local"
+    ).lower()
+    old_policy = (old_values.get("two_factor_policy") or "off").lower()
+    new_policy = (
+        (written["two_factor_policy"].value if "two_factor_policy" in written else None) or "off"
+    ).lower()
+    auth_mode_changed = "auth_mode" in written and old_auth_mode != new_auth_mode
+    policy_changed = "two_factor_policy" in written and old_policy != new_policy
+
+    new_sso = dict(old_sso)
+    for key, resolved, _setting in resolved_writes:
+        if key in SSO_CONFIG_SETTING_KEYS:
+            new_sso[key] = resolved
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
+    if auth_batch:
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await enforce_two_factor_policy(db, new_policy)
+
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": new_policy},
+        )
+    else:
+        await db.commit()
     _after_write(written)
 
     # Refresh all settings
@@ -994,6 +1141,7 @@ async def batch_update_settings(
 
 @router.delete("/{key}", status_code=204)
 async def delete_setting(
+    request: Request,
     key: str,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_admin_user),
@@ -1004,6 +1152,9 @@ async def delete_setting(
     _reject_unwritable_key(key)
     if key in AUTH_KEYS:
         await lock_auth_settings(db)
+        old_sso = await _sso_setting_values(db)
+    else:
+        old_sso = {}
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -1013,8 +1164,31 @@ async def delete_setting(
     if key in AUTH_KEYS:
         await _refuse_unusable_sso(db, {key: None})
 
+    old_auth_mode = ((setting.value if key == "auth_mode" else None) or "local").lower()
+    old_policy = ((setting.value if key == "two_factor_policy" else None) or "off").lower()
+    auth_mode_changed = key == "auth_mode" and old_auth_mode != "local"
+    policy_changed = key == "two_factor_policy" and old_policy != "off"
+
     await db.delete(setting)
-    await db.commit()
+    new_sso = dict(old_sso)
+    if key in SSO_CONFIG_SETTING_KEYS:
+        new_sso.pop(key, None)
+    await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, "local")
+    if key in AUTH_KEYS:
+        await _apply_sso_side_effects(db, old_sso, new_sso, request)
+    if auth_mode_changed:
+        await revoke_all_auth_sessions(db)
+    if policy_changed:
+        await AuditLogger.log_event(
+            db,
+            action="two_factor_policy_changed",
+            user=current_user,
+            resource_type="setting",
+            resource_id="two_factor_policy",
+            details={"old": old_policy, "new": "off"},
+        )
+    else:
+        await db.commit()
     _after_write({key})
 
     logger.info("Deleted setting: %s", sanitize_for_log(key))
