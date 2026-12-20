@@ -980,6 +980,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const acceptReceiptDraft = () => {
     if (!receiptDraft) return
     if (receiptDraft.date) setValue('date', receiptDraft.date, { shouldValidate: true })
+    if (receiptDraft.time) setFilledTime(formatTimeForInput(receiptDraft.time, timeFormat))
     // The odometer and amounts go in once the vehicle has loaded (see the effect below).
     typedSinceReceiptRef.current.clear()
     setPendingReceipt(receiptDraft)
@@ -1759,6 +1760,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <p className="text-sm text-garage-text">
                     {[
                       receiptDraft.date,
+                      receiptDraft.time ? formatTimeForInput(receiptDraft.time, timeFormat) : null,
                       receiptDraft.station_name,
                       // R7: the draft's `liters` is CANONICAL litres, which is why
                       // `acceptReceiptDraft` seeds the field through

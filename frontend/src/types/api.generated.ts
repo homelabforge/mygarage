@@ -11682,6 +11682,11 @@ export interface components {
             price_per_unit?: number | null;
             /** Station Name */
             station_name?: string | null;
+            /**
+             * Time
+             * @description Time of day printed on the receipt, HH:MM
+             */
+            time?: string | null;
         };
         /**
          * FuelReceiptParseResponse
