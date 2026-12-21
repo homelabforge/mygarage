@@ -126,8 +126,8 @@ export interface SignedOut {
   retryMinutes?: number
 }
 
-// The lock is 15 minutes. Anything past four digits isn't a wait worth showing.
-const MAX_RETRY_MINUTES = 9999
+// The lock is 15 minutes, so a longer wait than an hour is somebody's made-up link.
+const MAX_RETRY_MINUTES = 60
 
 const toRetryMinutes = (minutes: number): number | undefined =>
   Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_RETRY_MINUTES ? minutes : undefined
@@ -164,9 +164,19 @@ function loginUrl(signedOut?: SignedOut): string {
   return `${login}?${params.toString()}`
 }
 
+// Set once a redirect that says why is on its way. A plain 401 landing before
+// the page unloads (a poll, a refetch) mustn't swap it for a bare /login.
+let leavingWithReason = false
+
+/** Forget a reasoned redirect in flight. A real page unloads instead; tests need this. */
+export function forgetSignedOutRedirect(): void {
+  leavingWithReason = false
+}
+
 /**
  * What a dead session means for this tab: drop the CSRF token and go to /login,
- * saying why when the 401 did (`signedOut`).
+ * saying why when the 401 did (`signedOut`). A reasoned redirect beats a bare one
+ * either way round.
  *
  * Skipped entirely mid-SSO (the success and link-account pages read /auth/me
  * before the cookie is there). With auth off there's no login page, so the
@@ -179,9 +189,13 @@ export function expireSession(signedOut?: SignedOut): void {
   if (p === '/auth/oidc/success' || p === '/auth/link-account') return
 
   clearCSRFToken()
-  if (shouldRedirectToLogin(currentAuthMode, raw)) {
-    window.location.href = loginUrl(signedOut)
+  if (!shouldRedirectToLogin(currentAuthMode, raw)) return
+  if (signedOut) {
+    leavingWithReason = true
+  } else if (leavingWithReason) {
+    return
   }
+  window.location.href = loginUrl(signedOut)
 }
 
 // A write waits on this fetch before its own timeout even starts, so an

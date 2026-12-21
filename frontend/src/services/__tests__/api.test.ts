@@ -5,6 +5,7 @@ import api, {
   AUTH_READ,
   SESSION_WRITE_TIMEOUT_MS,
   expireSession,
+  forgetSignedOutRedirect,
   getCSRFToken,
   readSignedOut,
   setApiAuthMode,
@@ -276,6 +277,7 @@ describe('a 401 that says why it signed the tab out', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     setApiAuthMode(null)
+    forgetSignedOutRedirect()
     sessionStorage.clear()
     document.head.querySelector('base')?.remove()
   })
@@ -316,6 +318,46 @@ describe('a 401 that says why it signed the tab out', () => {
     expect(page.href).toBe('/login?signed_out=step_up_lockout')
   })
 
+  it.each([
+    ['3600', '/login?signed_out=step_up_lockout&retry_minutes=60'],
+    ['3601', '/login?signed_out=step_up_lockout'],
+  ])('caps the wait at an hour (Retry-After %s)', async (retryAfter, url) => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': retryAfter }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe(url)
+  })
+
+  it('a plain 401 right after a reasoned one leaves the reason in the URL', async () => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+    // A poll or a refetch that lands before the page unloads.
+    await expect(api.get('/vehicles', { adapter: answer(401, { detail: 'expired' }) })).rejects.toBeInstanceOf(
+      AxiosError,
+    )
+
+    expect(page.href).toBe('/login?signed_out=step_up_lockout&retry_minutes=15')
+  })
+
+  it('a reasoned 401 right after a plain one still gets its reason in', async () => {
+    const page = onPage('/settings')
+
+    await expect(api.get('/vehicles', { adapter: answer(401, { detail: 'expired' }) })).rejects.toBeInstanceOf(
+      AxiosError,
+    )
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe('/login?signed_out=step_up_lockout&retry_minutes=15')
+  })
+
   it('a code the login page does not know is a plain 401', async () => {
     const page = onPage('/settings')
 
@@ -350,11 +392,18 @@ describe('readSignedOut only lets through what it knows', () => {
     })
   })
 
+  it('reads a wait of an hour, the most it keeps', () => {
+    expect(read('signed_out=step_up_lockout&retry_minutes=60')).toEqual({
+      reason: 'step_up_lockout',
+      retryMinutes: 60,
+    })
+  })
+
   it('reads a known reason with no wait', () => {
     expect(read('signed_out=step_up_lockout')).toEqual({ reason: 'step_up_lockout' })
   })
 
-  it.each(['0', '-1', '1.5', '1e3', '15abc', ' 15', '0015', '99999', ''])(
+  it.each(['0', '-1', '1.5', '1e3', '15abc', ' 15', '0015', '61', '9999', '99999', ''])(
     'drops a wait of %j and keeps the reason',
     (minutes) => {
       expect(read(`signed_out=step_up_lockout&retry_minutes=${encodeURIComponent(minutes)}`)).toEqual({

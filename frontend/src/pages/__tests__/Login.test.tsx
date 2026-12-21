@@ -270,6 +270,7 @@ describe('Login Page: SSO error from the redirect', () => {
 describe('Login Page: signed out by the server, with a reason', () => {
   const LOCKED_15 = 'Too many failed attempts, so you were signed out. Try again in 15 minutes.'
   const LOCKED_1 = 'Too many failed attempts, so you were signed out. Try again in 1 minute.'
+  const LOCKED_60 = 'Too many failed attempts, so you were signed out. Try again in 60 minutes.'
   const LOCKED_NO_WAIT = 'Too many failed attempts, so you were signed out. Try again later.'
 
   function visit(search: string): void {
@@ -283,6 +284,8 @@ describe('Login Page: signed out by the server, with a reason', () => {
   it.each([
     ['?signed_out=step_up_lockout&retry_minutes=15', LOCKED_15],
     ['?signed_out=step_up_lockout&retry_minutes=1', LOCKED_1],
+    ['?signed_out=step_up_lockout&retry_minutes=60', LOCKED_60],
+    ['?signed_out=step_up_lockout&retry_minutes=61', LOCKED_NO_WAIT],
     ['?signed_out=step_up_lockout', LOCKED_NO_WAIT],
     ['?signed_out=step_up_lockout&retry_minutes=15%20minutes%2C%20call%20555', LOCKED_NO_WAIT],
   ])('%s says why, in its own words', async (search, sentence) => {
