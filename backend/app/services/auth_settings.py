@@ -54,6 +54,11 @@ LOCAL_MODE_NO_ADMIN_DETAIL = (
     "to local sign-in. In Family Management, add an account with a password, activate "
     "it and make it an admin, then switch."
 )
+SSO_OFF_NO_ADMIN_DETAIL = (
+    "No active admin account has a password, so turning SSO off would leave no admin "
+    "able to sign in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then turn SSO off."
+)
 SSO_IN_USE_DETAIL = (
     "Sign-in is set to SSO. Switch sign-in to local or none before turning SSO off "
     "or clearing its issuer URL or client ID."
@@ -63,8 +68,9 @@ SSO_IN_USE_DETAIL = (
 class AuthSettingsConflictError(Exception):
     """A write that would leave nobody able to sign in.
 
-    That's SSO mode without usable SSO, or a switch to local mode with no
-    active admin who has a password. `detail` is the sentence the user sees.
+    That's SSO mode without usable SSO, or, with no active admin who has a
+    password, a switch to local mode or SSO taken away in it. `detail` is the
+    sentence the user sees.
     """
 
     def __init__(self, detail: str) -> None:
@@ -173,23 +179,36 @@ def _is_oidc(mode: str | None) -> bool:
     return (mode or "").strip().lower() == "oidc"
 
 
+async def _stored_sign_in_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored four sign-in keys; a key with no row is left out.
+
+    Selects columns, not rows, so a `Setting` the session loaded before the
+    lock can't hand back a stale value.
+    """
+    rows = await db.execute(
+        select(Setting.key, Setting.stored_value).where(Setting.key.in_(AUTH_KEYS))
+    )
+    return {key: value for key, value in rows.all()}
+
+
+def _with_pending(
+    stored: Mapping[str, str | None], pending: Mapping[str, str | None]
+) -> dict[str, str | None]:
+    """The sign-in keys once `pending` is written (None means the row goes away)."""
+    return {**stored, **{key: value for key, value in pending.items() if key in AUTH_KEYS}}
+
+
 async def ensure_sso_mode_usable(db: AsyncSession, pending: Mapping[str, str | None]) -> None:
     """Refuse a write that would leave `auth_mode=oidc` without usable SSO.
 
     Reads the stored four keys and overlays `pending`, the values the caller
     is about to write (None means the row goes away). A missing row counts as
-    off or blank. Keys outside `AUTH_KEYS` are ignored. Selects columns, not
-    rows, so a `Setting` the session loaded before the lock can't hand back a
-    stale value.
+    off or blank. Keys outside `AUTH_KEYS` are ignored.
 
     Raises:
         AuthSettingsConflictError: The result is SSO mode without usable SSO.
     """
-    rows = await db.execute(
-        select(Setting.key, Setting.stored_value).where(Setting.key.in_(AUTH_KEYS))
-    )
-    values: dict[str, str | None] = {key: value for key, value in rows.all()}
-    values.update({key: value for key, value in pending.items() if key in AUTH_KEYS})
+    values = _with_pending(await _stored_sign_in_values(db), pending)
     if not _is_oidc(values.get("auth_mode")) or _sso_usable(values):
         return
     if "auth_mode" in pending and _is_oidc(pending["auth_mode"]):
@@ -202,25 +221,37 @@ async def ensure_local_mode_usable(
     pending: Mapping[str, str | None],
     *,
     old_mode: str | None = None,
+    old_sso: Mapping[str, str | None] | None = None,
 ) -> None:
-    """Refuse a switch into local sign-in that no admin could sign in to.
+    """Refuse a write that leaves local sign-in with no admin able to sign in.
 
-    The new mode is the stored `auth_mode` overlaid with `pending`; a missing
-    row reads as local, as `get_auth_mode` reads it. `old_mode` is the mode
-    before this write. Left out it's the stored one, which is right for a
-    caller that hasn't written yet; a restore that already flushed its rows
-    passes the mode it started from.
+    Two writes get there: a switch into local, and taking usable SSO away
+    (turning it off, or blanking or deleting its issuer URL or client ID) while
+    sign-in is already local, since an admin who only has SSO is then locked out.
+
+    The new state is the stored four keys overlaid with `pending`; a missing
+    `auth_mode` row reads as local, as `get_auth_mode` reads it. `old_mode` and
+    `old_sso` are the mode and SSO keys before this write. Left out they're the
+    stored ones, which is right for a caller that hasn't written yet; a restore
+    that already flushed its rows passes what it started from.
 
     An instance with no users at all passes: local mode then offers first-admin
     registration.
 
     Raises:
-        AuthSettingsConflictError: The switch would leave nobody able to sign in.
+        AuthSettingsConflictError: No active admin has a password. The detail is
+            `LOCAL_MODE_NO_ADMIN_DETAIL` for a switch into local, even one that
+            also turns SSO off, else `SSO_OFF_NO_ADMIN_DETAIL`.
     """
-    stored = await db.scalar(select(Setting.stored_value).where(Setting.key == "auth_mode"))
-    new_mode = pending["auth_mode"] if "auth_mode" in pending else stored
-    before = stored if old_mode is None else old_mode
-    if _mode_or_local(new_mode) != "local" or _mode_or_local(before) == "local":
+    stored = await _stored_sign_in_values(db)
+    after = _with_pending(stored, pending)
+    if _mode_or_local(after.get("auth_mode")) != "local":
+        return
+    before_mode = stored.get("auth_mode") if old_mode is None else old_mode
+    before_sso = stored if old_sso is None else old_sso
+    entering = _mode_or_local(before_mode) != "local"
+    losing_sso = _sso_usable(before_sso) and not _sso_usable(after)
+    if not entering and not losing_sso:
         return
     if not await db.scalar(select(func.count(User.id))):
         return
@@ -234,7 +265,9 @@ async def ensure_local_mode_usable(
         .limit(1)
     )
     if password_admin is None:
-        raise AuthSettingsConflictError(LOCAL_MODE_NO_ADMIN_DETAIL)
+        raise AuthSettingsConflictError(
+            LOCAL_MODE_NO_ADMIN_DETAIL if entering else SSO_OFF_NO_ADMIN_DETAIL
+        )
 
 
 def _mode_or_local(mode: str | None) -> str:

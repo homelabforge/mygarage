@@ -69,6 +69,15 @@ RESTORE_LOCAL_REFUSED = (
     "This backup would switch sign-in to local, but no active admin account has a "
     "password, so nobody could sign in. Nothing was restored."
 )
+SSO_OFF_NO_ADMIN = (
+    "No active admin account has a password, so turning SSO off would leave no admin "
+    "able to sign in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then turn SSO off."
+)
+RESTORE_SSO_OFF_REFUSED = (
+    "This backup would turn SSO off, but no active admin account has a password, so no "
+    "admin could sign in. Nothing was restored."
+)
 
 ISSUER = "https://auth.example.com"
 CLIENT = "garage-client"
@@ -547,6 +556,63 @@ class TestSwitchingToLocal:
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == RESTORE_LOCAL_REFUSED
         assert await stored(test_sessionmaker, "auth_mode") == "oidc"
+        assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
+        assert sorted(p.name for p in backup_dir.iterdir()) == [name]
+
+
+class TestTurningSsoOffInLocalMode:
+    """Local mode with SSO on: an admin who only has SSO needs it to get back in (plan Fable F-3).
+
+    So taking SSO away needs an active admin with a password, on every writer.
+    """
+
+    @pytest.mark.parametrize(("endpoint", "key", "value"), _TAKE_SSO_AWAY)
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_with_no_password_admin_it_is_a_409_and_nothing_changes(
+        self, client, auth_headers, seed, test_sessionmaker, endpoint, key, value
+    ):
+        await seed(auth_mode="local", **USABLE)
+
+        response = await write(client, auth_headers, endpoint, key, value)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == SSO_OFF_NO_ADMIN
+        assert await stored(test_sessionmaker, key) == USABLE[key]
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_the_oidc_put_is_refused_the_same_way(
+        self, client, auth_headers, seed, test_sessionmaker
+    ):
+        await seed(auth_mode="local", oidc_provider_name="Before", **USABLE)
+
+        response = await client.put(
+            "/api/auth/oidc/config/admin",
+            headers=auth_headers,
+            json=admin_payload(provider_name="After", enabled=False),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == SSO_OFF_NO_ADMIN
+        for key, value in USABLE.items():
+            assert await stored(test_sessionmaker, key) == value
+        assert await stored(test_sessionmaker, "oidc_provider_name") == "Before"
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_a_restore_that_turns_sso_off_is_a_409_and_restores_nothing(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        await seed(auth_mode="local", ntfy_topic="dark", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-sso-off.json",
+            {"ntfy_topic": "light", "oidc_enabled": "false"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == RESTORE_SSO_OFF_REFUSED
+        assert await stored(test_sessionmaker, "oidc_enabled") == "true"
         assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
         assert sorted(p.name for p in backup_dir.iterdir()) == [name]
 

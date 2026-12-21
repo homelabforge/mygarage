@@ -188,10 +188,10 @@ def _reject_unwritable_key(key: str) -> None:
 async def _refuse_unusable_sso(db: AsyncSession, pending: dict[str, str | None]) -> None:
     """409 when these writes would leave nobody able to sign in (S1c-01).
 
-    That's SSO mode without usable SSO, or a switch to local mode with no admin
-    who has a password. Only for a request that took `lock_auth_settings`;
-    `pending` holds the values the route is about to write, None for a row it
-    deletes.
+    That's SSO mode without usable SSO, or, with no admin who has a password, a
+    switch to local mode or SSO taken away in it. Only for a request that took
+    `lock_auth_settings`; `pending` holds the values the route is about to
+    write, None for a row it deletes.
     """
     try:
         await ensure_sso_mode_usable(db, pending)

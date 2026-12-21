@@ -36,6 +36,7 @@ from app.services.auth import get_current_admin_user
 from app.services.auth_sessions import issue_authenticated_session
 from app.services.auth_settings import (
     AuthSettingsConflictError,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
     revoke_sso_sessions_if_needed,
@@ -365,11 +366,14 @@ async def put_oidc_admin_config(
     enabled = "true" if payload.enabled else "false"
 
     # Checked against exactly what's written, under the lock taken above.
+    new_sso: dict[str, str | None] = {
+        "oidc_enabled": enabled,
+        "oidc_issuer_url": issuer_url,
+        "oidc_client_id": client_id,
+    }
     try:
-        await ensure_sso_mode_usable(
-            db,
-            {"oidc_enabled": enabled, "oidc_issuer_url": issuer_url, "oidc_client_id": client_id},
-        )
+        await ensure_sso_mode_usable(db, new_sso)
+        await ensure_local_mode_usable(db, new_sso)
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
 
@@ -401,11 +405,7 @@ async def put_oidc_admin_config(
             "oidc_issuer_url": before_config.get("issuer_url"),
             "oidc_client_id": before_config.get("client_id"),
         },
-        {
-            "oidc_enabled": enabled,
-            "oidc_issuer_url": issuer_url,
-            "oidc_client_id": client_id,
-        },
+        new_sso,
         except_session_id=acting.id if acting is not None else None,
     )
     await db.commit()
