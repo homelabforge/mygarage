@@ -5,9 +5,9 @@ disable or demote the only admin left and lock everyone out of the admin
 pages. `DELETE` counted every admin, disabled ones included, and took no
 lock, so "disable yourself" racing "delete the other admin" left none.
 
-The guard is one locked pre-read of the active admins, a re-read of the
-target under its own lock, then the write and a flush, then a plain
-re-count. The race tests hand the pre-read a stale count and lean on the
+The guard takes the sign-in settings lock, pre-reads the active admins,
+re-reads the target (row-locked on PostgreSQL), then writes, flushes and
+re-counts. The race tests hand the pre-read a stale count and lean on the
 re-count; the stale re-count tests do the opposite, so each half has a test
 that fails without it. The target is judged from the re-read, never the
 route's first read, because a disabled admin can be enabled in between.
@@ -27,9 +27,9 @@ from dataclasses import dataclass
 
 import pytest
 import pytest_asyncio
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -42,9 +42,13 @@ from app.services.auth import get_current_admin_user
 from app.services.auth_settings import (
     SSO_OFF_NO_ADMIN_DETAIL,
     AuthSettingsConflictError,
+    admins_need_a_password,
     ensure_local_mode_usable,
     lock_auth_settings,
+    password_admin_filter,
 )
+from app.utils.datetime_utils import utc_now
+from tests._lock_waits import gave_up_waiting, impatient_engine
 from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -147,6 +151,60 @@ async def _others_commit(
         await other.execute(update(User).where(User.id == enable).values(is_active=True))
         await other.execute(update(User).where(User.id == disable).values(is_active=False))
         await other.commit()
+
+
+@pytest_asyncio.fixture
+async def impatient(test_engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions that give up on a held lock after 200 ms instead of waiting it out."""
+    engine = impatient_engine(test_engine)
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False, autoflush=False)
+    await engine.dispose()
+
+
+async def _promote(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> str:
+    """Another admin makes `user_id` an admin: "landed", or "blocked" on a held lock."""
+    async with sessionmaker() as other:
+        try:
+            await other.execute(update(User).where(User.id == user_id).values(is_admin=True))
+            await other.commit()
+        except DBAPIError as exc:
+            if not gave_up_waiting(exc):
+                raise
+            return "blocked"
+    return "landed"
+
+
+async def _sso_off_save(sessionmaker: async_sessionmaker[AsyncSession]) -> str:
+    """A sign-in settings save turning SSO off, run the way the settings routes run it.
+
+    "landed", "refused" for want of an admin with a password, or "blocked" on a held lock.
+    """
+    async with sessionmaker() as other:
+        try:
+            await lock_auth_settings(other)
+            await ensure_local_mode_usable(other, {"oidc_enabled": "false"})
+        except AuthSettingsConflictError as exc:
+            if exc.detail != SSO_OFF_NO_ADMIN_DETAIL:
+                raise
+            return "refused"
+        except (HTTPException, DBAPIError) as exc:
+            if not gave_up_waiting(exc):
+                raise
+            return "blocked"
+        await other.execute(
+            update(Setting).where(Setting.key == "oidc_enabled").values(value="false")
+        )
+        await other.commit()
+    return "landed"
+
+
+async def _the_password_rule_holds(sessionmaker: async_sessionmaker[AsyncSession]) -> bool:
+    """Whether local sign-in without usable SSO still has an active admin with a password."""
+    async with sessionmaker() as fresh:
+        if not await admins_need_a_password(fresh):
+            return True
+        count = await fresh.scalar(select(func.count(User.id)).where(password_admin_filter()))
+        return bool(count)
 
 
 @pytest_asyncio.fixture
@@ -478,16 +536,16 @@ class TestTheTargetIsJudgedUnderTheLock:
     ):
         target = await _user(db_session, made_users, active=False)
         assert await _stored(test_sessionmaker, target.id) == _Stored(False, True, _NAME)
-        real_pre_read = auth_routes._locked_admin_counts
+        real_lock = auth_routes.lock_auth_settings
         landed: list[bool] = []
 
-        async def others_commit_first(db: AsyncSession) -> auth_routes._AdminCounts:
+        async def others_commit_first(db: AsyncSession) -> None:
             # After the route's first read of T, before its lock.
             await _others_commit(test_sessionmaker, enable=target.id, disable=sole_admin.id)
             landed.append(True)
-            return await real_pre_read(db)
+            await real_lock(db)
 
-        monkeypatch.setattr(auth_routes, "_locked_admin_counts", others_commit_first)
+        monkeypatch.setattr(auth_routes, "lock_auth_settings", others_commit_first)
 
         response = await _reduce(client, op, target)
 
@@ -498,11 +556,12 @@ class TestTheTargetIsJudgedUnderTheLock:
         assert await _active_admin_ids(test_sessionmaker) == [target.id]
 
     @pytest.mark.parametrize("op", ["demote", "delete"])
-    async def test_a_target_enabled_just_before_the_re_read_is_judged_on_its_fresh_row(
+    async def test_on_postgresql_a_target_enabled_just_before_the_re_read_is_judged_on_its_fresh_row(
         self,
         client: AsyncClient,
         db_session: AsyncSession,
         monkeypatch: pytest.MonkeyPatch,
+        test_engine: AsyncEngine,
         test_sessionmaker: async_sessionmaker[AsyncSession],
         made_users: list[int],
         no_active_admin: None,
@@ -515,6 +574,8 @@ class TestTheTargetIsJudgedUnderTheLock:
         active admin. Only the re-read can see that; a stale row would let the
         write take the last active admin.
         """
+        if test_engine.dialect.name != "postgresql":
+            pytest.skip("SQLite's write lock is held from the pre-read on; the next test covers it")
         target = await _user(db_session, made_users, active=False)
         real_re_read = auth_routes._locked_target
         landed: list[bool] = []
@@ -535,58 +596,18 @@ class TestTheTargetIsJudgedUnderTheLock:
         assert landed == [True]
         assert await _stored(test_sessionmaker, target.id) == _Stored(True, True, _NAME)
 
-    @pytest.mark.parametrize("op", ["demote", "delete"])
-    async def test_on_sqlite_the_recount_catches_a_target_enabled_after_the_re_read(
-        self,
-        client: AsyncClient,
-        db_session: AsyncSession,
-        monkeypatch: pytest.MonkeyPatch,
-        test_engine: AsyncEngine,
-        test_sessionmaker: async_sessionmaker[AsyncSession],
-        made_users: list[int],
-        sole_admin: _Account,
-        disabled_caller: _Account,
-        op: str,
-    ):
-        """SQLite has no row lock, so T can still move between the re-read and the write.
-
-        The flush takes the write lock, so the re-count after it sees the move:
-        there was an active admin at the pre-read and none after this write.
-        """
-        if test_engine.dialect.name != "sqlite":
-            pytest.skip("PostgreSQL holds the target's row lock; the next test covers that")
-        target = await _user(db_session, made_users, active=False)
-        real_re_read = auth_routes._locked_target
-        landed: list[bool] = []
-
-        async def others_commit_after(db: AsyncSession, user_id: int) -> User:
-            user = await real_re_read(db, user_id)
-            await _others_commit(test_sessionmaker, enable=target.id, disable=sole_admin.id)
-            landed.append(True)
-            return user
-
-        monkeypatch.setattr(auth_routes, "_locked_target", others_commit_after)
-
-        response = await _reduce(client, op, target)
-
-        assert response.status_code == 400, response.text
-        assert response.json()["detail"] == _REFUSED[op]
-        assert landed == [True]
-        assert await _stored(test_sessionmaker, target.id) == _Stored(True, True, _NAME)
-        assert await _active_admin_ids(test_sessionmaker) == [target.id]
-
     @pytest.mark.parametrize(
         ("op", "status", "after"),
         [("demote", 200, _Stored(False, False, _NAME)), ("delete", 204, None)],
         ids=["demote", "delete"],
     )
-    async def test_on_postgresql_the_target_row_lock_holds_it_still(
+    async def test_after_the_re_read_nobody_can_enable_the_target_until_this_write_commits(
         self,
         client: AsyncClient,
         db_session: AsyncSession,
         monkeypatch: pytest.MonkeyPatch,
-        test_engine: AsyncEngine,
         test_sessionmaker: async_sessionmaker[AsyncSession],
+        impatient: async_sessionmaker[AsyncSession],
         made_users: list[int],
         sole_admin: _Account,
         disabled_caller: _Account,
@@ -594,31 +615,31 @@ class TestTheTargetIsJudgedUnderTheLock:
         status: int,
         after: _Stored | None,
     ):
-        """After the re-read nobody can enable T until this write commits."""
-        if test_engine.dialect.name != "postgresql":
-            pytest.skip("SQLite has no row locks; the test above covers it")
+        """PostgreSQL holds T's row lock, and SQLite the write lock the guard took first."""
         target = await _user(db_session, made_users, active=False)
         real_re_read = auth_routes._locked_target
-        blocked: list[bool] = []
+        outcomes: list[str] = []
 
         async def others_try_after(db: AsyncSession, user_id: int) -> User:
             user = await real_re_read(db, user_id)
-            async with test_sessionmaker() as other:
-                await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+            async with impatient() as other:
                 try:
                     await other.execute(
                         update(User).where(User.id == target.id).values(is_active=True)
                     )
-                except DBAPIError:
-                    blocked.append(True)
-                await other.rollback()
+                    await other.commit()
+                    outcomes.append("landed")
+                except DBAPIError as exc:
+                    if not gave_up_waiting(exc):
+                        raise
+                    outcomes.append("blocked")
             return user
 
         monkeypatch.setattr(auth_routes, "_locked_target", others_try_after)
 
         response = await _reduce(client, op, target)
 
-        assert blocked == [True]
+        assert outcomes == ["blocked"]
         assert response.status_code == status, response.text
         assert await _stored(test_sessionmaker, target.id) == after
         assert await _active_admin_ids(test_sessionmaker) == [sole_admin.id]
@@ -900,13 +921,106 @@ class TestEachHalfOfThePasswordGuardHoldsAlone:
         )
 
 
+@pytest.mark.usefixtures("sso_usable")
+@pytest.mark.parametrize("op", ["disable", "delete"])
+class TestTheGuardAndSignInSavesTakeOneLock:
+    """Family Management's guard and every sign-in settings save take the same lock.
+
+    The race (Codex R1-H1): SSO works and the only active admin is SSO-only.
+    Disabling or deleting B, a member with a password, counts no admin with a
+    password, so the re-count stands down: that's the recovery path. Meanwhile
+    B is promoted and a save turns SSO off, which passes because B has a
+    password now. Then B goes and nobody can sign in. SQLite has no row locks,
+    so nothing held either of them back there.
+    """
+
+    async def test_a_promotion_and_an_sso_off_save_wait_for_the_guard(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        impatient: async_sessionmaker[AsyncSession],
+        flags_restored: None,
+        made_users: list[int],
+        op: str,
+    ):
+        admin = await _user(db_session, made_users, active=True, sso_only=True)
+        member = await _user(db_session, made_users, active=True, admin=False)
+        await _disable_active_admins(db_session, keep=(admin.id,))
+        real_pre_read = auth_routes._password_guard_pre_read
+        outcomes: dict[str, str] = {}
+
+        async def others_save_meanwhile(
+            db: AsyncSession, target: User, password_admins: int, detail: str
+        ) -> None:
+            await real_pre_read(db, target, password_admins, detail)
+            outcomes["promote"] = await _promote(impatient, member.id)
+            outcomes["sso_off"] = await _sso_off_save(impatient)
+
+        monkeypatch.setattr(auth_routes, "_password_guard_pre_read", others_save_meanwhile)
+
+        response = await _take_out(client, op, member, admin)
+
+        assert response.status_code == _STATUS[op], response.text
+        assert await _the_password_rule_holds(test_sessionmaker)
+        assert outcomes == {"promote": "blocked", "sso_off": "blocked"}
+        # The same save after the guard sees nobody with a password and says no.
+        assert await _sso_off_save(test_sessionmaker) == "refused"
+
+    async def test_on_postgresql_other_admins_can_still_sign_in_meanwhile(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+        test_engine: AsyncEngine,
+        impatient: async_sessionmaker[AsyncSession],
+        flags_restored: None,
+        made_users: list[int],
+        op: str,
+    ):
+        """The guard doesn't row-lock every active admin any more; the shared lock does that job.
+
+        Those row locks made every admin's sign-in wait out the guard, and a
+        sign-in that had already deleted a row the guard deletes next deadlocked with it.
+        """
+        if test_engine.dialect.name != "postgresql":
+            pytest.skip("SQLite's write lock is database-wide by design")
+        target = await _user(db_session, made_users, active=True)
+        other = await _user(db_session, made_users, active=True)
+        real_pre_read = auth_routes._locked_admin_counts
+        outcomes: list[str] = []
+
+        async def other_signs_in_meanwhile(db: AsyncSession) -> auth_routes._AdminCounts:
+            counts = await real_pre_read(db)
+            async with impatient() as signing_in:
+                try:
+                    await signing_in.execute(
+                        update(User).where(User.id == other.id).values(last_login=utc_now())
+                    )
+                    await signing_in.commit()
+                    outcomes.append("landed")
+                except DBAPIError as exc:
+                    if not gave_up_waiting(exc):
+                        raise
+                    outcomes.append("blocked")
+            return counts
+
+        monkeypatch.setattr(auth_routes, "_locked_admin_counts", other_signs_in_meanwhile)
+
+        response = await _take_out(client, op, target, other)
+
+        assert response.status_code == _STATUS[op], response.text
+        assert outcomes == ["landed"]
+
+
 @pytest.mark.parametrize("op", ["disable", "delete"])
 class TestSsoTurnedOffDuringTheGuard:
     """A sign-in settings save turns SSO off while the guard runs.
 
     That save checks for an admin with a password, and the target still has
-    one. So the guard reads the settings again after its flush, and on
-    PostgreSQL the save waits on the guard's row locks instead.
+    one. So the save waits for the guard on their shared lock, and the guard's
+    re-count reads the settings again in case a writer skips it.
     """
 
     async def test_the_recount_reads_the_sign_in_settings_again(
@@ -943,12 +1057,12 @@ class TestSsoTurnedOffDuringTheGuard:
             True, True, _NAME
         )
 
-    async def test_on_postgresql_a_save_turning_sso_off_waits_for_the_guard(
+    async def test_a_save_turning_sso_off_waits_for_the_guard(
         self,
         client: AsyncClient,
         monkeypatch: pytest.MonkeyPatch,
-        test_engine: AsyncEngine,
         test_sessionmaker: async_sessionmaker[AsyncSession],
+        impatient: async_sessionmaker[AsyncSession],
         sign_in: Callable[..., Awaitable[None]],
         sso_off_admins: _Admins,
         op: str,
@@ -957,31 +1071,19 @@ class TestSsoTurnedOffDuringTheGuard:
 
         Once the guard commits, the save sees nobody with a password left and refuses.
         """
-        if test_engine.dialect.name != "postgresql":
-            pytest.skip("SQLite has no row locks; the re-count test above covers it")
         await sign_in(oidc_enabled="true")
         real_pre_read = auth_routes._locked_admin_counts
-        blocked: list[bool] = []
+        outcomes: list[str] = []
 
         async def a_save_turns_sso_off_meanwhile(db: AsyncSession) -> auth_routes._AdminCounts:
             counts = await real_pre_read(db)
-            async with test_sessionmaker() as other:
-                await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
-                await lock_auth_settings(other)
-                try:
-                    await ensure_local_mode_usable(other, {"oidc_enabled": "false"})
-                except DBAPIError:
-                    blocked.append(True)
-                await other.rollback()
+            outcomes.append(await _sso_off_save(impatient))
             return counts
 
         monkeypatch.setattr(auth_routes, "_locked_admin_counts", a_save_turns_sso_off_meanwhile)
 
         response = await _take_out_password_admin(client, op, sso_off_admins)
 
-        assert blocked == [True]
+        assert outcomes == ["blocked"]
         assert response.status_code == _STATUS[op], response.text
-        async with test_sessionmaker() as after:
-            with pytest.raises(AuthSettingsConflictError) as refused:
-                await ensure_local_mode_usable(after, {"oidc_enabled": "false"})
-        assert refused.value.detail == SSO_OFF_NO_ADMIN_DETAIL
+        assert await _sso_off_save(test_sessionmaker) == "refused"

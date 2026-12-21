@@ -9,6 +9,10 @@ The rule is a check-then-write across rows two requests can both touch, so
 every writer of the four keys takes `lock_auth_settings` first, then reads,
 then checks. Without the lock, "turn SSO off" and "switch to SSO" could each
 pass the check against the other's old value and both commit.
+
+Family Management's last-admin guard takes the same lock, since its rule reads
+these keys and a save's rule reads the admins. Each waits for the other and
+reads what it committed.
 """
 
 from __future__ import annotations
@@ -36,11 +40,12 @@ AUTH_KEYS: frozenset[str] = frozenset(
 )
 
 AUTH_LOCK_CONTRACT = (
-    "lock_auth_settings must precede every write of a sign-in setting: call it once, "
-    "after the route's authorization check, and before any settings read"
+    "lock_auth_settings must precede every write of a sign-in setting and every "
+    "last-admin guard: call it once, after the route's authorization check, and "
+    "before any write or settings read"
 )
 
-AUTH_LOCK_BUSY_DETAIL = "Another change to the sign-in settings is in progress. Try again."
+AUTH_LOCK_BUSY_DETAIL = "Another sign-in or account change is in progress. Try again."
 
 #: One fixed key for the PG advisory lock, "mgauthst" as bytes. Not a row lock:
 #: a missing auth_mode row would have nothing to lock (R9).
@@ -264,15 +269,10 @@ async def ensure_local_mode_usable(
         return
     if not await db.scalar(select(func.count(User.id))):
         return
-    # Lock order: the sign-in settings lock (the caller took it), then these
-    # rows in id order. The last-admin guard locks every active admin in id
-    # order and never takes the settings lock, so on PostgreSQL this waits for
-    # a guard that got there first and then reads what it committed. PostgreSQL
-    # rejects `count(*) ... FOR UPDATE`, hence the ids.
-    password_admins = await db.execute(
-        select(User.id).where(password_admin_filter()).order_by(User.id).with_for_update()
-    )
-    if not password_admins.all():
+    # No row locks: the last-admin guard takes the caller's lock too, so it
+    # can't take this admin away before the commit. Locking the rows here
+    # deadlocked with a two-factor sign-in on PostgreSQL.
+    if await db.scalar(select(User.id).where(password_admin_filter()).limit(1)) is None:
         raise AuthSettingsConflictError(
             LOCAL_MODE_NO_ADMIN_DETAIL if entering else SSO_OFF_NO_ADMIN_DETAIL
         )

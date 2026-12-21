@@ -62,7 +62,11 @@ from app.services.auth_sessions import (
     revoke_auth_sessions_for_user,
     session_absolute_expiry,
 )
-from app.services.auth_settings import admins_need_a_password, password_admin_filter
+from app.services.auth_settings import (
+    admins_need_a_password,
+    lock_auth_settings,
+    password_admin_filter,
+)
 from app.services.hashed_tokens import issue_csrf_token
 from app.services.settings_service import parse_bool
 from app.services.two_factor import (
@@ -398,19 +402,17 @@ class _AdminCounts(NamedTuple):
 
 
 async def _locked_admin_counts(db: AsyncSession) -> _AdminCounts:
-    """Count the active admins and those with a password, row-locking them on PostgreSQL.
+    """Count the active admins and those with a password, under the sign-in settings lock.
 
-    The last-admin guard's one locked pre-read, for both halves. PostgreSQL
-    rejects `count(*) ... FOR UPDATE`, so it selects the rows and counts them
-    here. SQLite drops the FOR UPDATE; the guard's flush and re-counts cover
-    it there. The rows lock in id order, so two guards queue on them instead
-    of deadlocking, and a sign-in settings save locks its subset in the same order.
+    The last-admin guard's one pre-read, for both halves. The route took
+    `lock_auth_settings` first, so no other guard or sign-in settings save
+    lands until it commits. No row locks: on PostgreSQL they made every
+    admin's sign-in wait out the guard, and could deadlock with one.
     """
     result = await db.execute(
-        select(User.id, password_admin_filter())
-        .where(User.is_admin.is_(True), User.is_active.is_(True))
-        .order_by(User.id)
-        .with_for_update()
+        select(User.id, password_admin_filter()).where(
+            User.is_admin.is_(True), User.is_active.is_(True)
+        )
     )
     rows = result.all()
     return _AdminCounts(
@@ -460,9 +462,10 @@ async def _password_guard_pre_read(
 async def _password_guard_recount(db: AsyncSession, password_admins: int, detail: str) -> None:
     """The password half's re-count, once the write is flushed.
 
-    It reads the sign-in settings again too: SSO can go off after the pre-read,
-    from a save that still saw this admin's password. No password admin at the
-    pre-read is the recovery path, left alone as the plain guard leaves it.
+    It reads the sign-in settings again too. Every writer of those takes the
+    guard's lock, so this is a backstop for one that doesn't. No password admin
+    at the pre-read is the recovery path, left alone as the plain guard leaves
+    it; that count was read under the lock, so no save can turn SSO off behind it.
     """
     if password_admins < 1:
         return
@@ -476,8 +479,9 @@ async def _locked_target(db: AsyncSession, user_id: int) -> User:
     """Re-read the guard's target after the pre-read, row-locked on PostgreSQL.
 
     The route's first read can be stale: a disabled admin might have been
-    enabled since. PostgreSQL holds this lock to commit, so the flags can't
-    move again; on SQLite the re-count after the flush covers it.
+    enabled since. PostgreSQL holds this row lock to commit, so the flags can't
+    move again and a vehicle transfer to a user being deleted waits. SQLite's
+    write lock is already held, so nothing moves there either.
     """
     result = await db.execute(
         select(User)
@@ -1434,6 +1438,9 @@ async def update_user(
     active_admins = 0
     password_admins = 0
     if changes.get("is_active") is False or changes.get("is_admin") is False:
+        # The sign-in settings saves take this lock too, so SSO can't go off
+        # mid-guard. Only reads so far, so SQLite's BEGIN IMMEDIATE fits here.
+        await lock_auth_settings(db)
         active_admins, password_admins = await _locked_admin_counts(db)
         # On PostgreSQL a target enabled between the two reads isn't in the
         # locked count, so this can 400 it. That fails closed; a retry works.
@@ -1458,10 +1465,9 @@ async def update_user(
     user.updated_at = utc_now()
 
     if active_admins >= 1:
-        # The flush takes SQLite's write lock (PostgreSQL has its row locks),
-        # so this count is current. Admins at the pre-read and none now means
-        # this write took the last one. None at the pre-read is the recovery
-        # path, and it's left alone.
+        # A backstop for a writer that skips the lock: admins at the pre-read
+        # and none now means this write took the last one. None at the pre-read
+        # is the recovery path, and it's left alone.
         await db.flush()
         if await _active_admin_count(db) == 0:
             await db.rollback()
@@ -1524,6 +1530,7 @@ async def delete_user(
     # Same guard as update_user, and every delete takes it: a target that reads
     # as a disabled admin or a plain user might have been enabled or promoted
     # since. The locked re-read is also the 404. A disabled admin can still go.
+    await lock_auth_settings(db)
     active_admins, password_admins = await _locked_admin_counts(db)
     # Same PostgreSQL race as update_user: a target enabled since the count can
     # 400 here. Fail closed, and a retry works.
@@ -1550,14 +1557,11 @@ async def delete_user(
         Vehicle.user_id == user_id
     )
     # Their vehicles' locks, so an attachment upload can't land between the
-    # purge below and the cascade. Right here: any earlier and the last-admin
-    # race turns into "database is locked", any later and SQLite refuses it.
-    # Then read again under them: a transfer can commit in between, and one
-    # that moved away keeps its files. One that moved in is covered too:
-    # SQLite's lock is database-wide, and on PostgreSQL the user row lock
-    # above holds the transfer's FK check back.
+    # purge below and the cascade. SQLite's write lock is already ours, so only
+    # PostgreSQL takes anything here. There a transfer away can commit before
+    # the locks, hence the second read, and the user row lock holds one in back.
     owned = (await db.execute(owned_query)).all()
-    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned])
+    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned], write_lock_held=True)
     owned = (await db.execute(owned_query)).all()
 
     await db.execute(delete(VehicleShare).where(VehicleShare.shared_by == user_id))
