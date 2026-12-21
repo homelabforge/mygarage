@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
 from app.database import get_db, refresh_if_expired
+from app.exceptions import SignedOutError
 from app.models.auth_challenge import AuthChallenge
 from app.models.settings import Setting
 from app.models.user import User
@@ -119,6 +120,10 @@ _LAST_PASSWORD_ADMIN_DELETE = (
     "Cannot delete the last active admin with a password while SSO is off or not set up: "
     "no other admin could sign in"
 )
+
+#: The 401's code when a step-up miss locked the factor and signed this browser
+#: out, and the audit row's reason for that sign-out. The login page says why from it.
+STEP_UP_LOCKOUT_CODE = "step_up_lockout"
 
 
 def _login_error(detail: str, status_code: int = status.HTTP_401_UNAUTHORIZED) -> HTTPException:
@@ -235,6 +240,23 @@ def _wrong_password_error() -> HTTPException:
     )
 
 
+def _lockout_sign_out_error(request: Request, lock: TwoFactorLocked) -> SignedOutError:
+    """The 401 for the step-up miss that locked the factor and signed this browser out.
+
+    A 429 left the page looking signed in until its next click. The session is
+    gone, so 401 is the truth, and it sends the page to sign in now with the code
+    saying why. It keeps the lock's sentence and Retry-After, and drops the cookie.
+    """
+    locked = lockout_error(lock)
+    cleared = Response()
+    clear_session_cookie(cleared, request)
+    return SignedOutError(
+        str(locked.detail),
+        STEP_UP_LOCKOUT_CODE,
+        {**(locked.headers or {}), "set-cookie": cleared.headers["set-cookie"]},
+    )
+
+
 def _check_local_password(user: User, password: str | None) -> None:
     """Require the account's current password for an account-security change."""
     if user.hashed_password is None:
@@ -252,8 +274,9 @@ async def _check_step_up_password(
     first, and a locked factor answers 429 without looking at the password. A
     missing password is a plain 400 and isn't counted. A wrong one is counted,
     and a miss that leaves the factor locked signs out the session that made it,
-    in the same commit as the count. A right one reads the lock again. It
-    commits the session on a miss, so call it before the route writes anything.
+    in the same commit as the count, and answers 401 so the page goes to sign in
+    straight away. A right one reads the lock again. It commits the session on a
+    miss, so call it before the route writes anything.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
@@ -285,9 +308,10 @@ async def _check_step_up_password(
     await db.commit()
     if lock is None:
         raise _wrong_password_error()
-    if session is not None:
-        await _audit(db, request, user, "session_revoked", details={"reason": "step_up_lockout"})
-    raise _factor_error(lock)
+    if session is None:
+        raise _factor_error(lock)
+    await _audit(db, request, user, "session_revoked", details={"reason": STEP_UP_LOCKOUT_CODE})
+    raise _lockout_sign_out_error(request, lock)
 
 
 async def _action_factor_error(db: AsyncSession, user: User, exc: TwoFactorError) -> HTTPException:

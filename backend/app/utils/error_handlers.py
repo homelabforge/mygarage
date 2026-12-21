@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+from app.exceptions import SignedOutError
 from app.services.document_images import PdfBusyError, PhotoTooLargeError
 from app.services.read_budget import ReadTimedOutError
 from app.services.vehicle_lock import is_lock_contention
@@ -403,6 +404,19 @@ async def handle_settings_key_unavailable(
     )
 
 
+async def handle_signed_out(request: Request, exc: SignedOutError) -> JSONResponse:
+    """The request ended its own session: 401, with the code saying why.
+
+    Pages match on the code, not the sentence, as they do for ``pdf_busy``.
+    The route's headers come along: the cleared cookie, and a Retry-After.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": str(exc), "code": exc.code},
+        headers=exc.headers,
+    )
+
+
 #: The 503's code when another upload held the PDF reader. Pages match on it,
 #: not on the sentence, to say a retry is safe.
 PDF_BUSY = "pdf_busy"
@@ -591,6 +605,7 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
         # More specific than SQLAlchemyError, so a DBAPI error lands here first.
         register_exception_handler(app, DBAPIError, handle_dbapi_error)
     register_exception_handler(app, RequestValidationError, handle_validation_error)
+    register_exception_handler(app, SignedOutError, handle_signed_out)
     register_exception_handler(app, SettingsKeyUnavailable, handle_settings_key_unavailable)
     register_exception_handler(app, SettingCiphertextValue, handle_setting_ciphertext_value)
     register_exception_handler(app, SettingValueNotText, handle_setting_value_not_text)

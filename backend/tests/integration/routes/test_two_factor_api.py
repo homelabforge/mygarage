@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from limits import parse as parse_limit
 from pyotp.totp import TOTP
 from sqlalchemy import Connection, delete, func, select, update
@@ -685,6 +685,29 @@ def _wrong_email_change(code: str) -> dict[str, str]:
     }
 
 
+def _session_token(client: AsyncClient) -> str:
+    token = client.cookies.get(settings.session_cookie_name)
+    assert token is not None
+    return token
+
+
+def _assert_signed_out_by_the_lock(response: Response) -> None:
+    """The step-up miss that armed the lock: a 401 that says why, when to come back, and drops the cookie."""
+    assert response.status_code == 401, response.text
+    # The code is the wire value the login page matches on, so it's spelled out here.
+    assert response.json() == {**_locked(LOCKOUT_MINUTES), "code": "step_up_lockout"}
+    assert response.headers["retry-after"] == str(LOCKOUT_MINUTES * 60)
+    cookie_header = response.headers.get("set-cookie", "")
+    assert f"{settings.session_cookie_name}=" in cookie_header
+    assert "Max-Age=0" in cookie_header
+
+
+async def _assert_old_cookie_refused(client: AsyncClient, token: str) -> None:
+    # The client dropped the cookie when told to, so put it back: the server has to refuse it too.
+    client.cookies.set(settings.session_cookie_name, token)
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
 async def test_the_fifth_wrong_password_locks_the_factor_and_signs_out_that_session(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -699,13 +722,14 @@ async def test_the_fifth_wrong_password_locks_the_factor_and_signs_out_that_sess
     # audit_logs isn't cleaned between tests, and other tests log the same reason for this user.
     last_audit = (await db_session.execute(select(func.max(AuditLog.id)))).scalar() or 0
     body = _wrong_email_change(codes[1])
+    token = _session_token(client)
 
     for _ in range(4):
         wrong = await client.put("/api/auth/me", json=body)
         assert wrong.status_code == 400
         assert wrong.json()["detail"] == "Current password is incorrect"
-    assert (await client.put("/api/auth/me", json=body)).status_code == 429
-    assert (await client.get("/api/auth/me")).status_code == 401
+    _assert_signed_out_by_the_lock(await client.put("/api/auth/me", json=body))
+    await _assert_old_cookie_refused(client, token)
 
     async with test_sessionmaker() as fresh:
         record = await fresh.get(UserTwoFactor, user_id)
@@ -739,6 +763,7 @@ async def test_the_lockout_sign_out_survives_a_failed_audit_write(
 ) -> None:
     _, codes = await _enable(client, db_session, _local_user)
     body = _wrong_email_change(codes[1])
+    token = _session_token(client)
     for _ in range(4):
         assert (await client.put("/api/auth/me", json=body)).status_code == 400
 
@@ -747,10 +772,10 @@ async def test_the_lockout_sign_out_survives_a_failed_audit_write(
 
     # Patched only now, so _enable's own audit writes still go through.
     monkeypatch.setattr(AuditLogger, "log_event", staticmethod(audit_down))
-    assert (await client.put("/api/auth/me", json=body)).status_code == 429
-    # _audit swallows the error and the 429 rolls the request back, so the
+    _assert_signed_out_by_the_lock(await client.put("/api/auth/me", json=body))
+    # _audit swallows the error and the 401 rolls the request back, so the
     # revoke only sticks if it was committed on its own.
-    assert (await client.get("/api/auth/me")).status_code == 401
+    await _assert_old_cookie_refused(client, token)
 
 
 async def test_a_failed_lockout_sign_out_keeps_neither_the_miss_nor_the_lock(
@@ -800,6 +825,9 @@ async def test_a_locked_factor_answers_429_whatever_the_password(
         },
     )
     assert wrong.status_code == 429, wrong.text
+    # Nobody was signed out here, so it's the plain lock: no code, and the cookie stays.
+    assert "code" not in wrong.json()
+    assert "set-cookie" not in wrong.headers
     right = await client.put(
         "/api/auth/me",
         json={
@@ -1113,13 +1141,14 @@ async def test_wrong_step_up_passwords_count_toward_the_lock(
 ) -> None:
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
+    token = _session_token(client)
     for _ in range(4):
         response = await client.request(method, path, json=body)
         assert response.status_code == 400
         assert response.json()["detail"] == "Current password is incorrect"
     # The fifth is still inside each route's 5/min limiter.
-    assert (await client.request(method, path, json=body)).status_code == 429
-    assert (await client.get("/api/auth/me")).status_code == 401
+    _assert_signed_out_by_the_lock(await client.request(method, path, json=body))
+    await _assert_old_cookie_refused(client, token)
 
     async with test_sessionmaker() as fresh:
         record = await fresh.get(UserTwoFactor, user_id)

@@ -1,5 +1,6 @@
 """Custom exceptions for MyGarage application."""
 
+from collections.abc import Mapping
 from typing import Any
 
 from app.constants.oidc import SSOError
@@ -110,3 +111,24 @@ class OIDCLinkTwoFactorRequiredError(Exception):
     def __init__(self, username: str):
         self.username = username
         super().__init__(f"Two-factor verification is required to link {username}")
+
+
+class SignedOutError(Exception):
+    """A request signed its own browser out, and its 401 says why.
+
+    The app answers it with a 401 carrying the message, a ``code`` the login
+    page matches on, and the headers the route set: the cleared session cookie,
+    and a Retry-After when there's a wait.
+    """
+
+    def __init__(self, message: str, code: str, headers: Mapping[str, str]) -> None:
+        """Keep the code and headers for the handler.
+
+        Args:
+            message: Why, in English, for anything that reads the body as is
+            code: The reason the login page shows a sentence for
+            headers: Headers the 401 must carry
+        """
+        self.code = code
+        self.headers = dict(headers)
+        super().__init__(message)
