@@ -411,13 +411,14 @@ class TestEachHalfOfTheGuardHoldsAlone:
         The pre-read says two active admins, the database really has one. Only the
         re-count after the flush can see it.
         """
+        real_pre_read = auth_routes._locked_admin_counts
         pre_reads: list[AsyncSession] = []
 
-        async def stale_count(db: AsyncSession) -> int:
+        async def stale_count(db: AsyncSession) -> auth_routes._AdminCounts:
             pre_reads.append(db)
-            return 2
+            return (await real_pre_read(db))._replace(active=2)
 
-        monkeypatch.setattr(auth_routes, "_locked_active_admin_count", stale_count)
+        monkeypatch.setattr(auth_routes, "_locked_admin_counts", stale_count)
 
         response = await _reduce(client, op, sole_admin)
 
@@ -477,16 +478,16 @@ class TestTheTargetIsJudgedUnderTheLock:
     ):
         target = await _user(db_session, made_users, active=False)
         assert await _stored(test_sessionmaker, target.id) == _Stored(False, True, _NAME)
-        real_pre_read = auth_routes._locked_active_admin_count
+        real_pre_read = auth_routes._locked_admin_counts
         landed: list[bool] = []
 
-        async def others_commit_first(db: AsyncSession) -> int:
+        async def others_commit_first(db: AsyncSession) -> auth_routes._AdminCounts:
             # After the route's first read of T, before its lock.
             await _others_commit(test_sessionmaker, enable=target.id, disable=sole_admin.id)
             landed.append(True)
             return await real_pre_read(db)
 
-        monkeypatch.setattr(auth_routes, "_locked_active_admin_count", others_commit_first)
+        monkeypatch.setattr(auth_routes, "_locked_admin_counts", others_commit_first)
 
         response = await _reduce(client, op, target)
 
@@ -854,13 +855,14 @@ class TestEachHalfOfThePasswordGuardHoldsAlone:
         The pre-read says two admins with a password, the database really has
         one. Only the re-count after the flush can see it.
         """
+        real_pre_read = auth_routes._locked_admin_counts
         pre_reads: list[AsyncSession] = []
 
-        async def stale_count(db: AsyncSession) -> int:
+        async def stale_count(db: AsyncSession) -> auth_routes._AdminCounts:
             pre_reads.append(db)
-            return 2
+            return (await real_pre_read(db))._replace(with_password=2)
 
-        monkeypatch.setattr(auth_routes, "_locked_password_admin_count", stale_count)
+        monkeypatch.setattr(auth_routes, "_locked_admin_counts", stale_count)
 
         response = await _take_out_password_admin(client, op, sso_off_admins)
 
@@ -958,11 +960,11 @@ class TestSsoTurnedOffDuringTheGuard:
         if test_engine.dialect.name != "postgresql":
             pytest.skip("SQLite has no row locks; the re-count test above covers it")
         await sign_in(oidc_enabled="true")
-        real_pre_read = auth_routes._locked_password_admin_count
+        real_pre_read = auth_routes._locked_admin_counts
         blocked: list[bool] = []
 
-        async def a_save_turns_sso_off_meanwhile(db: AsyncSession) -> int:
-            count = await real_pre_read(db)
+        async def a_save_turns_sso_off_meanwhile(db: AsyncSession) -> auth_routes._AdminCounts:
+            counts = await real_pre_read(db)
             async with test_sessionmaker() as other:
                 await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
                 await lock_auth_settings(other)
@@ -971,11 +973,9 @@ class TestSsoTurnedOffDuringTheGuard:
                 except DBAPIError:
                     blocked.append(True)
                 await other.rollback()
-            return count
+            return counts
 
-        monkeypatch.setattr(
-            auth_routes, "_locked_password_admin_count", a_save_turns_sso_off_meanwhile
-        )
+        monkeypatch.setattr(auth_routes, "_locked_admin_counts", a_save_turns_sso_off_meanwhile)
 
         response = await _take_out_password_admin(client, op, sso_off_admins)
 

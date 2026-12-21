@@ -225,21 +225,6 @@ def password_admin_filter() -> ColumnElement[bool]:
     )
 
 
-async def locked_password_admin_ids(db: AsyncSession) -> list[int]:
-    """The active admins with a password, row-locked on PostgreSQL, in id order.
-
-    PostgreSQL rejects `count(*) ... FOR UPDATE`, so this selects ids. Family
-    Management's last-admin guard and `ensure_local_mode_usable` both lock
-    through here, so on PostgreSQL either one waits for the other and then
-    reads what it committed. SQLite drops the FOR UPDATE; there both lean on
-    its database write lock.
-    """
-    result = await db.execute(
-        select(User.id).where(password_admin_filter()).order_by(User.id).with_for_update()
-    )
-    return list(result.scalars())
-
-
 async def ensure_local_mode_usable(
     db: AsyncSession,
     pending: Mapping[str, str | None],
@@ -280,9 +265,14 @@ async def ensure_local_mode_usable(
     if not await db.scalar(select(func.count(User.id))):
         return
     # Lock order: the sign-in settings lock (the caller took it), then these
-    # admin rows. The last-admin guard locks admin rows but never the settings
-    # lock, so the two can't end up waiting on each other.
-    if not await locked_password_admin_ids(db):
+    # rows in id order. The last-admin guard locks every active admin in id
+    # order and never takes the settings lock, so on PostgreSQL this waits for
+    # a guard that got there first and then reads what it committed. PostgreSQL
+    # rejects `count(*) ... FOR UPDATE`, hence the ids.
+    password_admins = await db.execute(
+        select(User.id).where(password_admin_filter()).order_by(User.id).with_for_update()
+    )
+    if not password_admins.all():
         raise AuthSettingsConflictError(
             LOCAL_MODE_NO_ADMIN_DETAIL if entering else SSO_OFF_NO_ADMIN_DETAIL
         )

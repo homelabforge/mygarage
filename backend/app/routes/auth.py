@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from slowapi import Limiter
@@ -59,11 +60,7 @@ from app.services.auth_sessions import (
     revoke_auth_sessions_for_user,
     session_absolute_expiry,
 )
-from app.services.auth_settings import (
-    admins_need_a_password,
-    locked_password_admin_ids,
-    password_admin_filter,
-)
+from app.services.auth_settings import admins_need_a_password, password_admin_filter
 from app.services.hashed_tokens import issue_csrf_token
 from app.services.settings_service import parse_bool
 from app.services.two_factor import (
@@ -378,21 +375,32 @@ async def _required_login_step(db: AsyncSession, user: User) -> str | None:
     return None
 
 
-async def _locked_active_admin_count(db: AsyncSession) -> int:
-    """Count the active admins, row-locking them on PostgreSQL.
+class _AdminCounts(NamedTuple):
+    """What the guard's locked pre-read found."""
 
-    The last-admin guard's one pre-read. PostgreSQL rejects `count(*) ... FOR
-    UPDATE`, so it selects the ids and counts them here. SQLite drops the
-    FOR UPDATE; the guard's flush and re-count cover it there. The rows lock
-    in id order, so two guards queue on them instead of deadlocking.
+    active: int
+    with_password: int
+
+
+async def _locked_admin_counts(db: AsyncSession) -> _AdminCounts:
+    """Count the active admins and those with a password, row-locking them on PostgreSQL.
+
+    The last-admin guard's one locked pre-read, for both halves. PostgreSQL
+    rejects `count(*) ... FOR UPDATE`, so it selects the rows and counts them
+    here. SQLite drops the FOR UPDATE; the guard's flush and re-counts cover
+    it there. The rows lock in id order, so two guards queue on them instead
+    of deadlocking, and a sign-in settings save locks its subset in the same order.
     """
     result = await db.execute(
-        select(User.id)
+        select(User.id, password_admin_filter())
         .where(User.is_admin.is_(True), User.is_active.is_(True))
         .order_by(User.id)
         .with_for_update()
     )
-    return len(result.all())
+    rows = result.all()
+    return _AdminCounts(
+        active=len(rows), with_password=sum(1 for _, has_password in rows if has_password)
+    )
 
 
 async def _active_admin_count(db: AsyncSession) -> int:
@@ -408,20 +416,44 @@ async def _active_admin_count(db: AsyncSession) -> int:
     return result.scalar_one()
 
 
-async def _locked_password_admin_count(db: AsyncSession) -> int:
-    """Count the active admins with a password, row-locking them on PostgreSQL.
-
-    The password half of the guard, for local mode with SSO off, where nobody
-    else can sign in. Same shape as `_locked_active_admin_count`, and the same
-    locked read a sign-in settings write makes, so that write waits for this one.
-    """
-    return len(await locked_password_admin_ids(db))
-
-
 async def _password_admin_count(db: AsyncSession) -> int:
     """Count the active admins with a password with a plain count, for the re-count."""
     result = await db.execute(select(func.count(User.id)).where(password_admin_filter()))
     return result.scalar_one()
+
+
+async def _password_guard_pre_read(
+    db: AsyncSession, target: User, password_admins: int, detail: str
+) -> None:
+    """The password half's refusal, judged on the locked pre-read.
+
+    In local mode with SSO off an SSO-only admin can't sign in, so the last
+    active admin with a password has to stay. `password_admins` is counted in
+    every mode, since SSO can go off before the flush and the re-count looks again.
+    """
+    if (
+        await admins_need_a_password(db)
+        and target.is_admin
+        and target.is_active
+        and target.hashed_password is not None
+        and password_admins <= 1
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
+async def _password_guard_recount(db: AsyncSession, password_admins: int, detail: str) -> None:
+    """The password half's re-count, once the write is flushed.
+
+    It reads the sign-in settings again too: SSO can go off after the pre-read,
+    from a save that still saw this admin's password. No password admin at the
+    pre-read is the recovery path, left alone as the plain guard leaves it.
+    """
+    if password_admins < 1:
+        return
+    await db.flush()
+    if await admins_need_a_password(db) and await _password_admin_count(db) == 0:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
 async def _locked_target(db: AsyncSession, user_id: int) -> User:
@@ -1375,27 +1407,13 @@ async def update_user(
     active_admins = 0
     password_admins = 0
     if changes.get("is_active") is False or changes.get("is_admin") is False:
-        active_admins = await _locked_active_admin_count(db)
+        active_admins, password_admins = await _locked_admin_counts(db)
         # On PostgreSQL a target enabled between the two reads isn't in the
         # locked count, so this can 400 it. That fails closed; a retry works.
         user = await _locked_target(db, user_id)
         if user.is_admin and user.is_active and active_admins <= 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
-        # With SSO off in local mode an SSO-only admin can't sign in, so the
-        # last admin with a password has to stay too. Counted in every mode:
-        # SSO can go off before the flush, and the re-count looks again.
-        needs_password = await admins_need_a_password(db)
-        password_admins = await _locked_password_admin_count(db)
-        if (
-            needs_password
-            and user.is_admin
-            and user.is_active
-            and user.hashed_password is not None
-            and password_admins <= 1
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_UPDATE
-            )
+        await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)
@@ -1421,16 +1439,7 @@ async def update_user(
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
-    if password_admins >= 1:
-        # Same re-count for the admins with a password, and the sign-in settings
-        # are read again: SSO can go off after the pre-read, from a save that
-        # still saw this admin's password.
-        await db.flush()
-        if await admins_need_a_password(db) and await _password_admin_count(db) == 0:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_UPDATE
-            )
+    await _password_guard_recount(db, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
 
     revoked_sessions = 0
     if email_changing or user.is_active != was_active or user.is_admin != was_admin:
@@ -1486,26 +1495,13 @@ async def delete_user(
     # Same guard as update_user, and every delete takes it: a target that reads
     # as a disabled admin or a plain user might have been enabled or promoted
     # since. The locked re-read is also the 404. A disabled admin can still go.
-    active_admins = await _locked_active_admin_count(db)
+    active_admins, password_admins = await _locked_admin_counts(db)
     # Same PostgreSQL race as update_user: a target enabled since the count can
     # 400 here. Fail closed, and a retry works.
     user = await _locked_target(db, user_id)
     if user.is_admin and user.is_active and active_admins <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
-    # And with SSO off in local mode, the last admin with a password stays.
-    # Counted in every mode, as in update_user.
-    needs_password = await admins_need_a_password(db)
-    password_admins = await _locked_password_admin_count(db)
-    if (
-        needs_password
-        and user.is_admin
-        and user.is_active
-        and user.hashed_password is not None
-        and password_admins <= 1
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_DELETE
-        )
+    await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
 
     # FK hygiene: shares GRANTED by this user (shared_by) and transfer-history
     # rows naming this user carry NOT NULL FKs with no ON DELETE action, so an
@@ -1579,13 +1575,7 @@ async def delete_user(
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
-    if password_admins >= 1:
-        await db.flush()
-        if await admins_need_a_password(db) and await _password_admin_count(db) == 0:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_DELETE
-            )
+    await _password_guard_recount(db, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
 
     await db.commit()
 
