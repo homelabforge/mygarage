@@ -8,6 +8,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pyotp.totp import TOTP
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -507,6 +508,34 @@ async def test_the_lockout_sign_out_survives_a_failed_audit_write(
     # _audit swallows the error and the 429 rolls the request back, so the
     # revoke only sticks if it was committed on its own.
     assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_a_failed_lockout_sign_out_keeps_neither_the_miss_nor_the_lock(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    body = _wrong_email_change(codes[1])
+    for _ in range(4):
+        assert (await client.put("/api/auth/me", json=body)).status_code == 400
+
+    async def revoke_fails(db: AsyncSession, session_id: int) -> None:
+        raise OperationalError("DELETE FROM auth_sessions", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr("app.routes.auth.revoke_auth_session", revoke_fails)
+    response = await client.put("/api/auth/me", json=body)
+    assert response.status_code == 500, response.text
+
+    # The fifth miss, the lock it arms and the sign-out are one commit, so none of them stuck.
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert (record.failed_attempts, record.locked_until) == (4, None)
+    assert (await client.get("/api/auth/me")).status_code == 200
 
 
 async def test_a_locked_factor_answers_429_whatever_the_password(

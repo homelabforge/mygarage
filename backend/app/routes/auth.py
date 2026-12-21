@@ -248,9 +248,11 @@ async def _check_step_up_password(
     """Check a step-up password, counting a miss against a confirmed factor's lockout.
 
     Without a factor it's the plain password check. With one, the lock is read
-    before the password and again after it, and the miss that arms the lock
-    signs out the session that made it. It commits the session on a miss, so
-    call it before the route writes anything.
+    first, and a locked factor answers 429 without looking at the password. A
+    miss is counted, and a miss that leaves the factor locked signs out the
+    session that made it, in the same commit as the count. A right password
+    reads the lock again. It commits the session on a miss, so call it before
+    the route writes anything.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
@@ -261,33 +263,27 @@ async def _check_step_up_password(
     if factor_locked(record, utc_now()):
         # Already locked: don't even look at the password, so nothing is learned or counted.
         raise _factor_error(TwoFactorLocked())
-    correct = bool(password) and verify_password(password, user.hashed_password)
-    if not correct:
-        await register_step_up_failure(db, record)
-        # The count has to survive the request's rollback.
-        await db.commit()
-    # Read the lock again either way. The first read and the hash check aren't
-    # atomic with the count, so a parallel burst would otherwise all get answers.
-    # A factor reset in the meantime reads as None: no lock, just the plain answer.
-    record = await fresh_two_factor_record(db, user.id)
-    if factor_locked(record, utc_now()):
-        if not correct:
-            # Our own miss is in and the factor is locked, so this session is done.
-            # Otherwise a stolen session could keep re-arming the lock on the owner.
-            session = getattr(request.state, "auth_session", None)
-            if session is not None:
-                await revoke_auth_session(db, session.id)
-                await db.commit()
-                await _audit(
-                    db,
-                    request,
-                    user,
-                    "session_revoked",
-                    details={"reason": "step_up_lockout"},
-                )
-        raise _factor_error(TwoFactorLocked())
-    if not correct:
+    if password and verify_password(password, user.hashed_password):
+        # The first read and the hash check aren't atomic with anyone else's count,
+        # so look again. A factor reset in the meantime reads as None: no lock.
+        if factor_locked(await fresh_two_factor_record(db, user.id), utc_now()):
+            raise _factor_error(TwoFactorLocked())
+        return
+    await register_step_up_failure(db, record)
+    # Read the lock in the count's own transaction, so the count, the lock it may
+    # arm and the sign-out land in one commit or not at all. A reset reads as None.
+    locked = factor_locked(await fresh_two_factor_record(db, user.id), utc_now())
+    session = getattr(request.state, "auth_session", None)
+    if locked and session is not None:
+        # Otherwise a stolen session could keep re-arming the lock on the owner.
+        await revoke_auth_session(db, session.id)
+    # The count has to survive the request's rollback.
+    await db.commit()
+    if not locked:
         raise _wrong_password_error()
+    if session is not None:
+        await _audit(db, request, user, "session_revoked", details={"reason": "step_up_lockout"})
+    raise _factor_error(TwoFactorLocked())
 
 
 async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) -> FactorMethod:
