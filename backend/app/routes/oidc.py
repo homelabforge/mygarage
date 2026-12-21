@@ -7,12 +7,13 @@ Provides endpoints for OIDC/OpenID Connect authentication flow:
 - /api/auth/oidc/test - Test OIDC connection (admin only when sign-in is on)
 """
 
+import json
 import logging
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc.errors import JoseError
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -648,26 +649,47 @@ async def oidc_callback(
     return redirect_response
 
 
+#: The JSON 429's ``detail``, true for every limit, whatever its window.
+RATE_LIMITED_DETAIL = "Too many requests. Try again later."
+
+#: The JSON 429's ``code``. Pages match on it, not on the sentence: the
+#: two-factor lock answers 429 too, with its own detail and no code.
+RATE_LIMITED_CODE = "rate_limited"
+
+
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Response:
     """Answer a request that went over its rate limit.
 
     The SSO start and the callback are full-page navigations, so a limited one
     goes back to the login page with ``?sso_error=rate_limited``, like every
-    other SSO failure. Every other route gets slowapi's JSON 429, as before.
+    other SSO failure. Every other route gets slowapi's JSON 429 with a
+    ``detail`` and a ``code`` added; its ``error`` stays for older clients.
 
     Args:
         request: The limited request
         exc: slowapi's exception for the limit it hit
 
     Returns:
-        A redirect to the login page, or slowapi's 429
+        A redirect to the login page, or the JSON 429
     """
     # Match on the route's endpoint, not the path. Behind a subpath the path
     # carries the prefix, but the endpoint is the same function either way.
     endpoint = request.scope.get("endpoint")
     if endpoint is oidc_login or endpoint is oidc_callback:
         return _to_login(request, SSOError.RATE_LIMITED)
-    return _rate_limit_exceeded_handler(request, exc)
+    limited = _rate_limit_exceeded_handler(request, exc)
+    # slowapi only sends "error", and pages read "detail".
+    body = {
+        **json.loads(bytes(limited.body)),
+        "detail": RATE_LIMITED_DETAIL,
+        "code": RATE_LIMITED_CODE,
+    }
+    response = JSONResponse(body, status_code=status.HTTP_429_TOO_MANY_REQUESTS)
+    # Keep any rate-limit headers slowapi put on its own answer.
+    for name, value in limited.headers.items():
+        if name not in ("content-length", "content-type"):
+            response.headers.append(name, value)
+    return response
 
 
 @router.post("/test", response_model=OIDCTestResult)

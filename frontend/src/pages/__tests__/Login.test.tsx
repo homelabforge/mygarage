@@ -714,3 +714,77 @@ describe('Login Page: second-factor sign-in', () => {
     expect(screen.getByRole('button', { name: 'login.twoFactor.continue' })).toBeInTheDocument()
   })
 })
+
+// slowapi's limit and the two-factor lock both answer 429. The limit gets the
+// same sentence as a limited SSO attempt; the lock says why in its own detail.
+describe('Login Page: a limited or locked sign-in', () => {
+  const tooMany = (data: unknown): unknown => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 429',
+    response: { status: 429, data },
+  })
+  // What the backend sends today, and what slowapi sent before it had a detail.
+  const LIMITED = {
+    error: 'Rate limit exceeded: 5 per 1 minute',
+    detail: 'Too many requests. Try again later.',
+    code: 'rate_limited',
+  }
+  const LIMITED_BARE = { error: 'Rate limit exceeded: 5 per 1 minute' }
+  const LOCKED = 'Too many authentication attempts. Try again later.'
+
+  async function submitPassword(): Promise<void> {
+    const user = userEvent.setup()
+    await user.type(await screen.findByPlaceholderText(USERNAME_PLACEHOLDER), 'jamey')
+    await user.type(screen.getByPlaceholderText(PASSWORD_PLACEHOLDER), 'hunter22')
+    await user.click(screen.getByRole('button', { name: 'login.submit' }))
+  }
+
+  // Waits for the step to finish, so its last state update lands inside the test.
+  async function submitCode(): Promise<void> {
+    fireEvent.change(await screen.findByLabelText('login.twoFactor.codeLabel'), {
+      target: { value: '123456' },
+    })
+    const verify = screen.getByRole('button', { name: 'login.twoFactor.verify' })
+    fireEvent.click(verify)
+    await waitFor(() => expect(verifyLoginCodeMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(verify).toBeEnabled())
+  }
+
+  it.each([
+    ['with its detail and code', LIMITED],
+    ['with no detail', LIMITED_BARE],
+    ['from a proxy, as plain text', 'Too Many Requests'],
+  ])('a limited password step says to wait a minute (%s)', async (_, body) => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockRejectedValueOnce(tooMany(body))
+    render(<Login />)
+    await submitPassword()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
+  })
+
+  it('a limited code step says to wait a minute', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    verifyLoginCodeMock.mockRejectedValueOnce(tooMany(LIMITED))
+    render(<Login />)
+    await submitPassword()
+    await submitCode()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
+  })
+
+  it("a locked factor shows the lock's own words, not the limit's", async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    verifyLoginCodeMock.mockRejectedValueOnce(tooMany({ detail: LOCKED }))
+    render(<Login />)
+    await submitPassword()
+    await submitCode()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(LOCKED)
+    expect(alert).not.toHaveTextContent(SSO_SENTENCES.rate_limited)
+    expect(alert).not.toHaveTextContent('An error occurred')
+  })
+})

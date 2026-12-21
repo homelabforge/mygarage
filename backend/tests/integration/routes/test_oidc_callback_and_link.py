@@ -1415,13 +1415,20 @@ class TestSSORateLimit:
     async def test_other_limited_routes_still_answer_429_json(
         self, client: AsyncClient, user_agent: str
     ) -> None:
-        """/link-account shares the limiter, but it's an XHR, so it keeps slowapi's JSON."""
+        """/link-account shares the limiter, but it's an XHR, so it keeps slowapi's JSON.
+
+        Pages read ``detail`` and ``code``, and ``error`` stays for older clients.
+        """
         for _ in range(_AUTH_LIMIT):
             await _link(client, uuid.uuid4().hex, _PASSWORD, user_agent)
         response = await _link(client, uuid.uuid4().hex, _PASSWORD, user_agent)
 
         assert response.status_code == 429, response.text
-        assert response.json()["error"].startswith("Rate limit exceeded")
+        body = response.json()
+        assert body["error"].startswith("Rate limit exceeded")
+        assert body["detail"] == "Too many requests. Try again later."
+        assert body["code"] == "rate_limited"
+        assert set(body) == {"error", "detail", "code"}
 
 
 async def _enroll_factor(db_session: AsyncSession, user_id: int) -> tuple[str, list[str]]:

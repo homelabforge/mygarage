@@ -13,7 +13,7 @@ import AuthPageLayout from '../components/AuthPageLayout'
 import { withBase } from '../utils/basePath'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { useAutofillSubmit } from '../hooks/useAutofillSubmit'
-import { actionErrorMessage, parseApiError } from '../utils/httpErrorHandler'
+import { actionErrorMessage, isRateLimited, parseApiError, type ParsedApiError } from '../utils/httpErrorHandler'
 import type { components } from '../types/api.generated'
 
 type User = components['schemas']['UserResponse']
@@ -122,6 +122,12 @@ export default function Login() {
   }
   const bannerError = error || (ssoError ? ssoErrorMessage(ssoError) : '')
 
+  // The sign-in steps have the same auth rate limit as SSO, so a limited one
+  // gets the sentence a limited SSO attempt gets. The two-factor lock answers
+  // 429 too, and its own detail says why.
+  const signInErrorMessage = (err: unknown, parsed: ParsedApiError = parseApiError(err)): string =>
+    isRateLimited(err) ? t('login.ssoError.rate_limited') : actionErrorMessage(parsed, t('login.signInAction'))
+
   // Check if OIDC is enabled
   useEffect(() => {
     const checkOIDC = async () => {
@@ -162,7 +168,7 @@ export default function Login() {
         setStep('enroll')
       } catch (setupError) {
         setStep('credentials')
-        setError(actionErrorMessage(parseApiError(setupError), t('login.signInAction')))
+        setError(signInErrorMessage(setupError))
       }
     } catch (err) {
       // attached.length === 0 catches a non-422 failure (network drop, 500):
@@ -170,13 +176,13 @@ export default function Login() {
       // empty and this banner would never show.
       const { parsed, attached, unhandled } = applyServerErrors<LoginFormData>(setFieldError, err, ['username', 'password'])
       if (attached.length === 0 || unhandled.length > 0) {
-        setError(actionErrorMessage(parsed, t('login.signInAction')))
+        setError(signInErrorMessage(err, parsed))
       }
     }
   }
 
   const showCodeError = (err: unknown) => {
-    setError(actionErrorMessage(parseApiError(err), t('login.signInAction')))
+    setError(signInErrorMessage(err))
   }
 
   const onVerifyCode = async (event: FormEvent<HTMLFormElement>) => {

@@ -42,6 +42,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - On a two-factor account, a wrong current password counts toward the two-factor lockout when changing the email or password, regenerating recovery codes or turning two-factor off, and a miss that leaves the factor locked signs that browser out. A missing password isn't counted.
 - Saving a user whose stored email has an uppercase domain no longer counts as an email change.
 - A request that runs into a database deadlock or gives up waiting on a lock returns 503 to try again instead of a server error.
+- Going over the sign-in rate limit now says to wait a minute and try again, instead of "Failed to sign in. An error occurred."
 
 ## [3.12.1] - 2026-12-15
 

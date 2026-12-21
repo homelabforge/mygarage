@@ -318,8 +318,9 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
   // beats the generic template, and login's "Incorrect username or password"
   // (401) or "User account is inactive" (403) must not read as "session
-  // expired" on a typo.
-  if ([400, 401, 403, 404, 422].includes(parsed.status) && parsed.detail) {
+  // expired" on a typo. A 429 is the two-factor lock or a rate limit, and
+  // "An error occurred" made a locked account look broken.
+  if ([400, 401, 403, 404, 422, 429].includes(parsed.status) && parsed.detail) {
     return parsed.detail
   }
 
@@ -405,6 +406,24 @@ export function isPdfBusy(error: unknown): boolean {
   if (!error || typeof error !== 'object' || !('response' in error)) return false
   const response = (error as { response?: { status?: number; data?: { code?: unknown } } }).response
   return response?.status === 503 && response.data?.code === 'pdf_busy'
+}
+
+/** The `code` on the backend's rate-limit 429 (`rate_limit_exceeded_handler`). */
+const RATE_LIMITED = 'rate_limited'
+
+/**
+ * A 429 from a rate limit: the backend's own (`code: rate_limited`), or one with
+ * no detail at all, like a proxy's or slowapi's before it had one. The
+ * two-factor lock's 429 says why in its detail, so it isn't one.
+ */
+export function isRateLimited(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false
+  const response = (error as { response?: { status?: number; data?: unknown } }).response
+  if (response?.status !== 429) return false
+  const data = response.data
+  if (!data || typeof data !== 'object') return true
+  const { code, detail } = data as { code?: unknown; detail?: unknown }
+  return code === RATE_LIMITED || typeof detail !== 'string'
 }
 
 /** The 422 any document read answers for a photo with more pixels than the server reads. */

@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { parseApiError, getActionErrorMessage, actionErrorMessage, statusDetail } from '@/utils/httpErrorHandler'
+import {
+  parseApiError,
+  getActionErrorMessage,
+  actionErrorMessage,
+  statusDetail,
+  isRateLimited,
+} from '@/utils/httpErrorHandler'
 
 const axios422 = (detail: unknown): unknown => ({
   isAxiosError: true,
@@ -229,6 +235,45 @@ describe('getActionErrorMessage on 401 and 403', () => {
         'register'
       )
     ).toBe('Registration is disabled. Please contact an administrator to create an account.')
+  })
+})
+
+// slowapi's limit and the two-factor lock both answer 429. Before this, both
+// read "Failed to sign in. An error occurred." and the lock looked broken.
+describe('a 429', () => {
+  const axios429 = (data: unknown): unknown => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 429',
+    response: { status: 429, data },
+  })
+  const LOCKED = 'Too many authentication attempts. Try again later.'
+  const LIMITED = {
+    error: 'Rate limit exceeded: 5 per 1 minute',
+    detail: 'Too many requests. Try again later.',
+    code: 'rate_limited',
+  }
+
+  it("surfaces the lock's detail verbatim", () => {
+    expect(getActionErrorMessage(axios429({ detail: LOCKED }), 'sign in')).toBe(LOCKED)
+  })
+
+  it("surfaces the limit's detail too, where a page doesn't say it its own way", () => {
+    expect(getActionErrorMessage(axios429(LIMITED), 'save')).toBe('Too many requests. Try again later.')
+  })
+
+  it('tells the limit from the lock by its code, or by having no detail at all', () => {
+    expect(isRateLimited(axios429(LIMITED))).toBe(true)
+    expect(isRateLimited(axios429({ error: 'Rate limit exceeded: 5 per 1 minute' }))).toBe(true)
+    // A proxy's own 429 is plain text.
+    expect(isRateLimited(axios429('Too Many Requests'))).toBe(true)
+    expect(isRateLimited(axios429({ detail: LOCKED }))).toBe(false)
+    expect(isRateLimited(axios429({ detail: 'AutoRef quota used up' }))).toBe(false)
+  })
+
+  it('is only ever a 429', () => {
+    expect(isRateLimited({ response: { status: 503, data: { code: 'rate_limited' } } })).toBe(false)
+    expect(isRateLimited(new Error('network'))).toBe(false)
+    expect(isRateLimited(null)).toBe(false)
   })
 })
 
