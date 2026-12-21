@@ -208,7 +208,7 @@ async def test_confirmed_factor_rejects_a_pending_enrollment_overwrite(
 async def _reset_elsewhere(
     test_sessionmaker: async_sessionmaker[AsyncSession], user_id: int
 ) -> None:
-    # Another request's admin reset: db_session still holds the old row's object.
+    # Another request's admin reset: the row is deleted from another session.
     async with test_sessionmaker() as other:
         await other.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
         await other.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))

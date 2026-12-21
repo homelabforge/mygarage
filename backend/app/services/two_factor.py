@@ -154,7 +154,8 @@ async def fresh_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFact
     """The factor row as the database has it right now, or None once it's gone.
 
     One SELECT that overwrites the cached copy, so there's no gap between a
-    read and a refresh for a reset to fall into.
+    read and a refresh for a reset to fall into. That also throws away unflushed
+    edits on a copy the caller already holds, so read before you edit.
     """
     result = await db.execute(
         select(UserTwoFactor)
