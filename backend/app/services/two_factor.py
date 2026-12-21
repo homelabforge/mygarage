@@ -109,11 +109,27 @@ def _encrypt_secret(user_id: int, secret: str) -> str:
         raise TwoFactorUnavailable(str(error)) from error
 
 
-def _decrypt_secret(user_id: int, ciphertext: str) -> str:
+def _readable_secret(user_id: int, ciphertext: str) -> str | None:
     result = decrypt(two_factor_secret_name(user_id), ciphertext)
     if result.status is not DecryptStatus.DECRYPTED or result.plaintext is None:
-        raise TwoFactorUnavailable("The stored two-factor secret cannot be read")
+        return None
     return result.plaintext
+
+
+def two_factor_secret_readable(user_id: int, ciphertext: str) -> bool:
+    """Whether code checks can use this stored TOTP secret.
+
+    Only ciphertext that decrypts counts. A plaintext or empty value never does,
+    even one that would read as a secret.
+    """
+    return _readable_secret(user_id, ciphertext) is not None
+
+
+def _decrypt_secret(user_id: int, ciphertext: str) -> str:
+    secret = _readable_secret(user_id, ciphertext)
+    if secret is None:
+        raise TwoFactorUnavailable("The stored two-factor secret cannot be read")
+    return secret
 
 
 def is_two_factor_enabled(record: UserTwoFactor | None) -> bool:

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor, two_factor_secret_name
 from app.models.user import User
+from app.services.two_factor import TwoFactorUnavailable, verify_second_factor
 from app.utils.datetime_utils import utc_now
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -220,6 +221,35 @@ async def test_an_unreadable_two_factor_secret_names_its_account(
     assert body["unreadable_two_factor_users"] == ["testuser"]
     assert body["unreadable_keys"] == []
     assert "the-real-secret" not in response.text  # unreadable_ciphertext's plaintext
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [TOTP_SECRET, "", f"{CIPHERTEXT_PREFIX}no-payload"],
+    ids=["unprefixed", "empty", "malformed"],
+)
+async def test_a_factor_the_verifier_cannot_read_names_its_account(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_user: dict[str, object],
+    stored: str,
+) -> None:
+    # Sign-in only takes a secret that decrypts. Plaintext, even a valid one, doesn't count.
+    user_id = _user_id(test_user)
+    db_session.add(UserTwoFactor(user_id=user_id, secret_ciphertext=stored, confirmed_at=utc_now()))
+    await db_session.commit()
+    user = await db_session.get(User, user_id)
+    assert user is not None
+    with pytest.raises(TwoFactorUnavailable):
+        await verify_second_factor(db_session, user, "123456")
+    await db_session.rollback()
+
+    response = await client.get(URL, headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["unreadable_two_factor_users"] == ["testuser"]
+    assert TOTP_SECRET not in response.text
 
 
 async def test_accounts_are_listed_sorted(
