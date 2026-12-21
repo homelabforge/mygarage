@@ -7,6 +7,7 @@ field is computed live: `keyring` from the keyring itself, and
 now, not from the startup sweep.
 """
 
+import uuid
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor, two_factor_secret_name
+from app.models.user import User
 from app.utils.datetime_utils import utc_now
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -41,6 +43,16 @@ async def _no_factors(db_session: AsyncSession) -> AsyncGenerator[None]:
     await db_session.rollback()
     await db_session.execute(delete(UserRecoveryCode))
     await db_session.execute(delete(UserTwoFactor))
+    await db_session.commit()
+
+
+@pytest.fixture
+async def made_users(db_session: AsyncSession) -> AsyncGenerator[list[str]]:
+    """Usernames a test creates, deleted afterwards (their factors go with them)."""
+    names: list[str] = []
+    yield names
+    await db_session.rollback()
+    await db_session.execute(delete(User).where(User.username.in_(names)))
     await db_session.commit()
 
 
@@ -208,6 +220,44 @@ async def test_an_unreadable_two_factor_secret_names_its_account(
     assert body["unreadable_two_factor_users"] == ["testuser"]
     assert body["unreadable_keys"] == []
     assert "the-real-secret" not in response.text  # unreadable_ciphertext's plaintext
+
+
+async def test_accounts_are_listed_sorted(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    made_users: list[str],
+) -> None:
+    # Made in reverse order, so the later name gets the lower id and the
+    # factor rows come back unsorted unless the helper sorts them.
+    suffix = uuid.uuid4().hex[:8]
+    for name in (f"zz_totp_{suffix}", f"aa_totp_{suffix}"):
+        user = User(
+            username=name,
+            email=f"{name}@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_admin=False,
+        )
+        db_session.add(user)
+        made_users.append(name)
+        await db_session.flush()
+        db_session.add(
+            UserTwoFactor(
+                user_id=user.id,
+                secret_ciphertext=unreadable_ciphertext(two_factor_secret_name(user.id)),
+                confirmed_at=utc_now(),
+            )
+        )
+    await db_session.commit()
+
+    response = await client.get(URL, headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["unreadable_two_factor_users"] == [
+        f"aa_totp_{suffix}",
+        f"zz_totp_{suffix}",
+    ]
 
 
 async def test_a_pending_enrollment_is_not_listed(

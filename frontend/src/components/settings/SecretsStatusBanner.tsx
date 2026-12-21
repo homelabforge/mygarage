@@ -68,6 +68,8 @@ export default function SecretsStatusBanner(): ReactElement | null {
     ? status.unreadable_two_factor_users
     : []
   if (!keyringUnavailable && unreadable.length === 0 && twoFactorUsers.length === 0) return null
+  // Only accounts are broken, so a title about secret settings would point the wrong way.
+  const accountsOnly = !keyringUnavailable && unreadable.length === 0
 
   return (
     <div className="container mx-auto px-4 pt-6">
@@ -77,7 +79,9 @@ export default function SecretsStatusBanner(): ReactElement | null {
       >
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
         <div className="space-y-2">
-          <p className="font-semibold">{t('secretsStatus.title')}</p>
+          <p className="font-semibold">
+            {accountsOnly ? t('secretsStatus.twoFactorOnlyTitle') : t('secretsStatus.title')}
+          </p>
           {keyringUnavailable && <p>{keyringText}</p>}
           {unreadable.length > 0 && (
             <div>
