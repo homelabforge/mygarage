@@ -280,6 +280,8 @@ class Settings(BaseSettings):
     rate_limit_default: str = "200/minute"
     rate_limit_uploads: str = "20/minute"
     rate_limit_auth: str = "5/minute"  # Strict limit for auth endpoints to prevent brute force
+    # The sign-in code step. Keep it above the 5-miss two-factor lock, which is what stops guessing.
+    rate_limit_login_code: str = "10/minute"
     rate_limit_exports: str = "5/minute"  # Strict limit for expensive export operations (PDF/CSV)
     rate_limit_webhooks: str = "60/minute"  # Shared-secret ingest, brute-force ceiling
 

@@ -79,11 +79,13 @@ from app.services.two_factor import (
     begin_enrollment,
     confirm_enrollment,
     delete_two_factor,
-    factor_locked,
+    factor_lock,
     fresh_two_factor_record,
     get_two_factor_policy,
     get_two_factor_record,
     is_two_factor_enabled,
+    lock_in_force,
+    lockout_error,
     policy_requires_two_factor,
     regenerate_recovery_codes,
     register_step_up_failure,
@@ -147,11 +149,7 @@ def _factor_error(
     if isinstance(exc, InvalidTwoFactorCode):
         return _login_error("Invalid authentication code", invalid_code_status)
     if isinstance(exc, TwoFactorLocked):
-        return HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        )
+        return lockout_error(exc)
     if isinstance(exc, TwoFactorUnavailable):
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -264,33 +262,33 @@ async def _check_step_up_password(
     if record is None or not is_two_factor_enabled(record):
         _check_local_password(user, password)
         return
-    if factor_locked(record, utc_now()):
+    if (lock := factor_lock(record, utc_now())) is not None:
         # Already locked: don't even look at the password, so nothing is learned or counted.
-        raise _factor_error(TwoFactorLocked())
+        raise _factor_error(lock)
     if not password:
         # Nothing was guessed, so there's nothing to count.
         raise _wrong_password_error()
     if verify_password(password, user.hashed_password):
         # The first read and the hash check aren't atomic with anyone else's count,
         # so look again. A factor reset in the meantime reads as None: no lock.
-        if factor_locked(await fresh_two_factor_record(db, user.id), utc_now()):
-            raise _factor_error(TwoFactorLocked())
+        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
+            raise _factor_error(lock)
         return
     await register_step_up_failure(db, record)
     # Read the lock in the count's own transaction, so the count, the lock it may
     # arm and the sign-out land in one commit or not at all. A reset reads as None.
-    locked = factor_locked(await fresh_two_factor_record(db, user.id), utc_now())
+    lock = factor_lock(await fresh_two_factor_record(db, user.id), utc_now())
     session = getattr(request.state, "auth_session", None)
-    if locked and session is not None:
+    if lock is not None and session is not None:
         # Otherwise a stolen session could keep re-arming the lock on the owner.
         await revoke_auth_session(db, session.id)
     # The count has to survive the request's rollback.
     await db.commit()
-    if not locked:
+    if lock is None:
         raise _wrong_password_error()
     if session is not None:
         await _audit(db, request, user, "session_revoked", details={"reason": "step_up_lockout"})
-    raise _factor_error(TwoFactorLocked())
+    raise _factor_error(lock)
 
 
 async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) -> FactorMethod:
@@ -373,14 +371,23 @@ async def _record_challenge_failure(
     challenge: AuthChallenge,
     exc: TwoFactorError,
 ) -> HTTPException:
-    """Persist failure state and build the error raised to the caller."""
+    """Persist failure state and build the error raised to the caller.
+
+    The miss that arms the factor's lock answers with the lock, the way a
+    step-up does, so the fifth wrong code says how long to wait.
+    """
     if isinstance(exc, InvalidTwoFactorCode):
         if await record_challenge_failure(db, challenge.id) >= 5:
             await consume_auth_challenge(db, challenge.id)
             clear_login_challenge_cookie(response, request)
+        # Read the lock in the count's own transaction. Pending counts too, since
+        # enrollment's confirm step comes through here.
+        lock = lock_in_force(await fresh_two_factor_record(db, challenge.user_id), utc_now())
         # Factor counters and the challenge counter must outlive this failed
         # request (get_db rolls back on an exception).
         await db.commit()
+        if lock is not None:
+            exc = lock
     return _with_response_headers(_factor_error(exc), response)
 
 
@@ -612,7 +619,9 @@ async def login(
 
 
 @router.post("/login/2fa", response_model=LoginAuthenticated)
-@limiter.limit(settings.rate_limit_auth)
+# Its own limit, above the lock: at the auth limit, a sign-in a moment earlier
+# used one of the five, and the per-client 429 beat the fifth miss to the lock.
+@limiter.limit(settings.rate_limit_login_code)
 async def complete_two_factor_login(
     request: Request,
     response: Response,

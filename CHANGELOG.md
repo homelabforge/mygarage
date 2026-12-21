@@ -20,6 +20,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Admins can require local two-factor authentication for administrators or for all local password accounts. The default is optional, and OIDC sign-ins continue under the identity provider's policy.
 - A password or email change on an account with two-factor authentication asks for a current TOTP or recovery code. Account security, available to every signed-in person, can also sign out every other browser session and change their own password.
 - Linking an SSO identity to an account with a confirmed factor asks for a TOTP or recovery code and signs out that account's other sessions.
+- The sign-in code step has its own rate limit, `MYGARAGE_RATE_LIMIT_LOGIN_CODE` (default 10 a minute), kept above the five wrong codes that lock two-factor for 15 minutes.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.

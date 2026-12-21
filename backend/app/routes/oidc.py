@@ -53,6 +53,7 @@ from app.services.two_factor import (
     TwoFactorLocked,
     TwoFactorNotEnabled,
     TwoFactorUnavailable,
+    lockout_error,
 )
 from app.utils.auth_cookies import set_session_cookie
 from app.utils.datetime_utils import utc_now
@@ -829,11 +830,7 @@ async def link_oidc_account(
         await _audit_login_refused(db, request, e.message, e.username, details=e.details)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message)
     except TwoFactorLocked as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        ) from exc
+        raise lockout_error(exc) from exc
     except TwoFactorUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

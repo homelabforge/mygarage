@@ -56,6 +56,7 @@ from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor
 from app.models.user import User
 from app.services.auth_sessions import create_auth_session
 from app.services.oidc import create_pending_link_token, store_oidc_state
@@ -1514,6 +1515,37 @@ class TestLinkTwoFactor:
         assert stored.oidc_subject is None
         assert stored.auth_method == "local"
         assert await _stored_pending_link(test_sessionmaker, token) is not None
+
+    async def test_a_locked_factor_says_how_long_is_left(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[_Account],
+        user_agent: str,
+    ) -> None:
+        """The link reads the lock the same way the sign-in code step does."""
+        target = await _account(db_session, made_users)
+        _, codes = await _enroll_factor(db_session, target.id)
+        await db_session.execute(
+            update(UserTwoFactor)
+            .where(UserTwoFactor.user_id == target.id)
+            .values(locked_until=utc_now() + dt.timedelta(seconds=90))
+        )
+        await db_session.commit()
+        token = await create_pending_link_token(
+            db_session, target.username, _claims(email=target.email), None, {}
+        )
+
+        response = await _link(client, token, _PASSWORD, user_agent, two_factor_code=codes[0])
+
+        assert response.status_code == 429, response.text
+        assert response.json() == {
+            "detail": "Too many authentication attempts. Try again in 2 minutes."
+        }
+        assert response.headers["retry-after"] == "120"
+        assert not sets_auth_cookie(response)
+        assert (await _stored_user(test_sessionmaker, target.id)).oidc_subject is None
 
     async def test_a_recovery_code_links_and_signs_out_the_accounts_other_sessions(
         self,

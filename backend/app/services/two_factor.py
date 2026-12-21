@@ -12,12 +12,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import math
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 import pyotp
+from fastapi import HTTPException, status
 from pyotp.totp import TOTP
 from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.engine import CursorResult
@@ -78,6 +80,32 @@ class InvalidTwoFactorCode(TwoFactorError):  # noqa: N818 - matches the service'
 class TwoFactorLocked(TwoFactorError):  # noqa: N818 - matches the service's vocabulary
     """Too many bad codes; the factor is temporarily refusing verification."""
 
+    def __init__(self, locked_until: datetime | None = None) -> None:
+        """Carry the lock's end, so the answer can say how long is left."""
+        super().__init__()
+        self.locked_until = locked_until
+
+    def minutes_left(self, now: datetime) -> int:
+        """Whole minutes until the lock lifts, rounded up, and never under one."""
+        if self.locked_until is None:
+            return LOCKOUT_DURATION // timedelta(minutes=1)
+        return max(1, math.ceil((self.locked_until - now) / timedelta(minutes=1)))
+
+
+def lockout_error(exc: TwoFactorLocked) -> HTTPException:
+    """The lock's 429, saying how long is left, with a Retry-After to match.
+
+    Every route that meets the lock answers with this, so the sign-in code step,
+    a step-up, enrollment and a link all say the same thing.
+    """
+    minutes = exc.minutes_left(utc_now())
+    unit = "minute" if minutes == 1 else "minutes"
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many authentication attempts. Try again in {minutes} {unit}.",
+        headers={"Retry-After": str(minutes * 60)},
+    )
+
 
 @dataclass(frozen=True)
 class EnrollmentStart:
@@ -137,11 +165,16 @@ def is_two_factor_enabled(record: UserTwoFactor | None) -> bool:
     return record is not None and record.confirmed_at is not None
 
 
-def factor_locked(record: UserTwoFactor | None, now: datetime) -> bool:
-    """Whether a confirmed factor is inside its lockout window."""
-    if record is None or not is_two_factor_enabled(record):
-        return False
-    return record.locked_until is not None and record.locked_until > now
+def lock_in_force(record: UserTwoFactor | None, now: datetime) -> TwoFactorLocked | None:
+    """The lock a factor row is under right now, confirmed or pending, or None."""
+    if record is None or record.locked_until is None or record.locked_until <= now:
+        return None
+    return TwoFactorLocked(record.locked_until)
+
+
+def factor_lock(record: UserTwoFactor | None, now: datetime) -> TwoFactorLocked | None:
+    """The lock a confirmed factor is under right now, or None."""
+    return lock_in_force(record, now) if is_two_factor_enabled(record) else None
 
 
 async def get_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
@@ -196,8 +229,8 @@ async def _accept_totp(
     now: datetime,
 ) -> int:
     """Verify a TOTP code and atomically advance the used-step marker."""
-    if record.locked_until is not None and record.locked_until > now:
-        raise TwoFactorLocked
+    if (lock := lock_in_force(record, now)) is not None:
+        raise lock
 
     try:
         secret = _decrypt_secret(record.user_id, record.secret_ciphertext)
@@ -345,8 +378,8 @@ async def confirm_enrollment(
     record = await fresh_two_factor_record(db, user.id)
     if record is None or record.confirmed_at is not None:
         raise TwoFactorNotEnabled
-    if record.locked_until is not None and record.locked_until > current:
-        raise TwoFactorLocked
+    if (lock := lock_in_force(record, current)) is not None:
+        raise lock
     if record.pending_expires_at is None or record.pending_expires_at <= current:
         raise InvalidTwoFactorCode
 
@@ -383,8 +416,8 @@ async def verify_second_factor(
     record = await fresh_two_factor_record(db, user.id)
     if not is_two_factor_enabled(record) or record is None:
         raise TwoFactorNotEnabled
-    if factor_locked(record, current):
-        raise TwoFactorLocked
+    if (lock := factor_lock(record, current)) is not None:
+        raise lock
 
     submitted = code.strip()
     if len(submitted) == TWO_FACTOR_DIGITS and submitted.isascii() and submitted.isdigit():

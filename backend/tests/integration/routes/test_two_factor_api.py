@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from limits import parse as parse_limit
 from pyotp.totp import TOTP
 from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.exc import OperationalError
@@ -22,9 +23,9 @@ from app.models.csrf_token import CSRFToken
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
-from app.routes.auth import limiter as auth_limiter
 from app.services.audit_logger import AuditLogger
 from app.services.auth_sessions import create_auth_session
+from app.services.two_factor import LOCKOUT_DURATION, MAX_FAILED_ATTEMPTS
 from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
 from app.utils.datetime_utils import utc_now
 from app.utils.db_url import to_sync_url
@@ -249,10 +250,31 @@ def _wrong_totp(secret: str) -> str:
     return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
 
 
-LOCKED_DETAIL = "Too many authentication attempts. Try again later."
+LOCKOUT_MINUTES = int(LOCKOUT_DURATION.total_seconds()) // 60
 
 
-async def test_five_wrong_sign_in_codes_lock_out_the_right_one(
+def _locked(minutes: int) -> dict[str, str]:
+    """The lock's 429 body: how long is left, in whole minutes, rounded up."""
+    unit = "minute" if minutes == 1 else "minutes"
+    return {"detail": f"Too many authentication attempts. Try again in {minutes} {unit}."}
+
+
+async def _forget_used_step(db_session: AsyncSession, user_id: int) -> None:
+    """Forget the step _enable confirmed with, so TOTP.now() gets in unless the factor is locked."""
+    await db_session.execute(
+        update(UserTwoFactor).where(UserTwoFactor.user_id == user_id).values(last_used_step=None)
+    )
+    await db_session.commit()
+
+
+async def _assert_locked(test_sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> None:
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert record.locked_until is not None and record.locked_until > utc_now()
+
+
+async def test_the_sign_in_miss_that_locks_the_factor_answers_the_lock(
     client: AsyncClient,
     db_session: AsyncSession,
     test_sessionmaker: async_sessionmaker[AsyncSession],
@@ -264,36 +286,138 @@ async def test_five_wrong_sign_in_codes_lock_out_the_right_one(
     wrong = _wrong_totp(secret)
 
     assert (await _login(client)).json() == {"status": "totp_required"}
-    for _ in range(5):
+    for _ in range(MAX_FAILED_ATTEMPTS - 1):
         miss = await client.post("/api/auth/login/2fa", json={"code": wrong})
         assert miss.status_code == 401, miss.text
         assert miss.json()["detail"] == "Invalid authentication code"
-    async with test_sessionmaker() as fresh:
-        record = await fresh.get(UserTwoFactor, user_id)
-        assert record is not None
-        assert record.locked_until is not None and record.locked_until > utc_now()
+    locking = await client.post("/api/auth/login/2fa", json={"code": wrong})
 
-    # Those five spent the code step's minute, so slowapi answers the next one
-    # before the factor is even read. That's the 429 a test must not settle for.
-    limited = await client.post("/api/auth/login/2fa", json={"code": wrong})
-    assert limited.status_code == 429, limited.text
-    assert limited.json()["code"] == "rate_limited"
-    auth_limiter.reset()
+    # The miss that arms the lock says so, with how long it lasts.
+    assert locking.status_code == 429, locking.text
+    assert locking.json() == _locked(LOCKOUT_MINUTES)
+    assert locking.headers["retry-after"] == str(LOCKOUT_MINUTES * 60)
+    await _assert_locked(test_sessionmaker, user_id)
 
-    # The fifth miss used up the challenge too, so sign in again.
+    # The right code gets the same answer. A fresh sign-in, in case the misses
+    # used up the challenge.
     assert (await _login(client)).json() == {"status": "totp_required"}
-    # Forget the step _enable confirmed with, so this code would get in if it weren't locked.
-    await db_session.execute(
-        update(UserTwoFactor).where(UserTwoFactor.user_id == user_id).values(last_used_step=None)
-    )
-    await db_session.commit()
+    await _forget_used_step(db_session, user_id)
     right = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
 
     assert right.status_code == 429, right.text
-    assert right.json() == {"detail": LOCKED_DETAIL}
-    assert right.headers["retry-after"] == "900"
+    assert right.json() == _locked(LOCKOUT_MINUTES)
+    assert right.headers["retry-after"] == str(LOCKOUT_MINUTES * 60)
     assert client.cookies.get(settings.session_cookie_name) is None
     assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_an_earlier_code_step_in_the_same_minute_still_lets_every_miss_count(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    """Jamey's case: he'd signed in through the code step a moment before his misses."""
+    secret, _ = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await client.post("/api/auth/logout")
+    await _forget_used_step(db_session, user_id)
+    assert (await _login(client)).json() == {"status": "totp_required"}
+    signed_in = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
+    assert signed_in.status_code == 200, signed_in.text
+    await client.post("/api/auth/logout")
+    wrong = _wrong_totp(secret)
+
+    assert (await _login(client)).json() == {"status": "totp_required"}
+    for _ in range(MAX_FAILED_ATTEMPTS - 1):
+        miss = await client.post("/api/auth/login/2fa", json={"code": wrong})
+        assert miss.status_code == 401, miss.text
+    locking = await client.post("/api/auth/login/2fa", json={"code": wrong})
+
+    # The per-account lock answers, not the per-client limit.
+    assert locking.status_code == 429, locking.text
+    assert locking.json() == _locked(LOCKOUT_MINUTES)
+    await _assert_locked(test_sessionmaker, user_id)
+
+
+async def test_the_enrollment_miss_that_locks_the_factor_answers_the_lock(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    """Enrollment's confirm step locks a pending factor, and says so the same way."""
+    await _insert_policy(db_session, "all")
+    assert (await _login(client)).json() == {"status": "enrollment_required"}
+    secret = (await client.post("/api/auth/login/enroll")).json()["secret"]
+    wrong = _wrong_totp(secret)
+
+    for _ in range(MAX_FAILED_ATTEMPTS - 1):
+        miss = await client.post("/api/auth/login/enroll/confirm", json={"code": wrong})
+        assert miss.status_code == 401, miss.text
+    locking = await client.post("/api/auth/login/enroll/confirm", json={"code": wrong})
+
+    assert locking.status_code == 429, locking.text
+    assert locking.json() == _locked(LOCKOUT_MINUTES)
+    assert locking.headers["retry-after"] == str(LOCKOUT_MINUTES * 60)
+    await _assert_locked(test_sessionmaker, _local_user.id)
+
+
+@pytest.mark.parametrize(
+    ("left", "minutes"),
+    # Half a minute of slack either way: the exact edges are the unit test's.
+    [
+        (timedelta(seconds=30), 1),
+        (timedelta(seconds=90), 2),
+        (timedelta(minutes=14, seconds=30), 15),
+    ],
+    ids=["under-a-minute", "a-minute-and-a-half", "most-of-the-lock"],
+)
+async def test_the_lock_says_the_time_left_rounded_up_to_whole_minutes(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    _local_user: User,
+    left: timedelta,
+    minutes: int,
+) -> None:
+    """The sign-in code step and a step-up both read the lock the same way."""
+    secret, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await _set_factor_lock(db_session, user_id, utc_now() + left)
+
+    step_up = await client.put(
+        "/api/auth/me",
+        json={
+            "email": "locked@example.com",
+            "current_password": PASSWORD,
+            "two_factor_code": codes[0],
+        },
+    )
+    assert step_up.status_code == 429, step_up.text
+    assert step_up.json() == _locked(minutes)
+    assert step_up.headers["retry-after"] == str(minutes * 60)
+
+    await client.post("/api/auth/logout")
+    assert (await _login(client)).json() == {"status": "totp_required"}
+    await _forget_used_step(db_session, user_id)
+    code_step = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
+    assert code_step.status_code == 429, code_step.text
+    assert code_step.json() == _locked(minutes)
+    assert code_step.headers["retry-after"] == str(minutes * 60)
+
+
+async def test_the_sign_in_code_step_has_its_own_limit_above_the_lock(client: AsyncClient) -> None:
+    """Enough room that MAX_FAILED_ATTEMPTS misses plus a sign-in a moment ago all reach the verifier."""
+    code_step = parse_limit(settings.rate_limit_login_code)
+    assert code_step.amount > MAX_FAILED_ATTEMPTS + 1
+    assert code_step.get_expiry() == 60
+
+    for _ in range(code_step.amount):
+        refused = await client.post("/api/auth/login/2fa", json={"code": "123456"})
+        assert refused.status_code == 401, refused.text
+    limited = await client.post("/api/auth/login/2fa", json={"code": "123456"})
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["code"] == "rate_limited"
 
 
 async def test_policy_change_signs_out_unverified_local_sessions(

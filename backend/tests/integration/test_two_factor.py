@@ -16,6 +16,7 @@ from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
 from app.services.auth_sessions import create_auth_session
 from app.services.two_factor import (
+    LOCKOUT_DURATION,
     InvalidTwoFactorCode,
     TwoFactorAlreadyEnabled,
     TwoFactorLocked,
@@ -282,3 +283,23 @@ async def test_non_ascii_digits_are_rejected_codes_not_server_errors(
     await begin_enrollment(db_session, user, now=NOW)
     with pytest.raises(InvalidTwoFactorCode):
         await confirm_enrollment(db_session, user, non_ascii, now=NOW)
+
+
+@pytest.mark.parametrize(
+    ("left", "minutes"),
+    [
+        (timedelta(milliseconds=500), 1),
+        (timedelta(seconds=60), 1),
+        (timedelta(seconds=60, milliseconds=1), 2),
+        (timedelta(minutes=15), 15),
+    ],
+    ids=["half-a-second", "exactly-a-minute", "a-minute-and-a-bit", "the-whole-lock"],
+)
+def test_a_lock_counts_the_minutes_left_rounded_up(left: timedelta, minutes: int) -> None:
+    assert TwoFactorLocked(NOW + left).minutes_left(NOW) == minutes
+
+
+def test_a_lock_with_no_end_on_record_says_the_whole_lockout() -> None:
+    assert TwoFactorLocked().minutes_left(NOW) == LOCKOUT_DURATION // timedelta(minutes=1)
+    # One that ended a moment ago still says at least a minute: the request already saw it locked.
+    assert TwoFactorLocked(NOW - timedelta(seconds=1)).minutes_left(NOW) == 1
