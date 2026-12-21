@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pyotp.totp import TOTP
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -16,6 +17,7 @@ from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
+from app.models.csrf_token import CSRFToken
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
@@ -621,27 +623,134 @@ async def test_a_lock_armed_while_a_right_password_is_checked_still_answers_429(
         assert user is not None and user.email == "mfa-api-user@example.com"
 
 
-def _reset_factor_during_password_check(
+def _during_password_check(
     monkeypatch: pytest.MonkeyPatch,
     test_engine: AsyncEngine,
     sync_engine: SyncEngine,
-    user_id: int,
     *,
     verdict: bool,
+    change: Callable[[Connection], None],
 ) -> None:
+    """Commit `change` from another connection while the route checks the password."""
     other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
 
-    def reset_then_answer(password: str, hashed: str | None) -> bool:
-        # An admin reset (or a disable in another browser) lands mid-check.
+    def change_then_answer(password: str, hashed: str | None) -> bool:
         with other.begin() as conn:
-            conn.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
-            conn.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+            change(conn)
         return verdict
 
-    monkeypatch.setattr("app.routes.auth.verify_password", reset_then_answer)
+    monkeypatch.setattr("app.routes.auth.verify_password", change_then_answer)
 
 
-async def test_a_factor_reset_during_a_wrong_password_answers_the_plain_400(
+def _admin_reset(user_id: int) -> Callable[[Connection], None]:
+    """What an admin's two-factor reset commits: the factor, its codes and every session."""
+
+    def reset(conn: Connection) -> None:
+        conn.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+        conn.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+        # The app's CSRF rows go by cascade; this connection may not enforce foreign keys.
+        conn.execute(delete(CSRFToken).where(CSRFToken.user_id == user_id))
+        conn.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+        conn.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
+
+    return reset
+
+
+def _disable_from_this_browser(user_id: int, session_id: int) -> Callable[[Connection], None]:
+    """What turning two-factor off in this same browser commits: it keeps this session."""
+
+    def disable(conn: Connection) -> None:
+        conn.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+        conn.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+        conn.execute(
+            delete(CSRFToken).where(
+                CSRFToken.user_id == user_id, CSRFToken.session_id != session_id
+            )
+        )
+        conn.execute(
+            delete(AuthSession).where(AuthSession.user_id == user_id, AuthSession.id != session_id)
+        )
+        conn.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
+
+    return disable
+
+
+async def _browser_session_id(db_session: AsyncSession, user_id: int) -> int:
+    """The one session `_enable` leaves, which is this browser's."""
+    rows = await db_session.execute(select(AuthSession.id).where(AuthSession.user_id == user_id))
+    (session_id,) = rows.scalars().all()
+    return session_id
+
+
+async def _assert_the_reset_stands(
+    test_sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> None:
+    async with test_sessionmaker() as fresh:
+        assert await fresh.get(UserTwoFactor, user_id) is None
+        for model in (AuthSession, AuthChallenge):
+            rows = await fresh.execute(select(model.id).where(model.user_id == user_id))
+            assert rows.scalars().all() == []
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.hashed_password == TEST_PASSWORD_HASH
+
+
+async def test_an_admin_reset_during_a_wrong_password_answers_the_plain_400(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    _during_password_check(
+        monkeypatch, test_engine, sync_engine, verdict=False, change=_admin_reset(user_id)
+    )
+
+    response = await client.put(
+        "/api/auth/me/password",
+        json={
+            "current_password": "wrong-password",
+            "new_password": "NewPassword123!",
+            "two_factor_code": "000000",
+        },
+    )
+    # No factor left means no lock to arm, just the plain answer.
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Current password is incorrect"
+    # The reset signed this browser out, and nothing here brings it back.
+    assert (await client.get("/api/auth/me")).status_code == 401
+    await _assert_the_reset_stands(test_sessionmaker, user_id)
+
+
+async def test_an_admin_reset_during_a_right_password_leaves_no_factor_to_turn_off(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    _during_password_check(
+        monkeypatch, test_engine, sync_engine, verdict=True, change=_admin_reset(user_id)
+    )
+
+    response = await client.post(
+        "/api/auth/2fa/disable", json={"current_password": PASSWORD, "code": "000000"}
+    )
+    # The password check reads the vanished factor as no lock, and the route finds none.
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Two-factor authentication is not enabled"
+    assert (await client.get("/api/auth/me")).status_code == 401
+    await _assert_the_reset_stands(test_sessionmaker, user_id)
+
+
+async def test_a_disable_in_this_browser_during_a_wrong_password_answers_the_plain_400(
     client: AsyncClient,
     db_session: AsyncSession,
     test_engine: AsyncEngine,
@@ -649,10 +758,16 @@ async def test_a_factor_reset_during_a_wrong_password_answers_the_plain_400(
     monkeypatch: pytest.MonkeyPatch,
     _local_user: User,
 ) -> None:
+    """Only the factor row goes: the disable kept this browser's session."""
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
-    _reset_factor_during_password_check(
-        monkeypatch, test_engine, sync_engine, user_id, verdict=False
+    session_id = await _browser_session_id(db_session, user_id)
+    _during_password_check(
+        monkeypatch,
+        test_engine,
+        sync_engine,
+        verdict=False,
+        change=_disable_from_this_browser(user_id, session_id),
     )
 
     response = await client.put(
@@ -669,7 +784,7 @@ async def test_a_factor_reset_during_a_wrong_password_answers_the_plain_400(
     assert (await client.get("/api/auth/me")).status_code == 200
 
 
-async def test_a_factor_reset_during_a_right_password_lets_it_through(
+async def test_a_disable_in_this_browser_during_a_right_password_lets_it_through(
     client: AsyncClient,
     db_session: AsyncSession,
     test_engine: AsyncEngine,
@@ -678,10 +793,16 @@ async def test_a_factor_reset_during_a_right_password_lets_it_through(
     monkeypatch: pytest.MonkeyPatch,
     _local_user: User,
 ) -> None:
+    """Only the factor row goes, so the change needs no code and this browser stays in."""
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
-    _reset_factor_during_password_check(
-        monkeypatch, test_engine, sync_engine, user_id, verdict=True
+    session_id = await _browser_session_id(db_session, user_id)
+    _during_password_check(
+        monkeypatch,
+        test_engine,
+        sync_engine,
+        verdict=True,
+        change=_disable_from_this_browser(user_id, session_id),
     )
 
     response = await client.put(
