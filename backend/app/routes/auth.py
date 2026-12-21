@@ -14,6 +14,7 @@ from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
 from app.database import get_db, refresh_if_expired
 from app.models.auth_challenge import AuthChallenge
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor
 from app.models.user import User
 from app.schemas.user import (
     AdminPasswordReset,
@@ -215,6 +216,20 @@ def _check_local_password(user: User, password: str | None) -> None:
         raise _wrong_password_error()
 
 
+async def _fresh_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
+    """The factor row as the database has it right now, or None once it's gone.
+
+    One SELECT that overwrites the cached copy, so there's no gap between a
+    read and a refresh for a reset to fall into.
+    """
+    result = await db.execute(
+        select(UserTwoFactor)
+        .where(UserTwoFactor.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
 async def _check_step_up_password(
     db: AsyncSession, request: Request, user: User, password: str | None
 ) -> None:
@@ -222,13 +237,12 @@ async def _check_step_up_password(
 
     Without a factor it's the plain password check. With one, the lock is read
     before the password and again after it, and the miss that arms the lock
-    signs out the session that made it.
+    signs out the session that made it. It commits the session on a miss, so
+    call it before the route writes anything.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await _fresh_two_factor_record(db, user.id)
     if record is None or not is_two_factor_enabled(record):
         _check_local_password(user, password)
         return
@@ -242,7 +256,8 @@ async def _check_step_up_password(
         await db.commit()
     # Read the lock again either way. The first read and the hash check aren't
     # atomic with the count, so a parallel burst would otherwise all get answers.
-    await db.refresh(record)
+    # A factor reset in the meantime reads as None: no lock, just the plain answer.
+    record = await _fresh_two_factor_record(db, user.id)
     if factor_locked(record, utc_now()):
         if not correct:
             # Our own miss is in and the factor is locked, so this session is done.
@@ -759,10 +774,7 @@ async def setup_two_factor(
     _no_store(response)
     # A confirmed factor gets its 409 before the password is looked at, or
     # setup becomes a free password oracle for whoever holds the session.
-    record = await get_two_factor_record(db, current_user.id)
-    if record is not None:
-        await db.refresh(record)
-    if is_two_factor_enabled(record):
+    if is_two_factor_enabled(await _fresh_two_factor_record(db, current_user.id)):
         raise _factor_error(TwoFactorAlreadyEnabled())
     _check_local_password(current_user, payload.current_password)
     try:

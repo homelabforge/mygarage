@@ -358,7 +358,7 @@ async def verify_second_factor(
         await db.refresh(record)
     if not is_two_factor_enabled(record) or record is None:
         raise TwoFactorNotEnabled
-    if record.locked_until is not None and record.locked_until > current:
+    if factor_locked(record, current):
         raise TwoFactorLocked
 
     submitted = code.strip()

@@ -523,6 +523,81 @@ async def test_a_lock_armed_while_a_right_password_is_checked_still_answers_429(
         assert user is not None and user.email == "mfa-api-user@example.com"
 
 
+def _reset_factor_during_password_check(
+    monkeypatch: pytest.MonkeyPatch,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    user_id: int,
+    *,
+    verdict: bool,
+) -> None:
+    other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
+
+    def reset_then_answer(password: str, hashed: str | None) -> bool:
+        # An admin reset (or a disable in another browser) lands mid-check.
+        with other.begin() as conn:
+            conn.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+            conn.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+        return verdict
+
+    monkeypatch.setattr("app.routes.auth.verify_password", reset_then_answer)
+
+
+async def test_a_factor_reset_during_a_wrong_password_answers_the_plain_400(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    _reset_factor_during_password_check(
+        monkeypatch, test_engine, sync_engine, user_id, verdict=False
+    )
+
+    response = await client.put(
+        "/api/auth/me/password",
+        json={
+            "current_password": "wrong-password",
+            "new_password": "NewPassword123!",
+            "two_factor_code": "000000",
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Current password is incorrect"
+    # No factor left means no lock to arm, so nobody gets signed out.
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+
+async def test_a_factor_reset_during_a_right_password_lets_it_through(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    _reset_factor_during_password_check(
+        monkeypatch, test_engine, sync_engine, user_id, verdict=True
+    )
+
+    response = await client.put(
+        "/api/auth/me/password",
+        json={"current_password": PASSWORD, "new_password": "NewPassword123!"},
+    )
+    assert response.status_code == 204, response.text
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    async with test_sessionmaker() as fresh:
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.hashed_password != TEST_PASSWORD_HASH
+
+
 async def test_an_expired_lock_lets_the_right_password_through(
     client: AsyncClient, db_session: AsyncSession, _local_user: User
 ) -> None:
