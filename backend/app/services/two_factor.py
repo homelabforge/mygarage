@@ -80,15 +80,13 @@ class InvalidTwoFactorCode(TwoFactorError):  # noqa: N818 - matches the service'
 class TwoFactorLocked(TwoFactorError):  # noqa: N818 - matches the service's vocabulary
     """Too many bad codes; the factor is temporarily refusing verification."""
 
-    def __init__(self, locked_until: datetime | None = None) -> None:
+    def __init__(self, locked_until: datetime) -> None:
         """Carry the lock's end, so the answer can say how long is left."""
         super().__init__()
         self.locked_until = locked_until
 
     def minutes_left(self, now: datetime) -> int:
         """Whole minutes until the lock lifts, rounded up, and never under one."""
-        if self.locked_until is None:
-            return LOCKOUT_DURATION // timedelta(minutes=1)
         return max(1, math.ceil((self.locked_until - now) / timedelta(minutes=1)))
 
 
