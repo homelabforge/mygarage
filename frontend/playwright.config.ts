@@ -89,6 +89,7 @@ export default defineConfig({
         // over the production 5/minute budget; the backend suite tests the
         // limiter itself.
         MYGARAGE_RATE_LIMIT_AUTH: '100/minute',
+        MYGARAGE_RATE_LIMIT_LOGIN_CODE: '100/minute',
         // Fixed test-only settings encryption key (same value as backend/tests/conftest.py).
         MYGARAGE_SETTINGS_KEY: 'bXlnYXJhZ2UgdGVzdCBzZXR0aW5ncyBrZXkgMDAwMSE',
         LOG_LEVEL: 'WARNING',
@@ -117,6 +118,7 @@ export default defineConfig({
         DATABASE_PATH: '/tmp/mygarage-e2e-subpath.db',
         MYGARAGE_TEST_MODE: 'true',
         MYGARAGE_RATE_LIMIT_AUTH: '100/minute',
+        MYGARAGE_RATE_LIMIT_LOGIN_CODE: '100/minute',
         MYGARAGE_SETTINGS_KEY: 'bXlnYXJhZ2UgdGVzdCBzZXR0aW5ncyBrZXkgMDAwMSE',
         MYGARAGE_ROOT_PATH: SUBPATH_PREFIX,
         MYGARAGE_STATIC_DIR: DIST_DIR,
