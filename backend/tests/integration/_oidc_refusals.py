@@ -56,6 +56,24 @@ def sets_auth_cookie(response: Response) -> bool:
     )
 
 
+def session_cookie_max_age(response: Response) -> int | None:
+    """The Max-Age on the session cookie the response sets, None when there isn't one.
+
+    A browser keeps the last Set-Cookie for a name, so the last one wins here too.
+    """
+    max_age: int | None = None
+    for cookie in response.headers.get_list("set-cookie"):
+        name, _, rest = cookie.partition("=")
+        if name != settings.session_cookie_name:
+            continue
+        max_age = None
+        for attribute in rest.split(";")[1:]:
+            key, _, value = attribute.strip().partition("=")
+            if key.lower() == "max-age":
+                max_age = int(value)
+    return max_age
+
+
 def assert_sent_to_login(response: Response, code: str) -> None:
     """A 302 to the login page carrying the code and nothing else, and no auth cookie."""
     assert response.status_code == 302, response.text

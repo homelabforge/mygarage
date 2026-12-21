@@ -57,7 +57,7 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
 from app.models.user import User
-from app.services.auth_sessions import create_auth_session
+from app.services.auth_sessions import SSO_SESSION_MAX_AGE, create_auth_session
 from app.services.oidc import create_pending_link_token, store_oidc_state
 from app.services.oidc import linking as oidc_linking
 from app.services.two_factor import begin_enrollment, confirm_enrollment
@@ -69,6 +69,7 @@ from tests.integration._oidc_refusals import (
     NO_ACCOUNT,
     REFUSAL_CODES,
     assert_sent_to_login,
+    session_cookie_max_age,
     sets_auth_cookie,
 )
 
@@ -856,6 +857,9 @@ class TestCallbackGuards:
         assert location.query == ""
         assert set(parse_qs(location.fragment)) == {"csrf_token"}
         assert sets_auth_cookie(response)
+        cap = int(SSO_SESSION_MAX_AGE.total_seconds())
+        assert settings.session_absolute_timeout_days * 86400 > cap  # the cap is what binds
+        assert session_cookie_max_age(response) == cap
         assert await _refusal_rows(test_sessionmaker, user_agent) == []
 
     async def test_an_unexpected_service_error_still_surfaces(
@@ -1140,6 +1144,9 @@ class TestEmailStepEndToEnd:
 
         assert response.status_code == 200, response.text
         assert sets_auth_cookie(response)
+        cap = int(SSO_SESSION_MAX_AGE.total_seconds())
+        assert settings.session_absolute_timeout_days * 86400 > cap  # the cap is what binds
+        assert session_cookie_max_age(response) == cap
         linked = await _stored_user(test_sessionmaker, target.id)
         assert linked.oidc_subject == claims["sub"]
         assert linked.auth_method == "oidc"

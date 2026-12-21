@@ -18,6 +18,7 @@ from app.models.user import User
 from app.services.auth_sessions import (
     create_auth_challenge,
     create_auth_session,
+    purge_expired_auth_state,
     resolve_auth_session,
     revoke_all_auth_sessions,
     revoke_auth_sessions_for_user,
@@ -230,6 +231,24 @@ async def test_an_sso_session_has_a_seven_day_cap(
     assert session_absolute_expiry(local.session) == local.session.created_at + timedelta(
         days=settings.session_absolute_timeout_days
     )
+
+
+async def test_the_purge_removes_an_sso_session_past_its_seven_day_cap(
+    db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    user = await _user(db_session, test_user)
+    now = utc_now()
+    sso = await create_auth_session(db_session, user, auth_method="oidc")
+    local = await create_auth_session(db_session, user, auth_method="local")
+    for issued in (sso, local):
+        issued.session.created_at = now - timedelta(days=7, seconds=1)
+        issued.session.last_seen_at = now
+    await db_session.commit()
+    removed = await purge_expired_auth_state(db_session, now=now)
+    await db_session.commit()
+    assert removed == 1
+    remaining = (await db_session.execute(select(AuthSession.id))).scalars().all()
+    assert remaining == [local.session.id]
 
 
 async def test_a_sso_config_change_revokes_only_sso_sessions_and_flows(
