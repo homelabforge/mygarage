@@ -70,6 +70,13 @@
       "expired": "Este login demorou demais ou já foi usado. Tente novamente.",
       "failed": "O login único não funcionou. Tente novamente ou peça a um administrador para verificar as configurações de SSO.",
       "rate_limited": "Muitas tentativas de login. Aguarde um minuto e tente novamente."
+    },
+    "signedOut": {
+      "stepUpLockout": "Muitas tentativas sem sucesso, por isso você foi desconectado. Tente novamente mais tarde.",
+      "stepUpLockoutRetry": "Muitas tentativas sem sucesso, por isso você foi desconectado. Tente novamente em {{count}} minutos.",
+      "stepUpLockoutRetry_one": "Muitas tentativas sem sucesso, por isso você foi desconectado. Tente novamente em {{count}} minuto.",
+      "stepUpLockoutRetry_many": "Muitas tentativas sem sucesso, por isso você foi desconectado. Tente novamente em {{count}} minutos.",
+      "stepUpLockoutRetry_other": "Muitas tentativas sem sucesso, por isso você foi desconectado. Tente novamente em {{count}} minutos."
     }
   },
   "oidc": {

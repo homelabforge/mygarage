@@ -70,6 +70,14 @@
       "expired": "To logowanie trwało zbyt długo lub zostało już użyte. Spróbuj ponownie.",
       "failed": "Logowanie jednokrotne (SSO) nie powiodło się. Spróbuj ponownie lub poproś administratora o sprawdzenie ustawień SSO.",
       "rate_limited": "Zbyt wiele prób logowania. Odczekaj minutę i spróbuj ponownie."
+    },
+    "signedOut": {
+      "stepUpLockout": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie później.",
+      "stepUpLockoutRetry": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie za {{count}} minut.",
+      "stepUpLockoutRetry_one": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie za {{count}} minutę.",
+      "stepUpLockoutRetry_few": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie za {{count}} minuty.",
+      "stepUpLockoutRetry_many": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie za {{count}} minut.",
+      "stepUpLockoutRetry_other": "Zbyt wiele nieudanych prób, więc zostałeś wylogowany. Spróbuj ponownie za {{count}} minuty."
     }
   },
   "oidc": {

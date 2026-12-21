@@ -70,6 +70,12 @@
       "expired": "This sign-in took too long or was already used. Please try again.",
       "failed": "Single sign-on didn't work. Please try again, or ask an administrator to check the SSO settings.",
       "rate_limited": "Too many sign-in attempts. Wait a minute, then try again."
+    },
+    "signedOut": {
+      "stepUpLockout": "Too many failed attempts, so you were signed out. Try again later.",
+      "stepUpLockoutRetry": "Too many failed attempts, so you were signed out. Try again in {{count}} minutes.",
+      "stepUpLockoutRetry_one": "Too many failed attempts, so you were signed out. Try again in {{count}} minute.",
+      "stepUpLockoutRetry_other": "Too many failed attempts, so you were signed out. Try again in {{count}} minutes."
     }
   },
   "oidc": {

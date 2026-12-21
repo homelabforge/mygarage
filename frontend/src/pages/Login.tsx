@@ -14,6 +14,7 @@ import { withBase } from '../utils/basePath'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { useAutofillSubmit } from '../hooks/useAutofillSubmit'
 import { actionErrorMessage, isRateLimited, parseApiError, type ParsedApiError } from '../utils/httpErrorHandler'
+import { RETRY_MINUTES_PARAM, SIGNED_OUT_PARAM, readSignedOut, type SignedOut } from '../services/api'
 import type { components } from '../types/api.generated'
 
 type User = components['schemas']['UserResponse']
@@ -85,12 +86,15 @@ export default function Login() {
   const [ssoError, setSsoError] = useState<SSOErrorCode | null>(() =>
     toSSOErrorCode(searchParams.get('sso_error')),
   )
+  // Why the server signed this browser out, when it said. Read once, like sso_error.
+  const [signedOut, setSignedOut] = useState<SignedOut | null>(() => readSignedOut(searchParams))
 
-  // Drop sso_error so a reload doesn't show the same reason again.
+  // Drop the reason params so a reload doesn't show the same reason again.
   useEffect(() => {
-    if (!searchParams.has('sso_error')) return
+    const shown = ['sso_error', SIGNED_OUT_PARAM, RETRY_MINUTES_PARAM].filter((name) => searchParams.has(name))
+    if (shown.length === 0) return
     const next = new URLSearchParams(searchParams)
-    next.delete('sso_error')
+    for (const name of shown) next.delete(name)
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams])
 
@@ -120,7 +124,16 @@ export default function Login() {
         return t('login.ssoError.rate_limited')
     }
   }
-  const bannerError = error || (ssoError ? ssoErrorMessage(ssoError) : '')
+  const signedOutMessage = ({ reason, retryMinutes }: SignedOut): string => {
+    switch (reason) {
+      case 'step_up_lockout':
+        return retryMinutes === undefined
+          ? t('login.signedOut.stepUpLockout')
+          : t('login.signedOut.stepUpLockoutRetry', { count: retryMinutes })
+    }
+  }
+  const bannerError =
+    error || (ssoError ? ssoErrorMessage(ssoError) : '') || (signedOut ? signedOutMessage(signedOut) : '')
 
   // The sign-in steps have the same auth rate limit as SSO, so a limited one
   // gets the sentence a limited SSO attempt gets. The two-factor lock answers
@@ -152,6 +165,7 @@ export default function Login() {
   const onSubmit = async (data: LoginFormData) => {
     setError('')
     setSsoError(null)
+    setSignedOut(null)
 
     try {
       const outcome = await login(data.username, data.password)

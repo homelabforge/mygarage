@@ -70,6 +70,12 @@
       "expired": "Diese Anmeldung hat zu lange gedauert oder wurde bereits verwendet. Bitte versuche es erneut.",
       "failed": "Single Sign-On hat nicht funktioniert. Versuche es erneut oder lass einen Administrator die SSO-Einstellungen prüfen.",
       "rate_limited": "Zu viele Anmeldeversuche. Warte eine Minute und versuche es dann erneut."
+    },
+    "signedOut": {
+      "stepUpLockout": "Zu viele fehlgeschlagene Versuche, daher wurdest du abgemeldet. Versuche es später erneut.",
+      "stepUpLockoutRetry": "Zu viele fehlgeschlagene Versuche, daher wurdest du abgemeldet. Versuche es in {{count}} Minuten erneut.",
+      "stepUpLockoutRetry_one": "Zu viele fehlgeschlagene Versuche, daher wurdest du abgemeldet. Versuche es in {{count}} Minute erneut.",
+      "stepUpLockoutRetry_other": "Zu viele fehlgeschlagene Versuche, daher wurdest du abgemeldet. Versuche es in {{count}} Minuten erneut."
     }
   },
   "oidc": {

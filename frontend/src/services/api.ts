@@ -105,14 +105,74 @@ export const clearCSRFToken = () => {
   sessionStorage.removeItem(CSRF_TOKEN_KEY)
 }
 
+// Why the server signed this tab out, from its 401's `code` (STEP_UP_LOCKOUT_CODE
+// in app/routes/auth.py). The login page has a sentence for each; any other 401
+// goes to a bare /login.
+const SIGNED_OUT_REASON_LIST = ['step_up_lockout'] as const
+export type SignedOutReason = (typeof SIGNED_OUT_REASON_LIST)[number]
+const SIGNED_OUT_REASONS: ReadonlySet<string> = new Set(SIGNED_OUT_REASON_LIST)
+
+const isSignedOutReason = (value: unknown): value is SignedOutReason =>
+  typeof value === 'string' && SIGNED_OUT_REASONS.has(value)
+
+/** The login page's params for why it was sent there. */
+export const SIGNED_OUT_PARAM = 'signed_out'
+export const RETRY_MINUTES_PARAM = 'retry_minutes'
+
+/** Why a 401 signed this tab out, and how long until signing in can work again. */
+export interface SignedOut {
+  reason: SignedOutReason
+  /** Whole minutes; absent when the server didn't say, or said something odd. */
+  retryMinutes?: number
+}
+
+// The lock is 15 minutes. Anything past four digits isn't a wait worth showing.
+const MAX_RETRY_MINUTES = 9999
+
+const toRetryMinutes = (minutes: number): number | undefined =>
+  Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_RETRY_MINUTES ? minutes : undefined
+
+/** The reason a 401 gives, if it's one the login page knows, with its Retry-After in minutes. */
+function signedOutBy(response: { data?: unknown; headers?: unknown } | undefined): SignedOut | undefined {
+  const code = (response?.data as { code?: unknown } | null | undefined)?.code
+  if (!isSignedOutReason(code)) return undefined
+  // Seconds only; the HTTP-date form isn't worth a parser for one header we send ourselves.
+  const header = (response?.headers as Record<string, unknown> | undefined)?.['retry-after']
+  const seconds = typeof header === 'string' && /^\d+$/.test(header) ? Number(header) : 0
+  const retryMinutes = toRetryMinutes(Math.ceil(seconds / 60))
+  return retryMinutes === undefined ? { reason: code } : { reason: code, retryMinutes }
+}
+
 /**
- * What a dead session means for this tab: drop the CSRF token and go to /login.
+ * The login page's ?signed_out= reason, checked against the known set, with
+ * its minutes when they're a plain whole number. Null for anything else, so
+ * nothing a hand-typed URL carries reaches the page.
+ */
+export function readSignedOut(params: URLSearchParams): SignedOut | null {
+  const reason = params.get(SIGNED_OUT_PARAM)
+  if (!isSignedOutReason(reason)) return null
+  const minutes = params.get(RETRY_MINUTES_PARAM)
+  const retryMinutes = minutes !== null && /^[1-9]\d*$/.test(minutes) ? toRetryMinutes(Number(minutes)) : undefined
+  return retryMinutes === undefined ? { reason } : { reason, retryMinutes }
+}
+
+function loginUrl(signedOut?: SignedOut): string {
+  const login = withBase('/login')
+  if (!signedOut) return login
+  const params = new URLSearchParams({ [SIGNED_OUT_PARAM]: signedOut.reason })
+  if (signedOut.retryMinutes !== undefined) params.set(RETRY_MINUTES_PARAM, String(signedOut.retryMinutes))
+  return `${login}?${params.toString()}`
+}
+
+/**
+ * What a dead session means for this tab: drop the CSRF token and go to /login,
+ * saying why when the 401 did (`signedOut`).
  *
  * Skipped entirely mid-SSO (the success and link-account pages read /auth/me
  * before the cookie is there). With auth off there's no login page, so the
  * redirect is suppressed (bug #98) and the 401 surfaces to the caller.
  */
-export function expireSession(): void {
+export function expireSession(signedOut?: SignedOut): void {
   const base = basePath()
   const raw = window.location.pathname
   const p = base && raw.startsWith(base) ? raw.slice(base.length) || '/' : raw
@@ -120,7 +180,7 @@ export function expireSession(): void {
 
   clearCSRFToken()
   if (shouldRedirectToLogin(currentAuthMode, raw)) {
-    window.location.href = withBase('/login')
+    window.location.href = loginUrl(signedOut)
   }
 }
 
@@ -251,7 +311,7 @@ api.interceptors.response.use(
 
     // Handle 401 errors. AuthContext's own reads are its call (AUTH_READ above).
     if (error.response?.status === 401 && !originalRequest?.[AUTH_READ]) {
-      expireSession()
+      expireSession(signedOutBy(error.response))
     }
 
     return Promise.reject(error)

@@ -6,18 +6,22 @@ import { render } from '../../__tests__/test-utils'
 import commonEn from '../../locales/en/common.json'
 import { registeredFieldNames, validationError, whereA422Lands } from '../../__tests__/serverErrors'
 
-// The SSO sentences resolve against the real English bundle, so these tests read
-// what a person sees and a typo in common.json fails here. Every other key stays
-// raw, which is what the older tests below match on. A miss returns the key, as
-// i18next does, and that's the leak the unknown-code test watches for.
+// The SSO and signed-out sentences resolve against the real English bundle, so
+// these tests read what a person sees and a typo in common.json fails here. Every
+// other key stays raw, which is what the older tests below match on. A miss
+// returns the key, as i18next does, and that's the leak the unknown-code test
+// watches for. A count picks English's _one or _other, like i18next.
 vi.mock('react-i18next', () => {
-  const t = (key: string): string => {
-    if (!key.startsWith('login.ssoError.')) return key
-    const found = key.split('.').reduce<unknown>(
+  const t = (key: string, options?: { count?: number }): string => {
+    if (!key.startsWith('login.ssoError.') && !key.startsWith('login.signedOut.')) return key
+    const count = options?.count
+    const lookup = count === undefined ? key : `${key}_${count === 1 ? 'one' : 'other'}`
+    const found = lookup.split('.').reduce<unknown>(
       (node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined),
       commonEn,
     )
-    return typeof found === 'string' ? found : key
+    if (typeof found !== 'string') return key
+    return count === undefined ? found : found.replaceAll('{{count}}', String(count))
   }
   const i18n = { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() }
   return {
@@ -259,6 +263,75 @@ describe('Login Page: SSO error from the redirect', () => {
     })
     expect(window.location.pathname).toBe('/login')
     expect(screen.getByText(SSO_SENTENCES.expired)).toBeInTheDocument()
+  })
+})
+
+// L-1: the step-up miss that arms the lock sends the browser here with a reason.
+describe('Login Page: signed out by the server, with a reason', () => {
+  const LOCKED_15 = 'Too many failed attempts, so you were signed out. Try again in 15 minutes.'
+  const LOCKED_1 = 'Too many failed attempts, so you were signed out. Try again in 1 minute.'
+  const LOCKED_NO_WAIT = 'Too many failed attempts, so you were signed out. Try again later.'
+
+  function visit(search: string): void {
+    window.history.replaceState(null, '', `/login${search}`)
+  }
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  it.each([
+    ['?signed_out=step_up_lockout&retry_minutes=15', LOCKED_15],
+    ['?signed_out=step_up_lockout&retry_minutes=1', LOCKED_1],
+    ['?signed_out=step_up_lockout', LOCKED_NO_WAIT],
+    ['?signed_out=step_up_lockout&retry_minutes=15%20minutes%2C%20call%20555', LOCKED_NO_WAIT],
+  ])('%s says why, in its own words', async (search, sentence) => {
+    mockOidcConfig({ enabled: false })
+    visit(search)
+    render(<Login />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(sentence)
+    expect(document.body.textContent).not.toContain('call 555')
+  })
+
+  it('an unknown reason shows nothing, never its own text', async () => {
+    mockOidcConfig({ enabled: false })
+    visit('?signed_out=Call%20555&retry_minutes=15')
+    render(<Login />)
+
+    await screen.findByPlaceholderText(USERNAME_PLACEHOLDER)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Call 555')
+    expect(document.body.textContent).not.toContain('login.signedOut')
+  })
+
+  it('drops both params from the URL after mount and keeps the sentence', async () => {
+    mockOidcConfig({ enabled: false })
+    visit('?signed_out=step_up_lockout&retry_minutes=15')
+    render(<Login />)
+
+    expect(await screen.findByText(LOCKED_15)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(window.location.search).toBe('')
+    })
+    expect(window.location.pathname).toBe('/login')
+    expect(screen.getByText(LOCKED_15)).toBeInTheDocument()
+  })
+
+  it('a new sign-in attempt clears it', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    visit('?signed_out=step_up_lockout&retry_minutes=15')
+    render(<Login />)
+    await screen.findByText(LOCKED_15)
+
+    const user = userEvent.setup()
+    await user.type(screen.getByPlaceholderText(USERNAME_PLACEHOLDER), 'jamey')
+    await user.type(screen.getByPlaceholderText(PASSWORD_PLACEHOLDER), 'hunter22')
+    await user.click(screen.getByRole('button', { name: 'login.submit' }))
+
+    await waitFor(() => expect(screen.queryByText(LOCKED_15)).not.toBeInTheDocument())
   })
 })
 
