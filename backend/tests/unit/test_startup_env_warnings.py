@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from starlette.testclient import TestClient
@@ -25,29 +26,38 @@ class _StopStartupError(Exception):
     """Raised in place of the backup service, so startup ends there."""
 
 
-def test_each_removed_variable_warns_once_without_printing_its_value(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def _set_all_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set every removed variable to a value that must never reach the log."""
     for name in _REMOVED:
         monkeypatch.setenv(name, "operator-secret-value")
 
-    with caplog.at_level(logging.WARNING, logger="app.main"):
-        warn_removed_auth_env_vars()
 
+def _assert_each_named_once(caplog: pytest.LogCaptureFixture) -> None:
+    """Each removed variable shows up in exactly one warning, and its value in none."""
     messages = [record.getMessage() for record in caplog.records]
     for name in _REMOVED:
         assert sum(name in message for message in messages) == 1
     assert "operator-secret-value" not in caplog.text
 
 
+def test_each_removed_variable_warns_once_without_printing_its_value(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _set_all_removed(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        warn_removed_auth_env_vars()
+
+    _assert_each_named_once(caplog)
+
+
 def test_startup_warns_about_every_removed_variable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for name in _REMOVED:
-        monkeypatch.setenv(name, "operator-secret-value")
+    _set_all_removed(monkeypatch)
     monkeypatch.setattr(settings, "data_dir", tmp_path)
 
-    def _stop() -> None:  # stop before the restore check and the database
+    def _stop() -> NoReturn:  # stop before the restore check and the database
         raise _StopStartupError
 
     monkeypatch.setattr(backup_routes, "get_backup_service", _stop)
@@ -57,10 +67,7 @@ def test_startup_warns_about_every_removed_variable(
             with TestClient(app_main.app):
                 pass
 
-    messages = [record.getMessage() for record in caplog.records]
-    for name in _REMOVED:
-        assert sum(name in message for message in messages) == 1
-    assert "operator-secret-value" not in caplog.text
+    _assert_each_named_once(caplog)
 
 
 def test_unset_variables_log_nothing(
