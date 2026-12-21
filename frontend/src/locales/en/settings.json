@@ -253,7 +253,7 @@
     "keyringUnavailableEnv": "The settings encryption key is unavailable, so secret settings can't be saved and encrypted ones can't be read. MYGARAGE_SETTINGS_KEY doesn't hold a valid key: fix it, then restart MyGarage.",
     "keyringUnavailableEnvFile": "The settings encryption key is unavailable, so secret settings can't be saved and encrypted ones can't be read. MYGARAGE_SETTINGS_KEY_FILE doesn't point at a readable file holding a valid key: fix it, then restart MyGarage.",
     "unreadable": "These secrets can't be decrypted with the current settings key, so they read as unset. Add the key they were saved under back to MYGARAGE_SETTINGS_KEY, or re-enter them:",
-    "unreadableTwoFactor": "These accounts' two-factor secrets can't be decrypted with the current settings key, so their authenticator codes don't work (recovery codes still do). Putting the key they were saved under back in MYGARAGE_SETTINGS_KEY fixes all of them. Otherwise another admin can reset two-factor for each account in Family Management:",
+    "unreadableTwoFactor": "These accounts' two-factor secrets can't be read with any of the current settings keys, so their authenticator codes don't work (recovery codes still do). If one was saved under a key you've since removed, adding that key back to MYGARAGE_SETTINGS_KEY and restarting MyGarage fixes it. Otherwise another admin can reset two-factor for each account in Family Management:",
     "labels": {
       "oidcClientSecret": "SSO client secret",
       "ntfyToken": "ntfy access token",

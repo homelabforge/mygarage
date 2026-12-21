@@ -45,7 +45,7 @@ AUTH_LOCK_CONTRACT = (
     "before any write or settings read"
 )
 
-AUTH_LOCK_BUSY_DETAIL = "Another sign-in or account change is in progress. Try again."
+AUTH_LOCK_BUSY_DETAIL = "Another change to sign-in settings or accounts is in progress. Try again."
 
 #: One fixed key for the PG advisory lock, "mgauthst" as bytes. Not a row lock:
 #: a missing auth_mode row would have nothing to lock (R9).

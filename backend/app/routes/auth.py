@@ -446,8 +446,8 @@ async def _password_guard_pre_read(
 
     In local mode with SSO off or not set up an SSO-only admin can't sign in,
     so the last active admin with a password has to stay. `password_admins` is
-    counted in every mode, since SSO can go off before the flush and the
-    re-count looks again.
+    counted in every mode for the re-count, the backstop for a settings writer
+    that skips the guard's lock and turns SSO off before the flush.
     """
     if (
         await admins_need_a_password(db)

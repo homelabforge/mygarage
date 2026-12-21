@@ -68,7 +68,9 @@ describe('SecretsStatusBanner labels', () => {
     renderWithQueryClient(<SecretsStatusBanner />)
 
     const banner = await screen.findByRole('alert')
-    expect(within(banner).getByText(/two-factor secrets can't be decrypted/)).toBeInTheDocument()
+    expect(
+      within(banner).getByText(/two-factor secrets can't be read with any of the current settings keys/),
+    ).toBeInTheDocument()
     expect(within(banner).getByText('dana')).toBeInTheDocument()
   })
 })
