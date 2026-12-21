@@ -25,8 +25,10 @@ import pytest_asyncio
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, select, text, update
 
+from app.models.auth_session import AuthSession
 from app.models.settings import Setting
 from app.models.user import User
+from app.services.auth_sessions import create_auth_session
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -513,6 +515,26 @@ async def test_a_restore_that_changes_the_sso_client_keeps_the_acting_admin_sign
     assert response.status_code == 200, response.text
     assert (await client.get("/api/auth/me", headers=acting)).status_code == 200
     assert (await client.get("/api/auth/me", headers=other)).status_code == 401
+
+
+async def test_a_restore_that_changes_the_sign_in_mode_signs_everyone_out(
+    client, auth_headers, db_session, test_user, test_sessionmaker, seed, backup_dir
+):
+    """Same as the settings routes: a mode change ends every session, local ones too."""
+    await seed(auth_mode="local", **USABLE)
+    user = await db_session.get(User, test_user["id"])
+    assert user is not None
+    other = await create_auth_session(db_session, user, auth_method="local")
+    await db_session.commit()
+    other_id = other.session.id
+    name = _backup_file(backup_dir, "mygarage-settings-mode.json", {"auth_mode": "oidc", **USABLE})
+
+    response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["details"]["auth_mode_changed"] is True
+    async with test_sessionmaker() as fresh:
+        assert await fresh.get(AuthSession, other_id) is None
 
 
 class _FrozenClock(datetime):

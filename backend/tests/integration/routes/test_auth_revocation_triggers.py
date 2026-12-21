@@ -274,3 +274,83 @@ async def test_an_sso_provider_change_keeps_the_acting_admin_signed_in(
     assert me.json()["username"] == "testuser"
     assert other_browser.session.id not in await _session_ids(test_sessionmaker, admin.id)
     assert await _session_ids(test_sessionmaker, target.id) == set()
+
+
+@pytest.mark.parametrize(
+    ("writer", "status"),
+    [("create", 201), ("put", 200), ("delete", 204)],
+    ids=["create", "put", "delete"],
+)
+async def test_a_sign_in_mode_change_revokes_every_session_and_turns_sso_off(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+    keep_rows,
+    writer: str,
+    status: int,
+) -> None:
+    """Leaving a sign-in mode signs everyone out and turns SSO off in the same save.
+
+    The target's session is local on purpose: the SSO side effects only end SSO
+    sessions, so only the full revoke can take it.
+    """
+    target_id = target.id
+    await keep_rows(*OIDC_PUT_KEYS)
+    await _set_setting(db_session, "oidc_enabled", "true")
+    await _set_setting(db_session, "oidc_issuer_url", "https://idp.example.com")
+    await _set_setting(db_session, "oidc_client_id", f"client-{uuid.uuid4().hex[:10]}")
+    if writer == "create":
+        # No row reads as local, so creating it as none is a mode change.
+        await db_session.execute(delete(Setting).where(Setting.key == "auth_mode"))
+    else:
+        await _set_setting(db_session, "auth_mode", "oidc")
+    await create_auth_session(db_session, target, auth_method="local")
+    # Committed first: the route takes the auth-settings lock.
+    await db_session.commit()
+
+    if writer == "create":
+        response = await client.post(
+            "/api/settings", headers=auth_headers, json={"key": "auth_mode", "value": "none"}
+        )
+    elif writer == "put":
+        response = await client.put(
+            "/api/settings/auth_mode", headers=auth_headers, json={"value": "local"}
+        )
+    else:
+        response = await client.delete("/api/settings/auth_mode", headers=auth_headers)
+
+    assert response.status_code == status, response.text
+    assert await _session_ids(test_sessionmaker, target_id) == set()
+    async with test_sessionmaker() as fresh:
+        sso_switch = await fresh.get(Setting, "oidc_enabled")
+        assert sso_switch is not None
+        assert sso_switch.value == "false"
+
+
+async def test_turning_sso_off_revokes_only_sso_sessions(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+    keep_rows,
+) -> None:
+    target_id = target.id
+    await keep_rows(*OIDC_PUT_KEYS)
+    await _set_setting(db_session, "auth_mode", "local")
+    await _set_setting(db_session, "oidc_enabled", "true")
+    await _set_setting(db_session, "oidc_issuer_url", "https://idp.example.com")
+    await _set_setting(db_session, "oidc_client_id", f"client-{uuid.uuid4().hex[:10]}")
+    await create_auth_session(db_session, target, auth_method="oidc")
+    local = await create_auth_session(db_session, target, auth_method="local")
+    await db_session.commit()
+    local_id = local.session.id
+
+    response = await client.put(
+        "/api/settings/oidc_enabled", headers=auth_headers, json={"value": "false"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _session_ids(test_sessionmaker, target_id) == {local_id}
