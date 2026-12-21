@@ -26,19 +26,21 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 90 days at most by default, while SSO sessions are capped at 7 days. They survive restarts and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, an SSO provider change, or a full backup restore.
 - Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
 - CSRF tokens now belong to the session that issued them, and logout requires the token. Admin enforcement changes immediately revoke local sessions that have not completed two-factor authentication.
-- Saving a sign-in mode other than SSO turns SSO off in the same save, and changing SSO's issuer or client ID signs out existing SSO sessions.
+- Saving a sign-in mode other than SSO turns SSO off in the same save, and changing SSO's issuer or client ID signs out existing SSO sessions. A settings restore that changes the sign-in mode keeps the backup's SSO switch when the backup has one.
 - Setting your own email or password from the admin user editor is disabled; Account security asks for the current factor when one is enrolled. Admins still change other users' email and passwords, and an email change signs that user out.
 - Saving a profile preference is no longer throttled as a password check.
-- Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable.
-- Switching sign-in to local is refused while no active admin has a password, since nobody could sign in afterwards. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
+- Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted with the current settings key.
+- Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password, and in local sign-in with SSO off the last admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
 - A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.
 - Logging out of an already revoked session returns 401, so the browser clears its offline copy instead of stopping at a CSRF error.
 - The break-glass two-factor reset tool deletes session-bound CSRF rows explicitly on SQLite.
-- PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker described in the restore instructions.
-- The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`) log a startup warning when still set.
+- PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker, described in the restore instructions and in Settings > Backup.
+- The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`, `MYGARAGE_ALGORITHM`, `MYGARAGE_JWT_COOKIE_NAME`, `MYGARAGE_JWT_COOKIE_HTTPONLY`) log a startup warning when still set.
+- A wrong current password when a two-factor account changes its email or password, regenerates its recovery codes or turns two-factor off counts toward the two-factor lockout, and the miss that triggers the lockout signs that browser out.
+- Saving a user whose stored email has an uppercase domain no longer counts as an email change.
 
 ## [3.12.1] - 2026-12-15
 
