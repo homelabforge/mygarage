@@ -587,6 +587,25 @@ describe('FuelRecordForm — odometer and temperature follow their own tokens', 
     expect(screen.queryByText('Too many requests. Try again later.')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['a dropped connection', { isAxiosError: true, message: 'Network Error', code: 'ERR_NETWORK' }, 'Network Error'],
+    ['a client timeout', { isAxiosError: true, message: 'timeout of 60000ms exceeded', code: 'ECONNABORTED' }, 'timeout of 60000ms exceeded'],
+    ['a plain error', new Error('boom'), 'boom'],
+  ])("a receipt read with no server answer (%s) says it couldn't read it, not the client's English", async (_, error, raw) => {
+    receipt.draft = {}
+    mockedApiPost.mockImplementation((url: string) =>
+      url.includes('parse-receipt') ? Promise.reject(error) : Promise.resolve({ data: {} })
+    )
+
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'Shell 40 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('fuel.receiptParseError')).toBeInTheDocument()
+    expect(screen.queryByText(raw)).not.toBeInTheDocument()
+  })
+
   it("a refused receipt read still shows the backend's own reason", async () => {
     receipt.draft = {}
     mockedApiPost.mockImplementation((url: string) =>

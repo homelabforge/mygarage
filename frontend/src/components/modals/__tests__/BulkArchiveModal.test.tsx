@@ -95,6 +95,18 @@ describe('BulkArchiveModal', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Too many requests. Please wait and try again.'))
   })
 
+  it.each([
+    ['a dropped connection', { isAxiosError: true, message: 'Network Error', code: 'ERR_NETWORK' }],
+    ['a client timeout', { isAxiosError: true, message: 'timeout of 30000ms exceeded', code: 'ECONNABORTED' }],
+    ['a plain error', new Error('boom')],
+  ])("an archive with no server answer (%s) says it failed, not the client's English", async (_, error) => {
+    post.mockRejectedValueOnce(error)
+    render(<BulkArchiveModal {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: /archive/i }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('modal.failedToArchive'))
+  })
+
   it("a refused archive still shows the backend's own reason, or its own fallback", async () => {
     post.mockRejectedValueOnce(refuse(404, { detail: 'Vehicle not found' }))
     render(<BulkArchiveModal {...PROPS} />)

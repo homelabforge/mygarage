@@ -361,7 +361,8 @@ function isAxiosError(error: unknown): error is AxiosError {
 /**
  * For a page that shows the backend's detail as is: that detail, or the
  * translated status line for a rate limit (its own detail is English), else
- * `fallback`.
+ * `fallback`. No server answer (a dropped connection, a timeout, a thrown
+ * Error) gets `fallback` too.
  *
  * @param error - The error from an API call
  * @param fallback - What to say when the backend said nothing (already user-ready text)
@@ -369,7 +370,9 @@ function isAxiosError(error: unknown): error is AxiosError {
  */
 export function detailOr(error: unknown, fallback: string): string {
   const parsed = parseApiError(error)
-  return isRateLimited(error) ? parsed.message : parsed.detail || fallback
+  if (isRateLimited(error)) return parsed.message
+  // Status 0 means the server never answered, and the detail is axios's or JS's own English.
+  return (parsed.status !== 0 && parsed.detail) || fallback
 }
 
 /**
