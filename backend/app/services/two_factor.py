@@ -134,6 +134,20 @@ async def get_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor
     return result.scalar_one_or_none()
 
 
+async def fresh_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
+    """The factor row as the database has it right now, or None once it's gone.
+
+    One SELECT that overwrites the cached copy, so there's no gap between a
+    read and a refresh for a reset to fall into.
+    """
+    result = await db.execute(
+        select(UserTwoFactor)
+        .where(UserTwoFactor.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
 def _current_step(now: datetime) -> int:
     return int(now.replace(tzinfo=UTC).timestamp()) // TWO_FACTOR_PERIOD_SECONDS
 
@@ -275,9 +289,7 @@ async def begin_enrollment(
 ) -> EnrollmentStart:
     """Create a pending secret for the user's authenticator app."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if is_two_factor_enabled(record):
         raise TwoFactorAlreadyEnabled
 
@@ -313,9 +325,7 @@ async def confirm_enrollment(
 ) -> list[str]:
     """Confirm a pending secret with a TOTP code and return one-time recovery codes."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if record is None or record.confirmed_at is not None:
         raise TwoFactorNotEnabled
     if record.locked_until is not None and record.locked_until > current:
@@ -353,9 +363,7 @@ async def verify_second_factor(
 ) -> FactorMethod:
     """Verify a TOTP or recovery code for a confirmed factor."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if not is_two_factor_enabled(record) or record is None:
         raise TwoFactorNotEnabled
     if factor_locked(record, current):

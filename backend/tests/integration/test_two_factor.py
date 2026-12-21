@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pyotp.totp import TOTP
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.auth_session import AuthSession
@@ -19,6 +19,7 @@ from app.services.two_factor import (
     InvalidTwoFactorCode,
     TwoFactorAlreadyEnabled,
     TwoFactorLocked,
+    TwoFactorNotEnabled,
     TwoFactorUnavailable,
     begin_enrollment,
     confirm_enrollment,
@@ -202,6 +203,44 @@ async def test_confirmed_factor_rejects_a_pending_enrollment_overwrite(
 
     with pytest.raises(TwoFactorAlreadyEnabled):
         await begin_enrollment(db_session, user, now=NOW)
+
+
+async def _reset_elsewhere(
+    test_sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> None:
+    # Another request's admin reset: db_session still holds the old row's object.
+    async with test_sessionmaker() as other:
+        await other.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+        await other.execute(delete(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+        await other.commit()
+
+
+async def test_a_reset_pending_enrollment_cannot_be_confirmed(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    test_user: dict[str, object],
+) -> None:
+    user = await _user(db_session, test_user)
+    pending = await begin_enrollment(db_session, user, now=NOW)
+    await db_session.commit()
+    await _reset_elsewhere(test_sessionmaker, user.id)
+
+    with pytest.raises(TwoFactorNotEnabled):
+        await confirm_enrollment(db_session, user, _code(pending.secret, NOW), now=NOW)
+
+
+async def test_a_reset_factor_reads_as_not_enabled(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    test_user: dict[str, object],
+) -> None:
+    user = await _user(db_session, test_user)
+    secret, _ = await _enroll(db_session, user)
+    await _reset_elsewhere(test_sessionmaker, user.id)
+
+    later = NOW + timedelta(seconds=30)
+    with pytest.raises(TwoFactorNotEnabled):
+        await verify_second_factor(db_session, user, _code(secret, later), now=later)
 
 
 async def test_policy_revokes_only_local_sessions_without_a_second_factor(
