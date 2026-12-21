@@ -39,7 +39,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - The break-glass two-factor reset tool deletes session-bound CSRF rows explicitly on SQLite.
 - PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker, described in the restore instructions and in Settings > Backup.
 - The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`, `MYGARAGE_ALGORITHM`, `MYGARAGE_JWT_COOKIE_NAME`, `MYGARAGE_JWT_COOKIE_HTTPONLY`) log a startup warning when still set.
-- On a two-factor account, a wrong current password counts toward the two-factor lockout when changing the email or password, regenerating recovery codes or turning two-factor off, and the miss that triggers the lockout signs that browser out.
+- On a two-factor account, a wrong current password counts toward the two-factor lockout when changing the email or password, regenerating recovery codes or turning two-factor off, and a miss that leaves the factor locked signs that browser out. A missing password isn't counted.
 - Saving a user whose stored email has an uppercase domain no longer counts as an email change.
 
 ## [3.12.1] - 2026-12-15

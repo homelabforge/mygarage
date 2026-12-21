@@ -566,6 +566,12 @@ async def test_a_locked_factor_answers_429_whatever_the_password(
         },
     )
     assert right.status_code == 429, right.text
+    # The lock is read before anything about the password, a missing one included.
+    missing = await client.put(
+        "/api/auth/me",
+        json={"email": "locked@example.com", "two_factor_code": codes[0]},
+    )
+    assert missing.status_code == 429, missing.text
     # Meeting the lock at the first read signs nobody out.
     assert (await client.get("/api/auth/me")).status_code == 200
 
@@ -757,6 +763,33 @@ async def test_wrong_step_up_passwords_count_toward_the_lock(
         record = await fresh.get(UserTwoFactor, user_id)
         assert record is not None
         assert record.locked_until is not None and record.locked_until > utc_now()
+
+
+@pytest.mark.parametrize("password", [None, ""], ids=["missing", "empty"])
+async def test_a_missing_step_up_password_is_not_counted(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+    password: str | None,
+) -> None:
+    # A stale tab that never showed the password field sends none. That's no guess.
+    _, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    body = {"email": "stale-tab@example.com", "two_factor_code": codes[1]}
+    if password is not None:
+        body["current_password"] = password
+
+    for _ in range(5):
+        response = await client.put("/api/auth/me", json=body)
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "Current password is incorrect"
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert (record.failed_attempts, record.locked_until) == (0, None)
 
 
 async def test_wrong_passwords_without_a_factor_lock_nothing(client: AsyncClient) -> None:

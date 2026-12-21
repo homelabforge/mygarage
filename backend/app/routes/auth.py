@@ -249,10 +249,10 @@ async def _check_step_up_password(
 
     Without a factor it's the plain password check. With one, the lock is read
     first, and a locked factor answers 429 without looking at the password. A
-    miss is counted, and a miss that leaves the factor locked signs out the
-    session that made it, in the same commit as the count. A right password
-    reads the lock again. It commits the session on a miss, so call it before
-    the route writes anything.
+    missing password is a plain 400 and isn't counted. A wrong one is counted,
+    and a miss that leaves the factor locked signs out the session that made it,
+    in the same commit as the count. A right one reads the lock again. It
+    commits the session on a miss, so call it before the route writes anything.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
@@ -263,7 +263,10 @@ async def _check_step_up_password(
     if factor_locked(record, utc_now()):
         # Already locked: don't even look at the password, so nothing is learned or counted.
         raise _factor_error(TwoFactorLocked())
-    if password and verify_password(password, user.hashed_password):
+    if not password:
+        # Nothing was guessed, so there's nothing to count.
+        raise _wrong_password_error()
+    if verify_password(password, user.hashed_password):
         # The first read and the hash check aren't atomic with anyone else's count,
         # so look again. A factor reset in the meantime reads as None: no lock.
         if factor_locked(await fresh_two_factor_record(db, user.id), utc_now()):
