@@ -518,15 +518,30 @@ async def test_a_restore_that_changes_the_sso_client_keeps_the_acting_admin_sign
 
 
 async def test_a_restore_that_changes_the_sign_in_mode_signs_everyone_out(
-    client, auth_headers, db_session, test_user, test_sessionmaker, seed, backup_dir
+    client,
+    auth_headers,
+    db_session,
+    test_user,
+    non_admin_user,
+    test_sessionmaker,
+    seed,
+    backup_dir,
 ):
-    """Same as the settings routes: a mode change ends every session, local ones too."""
+    """Same as the settings routes: a mode change ends every session, local ones too.
+
+    Someone else's session too, so a restore that only signs out the acting
+    admin can't pass.
+    """
     await seed(auth_mode="local", **USABLE)
     user = await db_session.get(User, test_user["id"])
     assert user is not None
+    member = await db_session.get(User, non_admin_user["id"])
+    assert member is not None
     other = await create_auth_session(db_session, user, auth_method="local")
+    member_session = await create_auth_session(db_session, member, auth_method="local")
     await db_session.commit()
     other_id = other.session.id
+    member_session_id = member_session.session.id
     name = _backup_file(backup_dir, "mygarage-settings-mode.json", {"auth_mode": "oidc", **USABLE})
 
     response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
@@ -535,6 +550,7 @@ async def test_a_restore_that_changes_the_sign_in_mode_signs_everyone_out(
     assert response.json()["details"]["auth_mode_changed"] is True
     async with test_sessionmaker() as fresh:
         assert await fresh.get(AuthSession, other_id) is None
+        assert await fresh.get(AuthSession, member_session_id) is None
 
 
 class _FrozenClock(datetime):
