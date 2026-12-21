@@ -582,6 +582,7 @@ class BackupService:
         skipped_secret_keys: list[str] = []
         touched_sign_in = False
         touched_auth_mode = False
+        touched_sso_switch = False
         touched_policy = False
         old_auth_mode_row = await SettingsService.get(db, "auth_mode")
         old_auth_mode = (
@@ -673,6 +674,7 @@ class BackupService:
                 restored_count += 1
                 touched_sign_in = touched_sign_in or key in AUTH_KEYS
                 touched_auth_mode = touched_auth_mode or key == "auth_mode"
+                touched_sso_switch = touched_sso_switch or key == "oidc_enabled"
                 touched_policy = touched_policy or key == "two_factor_policy"
 
             except Exception as e:
@@ -717,7 +719,13 @@ class BackupService:
                 (new_auth_mode_row.value if new_auth_mode_row is not None else None) or "local"
             ).lower()
             auth_mode_changed = new_auth_mode != old_auth_mode
-            if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_auth_mode):
+            # A file that carries the SSO switch gets it back as it was backed up.
+            # Only a mode-only file turns SSO off, like a mode-only save does (R2-6).
+            if (
+                auth_mode_changed
+                and not touched_sso_switch
+                and await disable_sso_for_non_sso_mode(db, new_auth_mode)
+            ):
                 new_sso["oidc_enabled"] = "false"
             if auth_mode_changed:
                 sessions_revoked += await revoke_all_auth_sessions(db)

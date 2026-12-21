@@ -403,6 +403,40 @@ class TestSettingsRestore:
         assert response.status_code == 200, response.text
         assert await stored(test_sessionmaker, "ntfy_topic") == "light"
 
+    async def test_a_restore_that_leaves_sso_mode_keeps_the_backups_sso_switch(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """A local + SSO hybrid comes back as it was backed up, SSO switch and all (R2-6)."""
+        await seed(auth_mode="oidc", **USABLE)
+        name = _backup_file(
+            backup_dir, "mygarage-settings-hybrid.json", {"auth_mode": "local", **USABLE}
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert await stored(test_sessionmaker, "auth_mode") == "local"
+        assert await stored(test_sessionmaker, "oidc_enabled") == "true"
+
+    async def test_a_restore_that_leaves_sso_mode_without_an_sso_switch_turns_sso_off(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """Guard: a file with no SSO switch turns SSO off, like a mode-only save does.
+
+        Mutation: drop the SSO disable from the restore and this goes red.
+        """
+        await seed(auth_mode="oidc", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-mode-only.json",
+            {"auth_mode": "local", "ntfy_topic": "light"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert await stored(test_sessionmaker, "oidc_enabled") == "false"
+
 
 @pytest_asyncio.fixture
 async def sso_only_admins(db_session):
@@ -486,6 +520,26 @@ class TestSwitchingToLocal:
             backup_dir,
             "mygarage-settings-local.json",
             {"ntfy_topic": "light", "auth_mode": "local"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == RESTORE_LOCAL_REFUSED
+        assert await stored(test_sessionmaker, "auth_mode") == "oidc"
+        assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
+        assert sorted(p.name for p in backup_dir.iterdir()) == [name]
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_a_hybrid_restore_into_local_still_needs_a_password_admin(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """SSO staying on doesn't relax the rule: entering local still needs a password admin."""
+        await seed(auth_mode="oidc", ntfy_topic="dark", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-hybrid-local.json",
+            {"ntfy_topic": "light", "auth_mode": "local", **USABLE},
         )
 
         response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
