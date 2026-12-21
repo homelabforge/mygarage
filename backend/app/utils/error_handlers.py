@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from app.services.document_images import PdfBusyError, PhotoTooLargeError
 from app.services.read_budget import ReadTimedOutError
+from app.services.vehicle_lock import is_lock_contention
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.openapi_errors import VALIDATION_PROBLEM_REF
 from app.utils.settings_crypto import (
@@ -320,18 +321,44 @@ def _numeric_overflow_response(request: Request, exc: DBAPIError) -> JSONRespons
     )
 
 
+DATABASE_BUSY_DETAIL = "The server is busy with another change. Try again."
+
+
+def _lock_contention_response(request: Request, exc: DBAPIError) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", None)
+    # Routes that expect contention answer it themselves. Landing here means one
+    # didn't, but the same request can just be sent again.
+    logger.warning(
+        "Lock contention (request_id=%s) on %s %s: %s",
+        request_id,
+        request.method,
+        sanitize_for_log(request.url.path),
+        type(exc.orig).__name__,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": DATABASE_BUSY_DETAIL},
+    )
+
+
 async def handle_dbapi_error(request: Request, exc: DBAPIError) -> JSONResponse:
-    """Production: a numeric overflow is a 422, any other DBAPI error a 500."""
+    """Production: a numeric overflow is a 422, a lock wait or deadlock a 503,
+    any other DBAPI error a 500."""
     if is_numeric_overflow(exc):
         return _numeric_overflow_response(request, exc)
+    if is_lock_contention(exc):
+        return _lock_contention_response(request, exc)
     return await handle_database_error(request, exc)
 
 
 async def handle_dbapi_error_debug(request: Request, exc: DBAPIError) -> JSONResponse:
-    """Debug: a numeric overflow is a 422 here too. Anything else propagates to
-    the debug traceback, exactly as it did with no handler."""
+    """Debug: a numeric overflow is a 422 and a lock wait or deadlock a 503 here
+    too. Anything else propagates to the debug traceback, exactly as it did with
+    no handler."""
     if is_numeric_overflow(exc):
         return _numeric_overflow_response(request, exc)
+    if is_lock_contention(exc):
+        return _lock_contention_response(request, exc)
     raise exc
 
 
@@ -544,7 +571,9 @@ def register_error_handlers(app: FastAPI, *, debug: bool) -> None:
 
     Production gets the sanitized handlers. The numeric-overflow mapping applies
     in debug too: an overflow is the client's number, so it's a 422 either way.
-    Validation stays the fence; this is the backstop for a path it missed.
+    Validation stays the fence; this is the backstop for a path it missed. A
+    lock wait or deadlock is a 503 in both modes, the backstop for a route that
+    doesn't answer its own contention.
 
     The secret-setting, document-reader and read-deadline mappings are
     registered after the branch, in either mode. Starlette picks a handler by
