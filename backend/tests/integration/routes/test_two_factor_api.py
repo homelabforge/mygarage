@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pyotp.totp import TOTP
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.main import app
+from app.models.audit_log import AuditLog
 from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
+from app.services.audit_logger import AuditLogger
 from app.services.auth_sessions import create_auth_session
 from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
+from app.utils.datetime_utils import utc_now
+from app.utils.db_url import to_sync_url
+from tests._engines import SyncEngine
 from tests._users import TEST_PASSWORD_HASH
 
 PASSWORD = "testpassword123"
@@ -352,3 +359,266 @@ async def test_revoke_other_sessions_keeps_the_current_browser_signed_in(
     assert revoked.json()["revoked"] == 1
     assert await db_session.get(AuthSession, other_id) is None
     assert (await client.get("/api/auth/me")).status_code == 200
+
+
+async def _set_factor_lock(db_session: AsyncSession, user_id: int, until: datetime) -> None:
+    await db_session.execute(
+        update(UserTwoFactor)
+        .where(UserTwoFactor.user_id == user_id)
+        .values(locked_until=until, failed_attempts=0)
+    )
+    await db_session.commit()
+
+
+def _wrong_email_change(code: str) -> dict[str, str]:
+    return {
+        "email": "oracle@example.com",
+        "current_password": "wrong-password",
+        "two_factor_code": code,
+    }
+
+
+async def test_the_fifth_wrong_password_locks_the_factor_and_signs_out_that_session(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    other = await create_auth_session(db_session, _local_user)  # the owner's other browser
+    other_id = other.session.id
+    await db_session.commit()
+    # audit_logs isn't cleaned between tests, and other tests log the same reason for this user.
+    last_audit = (await db_session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+    body = _wrong_email_change(codes[1])
+
+    for _ in range(4):
+        wrong = await client.put("/api/auth/me", json=body)
+        assert wrong.status_code == 400
+        assert wrong.json()["detail"] == "Current password is incorrect"
+    assert (await client.put("/api/auth/me", json=body)).status_code == 429
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert record.locked_until is not None and record.locked_until > utc_now()
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.email == "mfa-api-user@example.com"
+        # Only the session that armed the lock goes.
+        assert await fresh.get(AuthSession, other_id) is not None
+        revoked = (
+            (
+                await fresh.execute(
+                    select(AuditLog).where(
+                        AuditLog.id > last_audit, AuditLog.action == "session_revoked"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [(row.user_id, row.details) for row in revoked] == [
+            (user_id, {"reason": "step_up_lockout"})
+        ]
+
+
+async def test_the_lockout_sign_out_survives_a_failed_audit_write(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    body = _wrong_email_change(codes[1])
+    for _ in range(4):
+        assert (await client.put("/api/auth/me", json=body)).status_code == 400
+
+    async def audit_down(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("audit store down")
+
+    # Patched only now, so _enable's own audit writes still go through.
+    monkeypatch.setattr(AuditLogger, "log_event", staticmethod(audit_down))
+    assert (await client.put("/api/auth/me", json=body)).status_code == 429
+    # _audit swallows the error and the 429 rolls the request back, so the
+    # revoke only sticks if it was committed on its own.
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_a_locked_factor_answers_429_whatever_the_password(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await _set_factor_lock(db_session, user_id, utc_now() + timedelta(minutes=10))
+
+    wrong = await client.put(
+        "/api/auth/me",
+        json={
+            "email": "locked@example.com",
+            "current_password": "wrong-password",
+            "two_factor_code": codes[1],
+        },
+    )
+    assert wrong.status_code == 429, wrong.text
+    right = await client.put(
+        "/api/auth/me",
+        json={
+            "email": "locked@example.com",
+            "current_password": PASSWORD,
+            "two_factor_code": codes[0],
+        },
+    )
+    assert right.status_code == 429, right.text
+    # Meeting the lock at the first read signs nobody out.
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None and record.failed_attempts == 0
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.email == "mfa-api-user@example.com"
+
+
+async def test_a_lock_armed_while_a_right_password_is_checked_still_answers_429(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
+
+    def arm_then_pass(password: str, hashed: str | None) -> bool:
+        # Another request's fifth miss lands while this one checks the right password.
+        with other.begin() as conn:
+            conn.execute(
+                update(UserTwoFactor)
+                .where(UserTwoFactor.user_id == user_id)
+                .values(locked_until=utc_now() + timedelta(minutes=10))
+            )
+        return True
+
+    monkeypatch.setattr("app.routes.auth.verify_password", arm_then_pass)
+    # No code on purpose: with one, verify_second_factor's own lock read answers
+    # 429 anyway and the helper's second read would go untested.
+    response = await client.put(
+        "/api/auth/me",
+        json={"email": "race@example.com", "current_password": PASSWORD},
+    )
+    assert response.status_code == 429, response.text
+    # A right password keeps its session.
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    async with test_sessionmaker() as fresh:
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.email == "mfa-api-user@example.com"
+
+
+async def test_an_expired_lock_lets_the_right_password_through(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    _, codes = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await _set_factor_lock(db_session, user_id, utc_now() - timedelta(minutes=1))
+
+    response = await client.put(
+        "/api/auth/me",
+        json={
+            "email": "after-lock@example.com",
+            "current_password": PASSWORD,
+            "two_factor_code": codes[0],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == "after-lock@example.com"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        (
+            "post",
+            "/api/auth/2fa/disable",
+            {"current_password": "wrong-password", "code": "000000"},
+        ),
+        (
+            "post",
+            "/api/auth/2fa/recovery-codes",
+            {"current_password": "wrong-password", "code": "000000"},
+        ),
+        (
+            "put",
+            "/api/auth/me/password",
+            {
+                "current_password": "wrong-password",
+                "new_password": "NewPassword123!",
+                "two_factor_code": "000000",
+            },
+        ),
+    ],
+    ids=["disable", "recovery-codes", "password"],
+)
+async def test_wrong_step_up_passwords_count_toward_the_lock(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+    method: str,
+    path: str,
+    body: dict[str, str],
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    for _ in range(4):
+        response = await client.request(method, path, json=body)
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Current password is incorrect"
+    # The fifth is still inside each route's 5/min limiter.
+    assert (await client.request(method, path, json=body)).status_code == 429
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert record.locked_until is not None and record.locked_until > utc_now()
+
+
+async def test_wrong_passwords_without_a_factor_lock_nothing(client: AsyncClient) -> None:
+    assert (await _login(client)).status_code == 200
+    for _ in range(5):
+        response = await client.put(
+            "/api/auth/me/password",
+            json={"current_password": "wrong-password", "new_password": "NewPassword123!"},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Current password is incorrect"
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+
+async def test_setup_with_a_confirmed_factor_is_409_whatever_the_password(
+    client: AsyncClient, db_session: AsyncSession, _local_user: User
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await _set_factor_lock(db_session, user_id, utc_now() + timedelta(minutes=10))
+
+    for password in ("wrong-password", PASSWORD):
+        response = await client.post("/api/auth/2fa/setup", json={"current_password": password})
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "Two-factor authentication is already enabled"
+
+
+async def test_setup_without_a_factor_still_checks_the_password(client: AsyncClient) -> None:
+    assert (await _login(client)).status_code == 200
+    response = await client.post("/api/auth/2fa/setup", json={"current_password": "wrong-password"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Current password is incorrect"

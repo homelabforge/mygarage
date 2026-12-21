@@ -71,11 +71,13 @@ from app.services.two_factor import (
     begin_enrollment,
     confirm_enrollment,
     delete_two_factor,
+    factor_locked,
     get_two_factor_policy,
     get_two_factor_record,
     is_two_factor_enabled,
     policy_requires_two_factor,
     regenerate_recovery_codes,
+    register_step_up_failure,
     remaining_recovery_codes,
     verify_second_factor,
 )
@@ -191,18 +193,74 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
+def _no_local_password_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="This account signs in through SSO and has no local password",
+    )
+
+
+def _wrong_password_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Current password is incorrect",
+    )
+
+
 def _check_local_password(user: User, password: str | None) -> None:
     """Require the account's current password for an account-security change."""
     if user.hashed_password is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This account signs in through SSO and has no local password",
-        )
+        raise _no_local_password_error()
     if not password or not verify_password(password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
-        )
+        raise _wrong_password_error()
+
+
+async def _check_step_up_password(
+    db: AsyncSession, request: Request, user: User, password: str | None
+) -> None:
+    """Check a step-up password, counting a miss against a confirmed factor's lockout.
+
+    Without a factor it's the plain password check. With one, the lock is read
+    before the password and again after it, and the miss that arms the lock
+    signs out the session that made it.
+    """
+    if user.hashed_password is None:
+        raise _no_local_password_error()
+    record = await get_two_factor_record(db, user.id)
+    if record is not None:
+        await db.refresh(record)
+    if record is None or not is_two_factor_enabled(record):
+        _check_local_password(user, password)
+        return
+    if factor_locked(record, utc_now()):
+        # Already locked: don't even look at the password, so nothing is learned or counted.
+        raise _factor_error(TwoFactorLocked())
+    correct = bool(password) and verify_password(password, user.hashed_password)
+    if not correct:
+        await register_step_up_failure(db, record)
+        # The count has to survive the request's rollback.
+        await db.commit()
+    # Read the lock again either way. The first read and the hash check aren't
+    # atomic with the count, so a parallel burst would otherwise all get answers.
+    await db.refresh(record)
+    if factor_locked(record, utc_now()):
+        if not correct:
+            # Our own miss is in and the factor is locked, so this session is done.
+            # Otherwise a stolen session could keep re-arming the lock on the owner.
+            session = getattr(request.state, "auth_session", None)
+            if session is not None:
+                await revoke_auth_session(db, session.id)
+                await db.commit()
+                await _audit(
+                    db,
+                    request,
+                    user,
+                    "session_revoked",
+                    details={"reason": "step_up_lockout"},
+                )
+        raise _factor_error(TwoFactorLocked())
+    if not correct:
+        raise _wrong_password_error()
 
 
 async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) -> FactorMethod:
@@ -699,6 +757,13 @@ async def setup_two_factor(
 ) -> TwoFactorSetupResponse:
     """Start an authenticator-app enrollment after re-entering the password."""
     _no_store(response)
+    # A confirmed factor gets its 409 before the password is looked at, or
+    # setup becomes a free password oracle for whoever holds the session.
+    record = await get_two_factor_record(db, current_user.id)
+    if record is not None:
+        await db.refresh(record)
+    if is_two_factor_enabled(record):
+        raise _factor_error(TwoFactorAlreadyEnabled())
     _check_local_password(current_user, payload.current_password)
     try:
         started = await begin_enrollment(db, current_user)
@@ -759,7 +824,7 @@ async def disable_two_factor(
 ) -> None:
     """Remove the factor after password and current-code verification."""
     _no_store(response)
-    _check_local_password(current_user, payload.current_password)
+    await _check_step_up_password(db, request, current_user, payload.current_password)
     if policy_requires_two_factor(current_user, await get_two_factor_policy(db)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -805,7 +870,7 @@ async def replace_recovery_codes(
 ) -> RecoveryCodesResponse:
     """Replace recovery codes after password and current-factor verification."""
     _no_store(response)
-    _check_local_password(current_user, payload.current_password)
+    await _check_step_up_password(db, request, current_user, payload.current_password)
     try:
         codes, method = await regenerate_recovery_codes(db, current_user, payload.code)
     except TwoFactorError as exc:
@@ -894,7 +959,7 @@ async def update_current_user(
                 detail="Email already registered",
             )
     if email_changing and is_two_factor_enabled(await get_two_factor_record(db, current_user.id)):
-        _check_local_password(current_user, supplied_password)
+        await _check_step_up_password(db, request, current_user, supplied_password)
         factor_method = await _verify_action_factor(db, current_user, supplied_code)
     if email_changing:
         # The current browser stays signed in; every other session must prove
@@ -1003,12 +1068,7 @@ async def update_password(
             detail="This account signs in through SSO and has no password to change",
         )
 
-    # Verify current password
-    if not verify_password(password_update.current_password, current_user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
-        )
+    await _check_step_up_password(db, request, current_user, password_update.current_password)
 
     factor_method: FactorMethod | None = None
     if is_two_factor_enabled(await get_two_factor_record(db, current_user.id)):

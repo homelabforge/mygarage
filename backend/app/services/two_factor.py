@@ -121,6 +121,13 @@ def is_two_factor_enabled(record: UserTwoFactor | None) -> bool:
     return record is not None and record.confirmed_at is not None
 
 
+def factor_locked(record: UserTwoFactor | None, now: datetime) -> bool:
+    """Whether a confirmed factor is inside its lockout window."""
+    if record is None or not is_two_factor_enabled(record):
+        return False
+    return record.locked_until is not None and record.locked_until > now
+
+
 async def get_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
     """The account's factor row, confirmed or pending."""
     result = await db.execute(select(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
@@ -248,6 +255,16 @@ async def _register_failure(db: AsyncSession, record: UserTwoFactor, now: dateti
         )
         .execution_options(synchronize_session=False)
     )
+
+
+async def register_step_up_failure(
+    db: AsyncSession,
+    record: UserTwoFactor,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Count a wrong step-up password as a factor failure. Caller commits."""
+    await _register_failure(db, record, now or utc_now())
 
 
 async def begin_enrollment(
