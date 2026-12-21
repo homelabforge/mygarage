@@ -874,7 +874,8 @@
     "infoSafetyBackup": "A safety backup is automatically created before any restore operation",
     "infoRestartFinishesRestore": "A full restore finishes when MyGarage restarts",
     "postgresRestoreTitle": "PostgreSQL full restore",
-    "postgresRestoreMessage": "Full restore via the UI is not available for PostgreSQL. Stop the app and run: pg_restore --clean --if-exists --no-owner --no-privileges -d <dbname> mygarage.pgdump"
+    "postgresRestoreMessage": "Full restore via the UI is not available for PostgreSQL. Stop the app and run: pg_restore --clean --if-exists --no-owner --no-privileges -d <dbname> mygarage.pgdump",
+    "postgresRestoreOldDump": "New backups leave sign-in sessions out. If you restore an older dump, first create an empty file named .restore-postprocess in the MyGarage data folder (/data in Docker), then start MyGarage, so the sessions in that dump are cleared."
   },
   "filesTab": {
     "aboutWindowStickersBody": "Window stickers (Monroney labels) are federally mandated labels on new vehicles showing MSRP, fuel economy, standard equipment, and optional features. Upload your vehicle's window sticker to automatically populate pricing and specification data.",

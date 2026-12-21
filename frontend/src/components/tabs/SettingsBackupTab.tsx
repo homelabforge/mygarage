@@ -531,6 +531,7 @@ export default function SettingsBackupTab() {
               <div>
                 <h3 className="text-sm font-medium text-info mb-1">{t('backupTab.postgresRestoreTitle')}</h3>
                 <p className="text-sm text-garage-text-muted">{t('backupTab.postgresRestoreMessage')}</p>
+                <p className="text-sm text-garage-text-muted mt-2">{t('backupTab.postgresRestoreOldDump')}</p>
               </div>
             </div>
           </div>

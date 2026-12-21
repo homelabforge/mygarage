@@ -31,19 +31,21 @@ const mockedApi = vi.mocked(api)
 const FULL = 'mygarage-full-2026-10-02-120000.tar.gz'
 const SETTINGS = 'mygarage-settings-2026-10-02-120000.json'
 let pending: { source_backup: string | null; staged_at: string | null } | null = null
+let sqlite = true
 
 beforeEach(() => {
   vi.clearAllMocks()
   refreshPublicSettings.mockResolvedValue(undefined)
   pending = null
+  sqlite = true
   mockedApi.get.mockImplementation((url: string) => {
     if (url === '/backup/stats') {
       return Promise.resolve({
         data: {
-          database: { size_mb: 1, last_modified: '2026-10-02T12:00:00', exists: true, is_sqlite: true },
+          database: { size_mb: 1, last_modified: '2026-10-02T12:00:00', exists: true, is_sqlite: sqlite },
           settings_backups: { count: 0, total_size_mb: 0 },
           full_backups: { count: 1, total_size_mb: 1 },
-          is_sqlite: true,
+          is_sqlite: sqlite,
           restore_pending: pending,
         },
       })
@@ -162,6 +164,18 @@ describe('SettingsBackupTab full restore', () => {
 
     // Through the shared helper: the action (the mocked t's key), then the fix.
     expect(await screen.findByText(`Failed to backupTab.restoreAction. ${refusal}`)).toBeInTheDocument()
+  })
+
+  it('tells a PostgreSQL operator about the marker for an older dump', async () => {
+    sqlite = false
+    render(<SettingsBackupTab />, { wrapper: withConfirm })
+    expect(await screen.findByText('backupTab.postgresRestoreOldDump')).toBeInTheDocument()
+  })
+
+  it('shows no PostgreSQL marker note on SQLite', async () => {
+    render(<SettingsBackupTab />, { wrapper: withConfirm })
+    expect(await screen.findByTitle('backup.restoreOverwrite')).toBeInTheDocument()  // loaded
+    expect(screen.queryByText('backupTab.postgresRestoreOldDump')).toBeNull()
   })
 
   it('reloads after a refused restore, which can have dropped an earlier staging', async () => {
