@@ -169,7 +169,9 @@ describe('translation gate: the real English bundle', () => {
     for (const [ns, values] of english.valuesByNamespace) {
       for (const [key, value] of values) if (typeof value === 'string' && commandLike.test(value)) found.push(`${ns}:${key}`)
     }
-    expect(found.sort()).toEqual(Object.keys(PROTECTED).sort())
+    // File names live in the registry too, so only its command entries pair up with this scan.
+    const commands = Object.keys(PROTECTED).filter(nsKey => commandLike.test(PROTECTED[nsKey]))
+    expect(found.sort()).toEqual(commands.sort())
   })
 
   it('keeps each registry literal inside its English value', () => {
@@ -177,6 +179,12 @@ describe('translation gate: the real English bundle', () => {
       'pg_restore --clean --if-exists --no-owner --no-privileges -d <dbname> mygarage.pgdump',
     )
     for (const [nsKey, literal] of Object.entries(PROTECTED)) expect(String(enValue(nsKey))).toContain(literal)
+  })
+
+  // The operator creates this file by hand, and no span pattern catches a dotfile name.
+  it('keeps the post-restore marker name verbatim in the PostgreSQL restore note', () => {
+    const nsKey = 'settings:backupTab.postgresRestoreOldDump'
+    expect(protectedSpans(nsKey, String(enValue(nsKey)))).toContain('.restore-postprocess')
   })
 })
 
