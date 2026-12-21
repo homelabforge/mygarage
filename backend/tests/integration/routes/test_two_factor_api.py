@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -21,6 +22,7 @@ from app.models.csrf_token import CSRFToken
 from app.models.settings import Setting
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
+from app.routes.auth import limiter as auth_limiter
 from app.services.audit_logger import AuditLogger
 from app.services.auth_sessions import create_auth_session
 from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
@@ -237,6 +239,61 @@ async def test_a_confirmed_factor_also_accepts_a_fresh_totp_at_login(
     assert (await _login(client)).status_code == 200
     completed = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
     assert completed.status_code == 200, completed.text
+
+
+def _wrong_totp(secret: str) -> str:
+    """Six digits that no step near now accepts, with room for a step to tick over."""
+    totp = TOTP(secret)
+    now = time.time()
+    near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
+    return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
+
+
+LOCKED_DETAIL = "Too many authentication attempts. Try again later."
+
+
+async def test_five_wrong_sign_in_codes_lock_out_the_right_one(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    secret, _ = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    await client.post("/api/auth/logout")
+    wrong = _wrong_totp(secret)
+
+    assert (await _login(client)).json() == {"status": "totp_required"}
+    for _ in range(5):
+        miss = await client.post("/api/auth/login/2fa", json={"code": wrong})
+        assert miss.status_code == 401, miss.text
+        assert miss.json()["detail"] == "Invalid authentication code"
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None
+        assert record.locked_until is not None and record.locked_until > utc_now()
+
+    # Those five spent the code step's minute, so slowapi answers the next one
+    # before the factor is even read. That's the 429 a test must not settle for.
+    limited = await client.post("/api/auth/login/2fa", json={"code": wrong})
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["code"] == "rate_limited"
+    auth_limiter.reset()
+
+    # The fifth miss used up the challenge too, so sign in again.
+    assert (await _login(client)).json() == {"status": "totp_required"}
+    # Forget the step _enable confirmed with, so this code would get in if it weren't locked.
+    await db_session.execute(
+        update(UserTwoFactor).where(UserTwoFactor.user_id == user_id).values(last_used_step=None)
+    )
+    await db_session.commit()
+    right = await client.post("/api/auth/login/2fa", json={"code": TOTP(secret).now()})
+
+    assert right.status_code == 429, right.text
+    assert right.json() == {"detail": LOCKED_DETAIL}
+    assert right.headers["retry-after"] == "900"
+    assert client.cookies.get(settings.session_cookie_name) is None
+    assert (await client.get("/api/auth/me")).status_code == 401
 
 
 async def test_policy_change_signs_out_unverified_local_sessions(
