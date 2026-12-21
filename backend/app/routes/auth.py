@@ -84,7 +84,6 @@ from app.services.two_factor import (
     get_two_factor_policy,
     get_two_factor_record,
     is_two_factor_enabled,
-    lock_in_force,
     lockout_error,
     policy_requires_two_factor,
     regenerate_recovery_codes,
@@ -291,6 +290,20 @@ async def _check_step_up_password(
     raise _factor_error(lock)
 
 
+async def _action_factor_error(db: AsyncSession, user: User, exc: TwoFactorError) -> HTTPException:
+    """Keep a signed-in action's code miss counted, and build its answer.
+
+    The miss that arms the lock answers with it, as on the sign-in code step.
+    A wrong code is still a 400, so it doesn't sign the browser out.
+    """
+    if isinstance(exc, InvalidTwoFactorCode):
+        # The failure counter must survive the request's rollback.
+        await db.commit()
+        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
+            exc = lock
+    return _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST)
+
+
 async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) -> FactorMethod:
     """Verify a factor for an already signed-in account-security action."""
     if not code:
@@ -301,10 +314,7 @@ async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) 
     try:
         return await verify_second_factor(db, user, code)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            # The failure counter must survive the request's rollback.
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, user, exc) from exc
 
 
 async def _finish_login(
@@ -373,21 +383,26 @@ async def _record_challenge_failure(
 ) -> HTTPException:
     """Persist failure state and build the error raised to the caller.
 
-    The miss that arms the factor's lock answers with the lock, the way a
-    step-up does, so the fifth wrong code says how long to wait.
+    The miss that arms a confirmed factor's lock answers with the lock, the way
+    a step-up does, so the fifth wrong code says how long to wait. A miss that
+    uses up the challenge otherwise says to sign in again.
     """
     if isinstance(exc, InvalidTwoFactorCode):
-        if await record_challenge_failure(db, challenge.id) >= 5:
+        used_up = await record_challenge_failure(db, challenge.id) >= 5
+        if used_up:
             await consume_auth_challenge(db, challenge.id)
             clear_login_challenge_cookie(response, request)
-        # Read the lock in the count's own transaction. Pending counts too, since
-        # enrollment's confirm step comes through here.
-        lock = lock_in_force(await fresh_two_factor_record(db, challenge.user_id), utc_now())
+        # Read the lock in the count's own transaction. Only a confirmed factor's
+        # lock is worth waiting out: signing in again restarts a pending one's
+        # enrollment with its count cleared.
+        lock = factor_lock(await fresh_two_factor_record(db, challenge.user_id), utc_now())
         # Factor counters and the challenge counter must outlive this failed
         # request (get_db rolls back on an exception).
         await db.commit()
         if lock is not None:
             exc = lock
+        elif used_up:
+            return _with_response_headers(_login_error("Sign in again"), response)
     return _with_response_headers(_factor_error(exc), response)
 
 
@@ -922,9 +937,7 @@ async def disable_two_factor(
         method = await verify_second_factor(db, current_user, payload.code)
         await delete_two_factor(db, current_user.id)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, current_user, exc) from exc
 
     session = _current_auth_session(request)
     session.two_factor_verified = False
@@ -962,9 +975,7 @@ async def replace_recovery_codes(
     try:
         codes, method = await regenerate_recovery_codes(db, current_user, payload.code)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, current_user, exc) from exc
     await db.commit()
     await _audit(
         db,

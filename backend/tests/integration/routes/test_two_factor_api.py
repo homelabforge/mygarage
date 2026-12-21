@@ -340,13 +340,13 @@ async def test_an_earlier_code_step_in_the_same_minute_still_lets_every_miss_cou
     await _assert_locked(test_sessionmaker, user_id)
 
 
-async def test_the_enrollment_miss_that_locks_the_factor_answers_the_lock(
+async def test_the_enrollment_miss_that_uses_up_the_sign_in_says_to_sign_in_again(
     client: AsyncClient,
     db_session: AsyncSession,
     test_sessionmaker: async_sessionmaker[AsyncSession],
     _local_user: User,
 ) -> None:
-    """Enrollment's confirm step locks a pending factor, and says so the same way."""
+    """A pending factor's lock is no reason to wait: signing in again starts enrollment over."""
     await _insert_policy(db_session, "all")
     assert (await _login(client)).json() == {"status": "enrollment_required"}
     secret = (await client.post("/api/auth/login/enroll")).json()["secret"]
@@ -355,12 +355,71 @@ async def test_the_enrollment_miss_that_locks_the_factor_answers_the_lock(
     for _ in range(MAX_FAILED_ATTEMPTS - 1):
         miss = await client.post("/api/auth/login/enroll/confirm", json={"code": wrong})
         assert miss.status_code == 401, miss.text
-    locking = await client.post("/api/auth/login/enroll/confirm", json={"code": wrong})
+        assert miss.json() == {"detail": "Invalid authentication code"}
+    last = await client.post("/api/auth/login/enroll/confirm", json={"code": wrong})
+
+    assert last.status_code == 401, last.text
+    assert last.json() == {"detail": "Sign in again"}
+    assert "retry-after" not in last.headers
+    assert client.cookies.get(LOGIN_CHALLENGE_COOKIE_NAME) is None
+
+    # And it's true: the next sign-in's enrollment starts with nothing counted.
+    assert (await _login(client)).json() == {"status": "enrollment_required"}
+    assert (await client.post("/api/auth/login/enroll")).status_code == 200
+    async with test_sessionmaker() as fresh:
+        record = await fresh.get(UserTwoFactor, _local_user.id)
+        assert record is not None
+        assert (record.failed_attempts, record.locked_until) == (0, None)
+
+
+def _action_body(route: str, code: str) -> tuple[str, str, dict[str, str]]:
+    """A signed-in Account security action with the right password and ``code``."""
+    if route == "disable":
+        return "post", "/api/auth/2fa/disable", {"current_password": PASSWORD, "code": code}
+    if route == "recovery-codes":
+        return "post", "/api/auth/2fa/recovery-codes", {"current_password": PASSWORD, "code": code}
+    if route == "password":
+        return (
+            "put",
+            "/api/auth/me/password",
+            {
+                "current_password": PASSWORD,
+                "new_password": "NewPassword123!",
+                "two_factor_code": code,
+            },
+        )
+    return (
+        "put",
+        "/api/auth/me",
+        {"email": "arming@example.com", "current_password": PASSWORD, "two_factor_code": code},
+    )
+
+
+@pytest.mark.parametrize("route", ["disable", "recovery-codes", "password", "email"])
+async def test_the_account_security_miss_that_locks_the_factor_answers_the_lock(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+    route: str,
+) -> None:
+    """A signed-in code miss says so when it arms the lock, like the sign-in code step."""
+    secret, _ = await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    method, path, body = _action_body(route, _wrong_totp(secret))
+
+    for _ in range(MAX_FAILED_ATTEMPTS - 1):
+        miss = await client.request(method, path, json=body)
+        assert miss.status_code == 400, miss.text
+        assert miss.json() == {"detail": "Invalid authentication code"}
+    locking = await client.request(method, path, json=body)
 
     assert locking.status_code == 429, locking.text
     assert locking.json() == _locked(LOCKOUT_MINUTES)
     assert locking.headers["retry-after"] == str(LOCKOUT_MINUTES * 60)
-    await _assert_locked(test_sessionmaker, _local_user.id)
+    await _assert_locked(test_sessionmaker, user_id)
+    # A 429, not a 401, so the browser stays signed in.
+    assert (await client.get("/api/auth/me")).status_code == 200
 
 
 @pytest.mark.parametrize(
