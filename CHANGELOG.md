@@ -30,7 +30,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Setting your own email or password from the admin user editor is disabled; Account security asks for the current factor when one is enrolled. Admins still change other users' email and passwords, and an email change signs that user out.
 - Saving a profile preference is no longer throttled as a password check.
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
-- Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
+- Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.

@@ -107,11 +107,11 @@ limiter = Limiter(key_func=get_remote_address)
 _LAST_ADMIN_UPDATE = "Cannot disable or demote the last active admin"
 _LAST_ADMIN_DELETE = "Cannot delete the last active admin"
 _LAST_PASSWORD_ADMIN_UPDATE = (
-    "Cannot disable or demote the last active admin with a password while SSO is off: "
-    "no other admin could sign in"
+    "Cannot disable or demote the last active admin with a password while SSO is off "
+    "or not set up: no other admin could sign in"
 )
 _LAST_PASSWORD_ADMIN_DELETE = (
-    "Cannot delete the last active admin with a password while SSO is off: "
+    "Cannot delete the last active admin with a password while SSO is off or not set up: "
     "no other admin could sign in"
 )
 
@@ -442,9 +442,10 @@ async def _password_guard_pre_read(
 ) -> None:
     """The password half's refusal, judged on the locked pre-read.
 
-    In local mode with SSO off an SSO-only admin can't sign in, so the last
-    active admin with a password has to stay. `password_admins` is counted in
-    every mode, since SSO can go off before the flush and the re-count looks again.
+    In local mode with SSO off or not set up an SSO-only admin can't sign in,
+    so the last active admin with a password has to stay. `password_admins` is
+    counted in every mode, since SSO can go off before the flush and the
+    re-count looks again.
     """
     if (
         await admins_need_a_password(db)

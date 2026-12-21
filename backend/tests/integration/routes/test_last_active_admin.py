@@ -692,15 +692,15 @@ class TestAuthModeNone:
 # Written out, not imported, like `_REFUSED`.
 _NO_PASSWORD_ADMIN_LEFT = {
     "disable": (
-        "Cannot disable or demote the last active admin with a password while SSO is off: "
-        "no other admin could sign in"
+        "Cannot disable or demote the last active admin with a password while SSO is off "
+        "or not set up: no other admin could sign in"
     ),
     "demote": (
-        "Cannot disable or demote the last active admin with a password while SSO is off: "
-        "no other admin could sign in"
+        "Cannot disable or demote the last active admin with a password while SSO is off "
+        "or not set up: no other admin could sign in"
     ),
     "delete": (
-        "Cannot delete the last active admin with a password while SSO is off: "
+        "Cannot delete the last active admin with a password while SSO is off or not set up: "
         "no other admin could sign in"
     ),
 }
