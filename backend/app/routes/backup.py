@@ -274,10 +274,12 @@ async def restore_backup(
     since the safety backup would copy it.
 
     409 when a settings backup would leave sign-in set to SSO without usable SSO, would switch it
-    to local with no active admin who has a password, or would turn SSO off (or blank its issuer
-    URL or client ID) in local sign-in with no active admin who has a password; nothing is
-    restored then. A backup that changes sign-in to any mode but SSO turns SSO off, as a mode-only
-    save does, unless it carries `oidc_enabled`; then SSO keeps the backup's value.
+    to local with no active admin who has a password (an instance with no users at all is let
+    through, for first-admin registration), or, in local sign-in with SSO on and its issuer URL
+    and client ID set, would turn SSO off or blank either with no active admin who has a
+    password; nothing is restored then. A backup that changes sign-in to any mode but SSO turns
+    SSO off, as a mode-only save does, unless it carries `oidc_enabled`; then SSO keeps the
+    backup's value.
 
     A settings restore that skipped secret keys (ciphertext no key in the keyring opens, or
     plaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names

@@ -693,15 +693,15 @@ class TestAuthModeNone:
 _NO_PASSWORD_ADMIN_LEFT = {
     "disable": (
         "Cannot disable or demote the last active admin with a password while SSO is off: "
-        "nobody else could sign in"
+        "no other admin could sign in"
     ),
     "demote": (
         "Cannot disable or demote the last active admin with a password while SSO is off: "
-        "nobody else could sign in"
+        "no other admin could sign in"
     ),
     "delete": (
         "Cannot delete the last active admin with a password while SSO is off: "
-        "nobody else could sign in"
+        "no other admin could sign in"
     ),
 }
 _OPS = ["disable", "demote", "delete"]

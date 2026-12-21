@@ -759,8 +759,9 @@ export interface paths {
          *         must be an absolute http(s) URL or blank, else a 422 and nothing is written
          *       - client_id is stripped before persisting
          *       - 409, and nothing written, when sign-in is set to SSO and this would turn SSO
-         *         off or blank its issuer URL or client ID; also in local sign-in, when this
-         *         would turn SSO off or blank either of those and no active admin has a password
+         *         off or blank its issuer URL or client ID; also in local sign-in, when SSO is
+         *         on with both set, this would turn it off or blank either, and no active admin
+         *         has a password
          */
         put: operations["put_oidc_admin_config_api_auth_oidc_config_admin_put"];
         post?: never;
@@ -799,7 +800,8 @@ export interface paths {
          *       (oidc_link_max_password_attempts, default 3); the last one ends the link
          *     - Token expires after oidc_link_token_expire_minutes (default 5)
          *     - A disabled account is refused before the password is checked
-         *     - Audited (success, failure and refusal); the link's own row commits with it
+         *     - Audited: a link (its row commits with it), a 401 and a disabled-account 403;
+         *       the code prompt and the 429, 503 and 400 factor failures write no row
          *     - CSRF-exempt: no session exists yet, so the one-time token is the proof
          *
          *     Args:
@@ -816,7 +818,7 @@ export interface paths {
          *         HTTPException: 401 for an invalid or expired token, or an account already
          *             linked to another OIDC identity
          *         HTTPException: 401 for a wrong password or a wrong code; the detail says
-         *             how many attempts remain
+         *             how many attempts remain, or that none do
          *         HTTPException: 403 if user account is disabled
          *         HTTPException: 429 while the factor is locked
          *         HTTPException: 503 when the factor can't be verified for a server-side reason
@@ -1063,8 +1065,8 @@ export interface paths {
          *
          *     Cannot disable or demote the last active admin. In local sign-in with SSO off
          *     or missing its issuer URL or client ID, cannot disable or demote the last
-         *     active admin with a password either, since nobody else could sign in. Both
-         *     are a 400.
+         *     active admin with a password either, since no other admin could sign in.
+         *     Both are a 400.
          */
         put: operations["update_user_api_auth_users__user_id__put"];
         post?: never;
@@ -1074,7 +1076,7 @@ export interface paths {
          *
          *     Cannot delete yourself or the last active admin. In local sign-in with SSO off
          *     or missing its issuer URL or client ID, cannot delete the last active admin
-         *     with a password either, since nobody else could sign in. Each is a 400.
+         *     with a password either, since no other admin could sign in. Each is a 400.
          */
         delete: operations["delete_user_api_auth_users__user_id__delete"];
         options?: never;
@@ -1325,10 +1327,12 @@ export interface paths {
          *     since the safety backup would copy it.
          *
          *     409 when a settings backup would leave sign-in set to SSO without usable SSO, would switch it
-         *     to local with no active admin who has a password, or would turn SSO off (or blank its issuer
-         *     URL or client ID) in local sign-in with no active admin who has a password; nothing is
-         *     restored then. A backup that changes sign-in to any mode but SSO turns SSO off, as a mode-only
-         *     save does, unless it carries `oidc_enabled`; then SSO keeps the backup's value.
+         *     to local with no active admin who has a password (an instance with no users at all is let
+         *     through, for first-admin registration), or, in local sign-in with SSO on and its issuer URL
+         *     and client ID set, would turn SSO off or blank either with no active admin who has a
+         *     password; nothing is restored then. A backup that changes sign-in to any mode but SSO turns
+         *     SSO off, as a mode-only save does, unless it carries `oidc_enabled`; then SSO keeps the
+         *     backup's value.
          *
          *     A settings restore that skipped secret keys (ciphertext no key in the keyring opens, or
          *     plaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names
@@ -13620,14 +13624,20 @@ export interface components {
         };
         /**
          * LinkOIDCAccountRequest
-         * @description Request to link OIDC account with password verification.
+         * @description The pending-link token, the account's password and a factor code if needed.
+         *
+         *     The code is a TOTP or recovery code, needed only when the account has a
+         *     confirmed factor.
          */
         LinkOIDCAccountRequest: {
             /** Password */
             password: string;
             /** Token */
             token: string;
-            /** Two Factor Code */
+            /**
+             * Two Factor Code
+             * @description A current TOTP or recovery code, needed only when the account has a confirmed factor. A right password without it then answers `{"requires_two_factor": true}`.
+             */
             two_factor_code?: string | null;
         };
         /**

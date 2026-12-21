@@ -242,11 +242,22 @@ class OIDCTestResult(BaseModel):
 
 
 class LinkOIDCAccountRequest(BaseModel):
-    """Request to link OIDC account with password verification."""
+    """The pending-link token, the account's password and a factor code if needed.
+
+    The code is a TOTP or recovery code, needed only when the account has a
+    confirmed factor.
+    """
 
     token: str
     password: str
-    two_factor_code: str | None = Field(default=None, max_length=64)
+    two_factor_code: str | None = Field(
+        default=None,
+        max_length=64,
+        description=(
+            "A current TOTP or recovery code, needed only when the account has a confirmed "
+            'factor. A right password without it then answers `{"requires_two_factor": true}`.'
+        ),
+    )
 
 
 @router.get("/config", response_model=OIDCConfigResponse)
@@ -341,8 +352,9 @@ async def put_oidc_admin_config(
         must be an absolute http(s) URL or blank, else a 422 and nothing is written
       - client_id is stripped before persisting
       - 409, and nothing written, when sign-in is set to SSO and this would turn SSO
-        off or blank its issuer URL or client ID; also in local sign-in, when this
-        would turn SSO off or blank either of those and no active admin has a password
+        off or blank its issuer URL or client ID; also in local sign-in, when SSO is
+        on with both set, this would turn it off or blank either, and no active admin
+        has a password
     """
     # current_user is None only when auth_mode == "none" (auth disabled), which
     # this endpoint allows — see the GET above for why gating it deadlocks bootstrap.
@@ -751,7 +763,8 @@ async def link_oidc_account(
       (oidc_link_max_password_attempts, default 3); the last one ends the link
     - Token expires after oidc_link_token_expire_minutes (default 5)
     - A disabled account is refused before the password is checked
-    - Audited (success, failure and refusal); the link's own row commits with it
+    - Audited: a link (its row commits with it), a 401 and a disabled-account 403;
+      the code prompt and the 429, 503 and 400 factor failures write no row
     - CSRF-exempt: no session exists yet, so the one-time token is the proof
 
     Args:
@@ -768,7 +781,7 @@ async def link_oidc_account(
         HTTPException: 401 for an invalid or expired token, or an account already
             linked to another OIDC identity
         HTTPException: 401 for a wrong password or a wrong code; the detail says
-            how many attempts remain
+            how many attempts remain, or that none do
         HTTPException: 403 if user account is disabled
         HTTPException: 429 while the factor is locked
         HTTPException: 503 when the factor can't be verified for a server-side reason
