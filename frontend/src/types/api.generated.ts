@@ -4271,7 +4271,7 @@ export interface paths {
          * @description Whether the keyring is usable, and which secrets can't be decrypted (admin only).
          *
          *     Computed live, so the Settings banner reflects a key fixed or a secret
-         *     re-entered since the last start. Names setting keys only.
+         *     re-entered since the last start. Names setting keys and usernames only.
          */
         get: operations["get_secrets_status_api_settings_secrets_status_get"];
         put?: never;
@@ -16861,7 +16861,7 @@ export interface components {
          * @description Whether the secret settings can be read, for the Settings page banner.
          *
          *     Computed live on each request, not from the startup sweep. Names setting
-         *     keys only, never values.
+         *     keys and usernames, never secret values.
          */
         SecretsStatusResponse: {
             /**
@@ -16880,6 +16880,11 @@ export interface components {
              * @description Secret setting keys, sorted, whose stored value can't be decrypted with the current keyring. Each reads as unset until its key is restored or it is re-entered.
              */
             unreadable_keys: string[];
+            /**
+             * Unreadable Two Factor Users
+             * @description Usernames, sorted, whose confirmed two-factor secret can't be decrypted with the current keyring. Their authenticator codes fail until the key is restored or the factor is reset; recovery codes still work.
+             */
+            unreadable_two_factor_users?: string[];
         };
         /**
          * ServiceCategoryCost

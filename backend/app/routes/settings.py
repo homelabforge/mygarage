@@ -59,6 +59,7 @@ from app.services.setting_rules import (
     check_setting_value,
 )
 from app.services.settings_init import SENSITIVE_SETTING_KEYS
+from app.services.settings_secrets import unreadable_two_factor_usernames
 from app.services.settings_service import SettingsService
 from app.services.two_factor import enforce_two_factor_policy
 from app.utils.datetime_utils import utc_now
@@ -1203,7 +1204,7 @@ async def get_secrets_status(
     """Whether the keyring is usable, and which secrets can't be decrypted (admin only).
 
     Computed live, so the Settings banner reflects a key fixed or a secret
-    re-entered since the last start. Names setting keys only.
+    re-entered since the last start. Names setting keys and usernames only.
     """
     # One read: an unavailable keyring isn't cached, so two could disagree.
     keyring = keyring_status()
@@ -1212,10 +1213,14 @@ async def get_secrets_status(
         .scalars()
         .all()
     )
+    # With no keyring every factor reads as unreadable and per-account resets
+    # can't help, so leave it to the keyring message.
+    two_factor_users = await unreadable_two_factor_usernames(db) if keyring.kid is not None else []
     return SecretsStatusResponse(
         keyring="ok" if keyring.kid is not None else "unavailable",
         keyring_source=keyring.source,
         unreadable_keys=sorted(row.key for row in rows if row.unreadable),
+        unreadable_two_factor_users=two_factor_users,
     )
 
 

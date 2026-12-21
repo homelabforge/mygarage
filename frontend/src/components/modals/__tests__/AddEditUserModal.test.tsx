@@ -10,9 +10,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactNode } from 'react'
+import type { QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, waitFor } from '../../../__tests__/test-utils'
+import { renderWithQueryClient } from '@/__tests__/queryClient'
 import { makeUser, type User } from '@/__tests__/factories'
 import { answerConfirm } from '@/__tests__/confirmHelpers'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 
 const { put, post, get, t, i18n } = vi.hoisted(() => ({
   put: vi.fn(),
@@ -55,8 +58,8 @@ const account = (overrides: Partial<User> = {}): User => makeUser({
 
 // activeAdminCount defaults to 1 so every test runs with a last admin in the
 // house, and only the edited user's own flags decide whether it's them.
-const renderEdit = (user: User, { currentUserId = 1, activeAdminCount = 1 } = {}): void => {
-  render(
+const renderEdit = (user: User, { currentUserId = 1, activeAdminCount = 1 } = {}): QueryClient => {
+  const { client } = renderWithQueryClient(
     <AddEditUserModal
       isOpen
       onClose={vi.fn()}
@@ -66,6 +69,7 @@ const renderEdit = (user: User, { currentUserId = 1, activeAdminCount = 1 } = {}
       activeAdminCount={activeAdminCount}
     />,
   )
+  return client
 }
 
 const activeBox = (): HTMLInputElement =>
@@ -94,7 +98,8 @@ describe('AddEditUserModal local two-factor', () => {
     get.mockResolvedValue({
       data: { available: true, enabled: true, required: false, recovery_codes_remaining: 8 },
     })
-    renderEdit(account({ auth_method: 'local' }))
+    const client = renderEdit(account({ auth_method: 'local' }))
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
 
     fireEvent.click(screen.getByRole('button', { name: 'modal.manageTwoFactor' }))
     expect(await screen.findByText('modal.twoFactorEnabled')).toBeInTheDocument()
@@ -102,6 +107,8 @@ describe('AddEditUserModal local two-factor', () => {
     await answerConfirm('confirm')
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/auth/users/7/2fa/reset'))
+    // The factor may be the one the secrets warning names, so it reads again.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: SECRETS_STATUS_QUERY_KEY }))
   })
 })
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
+import { renderWithQueryClient } from '@/__tests__/queryClient'
 
 const apiGet = vi.hoisted(() => vi.fn())
 const apiPut = vi.hoisted(() => vi.fn())
@@ -30,7 +31,7 @@ beforeEach(() => {
 
 describe('LocalAuthModal', () => {
   it('self-service hides the family-management controls and takes its title', async () => {
-    render(
+    renderWithQueryClient(
       <LocalAuthModal
         isOpen
         onClose={vi.fn()}
@@ -54,7 +55,7 @@ describe('LocalAuthModal', () => {
   })
 
   it('adds the factor code to a password change when 2FA is enabled', async () => {
-    render(
+    renderWithQueryClient(
       <LocalAuthModal
         isOpen
         onClose={vi.fn()}

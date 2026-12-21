@@ -13,8 +13,10 @@ vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI
 const h = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/services/api', () => ({ default: { get: h.get } }))
 
-function answer(unreadable: string[]): void {
-  h.get.mockResolvedValue({ data: { keyring: 'ok', unreadable_keys: unreadable } })
+function answer(unreadable: string[], twoFactorUsers: string[] = []): void {
+  h.get.mockResolvedValue({
+    data: { keyring: 'ok', unreadable_keys: unreadable, unreadable_two_factor_users: twoFactorUsers },
+  })
 }
 
 beforeEach(() => {
@@ -56,5 +58,14 @@ describe('SecretsStatusBanner labels', () => {
     renderWithQueryClient(<SecretsStatusBanner />, { client })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('names the accounts whose two-factor secret cannot be read', async () => {
+    answer([], ['dana'])
+    renderWithQueryClient(<SecretsStatusBanner />)
+
+    const banner = await screen.findByRole('alert')
+    expect(within(banner).getByText(/two-factor secrets can't be decrypted/)).toBeInTheDocument()
+    expect(within(banner).getByText('dana')).toBeInTheDocument()
   })
 })

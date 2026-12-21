@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.models.settings import Setting
 from app.models.two_factor import UserTwoFactor, two_factor_secret_name
+from app.models.user import User
 from app.utils.secret_setting_keys import SECRET_SETTING_KEYS
 from app.utils.settings_crypto import (
     CIPHERTEXT_PREFIX,
@@ -48,6 +49,7 @@ __all__ = [
     "ensure_secrets_encrypted",
     "plaintext_secret_keys",
     "sweep_secret_settings",
+    "unreadable_two_factor_usernames",
 ]
 
 logger = logging.getLogger(__name__)
@@ -346,6 +348,25 @@ async def plaintext_secret_keys(db: AsyncSession) -> tuple[str, ...]:
         if stored and not stored.startswith(CIPHERTEXT_PREFIX)
     )
     return tuple(sorted(plaintext))
+
+
+async def unreadable_two_factor_usernames(db: AsyncSession) -> list[str]:
+    """Usernames, sorted, whose confirmed TOTP secret can't be decrypted (R2-11).
+
+    A pending enrollment is skipped: nobody signs in with it, and the next setup
+    replaces it. Only ask with a usable keyring: without one every ciphertext
+    reads as unreadable, so this would name every account with a factor.
+    """
+    rows = await db.execute(
+        select(User.username, UserTwoFactor.user_id, UserTwoFactor.secret_ciphertext)
+        .join(User, User.id == UserTwoFactor.user_id)
+        .where(UserTwoFactor.confirmed_at.is_not(None))
+    )
+    return sorted(
+        username
+        for username, user_id, stored in rows.all()
+        if decrypt(two_factor_secret_name(user_id), stored).unreadable
+    )
 
 
 async def _checkpoint_wal(db: AsyncSession) -> None:

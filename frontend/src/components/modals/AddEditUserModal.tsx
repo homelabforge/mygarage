@@ -2,7 +2,9 @@ import { useTranslation } from 'react-i18next'
 import { useState, useEffect, useMemo, type SyntheticEvent } from 'react'
 import { Eye, EyeOff, UserCog, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
+import { useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 import { useLastWhile } from '@/hooks/useLastWhile'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import { Button, Drawer, Select, useConfirm } from '@/components/ui'
@@ -31,6 +33,7 @@ interface AddEditUserModalProps {
 export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSave, currentUserId, activeAdminCount }: AddEditUserModalProps) {
   const { t } = useTranslation('forms')
   const confirm = useConfirm()
+  const queryClient = useQueryClient()
   // Family nulls the user in the same render that closes this, so hang on to
   // whoever was showing. Otherwise the slide-out flashes a blank Add user form.
   const user = useLastWhile(userProp ?? null, isOpen)
@@ -131,6 +134,8 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
       setTwoFactor((current) =>
         current ? { ...current, enabled: false, recovery_codes_remaining: 0 } : current,
       )
+      // The secrets warning may name this account, so it reads again.
+      void queryClient.invalidateQueries({ queryKey: SECRETS_STATUS_QUERY_KEY })
       toast.success(t('modal.resetTwoFactorSuccess'))
     } catch (err) {
       toast.error(getActionErrorMessage(err, t('modal.resetTwoFactorAction')))
