@@ -15,10 +15,14 @@ route's first read, because a disabled admin can be enabled in between.
 The shared database already holds active admins (`testuser`, `family_admin`),
 so `sole_admin` switches every other active admin off, checks the target is
 the only one left, and `flags_restored` puts every user's flags back.
+
+In local mode with SSO off only an admin with a password can sign in, so the
+same guard, pre-read and re-count both, also keeps the last active admin with
+a password there (`TestWithSsoOffTheLastPasswordAdminStays`).
 """
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import pytest
@@ -31,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.database import get_db
 from app.main import app
+from app.models.settings import Setting
 from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services.auth import get_current_admin_user
@@ -46,6 +51,9 @@ _REFUSED = {
     "demote": "Cannot disable or demote the last active admin",
     "delete": "Cannot delete the last active admin",
 }
+_SIGN_IN_KEYS = ("auth_mode", "oidc_enabled", "oidc_issuer_url", "oidc_client_id")
+_ISSUER = "https://auth.example.com"
+_CLIENT = "garage-client"
 
 
 @dataclass(frozen=True)
@@ -76,22 +84,35 @@ async def made_users(db_session: AsyncSession) -> AsyncIterator[list[int]]:
 
 
 async def _user(
-    db_session: AsyncSession, made_users: list[int], *, active: bool, admin: bool = True
+    db_session: AsyncSession,
+    made_users: list[int],
+    *,
+    active: bool,
+    admin: bool = True,
+    sso_only: bool = False,
 ) -> _Account:
-    """A user with a known name, an admin unless told otherwise, and its own session."""
+    """A user with a known name, an admin unless told otherwise, and its own session.
+
+    An SSO-only one has no password and an SSO session, like an account SSO created.
+    """
     tag = uuid.uuid4().hex[:10]
     user = User(
         username=f"lastadmin_{tag}",
         email=f"lastadmin_{tag}@example.com",
-        hashed_password=_HASH,
+        hashed_password=None if sso_only else _HASH,
         full_name=_NAME,
         is_active=active,
         is_admin=admin,
     )
+    if sso_only:
+        user.oidc_subject = f"sub-{tag}"
+        user.oidc_provider = "Rauthy"
+        user.auth_method = "oidc"
     db_session.add(user)
     await db_session.commit()
     made_users.append(user.id)
-    return _Account(user.id, await session_headers(db_session, user))
+    headers = await session_headers(db_session, user, auth_method="oidc" if sso_only else "local")
+    return _Account(user.id, headers)
 
 
 async def _stored(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> _Stored | None:
@@ -147,11 +168,11 @@ async def flags_restored(
     await db_session.commit()
 
 
-async def _disable_active_admins(db_session: AsyncSession, *, keep: int | None) -> None:
-    """Switch off every active admin except `keep`."""
+async def _disable_active_admins(db_session: AsyncSession, *, keep: tuple[int, ...] = ()) -> None:
+    """Switch off every active admin except the ones in `keep`."""
     query = update(User).where(User.is_admin.is_(True), User.is_active.is_(True))
-    if keep is not None:
-        query = query.where(User.id != keep)
+    if keep:
+        query = query.where(User.id.not_in(keep))
     await db_session.execute(query.values(is_active=False))
     await db_session.commit()
 
@@ -165,7 +186,7 @@ async def sole_admin(
 ) -> _Account:
     """A new admin who is the only active one."""
     target = await _user(db_session, made_users, active=True)
-    await _disable_active_admins(db_session, keep=target.id)
+    await _disable_active_admins(db_session, keep=(target.id,))
     assert await _active_admin_ids(test_sessionmaker) == [target.id]
     return target
 
@@ -177,7 +198,7 @@ async def no_active_admin(
     flags_restored: None,
 ) -> None:
     """Nobody is an active admin, the state the recovery path starts from."""
-    await _disable_active_admins(db_session, keep=None)
+    await _disable_active_admins(db_session)
     assert await _active_admin_ids(test_sessionmaker) == []
 
 
@@ -199,6 +220,36 @@ async def disabled_caller(
     app.dependency_overrides[get_current_admin_user] = admin_who_was_just_disabled
     yield caller
     app.dependency_overrides.pop(get_current_admin_user, None)
+
+
+@pytest_asyncio.fixture
+async def sign_in(
+    db_session: AsyncSession, keep_rows: Callable[..., Awaitable[None]]
+) -> Callable[..., Awaitable[None]]:
+    """Set sign-in rows for one test (None deletes one); keep_rows puts them back."""
+    await keep_rows(*_SIGN_IN_KEYS)
+
+    async def _set(**values: str | None) -> None:
+        for key, value in values.items():
+            await db_session.execute(delete(Setting).where(Setting.key == key))
+            if value is not None:
+                db_session.add(Setting(key=key, value=value))
+        await db_session.commit()
+
+    return _set
+
+
+@pytest_asyncio.fixture
+async def sso_usable(sign_in: Callable[..., Awaitable[None]]) -> None:
+    """Local sign-in with working SSO, so an SSO-only admin can sign in too.
+
+    That leaves the plain count as the whole guard. The test database has no
+    sign-in rows, which reads as local with SSO off, where the password half
+    applies as well.
+    """
+    await sign_in(
+        auth_mode="local", oidc_enabled="true", oidc_issuer_url=_ISSUER, oidc_client_id=_CLIENT
+    )
 
 
 async def _put(client: AsyncClient, target: _Account, body: dict[str, object]) -> Response:
@@ -335,8 +386,11 @@ class TestDelete:
         assert await _active_admin_ids(test_sessionmaker) == [sole_admin.id]
 
 
+@pytest.mark.usefixtures("sso_usable")
 @pytest.mark.parametrize("op", ["disable", "delete"])
 class TestEachHalfOfTheGuardHoldsAlone:
+    """With SSO usable, or the password half's own pre-read refuses the sole admin first."""
+
     async def test_the_recount_catches_a_stale_pre_read(
         self,
         client: AsyncClient,
@@ -626,3 +680,213 @@ class TestAuthModeNone:
 
         assert response.status_code == 204, response.text
         assert await _stored(test_sessionmaker, member.id) is None
+
+
+# Written out, not imported, like `_REFUSED`.
+_NO_PASSWORD_ADMIN_LEFT = {
+    "disable": (
+        "Cannot disable or demote the last active admin with a password while SSO is off: "
+        "nobody else could sign in"
+    ),
+    "demote": (
+        "Cannot disable or demote the last active admin with a password while SSO is off: "
+        "nobody else could sign in"
+    ),
+    "delete": (
+        "Cannot delete the last active admin with a password while SSO is off: "
+        "nobody else could sign in"
+    ),
+}
+_OPS = ["disable", "demote", "delete"]
+_STATUS = {"disable": 200, "demote": 200, "delete": 204}
+# What a write that goes through leaves; `_take_out` renames on every update.
+_AFTER = {
+    "disable": _Stored(False, True, "Changed"),
+    "demote": _Stored(True, False, "Changed"),
+    "delete": None,
+}
+
+
+@dataclass(frozen=True)
+class _Admins:
+    """The only two active admins: one with a password, one who only has SSO."""
+
+    password: _Account
+    sso: _Account
+
+
+@pytest_asyncio.fixture
+async def sso_off_admins(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    flags_restored: None,
+    made_users: list[int],
+    sign_in: Callable[..., Awaitable[None]],
+) -> _Admins:
+    """Local sign-in with SSO set up but off, and two active admins.
+
+    The SSO-only one is left over from when SSO was on. It kept the session it
+    turned SSO off with, so it can still act.
+    """
+    await sign_in(
+        auth_mode="local", oidc_enabled="false", oidc_issuer_url=_ISSUER, oidc_client_id=_CLIENT
+    )
+    admins = _Admins(
+        password=await _user(db_session, made_users, active=True),
+        sso=await _user(db_session, made_users, active=True, sso_only=True),
+    )
+    await _disable_active_admins(db_session, keep=(admins.password.id, admins.sso.id))
+    assert await _active_admin_ids(test_sessionmaker) == sorted([admins.password.id, admins.sso.id])
+    return admins
+
+
+async def _take_out(client: AsyncClient, op: str, target: _Account, actor: _Account) -> Response:
+    """`actor` disables, demotes or deletes `target`. An update renames it too."""
+    if op == "delete":
+        return await client.delete(f"/api/auth/users/{target.id}", headers=actor.headers)
+    change = {"is_active": False} if op == "disable" else {"is_admin": False}
+    return await client.put(
+        f"/api/auth/users/{target.id}",
+        json={**change, "full_name": "Changed"},
+        headers=actor.headers,
+    )
+
+
+async def _take_out_password_admin(client: AsyncClient, op: str, admins: _Admins) -> Response:
+    """The password admin disables or demotes themselves.
+
+    Nobody can delete themselves, so the SSO admin does the delete.
+    """
+    actor = admins.sso if op == "delete" else admins.password
+    return await _take_out(client, op, admins.password, actor)
+
+
+class TestWithSsoOffTheLastPasswordAdminStays:
+    """In local mode with SSO off, only an admin with a password can sign in.
+
+    The plain count let the password admin go while an SSO-only admin was still
+    active, and then nobody could sign in. With SSO usable (hybrid) the SSO
+    admin can sign in, so the plain count is still the rule there.
+    """
+
+    @pytest.mark.parametrize("op", _OPS)
+    async def test_the_last_password_admin_is_refused_and_nothing_is_written(
+        self,
+        client: AsyncClient,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == _NO_PASSWORD_ADMIN_LEFT[op]
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _Stored(
+            True, True, _NAME
+        )
+
+    @pytest.mark.parametrize("op", _OPS)
+    async def test_with_sso_usable_the_sso_admin_can_still_sign_in_so_it_goes_through(
+        self,
+        client: AsyncClient,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sign_in: Callable[..., Awaitable[None]],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        await sign_in(oidc_enabled="true")
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == _STATUS[op], response.text
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _AFTER[op]
+
+    @pytest.mark.parametrize("op", _OPS)
+    async def test_allowed_while_another_password_admin_remains(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[int],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        other = await _user(db_session, made_users, active=True)
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == _STATUS[op], response.text
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _AFTER[op]
+        assert await _stored(test_sessionmaker, other.id) == _Stored(True, True, _NAME)
+
+    @pytest.mark.parametrize("op", _OPS)
+    async def test_the_sso_only_admin_can_go_while_the_password_admin_remains(
+        self,
+        client: AsyncClient,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        response = await _take_out(client, op, sso_off_admins.sso, sso_off_admins.password)
+
+        assert response.status_code == _STATUS[op], response.text
+        assert await _stored(test_sessionmaker, sso_off_admins.sso.id) == _AFTER[op]
+
+
+@pytest.mark.parametrize("op", ["disable", "delete"])
+class TestEachHalfOfThePasswordGuardHoldsAlone:
+    async def test_the_recount_catches_a_stale_pre_read(
+        self,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        """Another password admin went between the pre-read and the write.
+
+        The pre-read says two admins with a password, the database really has
+        one. Only the re-count after the flush can see it.
+        """
+        pre_reads: list[AsyncSession] = []
+
+        async def stale_count(db: AsyncSession) -> int:
+            pre_reads.append(db)
+            return 2
+
+        monkeypatch.setattr(auth_routes, "_locked_password_admin_count", stale_count)
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == _NO_PASSWORD_ADMIN_LEFT[op]
+        assert len(pre_reads) == 1
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _Stored(
+            True, True, _NAME
+        )
+
+    async def test_the_pre_read_refuses_before_anything_is_written(
+        self,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        """With a re-count that would wave it through, the locked pre-read still says no."""
+        recounts: list[AsyncSession] = []
+
+        async def stale_recount(db: AsyncSession) -> int:
+            recounts.append(db)
+            return 1
+
+        monkeypatch.setattr(auth_routes, "_password_admin_count", stale_recount)
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == _NO_PASSWORD_ADMIN_LEFT[op]
+        assert recounts == []
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _Stored(
+            True, True, _NAME
+        )

@@ -17,7 +17,7 @@ import logging
 from collections.abc import Mapping
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import ColumnElement, and_, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -216,6 +216,15 @@ async def ensure_sso_mode_usable(db: AsyncSession, pending: Mapping[str, str | N
     raise AuthSettingsConflictError(SSO_IN_USE_DETAIL)
 
 
+def password_admin_filter() -> ColumnElement[bool]:
+    """An active admin with a password, the only admin who can sign in without SSO."""
+    return and_(
+        User.is_admin.is_(True),
+        User.is_active.is_(True),
+        User.hashed_password.is_not(None),
+    )
+
+
 async def ensure_local_mode_usable(
     db: AsyncSession,
     pending: Mapping[str, str | None],
@@ -255,15 +264,7 @@ async def ensure_local_mode_usable(
         return
     if not await db.scalar(select(func.count(User.id))):
         return
-    password_admin = await db.scalar(
-        select(User.id)
-        .where(
-            User.is_admin.is_(True),
-            User.is_active.is_(True),
-            User.hashed_password.is_not(None),
-        )
-        .limit(1)
-    )
+    password_admin = await db.scalar(select(User.id).where(password_admin_filter()).limit(1))
     if password_admin is None:
         raise AuthSettingsConflictError(
             LOCAL_MODE_NO_ADMIN_DETAIL if entering else SSO_OFF_NO_ADMIN_DETAIL
@@ -273,3 +274,14 @@ async def ensure_local_mode_usable(
 def _mode_or_local(mode: str | None) -> str:
     """An `auth_mode` value as the auth reader reads it, a missing one as local."""
     return (mode or "local").strip().lower()
+
+
+async def admins_need_a_password(db: AsyncSession) -> bool:
+    """Whether only an admin with a password can sign in right now.
+
+    That's local mode, a missing `auth_mode` row included, with SSO off or
+    missing its issuer URL or client ID. Family Management's last-admin guard
+    reads it so it never removes the last admin who can get in.
+    """
+    stored = await _stored_sign_in_values(db)
+    return _mode_or_local(stored.get("auth_mode")) == "local" and not _sso_usable(stored)

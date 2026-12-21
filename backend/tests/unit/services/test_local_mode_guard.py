@@ -6,6 +6,9 @@ sign in. `ensure_local_mode_usable` refuses that switch, and for the same reason
 refuses turning SSO off while sign-in is already local. Its own database here,
 since the shared test database always has a password admin and never has zero
 users.
+
+`admins_need_a_password` is the same rule read for Family Management: in local
+mode without usable SSO, only an admin with a password can sign in.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from app.services.auth_settings import (
     LOCAL_MODE_NO_ADMIN_DETAIL,
     SSO_OFF_NO_ADMIN_DETAIL,
     AuthSettingsConflictError,
+    admins_need_a_password,
     ensure_local_mode_usable,
 )
 
@@ -244,3 +248,34 @@ async def test_a_restore_passes_the_sso_config_it_started_from(db: AsyncSession)
     await _seed_sso(db, oidc_enabled="false")
     assert await _refusal(db, {}) is None
     assert await _refusal(db, {}, old_sso=USABLE) == SSO_OFF_NO_ADMIN_DETAIL
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({}, True),
+        ({"auth_mode": "local", **USABLE, "oidc_enabled": "false"}, True),
+        ({"auth_mode": " LOCAL ", **USABLE, "oidc_enabled": "false"}, True),
+        ({"auth_mode": "local", **USABLE, "oidc_client_id": " "}, True),
+        ({"auth_mode": "local", **USABLE}, False),
+        (USABLE, False),
+        ({"auth_mode": "none"}, False),
+        ({"auth_mode": "oidc", **USABLE}, False),
+    ],
+    ids=[
+        "no-rows",
+        "local-sso-off",
+        "local-read-like-the-mode-reader",
+        "local-sso-on-blank-client",
+        "local-hybrid",
+        "no-mode-row-hybrid",
+        "none",
+        "oidc",
+    ],
+)
+async def test_admins_need_a_password_only_in_local_mode_without_usable_sso(
+    db: AsyncSession, stored: dict[str, str], expected: bool
+) -> None:
+    """Family Management's last-admin guard reads the same rule off the stored rows."""
+    await _seed_sso(db, **stored)
+    assert await admins_need_a_password(db) is expected

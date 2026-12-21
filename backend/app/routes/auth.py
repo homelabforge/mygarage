@@ -59,6 +59,7 @@ from app.services.auth_sessions import (
     revoke_auth_sessions_for_user,
     session_absolute_expiry,
 )
+from app.services.auth_settings import admins_need_a_password, password_admin_filter
 from app.services.hashed_tokens import issue_csrf_token
 from app.services.settings_service import parse_bool
 from app.services.two_factor import (
@@ -102,6 +103,14 @@ limiter = Limiter(key_func=get_remote_address)
 
 _LAST_ADMIN_UPDATE = "Cannot disable or demote the last active admin"
 _LAST_ADMIN_DELETE = "Cannot delete the last active admin"
+_LAST_PASSWORD_ADMIN_UPDATE = (
+    "Cannot disable or demote the last active admin with a password while SSO is off: "
+    "nobody else could sign in"
+)
+_LAST_PASSWORD_ADMIN_DELETE = (
+    "Cannot delete the last active admin with a password while SSO is off: "
+    "nobody else could sign in"
+)
 
 
 def _login_error(detail: str, status_code: int = status.HTTP_401_UNAUTHORIZED) -> HTTPException:
@@ -392,6 +401,25 @@ async def _active_admin_count(db: AsyncSession) -> int:
     result = await db.execute(
         select(func.count(User.id)).where(User.is_admin.is_(True), User.is_active.is_(True))
     )
+    return result.scalar_one()
+
+
+async def _locked_password_admin_count(db: AsyncSession) -> int:
+    """Count the active admins with a password, row-locking them on PostgreSQL.
+
+    The password half of the guard, for local mode with SSO off, where nobody
+    else can sign in. Same shape as `_locked_active_admin_count`: ids counted
+    here, in id order, and a plain re-count after the flush.
+    """
+    result = await db.execute(
+        select(User.id).where(password_admin_filter()).order_by(User.id).with_for_update()
+    )
+    return len(result.all())
+
+
+async def _password_admin_count(db: AsyncSession) -> int:
+    """Count the active admins with a password with a plain count, for the re-count."""
+    result = await db.execute(select(func.count(User.id)).where(password_admin_filter()))
     return result.scalar_one()
 
 
@@ -1344,6 +1372,7 @@ async def update_user(
     # it might have been enabled since, so it's judged from the re-read. The
     # dialog re-sends true on an untouched save, so only an actual false counts.
     active_admins = 0
+    password_admins = 0
     if changes.get("is_active") is False or changes.get("is_admin") is False:
         active_admins = await _locked_active_admin_count(db)
         # On PostgreSQL a target enabled between the two reads isn't in the
@@ -1351,6 +1380,19 @@ async def update_user(
         user = await _locked_target(db, user_id)
         if user.is_admin and user.is_active and active_admins <= 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
+        # With SSO off in local mode an SSO-only admin can't sign in, so the
+        # last admin with a password has to stay too.
+        if await admins_need_a_password(db):
+            password_admins = await _locked_password_admin_count(db)
+            if (
+                user.is_admin
+                and user.is_active
+                and user.hashed_password is not None
+                and password_admins <= 1
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_UPDATE
+                )
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)
@@ -1376,6 +1418,14 @@ async def update_user(
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
+    if password_admins >= 1:
+        # Same re-count for the admins with a password.
+        await db.flush()
+        if await _password_admin_count(db) == 0:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_UPDATE
+            )
 
     revoked_sessions = 0
     if email_changing or user.is_active != was_active or user.is_admin != was_admin:
@@ -1437,6 +1487,19 @@ async def delete_user(
     user = await _locked_target(db, user_id)
     if user.is_admin and user.is_active and active_admins <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
+    # And with SSO off in local mode, the last admin with a password stays.
+    password_admins = 0
+    if await admins_need_a_password(db):
+        password_admins = await _locked_password_admin_count(db)
+        if (
+            user.is_admin
+            and user.is_active
+            and user.hashed_password is not None
+            and password_admins <= 1
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_DELETE
+            )
 
     # FK hygiene: shares GRANTED by this user (shared_by) and transfer-history
     # rows naming this user carry NOT NULL FKs with no ON DELETE action, so an
@@ -1510,6 +1573,13 @@ async def delete_user(
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
+    if password_admins >= 1:
+        await db.flush()
+        if await _password_admin_count(db) == 0:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_PASSWORD_ADMIN_DELETE
+            )
 
     await db.commit()
 
