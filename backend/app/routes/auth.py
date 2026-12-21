@@ -206,15 +206,13 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-def _is_new_email(submitted: str, stored: str | None) -> bool:
+def _is_new_email(submitted: str, stored: str) -> bool:
     """Tell whether a submitted email really differs from the stored one.
 
     EmailStr lowercases the domain, so a stored "...@EXAMPLE.com" comes back
     as "...@example.com" on every save. Compare it the same way. An IdP
     address like admin@localhost doesn't validate, so that one compares raw.
     """
-    if stored is None:
-        return True
     try:
         normalised = validate_email(stored)[1]
     except PydanticCustomError:

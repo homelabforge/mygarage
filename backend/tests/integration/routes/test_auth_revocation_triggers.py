@@ -6,9 +6,10 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.models.audit_log import AuditLog
 from app.models.auth_session import AuthSession
 from app.models.settings import Setting
 from app.models.user import User
@@ -190,10 +191,15 @@ async def test_saving_a_user_whose_email_has_an_uppercase_domain_keeps_their_ses
     target: User,
 ) -> None:
     target_id = target.id
+    username = target.username
     target.email = target.email.replace("@example.com", "@EXAMPLE.com")
     stored_email = target.email
+    # Otherwise the replace missed and this proves nothing.
+    assert stored_email != stored_email.lower()
     session = await create_auth_session(db_session, target)
     await db_session.commit()
+    # audit_logs isn't cleaned between tests and user ids get reused, so only count new rows.
+    last_audit = (await db_session.execute(select(func.max(AuditLog.id)))).scalar() or 0
 
     response = await client.put(
         f"/api/auth/users/{target_id}",
@@ -206,6 +212,23 @@ async def test_saving_a_user_whose_email_has_an_uppercase_domain_keeps_their_ses
     async with test_sessionmaker() as fresh:
         saved = await fresh.get(User, target_id)
         assert saved is not None and saved.email == stored_email
+        audited = (
+            (
+                await fresh.execute(
+                    select(AuditLog).where(
+                        AuditLog.id > last_audit,
+                        AuditLog.action == "user_updated",
+                        AuditLog.resource_id == str(target_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # The no-op email still shows up as a field the admin sent.
+    assert [row.details for row in audited] == [
+        {"username": username, "fields": ["email", "is_active"], "sessions_revoked": 0}
+    ]
 
 
 async def test_a_user_next_to_a_domain_case_twin_still_saves(
