@@ -279,6 +279,34 @@ async def test_a_local_part_case_change_is_still_an_email_change(
         assert saved is not None and saved.email == new_email
 
 
+async def test_a_stored_address_that_does_not_validate_can_still_be_changed(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+) -> None:
+    # An IdP can hand over something like admin@localhost, which EmailStr
+    # refuses. The compare has to fall back to the raw value, not blow up.
+    target_id = target.id
+    new_email = target.email
+    target.email = target.email.replace("@example.com", "@localhost")
+    await create_auth_session(db_session, target)
+    await db_session.commit()
+
+    response = await client.put(
+        f"/api/auth/users/{target_id}",
+        json={"email": new_email, "is_active": True},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _session_ids(test_sessionmaker, target_id) == set()
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, target_id)
+        assert saved is not None and saved.email == new_email
+
+
 async def test_an_admin_cannot_reset_their_own_password_from_the_admin_route(
     client: AsyncClient,
     test_user: dict[str, object],
