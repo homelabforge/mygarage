@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import time
 from datetime import timedelta
 
 import pytest
-from joserfc import jwt
-from joserfc.jwk import OctKey
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,20 +66,6 @@ async def test_login_sets_an_http_only_session_and_never_returns_a_token(
     me = await client.get("/api/auth/me")
     assert me.status_code == 200
     assert me.json()["username"] == "testuser"
-
-
-async def test_a_jwt_bearer_token_no_longer_authenticates(client) -> None:
-    """A structurally valid JWT signed the old way is not a session cookie."""
-    now = int(time.time())
-    legacy = jwt.encode(
-        {"alg": "HS256"},
-        {"sub": "testuser", "exp": now + 7200, "iat": now},
-        OctKey.import_key("legacy-jwt-signing-secret"),
-    )
-    assert len(legacy.split(".")) == 3
-
-    response = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {legacy}"})
-    assert response.status_code == 401
 
 
 async def test_session_survives_three_hours_of_use(

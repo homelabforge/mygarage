@@ -36,8 +36,8 @@ async def _set_setting(db_session: AsyncSession, key: str, value: str) -> None:
     await db_session.commit()
 
 
-async def _enable_factor(client: AsyncClient) -> tuple[str, str]:
-    """Sign in the test admin, enroll a factor, and return (CSRF token, secret)."""
+async def _begin_factor(client: AsyncClient) -> tuple[str, str]:
+    """Sign in the test admin, start an enrollment, and return (CSRF token, secret)."""
     login = await client.post(
         "/api/auth/login", json={"username": "testuser", "password": PASSWORD}
     )
@@ -50,7 +50,12 @@ async def _enable_factor(client: AsyncClient) -> tuple[str, str]:
         headers={"X-CSRF-Token": csrf},
     )
     assert setup.status_code == 200, setup.text
-    secret = setup.json()["secret"]
+    return csrf, setup.json()["secret"]
+
+
+async def _enable_factor(client: AsyncClient) -> tuple[str, str]:
+    """Sign in the test admin, enroll a factor, and return (CSRF token, secret)."""
+    csrf, secret = await _begin_factor(client)
     confirm = await client.post(
         "/api/auth/2fa/setup/confirm",
         json={"code": TOTP(secret).now()},
@@ -114,6 +119,44 @@ async def test_a_wrong_step_up_code_on_email_change_is_400_and_keeps_the_session
             "current_password": PASSWORD,
             "two_factor_code": _wrong_totp(secret),
         },
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Invalid authentication code"
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+
+@pytest.mark.usefixtures("csrf_enforced")
+async def test_a_wrong_code_at_setup_confirm_is_400_and_keeps_the_session(
+    client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    csrf, secret = await _begin_factor(client)
+
+    response = await client.post(
+        "/api/auth/2fa/setup/confirm",
+        json={"code": _wrong_totp(secret)},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Invalid authentication code"
+    assert (await client.get("/api/auth/me")).status_code == 200
+    record = await db_session.get(UserTwoFactor, test_user["id"])
+    assert record is not None
+    await db_session.refresh(record)
+    assert record.confirmed_at is None
+
+
+@pytest.mark.usefixtures("csrf_enforced")
+async def test_a_wrong_code_at_recovery_code_regeneration_is_400_and_keeps_the_session(
+    client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    csrf, secret = await _enable_factor(client)
+
+    response = await client.post(
+        "/api/auth/2fa/recovery-codes",
+        json={"current_password": PASSWORD, "code": _wrong_totp(secret)},
         headers={"X-CSRF-Token": csrf},
     )
 
