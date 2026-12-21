@@ -246,7 +246,8 @@ describe('a 429', () => {
     message: 'Request failed with status code 429',
     response: { status: 429, data },
   })
-  const LOCKED = 'Too many authentication attempts. Try again later.'
+  const LOCKED = 'Too many authentication attempts. Try again in 15 minutes.'
+  const WAIT = 'Too many requests. Please wait and try again.'
   const LIMITED = {
     error: 'Rate limit exceeded: 5 per 1 minute',
     detail: 'Too many requests. Try again later.',
@@ -257,8 +258,16 @@ describe('a 429', () => {
     expect(getActionErrorMessage(axios429({ detail: LOCKED }), 'sign in')).toBe(LOCKED)
   })
 
-  it("surfaces the limit's detail too, where a page doesn't say it its own way", () => {
-    expect(getActionErrorMessage(axios429(LIMITED), 'save')).toBe('Too many requests. Try again later.')
+  it("gives the limit its own translated sentence, not the backend's English", () => {
+    expect(getActionErrorMessage(axios429(LIMITED), 'save')).toBe(`Failed to save. ${WAIT}`)
+  })
+
+  it('says to wait when the body is out of reach: a blob download or a proxy page', () => {
+    // A blob download's 429 arrives as an unreadable Blob, and a proxy's as plain text.
+    expect(getActionErrorMessage(axios429(new Blob([JSON.stringify(LIMITED)])), 'export')).toBe(
+      `Failed to export. ${WAIT}`
+    )
+    expect(getActionErrorMessage(axios429('Too Many Requests'), 'export')).toBe(`Failed to export. ${WAIT}`)
   })
 
   it('tells the limit from the lock by its code, or by having no detail at all', () => {

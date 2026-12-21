@@ -730,7 +730,7 @@ describe('Login Page: a limited or locked sign-in', () => {
     code: 'rate_limited',
   }
   const LIMITED_BARE = { error: 'Rate limit exceeded: 5 per 1 minute' }
-  const LOCKED = 'Too many authentication attempts. Try again later.'
+  const LOCKED = 'Too many authentication attempts. Try again in 15 minutes.'
 
   async function submitPassword(): Promise<void> {
     const user = userEvent.setup()
