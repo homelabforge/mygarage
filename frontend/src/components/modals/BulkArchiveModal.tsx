@@ -11,6 +11,7 @@ import { Button, Dialog, NumberInput, Select } from '@/components/ui'
 import { moneyTextError } from '@/schemas/shared'
 import { parseOptionalDecimal } from '@/utils/decimalInput'
 import { useCarriedText } from '@/hooks/useMarkCarry'
+import { detailOr } from '@/utils/httpErrorHandler'
 
 type ArchiveReason = 'Sold' | 'Totaled' | 'Gifted' | 'Trade-in' | 'Other'
 
@@ -78,8 +79,7 @@ export default function BulkArchiveModal({ isOpen, vins, onClose, onConfirm }: B
       onConfirm()
       handleClose()
     } catch (error: unknown) {
-      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
-      toast.error(typeof detail === 'string' ? detail : t('modal.failedToArchive'))
+      toast.error(detailOr(error, t('modal.failedToArchive')))
     } finally {
       setLoading(false)
     }

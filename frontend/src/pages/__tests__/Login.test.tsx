@@ -763,7 +763,7 @@ describe('Login Page: a limited or locked sign-in', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
   })
 
-  it('a limited code step says to wait a minute', async () => {
+  it('a limited code step says to wait a minute, and keeps the code form', async () => {
     mockOidcConfig({ enabled: false })
     loginMock.mockResolvedValueOnce({ status: 'totp_required' })
     verifyLoginCodeMock.mockRejectedValueOnce(tooMany(LIMITED))
@@ -772,16 +772,24 @@ describe('Login Page: a limited or locked sign-in', () => {
     await submitCode()
 
     expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
+    // The sign-in is still good, so the next code can go in a minute later.
+    expect(screen.getByLabelText('login.twoFactor.codeLabel')).toBeInTheDocument()
   })
 
-  it("a locked factor shows the lock's own words, not the limit's", async () => {
+  it("a locked factor goes back to the password step with the lock's own words", async () => {
     mockOidcConfig({ enabled: false })
     loginMock.mockResolvedValueOnce({ status: 'totp_required' })
     verifyLoginCodeMock.mockRejectedValueOnce(tooMany({ detail: LOCKED }))
     render(<Login />)
     await submitPassword()
-    await submitCode()
+    fireEvent.change(await screen.findByLabelText('login.twoFactor.codeLabel'), {
+      target: { value: '123456' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'login.twoFactor.verify' }))
 
+    // The lock outlasts this sign-in, so its code form can't work again.
+    expect(await screen.findByPlaceholderText(USERNAME_PLACEHOLDER)).toBeInTheDocument()
+    expect(screen.queryByLabelText('login.twoFactor.codeLabel')).not.toBeInTheDocument()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(LOCKED)
     expect(alert).not.toHaveTextContent(SSO_SENTENCES.rate_limited)

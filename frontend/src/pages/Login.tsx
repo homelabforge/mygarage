@@ -193,6 +193,9 @@ export default function Login() {
       const user = await verifyLoginCode(code.trim())
       navigate(resolvePostLoginRoute(user), { replace: true })
     } catch (err) {
+      // The lock outlasts this sign-in, so its code form is dead. Back to the
+      // password, with the lock saying how long. A rate limit keeps the form.
+      if (parseApiError(err).status === 429 && !isRateLimited(err)) startOver()
       showCodeError(err)
     } finally {
       setCodeBusy(false)

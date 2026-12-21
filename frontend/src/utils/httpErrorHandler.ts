@@ -359,6 +359,20 @@ function isAxiosError(error: unknown): error is AxiosError {
 }
 
 /**
+ * For a page that shows the backend's detail as is: that detail, or the
+ * translated status line for a rate limit (its own detail is English), else
+ * `fallback`.
+ *
+ * @param error - The error from an API call
+ * @param fallback - What to say when the backend said nothing (already user-ready text)
+ * @returns The message to show
+ */
+export function detailOr(error: unknown, fallback: string): string {
+  const parsed = parseApiError(error)
+  return isRateLimited(error) ? parsed.message : parsed.detail || fallback
+}
+
+/**
  * Determine if an error should trigger a retry attempt.
  *
  * @param error - The error from an API call
