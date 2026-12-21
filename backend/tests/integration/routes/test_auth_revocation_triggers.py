@@ -63,6 +63,32 @@ async def target(db_session: AsyncSession):
     await db_session.commit()
 
 
+@pytest.fixture
+async def domain_twin(db_session: AsyncSession, target: User):
+    """Move target to an uppercase domain and park a second user on its old address.
+
+    The target goes first: emails are unique, so the twin can't take the
+    lowercase spelling while the target still holds it.
+    """
+    lowercase = target.email
+    target.email = lowercase.replace("@example.com", "@EXAMPLE.com")
+    await db_session.commit()
+    twin = User(
+        username=f"twin_{uuid.uuid4().hex[:10]}",
+        email=lowercase,
+        hashed_password=TEST_PASSWORD_HASH,
+        is_active=True,
+        is_admin=False,
+    )
+    db_session.add(twin)
+    await db_session.commit()
+    twin_id = twin.id
+    yield target.email
+    await db_session.rollback()
+    await db_session.execute(delete(User).where(User.id == twin_id))
+    await db_session.commit()
+
+
 async def _session_ids(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> set[int]:
     async with sessionmaker() as fresh:
         return set(
@@ -154,6 +180,103 @@ async def test_an_admin_cannot_change_their_own_email_from_the_admin_route(
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "Change your own email in Account security settings"
     assert (await client.get("/api/auth/me", headers=auth_headers)).status_code == 200
+
+
+async def test_saving_a_user_whose_email_has_an_uppercase_domain_keeps_their_sessions(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+) -> None:
+    target_id = target.id
+    target.email = target.email.replace("@example.com", "@EXAMPLE.com")
+    stored_email = target.email
+    session = await create_auth_session(db_session, target)
+    await db_session.commit()
+
+    response = await client.put(
+        f"/api/auth/users/{target_id}",
+        json={"email": stored_email, "is_active": True},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _session_ids(test_sessionmaker, target_id) == {session.session.id}
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, target_id)
+        assert saved is not None and saved.email == stored_email
+
+
+async def test_a_user_next_to_a_domain_case_twin_still_saves(
+    client: AsyncClient,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+    domain_twin: str,
+) -> None:
+    target_id = target.id
+
+    response = await client.put(
+        f"/api/auth/users/{target_id}",
+        json={"email": domain_twin, "is_active": True},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, target_id)
+        assert saved is not None and saved.email == domain_twin
+
+
+async def test_an_admin_can_save_their_own_profile_with_an_uppercase_domain(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    test_user: dict[str, object],
+) -> None:
+    # test_user puts the lowercase address back for the next test.
+    admin = await db_session.get(User, test_user["id"])
+    assert admin is not None
+    admin.email = "testuser@EXAMPLE.com"
+    await db_session.commit()
+
+    response = await client.put(
+        f"/api/auth/users/{test_user['id']}",
+        json={"email": "testuser@EXAMPLE.com", "is_active": True},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, test_user["id"])
+        assert saved is not None and saved.email == "testuser@EXAMPLE.com"
+
+
+async def test_a_local_part_case_change_is_still_an_email_change(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    auth_headers: dict[str, str],
+    target: User,
+) -> None:
+    target_id = target.id
+    new_email = target.email[0].upper() + target.email[1:]
+    await create_auth_session(db_session, target)
+    await db_session.commit()
+
+    response = await client.put(
+        f"/api/auth/users/{target_id}",
+        json={"email": new_email, "is_active": True},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _session_ids(test_sessionmaker, target_id) == set()
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, target_id)
+        assert saved is not None and saved.email == new_email
 
 
 async def test_an_admin_cannot_reset_their_own_password_from_the_admin_route(

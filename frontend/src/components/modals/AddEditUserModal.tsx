@@ -287,7 +287,7 @@ export default function AddEditUserModal({ isOpen, onClose, user: userProp, onSa
           />
           {isSelf && (
             <p className="mt-1 text-xs text-garage-text-muted">
-              {t('settings:accountSecurity.title')}: {t('settings:accountSecurity.description')}
+              {t('modal.selfAccountSecurityHint')}
             </p>
           )}
         </div>

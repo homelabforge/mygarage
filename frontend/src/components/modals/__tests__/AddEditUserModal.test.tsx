@@ -159,11 +159,7 @@ describe('AddEditUserModal self edits', () => {
 
     const email = screen.getByDisplayValue('dana@example.com')
     expect(email).toBeDisabled()
-    expect(
-      screen.getByText(
-        'settings:accountSecurity.title: settings:accountSecurity.description',
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText('modal.selfAccountSecurityHint')).toBeInTheDocument()
     expect(document.querySelector('input[type="password"]')).toBeNull()
 
     fireEvent.click(activeBox())

@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import validate_email
+from pydantic_core import PydanticCustomError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import delete, exists, func, select, update
@@ -202,6 +204,22 @@ async def _audit(
 def _no_store(response: Response) -> None:
     """Keep credentials, TOTP secrets, and recovery codes out of URL caches."""
     response.headers["Cache-Control"] = "no-store"
+
+
+def _is_new_email(submitted: str, stored: str | None) -> bool:
+    """Tell whether a submitted email really differs from the stored one.
+
+    EmailStr lowercases the domain, so a stored "...@EXAMPLE.com" comes back
+    as "...@example.com" on every save. Compare it the same way. An IdP
+    address like admin@localhost doesn't validate, so that one compares raw.
+    """
+    if stored is None:
+        return True
+    try:
+        normalised = validate_email(stored)[1]
+    except PydanticCustomError:
+        normalised = stored
+    return submitted != normalised
 
 
 def _no_local_password_error() -> HTTPException:
@@ -1004,7 +1022,11 @@ async def update_current_user(
     changes = user_update.model_dump(exclude_unset=True)
     supplied_password = changes.pop("current_password", None)
     supplied_code = changes.pop("two_factor_code", None)
-    email_changing = "email" in changes and changes.get("email") != current_user.email
+    email_changing = "email" in changes and _is_new_email(changes["email"], current_user.email)
+    if "email" in changes and not email_changing:
+        # Same address, so keep the stored spelling. Writing the normalised one
+        # could collide with a user who holds that exact spelling.
+        changes.pop("email")
     factor_method: FactorMethod | None = None
     other_revoked = 0
     if email_changing:
@@ -1383,7 +1405,11 @@ async def update_user(
     changes = user_update.model_dump(exclude_unset=True)
     requested_fields = sorted(changes)
     is_self = current_user is not None and user.id == current_user.id
-    email_changing = "email" in changes and changes["email"] != user.email
+    email_changing = "email" in changes and _is_new_email(changes["email"], user.email)
+    if "email" in changes and not email_changing:
+        # Same address, so keep the stored spelling. The audit still lists the
+        # field through requested_fields.
+        changes.pop("email")
     if is_self and email_changing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

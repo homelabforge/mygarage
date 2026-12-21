@@ -87,6 +87,33 @@ async def _local_user(db_session: AsyncSession):
     await db_session.commit()
 
 
+@pytest.fixture
+async def domain_twin(db_session: AsyncSession, _local_user: User):
+    """Move the local user to an uppercase domain and park a second user on its old address.
+
+    The local user goes first: emails are unique, so the twin can't take the
+    lowercase spelling while the local user still holds it. This tears down
+    before _local_user puts that spelling back.
+    """
+    lowercase = _local_user.email
+    _local_user.email = lowercase.replace("@example.com", "@EXAMPLE.com")
+    await db_session.commit()
+    twin = User(
+        username="mfa_api_twin",
+        email=lowercase,
+        hashed_password=TEST_PASSWORD_HASH,
+        is_active=True,
+        is_admin=False,
+    )
+    db_session.add(twin)
+    await db_session.commit()
+    twin_id = twin.id
+    yield _local_user.email
+    await db_session.rollback()
+    await db_session.execute(delete(User).where(User.id == twin_id))
+    await db_session.commit()
+
+
 async def _login(client: AsyncClient, username: str = LOCAL_USERNAME):
     return await client.post("/api/auth/login", json={"username": username, "password": PASSWORD})
 
@@ -330,6 +357,42 @@ async def test_email_change_requires_a_factor_and_revokes_other_sessions(
     assert changed.status_code == 200, changed.text
     assert changed.json()["email"] == "new-mfa@example.com"
     assert await db_session.get(AuthSession, other_id) is None
+
+
+async def test_resaving_an_email_with_an_uppercase_domain_needs_no_step_up(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    _local_user.email = "mfa-api-user@EXAMPLE.com"
+    await db_session.commit()
+
+    response = await client.put("/api/auth/me", json={"email": "mfa-api-user@EXAMPLE.com"})
+
+    assert response.status_code == 200, response.text
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, user_id)
+        assert saved is not None and saved.email == "mfa-api-user@EXAMPLE.com"
+
+
+async def test_resaving_an_email_next_to_a_domain_case_twin_saves(
+    client: AsyncClient,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    _local_user: User,
+    domain_twin: str,
+) -> None:
+    user_id = _local_user.id
+    assert (await _login(client)).status_code == 200
+
+    response = await client.put("/api/auth/me", json={"email": domain_twin})
+
+    assert response.status_code == 200, response.text
+    async with test_sessionmaker() as fresh:
+        saved = await fresh.get(User, user_id)
+        assert saved is not None and saved.email == domain_twin
 
 
 async def test_admin_can_reset_another_users_factor_and_sessions(
