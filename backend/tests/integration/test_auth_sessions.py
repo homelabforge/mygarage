@@ -243,12 +243,16 @@ async def test_the_purge_removes_an_sso_session_past_its_seven_day_cap(
     for issued in (sso, local):
         issued.session.created_at = now - timedelta(days=7, seconds=1)
         issued.session.last_seen_at = now
+    # A second short of the cap, so a purge that drops every SSO session shows.
+    young = await create_auth_session(db_session, user, auth_method="oidc")
+    young.session.created_at = now - timedelta(days=7) + timedelta(seconds=1)
+    young.session.last_seen_at = now
     await db_session.commit()
     removed = await purge_expired_auth_state(db_session, now=now)
     await db_session.commit()
     assert removed == 1
     remaining = (await db_session.execute(select(AuthSession.id))).scalars().all()
-    assert remaining == [local.session.id]
+    assert sorted(remaining) == sorted([local.session.id, young.session.id])
 
 
 async def test_a_sso_config_change_revokes_only_sso_sessions_and_flows(

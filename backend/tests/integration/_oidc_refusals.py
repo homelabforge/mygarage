@@ -2,8 +2,9 @@
 
 The sentences and codes are the tests' own copies, never imported from ``app``,
 so a change to one in the app fails a test instead of quietly moving with it.
-Only the cookie name comes from ``app.config.settings``, since it's config, not
-something under test.
+Only the cookie name, the absolute timeout and the SSO cap come from ``app``.
+The first two are config, and ``test_auth_sessions.py`` pins the cap at seven
+days on its own.
 """
 
 from urllib.parse import parse_qs, urlsplit
@@ -11,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from httpx import Response
 
 from app.config import settings
+from app.services.auth_sessions import SSO_SESSION_MAX_AGE
 
 DISABLED = "User account is disabled"
 EMAIL_LINKED_ELSEWHERE = (
@@ -72,6 +74,13 @@ def session_cookie_max_age(response: Response) -> int | None:
             if key.lower() == "max-age":
                 max_age = int(value)
     return max_age
+
+
+def assert_sso_cookie_capped(response: Response) -> None:
+    """The session cookie lasts the SSO cap, not the longer absolute timeout."""
+    cap = int(SSO_SESSION_MAX_AGE.total_seconds())
+    assert settings.session_absolute_timeout_days * 86400 > cap  # the cap is what binds
+    assert session_cookie_max_age(response) == cap
 
 
 def assert_sent_to_login(response: Response, code: str) -> None:

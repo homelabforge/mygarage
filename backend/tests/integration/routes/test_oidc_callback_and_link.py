@@ -57,7 +57,7 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
 from app.models.user import User
-from app.services.auth_sessions import SSO_SESSION_MAX_AGE, create_auth_session
+from app.services.auth_sessions import create_auth_session
 from app.services.oidc import create_pending_link_token, store_oidc_state
 from app.services.oidc import linking as oidc_linking
 from app.services.two_factor import begin_enrollment, confirm_enrollment
@@ -69,7 +69,7 @@ from tests.integration._oidc_refusals import (
     NO_ACCOUNT,
     REFUSAL_CODES,
     assert_sent_to_login,
-    session_cookie_max_age,
+    assert_sso_cookie_capped,
     sets_auth_cookie,
 )
 
@@ -332,6 +332,17 @@ async def _stored_user(sessionmaker: async_sessionmaker[AsyncSession], user_id: 
         user = await fresh.get(User, user_id)
         assert user is not None
         return user
+
+
+async def _session_methods(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> list[str]:
+    """How each of the user's committed sessions signed in."""
+    async with sessionmaker() as fresh:
+        rows = await fresh.execute(
+            select(AuthSession.auth_method).where(AuthSession.user_id == user_id)
+        )
+        return list(rows.scalars())
 
 
 async def _stored_pending_link(
@@ -857,9 +868,8 @@ class TestCallbackGuards:
         assert location.query == ""
         assert set(parse_qs(location.fragment)) == {"csrf_token"}
         assert sets_auth_cookie(response)
-        cap = int(SSO_SESSION_MAX_AGE.total_seconds())
-        assert settings.session_absolute_timeout_days * 86400 > cap  # the cap is what binds
-        assert session_cookie_max_age(response) == cap
+        assert_sso_cookie_capped(response)
+        assert await _session_methods(test_sessionmaker, target.id) == ["oidc"]
         assert await _refusal_rows(test_sessionmaker, user_agent) == []
 
     async def test_an_unexpected_service_error_still_surfaces(
@@ -1144,9 +1154,8 @@ class TestEmailStepEndToEnd:
 
         assert response.status_code == 200, response.text
         assert sets_auth_cookie(response)
-        cap = int(SSO_SESSION_MAX_AGE.total_seconds())
-        assert settings.session_absolute_timeout_days * 86400 > cap  # the cap is what binds
-        assert session_cookie_max_age(response) == cap
+        assert_sso_cookie_capped(response)
+        assert await _session_methods(test_sessionmaker, target.id) == ["oidc"]
         linked = await _stored_user(test_sessionmaker, target.id)
         assert linked.oidc_subject == claims["sub"]
         assert linked.auth_method == "oidc"
