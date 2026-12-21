@@ -153,6 +153,12 @@ async def test_a_wrong_code_at_recovery_code_regeneration_is_400_and_keeps_the_s
     client: AsyncClient, db_session: AsyncSession, test_user: dict[str, object]
 ) -> None:
     csrf, secret = await _enable_factor(client)
+    # The route commits a wrong code's failed attempt, so the old codes have to still be there.
+    stored_hashes = select(UserRecoveryCode.code_hash).where(
+        UserRecoveryCode.user_id == test_user["id"]
+    )
+    before = set((await db_session.execute(stored_hashes)).scalars())
+    assert before
 
     response = await client.post(
         "/api/auth/2fa/recovery-codes",
@@ -163,6 +169,7 @@ async def test_a_wrong_code_at_recovery_code_regeneration_is_400_and_keeps_the_s
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "Invalid authentication code"
     assert (await client.get("/api/auth/me")).status_code == 200
+    assert set((await db_session.execute(stored_hashes)).scalars()) == before
 
 
 @pytest.mark.usefixtures("csrf_enforced")
