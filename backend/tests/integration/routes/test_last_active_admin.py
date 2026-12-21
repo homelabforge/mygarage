@@ -39,6 +39,12 @@ from app.models.settings import Setting
 from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services.auth import get_current_admin_user
+from app.services.auth_settings import (
+    SSO_OFF_NO_ADMIN_DETAIL,
+    AuthSettingsConflictError,
+    ensure_local_mode_usable,
+    lock_auth_settings,
+)
 from tests.auth_helpers import session_headers
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -890,3 +896,92 @@ class TestEachHalfOfThePasswordGuardHoldsAlone:
         assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _Stored(
             True, True, _NAME
         )
+
+
+@pytest.mark.parametrize("op", ["disable", "delete"])
+class TestSsoTurnedOffDuringTheGuard:
+    """A sign-in settings save turns SSO off while the guard runs.
+
+    That save checks for an admin with a password, and the target still has
+    one. So the guard reads the settings again after its flush, and on
+    PostgreSQL the save waits on the guard's row locks instead.
+    """
+
+    async def test_the_recount_reads_the_sign_in_settings_again(
+        self,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        """SSO still worked at the first read and is off by the re-count.
+
+        The pre-read can't refuse, since the rule was off then. Only the
+        re-count's own read of the settings can.
+        """
+        real_read = auth_routes.admins_need_a_password
+        reads: list[bool] = []
+
+        async def sso_goes_off_after_the_first_read(db: AsyncSession) -> bool:
+            result = await real_read(db) if reads else False
+            reads.append(result)
+            return result
+
+        monkeypatch.setattr(
+            auth_routes, "admins_need_a_password", sso_goes_off_after_the_first_read
+        )
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == _NO_PASSWORD_ADMIN_LEFT[op]
+        assert reads == [False, True]
+        assert await _stored(test_sessionmaker, sso_off_admins.password.id) == _Stored(
+            True, True, _NAME
+        )
+
+    async def test_on_postgresql_a_save_turning_sso_off_waits_for_the_guard(
+        self,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        test_engine: AsyncEngine,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        sign_in: Callable[..., Awaitable[None]],
+        sso_off_admins: _Admins,
+        op: str,
+    ):
+        """With SSO usable the password admin can go. A save turning SSO off meanwhile waits.
+
+        Once the guard commits, the save sees nobody with a password left and refuses.
+        """
+        if test_engine.dialect.name != "postgresql":
+            pytest.skip("SQLite has no row locks; the re-count test above covers it")
+        await sign_in(oidc_enabled="true")
+        real_pre_read = auth_routes._locked_password_admin_count
+        blocked: list[bool] = []
+
+        async def a_save_turns_sso_off_meanwhile(db: AsyncSession) -> int:
+            count = await real_pre_read(db)
+            async with test_sessionmaker() as other:
+                await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                await lock_auth_settings(other)
+                try:
+                    await ensure_local_mode_usable(other, {"oidc_enabled": "false"})
+                except DBAPIError:
+                    blocked.append(True)
+                await other.rollback()
+            return count
+
+        monkeypatch.setattr(
+            auth_routes, "_locked_password_admin_count", a_save_turns_sso_off_meanwhile
+        )
+
+        response = await _take_out_password_admin(client, op, sso_off_admins)
+
+        assert blocked == [True]
+        assert response.status_code == _STATUS[op], response.text
+        async with test_sessionmaker() as after:
+            with pytest.raises(AuthSettingsConflictError) as refused:
+                await ensure_local_mode_usable(after, {"oidc_enabled": "false"})
+        assert refused.value.detail == SSO_OFF_NO_ADMIN_DETAIL
