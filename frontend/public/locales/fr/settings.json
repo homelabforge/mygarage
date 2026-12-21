@@ -57,12 +57,6 @@
   "twoFactorPolicy": {
     "title": "Politique d’authentification à deux facteurs",
     "description": "Choisissez qui doit utiliser une application d’authentification lors de la connexion avec un mot de passe local.",
-    "label": "Exigence",
-    "options": {
-      "off": "Facultative pour tout le monde",
-      "admins": "Obligatoire pour les administrateurs",
-      "all": "Obligatoire pour tous les comptes locaux"
-    },
     "hint": "S’applique aux connexions par mot de passe local. Les comptes à authentification unique suivent la politique de leur fournisseur d’identité. Activer une exigence déconnecte immédiatement les sessions concernées qui n’ont pas terminé l’authentification à deux facteurs.",
     "confirm": "Modifier l’exigence d’authentification à deux facteurs ? Les utilisateurs concernés peuvent être déconnectés immédiatement et invités à configurer une application d’authentification lors de leur prochaine connexion.",
     "saved": "Politique d’authentification à deux facteurs mise à jour.",

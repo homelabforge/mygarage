@@ -245,23 +245,92 @@ describe('SettingsSystemTab: a save sends only what changed', () => {
     expect(mockedApi.put).not.toHaveBeenCalled()
   })
 
-  it('changes the two-factor policy only after confirming', async () => {
+  // Two switches over one stored policy: admins on is `admins`, everyone on is `all`.
+  const servePolicy = (policy: string): void =>
     mockSettings([
       { key: 'auth_mode', value: 'local' },
-      { key: 'two_factor_policy', value: 'off' },
+      { key: 'two_factor_policy', value: policy },
     ])
-    renderTab()
-    const select = (await screen.findByLabelText('twoFactorPolicy.label')) as HTMLSelectElement
-    await waitFor(() => expect(select).toBeEnabled())
+  const policyToggles = async (): Promise<{ admins: HTMLInputElement; everyone: HTMLInputElement }> => {
+    const everyone = (await screen.findByLabelText('twoFactorPolicy.requireEveryone')) as HTMLInputElement
+    const admins = screen.getByLabelText('twoFactorPolicy.requireAdmins') as HTMLInputElement
+    // Both wait for the settings read.
+    await waitFor(() => expect(everyone).toBeEnabled())
+    return { admins, everyone }
+  }
+  const policySaves = (): unknown[] =>
+    mockedApi.post.mock.calls.filter(([url, body]) => url === '/settings/batch' && JSON.stringify(body).includes('two_factor_policy'))
 
-    fireEvent.change(select, { target: { value: 'admins' } })
+  it.each([
+    ['off', 'admins', 'admins'],
+    ['admins', 'admins', 'off'],
+    ['off', 'everyone', 'all'],
+    ['admins', 'everyone', 'all'],
+    ['all', 'everyone', 'admins'],
+  ] as const)('from %s, flipping the %s switch saves %s once confirmed', async (from, which, saved) => {
+    servePolicy(from)
+    renderTab()
+    const toggles = await policyToggles()
+
+    fireEvent.click(toggles[which])
     await answerConfirm('confirm')
 
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith('/settings/batch', {
-        settings: { two_factor_policy: 'admins' },
+        settings: { two_factor_policy: saved },
       }),
     )
+    expect(policySaves()).toHaveLength(1)
+  })
+
+  it.each([
+    ['off', false, false],
+    ['admins', true, false],
+    ['all', true, true],
+  ] as const)('a stored %s reads as admins %s, everyone %s', async (policy, admins, everyone) => {
+    servePolicy(policy)
+    renderTab()
+    const toggles = await policyToggles()
+
+    await waitFor(() => expect(toggles.admins.checked).toBe(admins))
+    expect(toggles.everyone.checked).toBe(everyone)
+    // Everyone includes the admins, so that switch can't be turned off under it.
+    expect(toggles.admins.disabled).toBe(everyone)
+  })
+
+  it('everyone on shows admins on and locked, and turning everyone off leaves admins on', async () => {
+    servePolicy('admins')
+    renderTab()
+    const { admins, everyone } = await policyToggles()
+    expect(admins).toBeEnabled()
+
+    fireEvent.click(everyone)
+    await answerConfirm('confirm')
+    await waitFor(() => expect(everyone.checked).toBe(true))
+    expect(admins.checked).toBe(true)
+    expect(admins).toBeDisabled()
+
+    fireEvent.click(everyone)
+    await answerConfirm('confirm')
+    await waitFor(() => expect(everyone.checked).toBe(false))
+    expect(admins.checked).toBe(true)
+    expect(admins).toBeEnabled()
+    expect(mockedApi.post).toHaveBeenLastCalledWith('/settings/batch', {
+      settings: { two_factor_policy: 'admins' },
+    })
+  })
+
+  it('a cancelled confirm saves nothing and leaves the switches as they were', async () => {
+    servePolicy('off')
+    renderTab()
+    const { admins, everyone } = await policyToggles()
+
+    fireEvent.click(everyone)
+    await answerConfirm('cancel')
+
+    expect(policySaves()).toEqual([])
+    expect(everyone.checked).toBe(false)
+    expect(admins.checked).toBe(false)
   })
 })
 
