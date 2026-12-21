@@ -41,9 +41,17 @@ STATEMENT = "UPDATE vehicles SET nickname=%(nickname)s WHERE vehicles.vin = %(vi
 class _AsyncpgShapedError(Exception):
     """What SQLAlchemy's asyncpg adapter raises: `sqlstate` and `pgcode` both set."""
 
-    def __init__(self, sqlstate: str) -> None:
-        super().__init__(f"database error ({sqlstate})")
+    def __init__(self, sqlstate: str, message: str | None = None) -> None:
+        super().__init__(message or f"database error ({sqlstate})")
         self.sqlstate = self.pgcode = sqlstate
+
+
+#: PostgreSQL's own words for a deadlock: the DETAIL is what says who held what.
+DEADLOCK_MESSAGE = (
+    "deadlock detected\nDETAIL:  Process 101 waits for ShareLock on transaction 7; "
+    "blocked by process 102.\nProcess 102 waits for RowExclusiveLock on relation 16; "
+    "blocked by process 101."
+)
 
 
 class _Psycopg2ShapedError(Exception):
@@ -62,7 +70,10 @@ def _sqlite_error(code: int, message: str) -> sqlite3.OperationalError:
 
 
 CONTENTION = [
-    pytest.param(DBAPIError(STATEMENT, {}, _AsyncpgShapedError("40P01")), id="asyncpg-deadlock"),
+    pytest.param(
+        DBAPIError(STATEMENT, {}, _AsyncpgShapedError("40P01", DEADLOCK_MESSAGE)),
+        id="asyncpg-deadlock",
+    ),
     pytest.param(
         DBAPIError(STATEMENT, {}, _AsyncpgShapedError("55P03")), id="asyncpg-lock-timeout"
     ),
@@ -124,6 +135,9 @@ async def test_lock_contention_is_a_503_to_retry(
     message = logged.getMessage()
     assert f"request_id={response.headers['X-Request-ID']}" in message
     assert path in message
+    # The driver's message too, on one line: a deadlock's DETAIL is the useful part.
+    assert str(exc.orig).replace("\n", "\\n") in message
+    assert "\n" not in message
 
 
 @pytest.mark.parametrize("exc", UNRELATED)

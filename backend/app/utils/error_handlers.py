@@ -327,13 +327,15 @@ DATABASE_BUSY_DETAIL = "The server is busy with another change. Try again."
 def _lock_contention_response(request: Request, exc: DBAPIError) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None)
     # Routes that expect contention answer it themselves. Landing here means one
-    # didn't, but the same request can just be sent again.
+    # didn't, but the same request can just be sent again. The driver's message is
+    # what names a deadlock's processes and locks, and it holds no bound values.
     logger.warning(
-        "Lock contention (request_id=%s) on %s %s: %s",
+        "Lock contention (request_id=%s) on %s %s: %s: %s",
         request_id,
         request.method,
         sanitize_for_log(request.url.path),
         type(exc.orig).__name__,
+        sanitize_for_log(exc.orig),
     )
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

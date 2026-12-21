@@ -73,6 +73,19 @@ describe('SecretsStatusBanner labels', () => {
     ).toBeInTheDocument()
     expect(within(banner).getByText('dana')).toBeInTheDocument()
   })
+
+  it('says to put an old key back after the current one, not in place of it', async () => {
+    // The first key source found wins, so setting MYGARAGE_SETTINGS_KEY to just the old key
+    // would hide a key file's current key. Both paragraphs say where it goes.
+    answer(['gotify_token'], ['dana'])
+    renderWithQueryClient(<SecretsStatusBanner />)
+
+    const banner = await screen.findByRole('alert')
+    const advice = within(banner).getAllByText(
+      /back after the current key, in the same place \(MYGARAGE_SETTINGS_KEY, or a key file such as settings\.key\), and restart MyGarage\./,
+    )
+    expect(advice).toHaveLength(2)
+  })
 })
 
 describe('SecretsStatusBanner title', () => {
