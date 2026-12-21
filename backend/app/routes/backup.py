@@ -273,8 +273,11 @@ async def restore_backup(
     restarts. 503 while a secret setting is still stored as plaintext and can't be encrypted first,
     since the safety backup would copy it.
 
-    409 when a settings backup would leave sign-in set to SSO without usable SSO, or would switch
-    it to local with no active admin who has a password; nothing is restored then.
+    409 when a settings backup would leave sign-in set to SSO without usable SSO, would switch it
+    to local with no active admin who has a password, or would turn SSO off (or blank its issuer
+    URL or client ID) in local sign-in with no active admin who has a password; nothing is
+    restored then. A backup that changes sign-in to any mode but SSO turns SSO off, as a mode-only
+    save does, unless it carries `oidc_enabled`; then SSO keeps the backup's value.
 
     A settings restore that skipped secret keys (ciphertext no key in the keyring opens, or
     plaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names

@@ -341,7 +341,8 @@ async def put_oidc_admin_config(
         must be an absolute http(s) URL or blank, else a 422 and nothing is written
       - client_id is stripped before persisting
       - 409, and nothing written, when sign-in is set to SSO and this would turn SSO
-        off or blank its issuer URL or client ID
+        off or blank its issuer URL or client ID; also in local sign-in, when this
+        would turn SSO off or blank either of those and no active admin has a password
     """
     # current_user is None only when auth_mode == "none" (auth disabled), which
     # this endpoint allows — see the GET above for why gating it deadlocks bootstrap.
@@ -732,34 +733,46 @@ async def link_oidc_account(
     link_request: LinkOIDCAccountRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Link OIDC account to existing local account with password verification.
+    """Link an OIDC login to an existing local account once that account is proved.
 
     This endpoint is called after an OIDC login whose email or username matches
-    an existing account that has a password and no OIDC link. The user must
-    enter that account's password to link the accounts.
+    an existing account that has a password and no OIDC link. The user enters
+    that account's password, then a TOTP or recovery code when the account has
+    a confirmed local factor.
+
+    A right password sent without a code, on an account with a factor, answers
+    `{"requires_two_factor": true}`; the pending token stays live for the code
+    step. A link proved with a factor signs out every session the account
+    already had.
 
     Security:
     - Rate limited (5/minute via settings.rate_limit_auth)
-    - Max 3 password attempts per token (configured in settings)
-    - Token expires after 5 minutes (configured in settings)
+    - Wrong passwords and wrong codes count against one per-token limit
+      (oidc_link_max_password_attempts, default 3); the last one ends the link
+    - Token expires after oidc_link_token_expire_minutes (default 5)
     - A disabled account is refused before the password is checked
     - Audited (success, failure and refusal); the link's own row commits with it
-    - CSRF protected (middleware)
+    - CSRF-exempt: no session exists yet, so the one-time token is the proof
 
     Args:
-        link_request: Token and password for verification
+        link_request: Token, password and, when the account has a factor, a code
         request: FastAPI request for audit logging
         response: FastAPI response for setting cookies
         db: Database session
 
     Returns:
-        JSON with CSRF token and redirect URL
+        `{"requires_two_factor": true}` while a code is still needed; on success
+        `{"csrf_token", "redirect_url"}`, with the session cookie set
 
     Raises:
-        HTTPException: 401 if token invalid/expired or password wrong
+        HTTPException: 401 for an invalid or expired token, or an account already
+            linked to another OIDC identity
+        HTTPException: 401 for a wrong password or a wrong code; the detail says
+            how many attempts remain
         HTTPException: 403 if user account is disabled
-        HTTPException: 429 when the factor is temporarily locked
+        HTTPException: 429 while the factor is locked
         HTTPException: 503 when the factor can't be verified for a server-side reason
+        HTTPException: 400 only when the factor vanishes or fails mid-link
     """
     # Validate and consume pending link token. A link writes its own audit row.
     ip_address, user_agent = _request_origin(request)

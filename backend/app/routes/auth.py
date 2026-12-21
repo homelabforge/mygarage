@@ -1386,7 +1386,10 @@ async def update_user(
 ):
     """Update a user (admin only).
 
-    Cannot disable or demote the last active admin.
+    Cannot disable or demote the last active admin. In local sign-in with SSO off
+    or missing its issuer URL or client ID, cannot disable or demote the last
+    active admin with a password either, since nobody else could sign in. Both
+    are a 400.
     """
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -1507,7 +1510,9 @@ async def delete_user(
 ):
     """Delete a user (admin only).
 
-    Cannot delete yourself or the last active admin.
+    Cannot delete yourself or the last active admin. In local sign-in with SSO off
+    or missing its issuer URL or client ID, cannot delete the last active admin
+    with a password either, since nobody else could sign in. Each is a 400.
     """
     # None means auth is off, so there's no caller to compare against.
     if current_user is not None and user_id == current_user.id:
