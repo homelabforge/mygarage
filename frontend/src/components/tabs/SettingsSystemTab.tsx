@@ -406,17 +406,19 @@ export default function SettingsSystemTab() {
     setTwoFactorPolicySaving(true)
     try {
       await api.post('/settings/batch', { settings: { two_factor_policy: next } })
-      setTwoFactorPolicy(next)
-      toast.success(t('twoFactorPolicy.saved'))
-      // If the caller's own session no longer satisfies the new policy, this
-      // refresh receives the 401 and sends them to enroll at the sign-in page.
-      await refreshUser()
     } catch {
       toast.error(t('twoFactorPolicy.saveFailed'))
       await loadSettings()
+      return
     } finally {
       setTwoFactorPolicySaving(false)
     }
+    setTwoFactorPolicy(next)
+    toast.success(t('twoFactorPolicy.saved'))
+    // Outside the try: the save already landed, so nothing after it can be its failure.
+    // If the caller's own session no longer satisfies the new policy, this
+    // refresh receives the 401 and sends them to enroll at the sign-in page.
+    await refreshUser()
   }
 
   const oidcReady = Boolean(oidcConfig?.issuer_url && oidcConfig?.client_id)

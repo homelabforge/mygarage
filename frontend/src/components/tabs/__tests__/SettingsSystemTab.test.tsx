@@ -320,6 +320,29 @@ describe('SettingsSystemTab: a save sends only what changed', () => {
     })
   })
 
+  it('a failed save says so and leaves the switches on the stored policy', async () => {
+    servePolicy('admins')
+    renderTab()
+    const { admins, everyone } = await policyToggles()
+    // Someone else turned it off meanwhile, and this save fails.
+    servePolicy('off')
+    mockedApi.post.mockImplementation((_url: string, body: unknown) =>
+      JSON.stringify(body).includes('two_factor_policy')
+        ? Promise.reject(new Error('settings down'))
+        : Promise.resolve({ data: { settings: [], total: 0 } }),
+    )
+
+    fireEvent.click(everyone)
+    await answerConfirm('confirm')
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('twoFactorPolicy.saveFailed'))
+    await waitFor(() => expect(admins.checked).toBe(false))
+    expect(everyone.checked).toBe(false)
+    expect(admins).toBeEnabled()
+    expect(toast.success).not.toHaveBeenCalledWith('twoFactorPolicy.saved')
+    expect(refreshUser).not.toHaveBeenCalled()
+  })
+
   it('a cancelled confirm saves nothing and leaves the switches as they were', async () => {
     servePolicy('off')
     renderTab()
