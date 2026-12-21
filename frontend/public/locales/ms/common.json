@@ -708,6 +708,7 @@
       "notFound": "Sumber yang diminta tidak ditemui.",
       "conflict": "Tindakan ini bercanggah dengan data sedia ada.",
       "unprocessable": "Data yang dihantar tidak dapat diproses.",
+      "tooManyRequests": "Terlalu banyak permintaan. Sila tunggu dan cuba lagi.",
       "serverError": "Ralat pelayan yang tidak dijangka berlaku.",
       "badGateway": "Pelayan tidak tersedia buat sementara waktu. Sila cuba lagi.",
       "serviceUnavailable": "Perkhidmatan tidak tersedia buat sementara waktu. Sila cuba sebentar lagi.",

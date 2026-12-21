@@ -710,6 +710,7 @@
       "notFound": "Die angeforderte Ressource wurde nicht gefunden.",
       "conflict": "Diese Aktion steht im Konflikt mit bestehenden Daten.",
       "unprocessable": "Die übermittelten Daten konnten nicht verarbeitet werden.",
+      "tooManyRequests": "Zu viele Anfragen. Bitte warte und versuche es erneut.",
       "serverError": "Ein unerwarteter Serverfehler ist aufgetreten.",
       "badGateway": "Der Server ist vorübergehend nicht verfügbar. Bitte versuche es erneut.",
       "serviceUnavailable": "Dienst vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.",

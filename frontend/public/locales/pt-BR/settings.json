@@ -57,6 +57,10 @@
   "twoFactorPolicy": {
     "title": "Política de autenticação de dois fatores",
     "description": "Escolha quem deve usar um aplicativo autenticador ao entrar com uma senha local.",
+    "requireAdmins": "Exigir autenticação de dois fatores para administradores",
+    "requireAdminsDesc": "Administradores que entram com uma senha devem usar um aplicativo autenticador.",
+    "requireEveryone": "Exigir autenticação de dois fatores para todos",
+    "requireEveryoneDesc": "Toda conta que entra com uma senha deve usar um aplicativo autenticador, incluindo as dos administradores.",
     "hint": "Aplica-se a entradas com senha local. Contas de login único seguem a política do provedor de identidade. Ativar um requisito desconecta imediatamente as sessões afetadas que não concluíram a autenticação de dois fatores.",
     "confirm": "Alterar o requisito de autenticação de dois fatores? Os usuários afetados podem ser desconectados imediatamente e solicitados a configurar um aplicativo autenticador no próximo acesso.",
     "saved": "Política de autenticação de dois fatores atualizada.",

@@ -712,6 +712,7 @@
       "notFound": "O recurso solicitado não foi encontrado.",
       "conflict": "Esta ação entra em conflito com dados existentes.",
       "unprocessable": "Os dados enviados não puderam ser processados.",
+      "tooManyRequests": "Muitas solicitações. Aguarde e tente novamente.",
       "serverError": "Ocorreu um erro inesperado no servidor.",
       "badGateway": "O servidor está temporariamente indisponível. Tente novamente.",
       "serviceUnavailable": "Serviço temporariamente indisponível. Tente novamente em instantes.",

@@ -712,6 +712,7 @@
       "notFound": "La risorsa richiesta non è stata trovata.",
       "conflict": "Questa azione è in conflitto con dati esistenti.",
       "unprocessable": "I dati inviati non possono essere elaborati.",
+      "tooManyRequests": "Troppe richieste. Attendi e riprova.",
       "serverError": "Si è verificato un errore interno del server.",
       "badGateway": "Il server non è temporaneamente disponibile. Riprova.",
       "serviceUnavailable": "Servizio momentaneamente non disponibile. Riprova a breve.",

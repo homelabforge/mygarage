@@ -714,6 +714,7 @@
       "notFound": "Nie znaleziono żądanego zasobu.",
       "conflict": "Ta czynność jest sprzeczna z istniejącymi danymi.",
       "unprocessable": "Nie udało się przetworzyć przesłanych danych.",
+      "tooManyRequests": "Zbyt wiele żądań. Odczekaj chwilę i spróbuj ponownie.",
       "serverError": "Wystąpił nieoczekiwany błąd serwera.",
       "badGateway": "Serwer jest chwilowo niedostępny. Spróbuj ponownie.",
       "serviceUnavailable": "Usługa jest chwilowo niedostępna. Spróbuj ponownie za chwilę.",
