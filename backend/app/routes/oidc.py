@@ -664,7 +664,8 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Res
     The SSO start and the callback are full-page navigations, so a limited one
     goes back to the login page with ``?sso_error=rate_limited``, like every
     other SSO failure. Every other route gets slowapi's JSON 429 with a
-    ``detail`` and a ``code`` added; its ``error`` stays for older clients.
+    ``detail`` and a ``code`` added, and a ``Retry-After`` of the limit's
+    window; its ``error`` stays for older clients.
 
     Args:
         request: The limited request
@@ -686,10 +687,10 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Res
         "code": RATE_LIMITED_CODE,
     }
     response = JSONResponse(body, status_code=status.HTTP_429_TOO_MANY_REQUESTS)
-    # Keep any rate-limit headers slowapi put on its own answer.
-    for name, value in limited.headers.items():
-        if name not in ("content-length", "content-type"):
-            response.headers.append(name, value)
+    # slowapi's own headers are off, so say when to come back. A fixed window
+    # resets within its length, so the whole window is always long enough.
+    if exc.limit is not None:
+        response.headers["Retry-After"] = str(exc.limit.limit.get_expiry())
     return response
 
 

@@ -42,6 +42,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient, Response
 from joserfc.errors import JoseError
+from limits import parse as parse_limit
 from pyotp.totp import TOTP
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -1430,6 +1431,10 @@ class TestSSORateLimit:
         assert body["detail"] == "Too many requests. Try again later."
         assert body["code"] == "rate_limited"
         assert set(body) == {"error", "detail", "code"}
+        # The whole window is the longest the wait can be.
+        assert response.headers["retry-after"] == str(
+            parse_limit(settings.rate_limit_auth).get_expiry()
+        )
 
 
 async def _enroll_factor(db_session: AsyncSession, user_id: int) -> tuple[str, list[str]]:

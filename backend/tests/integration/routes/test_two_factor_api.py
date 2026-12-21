@@ -418,6 +418,7 @@ async def test_the_sign_in_code_step_has_its_own_limit_above_the_lock(client: As
     limited = await client.post("/api/auth/login/2fa", json={"code": "123456"})
     assert limited.status_code == 429, limited.text
     assert limited.json()["code"] == "rate_limited"
+    assert limited.headers["retry-after"] == "60"
 
 
 async def test_policy_change_signs_out_unverified_local_sessions(
