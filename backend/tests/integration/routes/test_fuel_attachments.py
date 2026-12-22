@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import delete, event, func, select, text, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +29,7 @@ from app.models.service_visit import ServiceVisit
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.services import file_upload_service
+from tests._lock_waits import gave_up_waiting, impatient_engine
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -431,9 +432,9 @@ async def test_account_delete_takes_the_lock_before_its_first_write(
     order: list[str] = []
     lock = vehicle_lock_module.lock_vehicles_for_write
 
-    async def recording(db: AsyncSession, vins: Any) -> None:
+    async def recording(db: AsyncSession, vins: Any, **kwargs: Any) -> None:
         order.append(f"lock {sorted(vins)}")
-        await lock(db, vins)
+        await lock(db, vins, **kwargs)
 
     def statements(_conn, _cursor, statement, *_args) -> None:
         if statement.lstrip().upper().startswith("DELETE"):
@@ -451,10 +452,11 @@ async def test_account_delete_takes_the_lock_before_its_first_write(
     assert "delete" in order[1:]
 
 
-async def test_account_delete_spares_a_vehicle_transferred_before_its_lock(
+async def test_on_postgresql_account_delete_spares_a_vehicle_transferred_before_its_lock(
     client: AsyncClient,
     auth_headers,
     db_session,
+    test_engine,
     test_sessionmaker,
     made,
     made_users,
@@ -464,6 +466,10 @@ async def test_account_delete_spares_a_vehicle_transferred_before_its_lock(
 
     The vehicle has a new owner, so it stays, and so do its receipts.
     """
+    if test_engine.dialect.name != "postgresql":
+        pytest.skip(
+            "SQLite's write lock is held from the guard on, so no transfer lands; see the next test"
+        )
     leaver_id, vin = await _leaver(db_session, made_users, with_vehicle=True)
     keeper_id, _ = await _leaver(db_session, made_users, with_vehicle=False)
     record_id = await _fuel(db_session, vin)
@@ -484,11 +490,11 @@ async def test_account_delete_spares_a_vehicle_transferred_before_its_lock(
     await db_session.commit()
     lock = vehicle_lock_module.lock_vehicles_for_write
 
-    async def transferred_first(db: AsyncSession, vins: Any) -> None:
+    async def transferred_first(db: AsyncSession, vins: Any, **kwargs: Any) -> None:
         async with test_sessionmaker() as other:
             await other.execute(update(Vehicle).where(Vehicle.vin == vin).values(user_id=keeper_id))
             await other.commit()
-        await lock(db, vins)
+        await lock(db, vins, **kwargs)
 
     monkeypatch.setattr(vehicle_lock_module, "lock_vehicles_for_write", transferred_first)
 
@@ -503,78 +509,21 @@ async def test_account_delete_spares_a_vehicle_transferred_before_its_lock(
     assert receipt.exists()
 
 
-async def test_account_delete_takes_a_vehicle_transferred_in_before_its_lock(
+async def test_a_transfer_in_waits_for_the_account_delete(
     client: AsyncClient,
     auth_headers,
     db_session,
     test_engine,
-    test_sessionmaker,
     made,
     made_users,
     monkeypatch,
 ):
-    """A vehicle that arrives between the read and the lock goes with the account, receipts too."""
-    if test_engine.dialect.name == "postgresql":
-        pytest.skip("The user row lock holds a transfer in back there; the next test covers it")
-    leaver_id, _ = await _leaver(db_session, made_users, with_vehicle=True)
-    giver_id, given_vin = await _leaver(db_session, made_users, with_vehicle=True)
-    record_id = await _fuel(db_session, given_vin)
-    made.append(("fuel", record_id))
-    folder = file_upload_service.ATTACHMENT_UPLOAD_CONFIG.base_dir / "fuel" / str(record_id)
-    folder.mkdir(parents=True, exist_ok=True)
-    receipt = folder / "given.jpg"
-    receipt.write_bytes(_JPEG)
-    db_session.add(
-        Attachment(
-            record_type="fuel",
-            record_id=record_id,
-            file_path=str(receipt),
-            file_type="image/jpeg",
-            file_size=len(_JPEG),
-        )
-    )
-    await db_session.commit()
-    lock = vehicle_lock_module.lock_vehicles_for_write
-    calls: list[list[str]] = []
+    """Nothing can move in once the delete has read the vehicles.
 
-    async def given_first(db: AsyncSession, vins: Any) -> None:
-        calls.append(sorted(vins))
-        if len(calls) == 1:
-            async with test_sessionmaker() as other:
-                await other.execute(
-                    update(Vehicle).where(Vehicle.vin == given_vin).values(user_id=leaver_id)
-                )
-                await other.commit()
-        await lock(db, vins)
-
-    monkeypatch.setattr(vehicle_lock_module, "lock_vehicles_for_write", given_first)
-
-    r = await client.delete(f"/api/auth/users/{leaver_id}", headers=auth_headers)
-
-    assert r.status_code == 204, r.text
-    await db_session.rollback()
-    assert await db_session.get(Vehicle, given_vin) is None
-    assert await _rows(db_session, "fuel", record_id) == 0
-    assert not receipt.exists()
-    assert giver_id is not None
-
-
-async def test_on_postgresql_a_transfer_in_waits_for_the_account_delete(
-    client: AsyncClient,
-    auth_headers,
-    db_session,
-    test_engine,
-    test_sessionmaker,
-    made,
-    made_users,
-    monkeypatch,
-):
-    """The user row is locked before the vehicles are read, so nothing can move in after.
-
-    The transfer's FK check waits on that lock. Here it gives up, and the giver keeps it all.
+    On PostgreSQL the transfer's FK check waits on the user row lock, and on
+    SQLite on the write lock the guard took first. Here it gives up, and the
+    giver keeps it all.
     """
-    if test_engine.dialect.name != "postgresql":
-        pytest.skip("SQLite has no row locks; the test above covers it")
     leaver_id, _ = await _leaver(db_session, made_users, with_vehicle=True)
     giver_id, given_vin = await _leaver(db_session, made_users, with_vehicle=True)
     record_id = await _fuel(db_session, given_vin)
@@ -594,23 +543,28 @@ async def test_on_postgresql_a_transfer_in_waits_for_the_account_delete(
     )
     await db_session.commit()
     lock = vehicle_lock_module.lock_vehicles_for_write
+    impatient = impatient_engine(test_engine)
     blocked: list[bool] = []
 
-    async def given_first(db: AsyncSession, vins: Any) -> None:
-        async with test_sessionmaker() as other:
-            await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+    async def given_first(db: AsyncSession, vins: Any, **kwargs: Any) -> None:
+        async with AsyncSession(impatient) as other:
             try:
                 await other.execute(
                     update(Vehicle).where(Vehicle.vin == given_vin).values(user_id=leaver_id)
                 )
-            except DBAPIError:
+                await other.commit()
+            except DBAPIError as exc:
+                if not gave_up_waiting(exc):
+                    raise
                 blocked.append(True)
-            await other.rollback()
-        await lock(db, vins)
+        await lock(db, vins, **kwargs)
 
     monkeypatch.setattr(vehicle_lock_module, "lock_vehicles_for_write", given_first)
 
-    r = await client.delete(f"/api/auth/users/{leaver_id}", headers=auth_headers)
+    try:
+        r = await client.delete(f"/api/auth/users/{leaver_id}", headers=auth_headers)
+    finally:
+        await impatient.dispose()
 
     assert blocked == [True]
     assert r.status_code == 204, r.text

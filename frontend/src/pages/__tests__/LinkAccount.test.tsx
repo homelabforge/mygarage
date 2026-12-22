@@ -173,3 +173,37 @@ describe('LinkAccount: an account with two-factor authentication', () => {
     })
   })
 })
+
+describe('LinkAccount: a limited or locked link', () => {
+  const LOCKED = 'Too many authentication attempts. Try again in 15 minutes.'
+
+  async function refuseWith(data: unknown): Promise<HTMLElement> {
+    arriveAt('/auth/link-account#token=pending-abc')
+    h.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 429',
+      response: { status: 429, data },
+    })
+    const user = userEvent.setup()
+    render(<LinkAccount />)
+    await user.type(screen.getByLabelText(PASSWORD_LABEL), 'testpassword123')
+    await user.click(screen.getByRole('button', { name: 'oidc.linkAccount' }))
+    return screen.findByRole('alert')
+  }
+
+  it('a rate-limited link gets the sign-in pages\' sentence', async () => {
+    const alert = await refuseWith({
+      error: 'Rate limit exceeded: 5 per 1 minute',
+      detail: 'Too many requests. Try again later.',
+      code: 'rate_limited',
+    })
+
+    expect(alert).toHaveTextContent('login.ssoError.rate_limited')
+  })
+
+  it('a locked factor shows the lock\'s own reason', async () => {
+    const alert = await refuseWith({ detail: LOCKED })
+
+    expect(alert).toHaveTextContent(LOCKED)
+  })
+})

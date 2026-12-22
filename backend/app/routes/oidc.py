@@ -7,12 +7,13 @@ Provides endpoints for OIDC/OpenID Connect authentication flow:
 - /api/auth/oidc/test - Test OIDC connection (admin only when sign-in is on)
 """
 
+import json
 import logging
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc.errors import JoseError
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -36,6 +37,7 @@ from app.services.auth import get_current_admin_user
 from app.services.auth_sessions import issue_authenticated_session
 from app.services.auth_settings import (
     AuthSettingsConflictError,
+    ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
     revoke_sso_sessions_if_needed,
@@ -51,6 +53,7 @@ from app.services.two_factor import (
     TwoFactorLocked,
     TwoFactorNotEnabled,
     TwoFactorUnavailable,
+    lockout_error,
 )
 from app.utils.auth_cookies import set_session_cookie
 from app.utils.datetime_utils import utc_now
@@ -241,11 +244,22 @@ class OIDCTestResult(BaseModel):
 
 
 class LinkOIDCAccountRequest(BaseModel):
-    """Request to link OIDC account with password verification."""
+    """The pending-link token, the account's password and a factor code if needed.
+
+    The code is a TOTP or recovery code, needed only when the account has a
+    confirmed factor.
+    """
 
     token: str
     password: str
-    two_factor_code: str | None = Field(default=None, max_length=64)
+    two_factor_code: str | None = Field(
+        default=None,
+        max_length=64,
+        description=(
+            "A current TOTP or recovery code, needed only when the account has a confirmed "
+            'factor. A right password without it then answers `{"requires_two_factor": true}`.'
+        ),
+    )
 
 
 @router.get("/config", response_model=OIDCConfigResponse)
@@ -340,7 +354,9 @@ async def put_oidc_admin_config(
         must be an absolute http(s) URL or blank, else a 422 and nothing is written
       - client_id is stripped before persisting
       - 409, and nothing written, when sign-in is set to SSO and this would turn SSO
-        off or blank its issuer URL or client ID
+        off or blank its issuer URL or client ID; also in local sign-in, when SSO is
+        on with both set, this would turn it off or blank either, and no active admin
+        has a password
     """
     # current_user is None only when auth_mode == "none" (auth disabled), which
     # this endpoint allows — see the GET above for why gating it deadlocks bootstrap.
@@ -365,11 +381,14 @@ async def put_oidc_admin_config(
     enabled = "true" if payload.enabled else "false"
 
     # Checked against exactly what's written, under the lock taken above.
+    new_sso: dict[str, str | None] = {
+        "oidc_enabled": enabled,
+        "oidc_issuer_url": issuer_url,
+        "oidc_client_id": client_id,
+    }
     try:
-        await ensure_sso_mode_usable(
-            db,
-            {"oidc_enabled": enabled, "oidc_issuer_url": issuer_url, "oidc_client_id": client_id},
-        )
+        await ensure_sso_mode_usable(db, new_sso)
+        await ensure_local_mode_usable(db, new_sso)
     except AuthSettingsConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
 
@@ -401,11 +420,7 @@ async def put_oidc_admin_config(
             "oidc_issuer_url": before_config.get("issuer_url"),
             "oidc_client_id": before_config.get("client_id"),
         },
-        {
-            "oidc_enabled": enabled,
-            "oidc_issuer_url": issuer_url,
-            "oidc_client_id": client_id,
-        },
+        new_sso,
         except_session_id=acting.id if acting is not None else None,
     )
     await db.commit()
@@ -635,26 +650,48 @@ async def oidc_callback(
     return redirect_response
 
 
+#: The JSON 429's ``detail``, true for every limit, whatever its window.
+RATE_LIMITED_DETAIL = "Too many requests. Try again later."
+
+#: The JSON 429's ``code``. Pages match on it, not on the sentence: the
+#: two-factor lock answers 429 too, with its own detail and no code.
+RATE_LIMITED_CODE = "rate_limited"
+
+
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Response:
     """Answer a request that went over its rate limit.
 
     The SSO start and the callback are full-page navigations, so a limited one
     goes back to the login page with ``?sso_error=rate_limited``, like every
-    other SSO failure. Every other route gets slowapi's JSON 429, as before.
+    other SSO failure. Every other route gets slowapi's JSON 429 with a
+    ``detail`` and a ``code`` added, and a ``Retry-After`` of the limit's
+    window; its ``error`` stays for older clients.
 
     Args:
         request: The limited request
         exc: slowapi's exception for the limit it hit
 
     Returns:
-        A redirect to the login page, or slowapi's 429
+        A redirect to the login page, or the JSON 429
     """
     # Match on the route's endpoint, not the path. Behind a subpath the path
     # carries the prefix, but the endpoint is the same function either way.
     endpoint = request.scope.get("endpoint")
     if endpoint is oidc_login or endpoint is oidc_callback:
         return _to_login(request, SSOError.RATE_LIMITED)
-    return _rate_limit_exceeded_handler(request, exc)
+    limited = _rate_limit_exceeded_handler(request, exc)
+    # slowapi only sends "error", and pages read "detail".
+    body = {
+        **json.loads(bytes(limited.body)),
+        "detail": RATE_LIMITED_DETAIL,
+        "code": RATE_LIMITED_CODE,
+    }
+    response = JSONResponse(body, status_code=status.HTTP_429_TOO_MANY_REQUESTS)
+    # slowapi's own headers are off, so say when to come back. A fixed window
+    # resets within its length, so the whole window is always long enough.
+    if exc.limit is not None:
+        response.headers["Retry-After"] = str(exc.limit.limit.get_expiry())
+    return response
 
 
 @router.post("/test", response_model=OIDCTestResult)
@@ -732,34 +769,47 @@ async def link_oidc_account(
     link_request: LinkOIDCAccountRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Link OIDC account to existing local account with password verification.
+    """Link an OIDC login to an existing local account once that account is proved.
 
     This endpoint is called after an OIDC login whose email or username matches
-    an existing account that has a password and no OIDC link. The user must
-    enter that account's password to link the accounts.
+    an existing account that has a password and no OIDC link. The user enters
+    that account's password, then a TOTP or recovery code when the account has
+    a confirmed local factor.
+
+    A right password sent without a code, on an account with a factor, answers
+    `{"requires_two_factor": true}`; the pending token stays live for the code
+    step. A link proved with a factor signs out every session the account
+    already had.
 
     Security:
     - Rate limited (5/minute via settings.rate_limit_auth)
-    - Max 3 password attempts per token (configured in settings)
-    - Token expires after 5 minutes (configured in settings)
+    - Wrong passwords and wrong codes count against one per-token limit
+      (oidc_link_max_password_attempts, default 3); the last one ends the link
+    - Token expires after oidc_link_token_expire_minutes (default 5)
     - A disabled account is refused before the password is checked
-    - Audited (success, failure and refusal); the link's own row commits with it
-    - CSRF protected (middleware)
+    - Audited: a link (its row commits with it), a 401 and a disabled-account 403;
+      the code prompt and the 429, 503 and 400 factor failures write no row
+    - CSRF-exempt: no session exists yet, so the one-time token is the proof
 
     Args:
-        link_request: Token and password for verification
+        link_request: Token, password and, when the account has a factor, a code
         request: FastAPI request for audit logging
         response: FastAPI response for setting cookies
         db: Database session
 
     Returns:
-        JSON with CSRF token and redirect URL
+        `{"requires_two_factor": true}` while a code is still needed; on success
+        `{"csrf_token", "redirect_url"}`, with the session cookie set
 
     Raises:
-        HTTPException: 401 if token invalid/expired or password wrong
+        HTTPException: 401 for an invalid or expired token, or an account already
+            linked to another OIDC identity
+        HTTPException: 401 for a wrong password or a wrong code; the detail says
+            how many attempts remain, or that none do
         HTTPException: 403 if user account is disabled
-        HTTPException: 429 when the factor is temporarily locked
+        HTTPException: 429 while the factor is locked
         HTTPException: 503 when the factor can't be verified for a server-side reason
+        HTTPException: 400 only when the factor vanishes or fails mid-link
     """
     # Validate and consume pending link token. A link writes its own audit row.
     ip_address, user_agent = _request_origin(request)
@@ -781,11 +831,7 @@ async def link_oidc_account(
         await _audit_login_refused(db, request, e.message, e.username, details=e.details)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message)
     except TwoFactorLocked as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        ) from exc
+        raise lockout_error(exc) from exc
     except TwoFactorUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

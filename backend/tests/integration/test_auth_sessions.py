@@ -16,8 +16,10 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.user import User
 from app.services.auth_sessions import (
+    SSO_SESSION_MAX_AGE,
     create_auth_challenge,
     create_auth_session,
+    purge_expired_auth_state,
     resolve_auth_session,
     revoke_all_auth_sessions,
     revoke_auth_sessions_for_user,
@@ -230,6 +232,57 @@ async def test_an_sso_session_has_a_seven_day_cap(
     assert session_absolute_expiry(local.session) == local.session.created_at + timedelta(
         days=settings.session_absolute_timeout_days
     )
+
+
+async def test_the_purge_removes_an_sso_session_past_its_seven_day_cap(
+    db_session: AsyncSession, test_user: dict[str, object]
+) -> None:
+    user = await _user(db_session, test_user)
+    now = utc_now()
+    sso = await create_auth_session(db_session, user, auth_method="oidc")
+    local = await create_auth_session(db_session, user, auth_method="local")
+    for issued in (sso, local):
+        issued.session.created_at = now - timedelta(days=7, seconds=1)
+        issued.session.last_seen_at = now
+    # A second short of the cap, so a purge that drops every SSO session shows.
+    young = await create_auth_session(db_session, user, auth_method="oidc")
+    young.session.created_at = now - timedelta(days=7) + timedelta(seconds=1)
+    young.session.last_seen_at = now
+    await db_session.commit()
+    removed = await purge_expired_auth_state(db_session, now=now)
+    await db_session.commit()
+    assert removed == 1
+    remaining = (await db_session.execute(select(AuthSession.id))).scalars().all()
+    assert sorted(remaining) == sorted([local.session.id, young.session.id])
+
+
+@pytest.mark.parametrize("limit", ["idle", "absolute", "sso"])
+async def test_the_purge_removes_a_session_exactly_at_its_limit(
+    db_session: AsyncSession, test_user: dict[str, object], limit: str
+) -> None:
+    """A session at its limit already fails validation, so the purge takes it too."""
+    user = await _user(db_session, test_user)
+    now = utc_now()
+    issued = await create_auth_session(
+        db_session, user, auth_method="oidc" if limit == "sso" else "local"
+    )
+    if limit == "idle":
+        issued.session.last_seen_at = now - timedelta(minutes=settings.session_idle_timeout_minutes)
+        issued.session.created_at = issued.session.last_seen_at
+    elif limit == "absolute":
+        issued.session.created_at = now - timedelta(days=settings.session_absolute_timeout_days)
+        issued.session.last_seen_at = now
+    else:
+        issued.session.created_at = now - SSO_SESSION_MAX_AGE
+        issued.session.last_seen_at = now
+    await db_session.commit()
+    assert session_is_valid(issued.session, now) is False
+
+    removed = await purge_expired_auth_state(db_session, now=now)
+    await db_session.commit()
+
+    assert removed == 1
+    assert (await db_session.execute(select(AuthSession.id))).scalars().all() == []
 
 
 async def test_a_sso_config_change_revokes_only_sso_sessions_and_flows(

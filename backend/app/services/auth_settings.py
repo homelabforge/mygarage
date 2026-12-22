@@ -9,6 +9,10 @@ The rule is a check-then-write across rows two requests can both touch, so
 every writer of the four keys takes `lock_auth_settings` first, then reads,
 then checks. Without the lock, "turn SSO off" and "switch to SSO" could each
 pass the check against the other's old value and both commit.
+
+Family Management's last-admin guard takes the same lock, since its rule reads
+these keys and a save's rule reads the admins. Each waits for the other and
+reads what it committed.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import logging
 from collections.abc import Mapping
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import ColumnElement, and_, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,11 +40,12 @@ AUTH_KEYS: frozenset[str] = frozenset(
 )
 
 AUTH_LOCK_CONTRACT = (
-    "lock_auth_settings must precede every write of a sign-in setting: call it once, "
-    "after the route's authorization check, and before any settings read"
+    "lock_auth_settings must precede every write of a sign-in setting and every "
+    "last-admin guard: call it once, after the route's authorization check, and "
+    "before any write or settings read"
 )
 
-AUTH_LOCK_BUSY_DETAIL = "Another change to the sign-in settings is in progress. Try again."
+AUTH_LOCK_BUSY_DETAIL = "Another change to sign-in settings or accounts is in progress. Try again."
 
 #: One fixed key for the PG advisory lock, "mgauthst" as bytes. Not a row lock:
 #: a missing auth_mode row would have nothing to lock (R9).
@@ -54,6 +59,11 @@ LOCAL_MODE_NO_ADMIN_DETAIL = (
     "to local sign-in. In Family Management, add an account with a password, activate "
     "it and make it an admin, then switch."
 )
+SSO_OFF_NO_ADMIN_DETAIL = (
+    "No active admin account has a password, so turning SSO off would leave no admin "
+    "able to sign in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then turn SSO off."
+)
 SSO_IN_USE_DETAIL = (
     "Sign-in is set to SSO. Switch sign-in to local or none before turning SSO off "
     "or clearing its issuer URL or client ID."
@@ -63,8 +73,9 @@ SSO_IN_USE_DETAIL = (
 class AuthSettingsConflictError(Exception):
     """A write that would leave nobody able to sign in.
 
-    That's SSO mode without usable SSO, or a switch to local mode with no
-    active admin who has a password. `detail` is the sentence the user sees.
+    That's SSO mode without usable SSO, or, with no active admin who has a
+    password, a switch to local mode or SSO taken away in it. `detail` is the
+    sentence the user sees.
     """
 
     def __init__(self, detail: str) -> None:
@@ -173,23 +184,36 @@ def _is_oidc(mode: str | None) -> bool:
     return (mode or "").strip().lower() == "oidc"
 
 
+async def _stored_sign_in_values(db: AsyncSession) -> dict[str, str | None]:
+    """The stored four sign-in keys; a key with no row is left out.
+
+    Selects columns, not rows, so a `Setting` the session loaded before the
+    lock can't hand back a stale value.
+    """
+    rows = await db.execute(
+        select(Setting.key, Setting.stored_value).where(Setting.key.in_(AUTH_KEYS))
+    )
+    return {key: value for key, value in rows.all()}
+
+
+def _with_pending(
+    stored: Mapping[str, str | None], pending: Mapping[str, str | None]
+) -> dict[str, str | None]:
+    """The sign-in keys once `pending` is written (None means the row goes away)."""
+    return {**stored, **{key: value for key, value in pending.items() if key in AUTH_KEYS}}
+
+
 async def ensure_sso_mode_usable(db: AsyncSession, pending: Mapping[str, str | None]) -> None:
     """Refuse a write that would leave `auth_mode=oidc` without usable SSO.
 
     Reads the stored four keys and overlays `pending`, the values the caller
     is about to write (None means the row goes away). A missing row counts as
-    off or blank. Keys outside `AUTH_KEYS` are ignored. Selects columns, not
-    rows, so a `Setting` the session loaded before the lock can't hand back a
-    stale value.
+    off or blank. Keys outside `AUTH_KEYS` are ignored.
 
     Raises:
         AuthSettingsConflictError: The result is SSO mode without usable SSO.
     """
-    rows = await db.execute(
-        select(Setting.key, Setting.stored_value).where(Setting.key.in_(AUTH_KEYS))
-    )
-    values: dict[str, str | None] = {key: value for key, value in rows.all()}
-    values.update({key: value for key, value in pending.items() if key in AUTH_KEYS})
+    values = _with_pending(await _stored_sign_in_values(db), pending)
     if not _is_oidc(values.get("auth_mode")) or _sso_usable(values):
         return
     if "auth_mode" in pending and _is_oidc(pending["auth_mode"]):
@@ -197,46 +221,74 @@ async def ensure_sso_mode_usable(db: AsyncSession, pending: Mapping[str, str | N
     raise AuthSettingsConflictError(SSO_IN_USE_DETAIL)
 
 
+def password_admin_filter() -> ColumnElement[bool]:
+    """An active admin with a password, the only admin who can sign in without SSO."""
+    return and_(
+        User.is_admin.is_(True),
+        User.is_active.is_(True),
+        User.hashed_password.is_not(None),
+    )
+
+
 async def ensure_local_mode_usable(
     db: AsyncSession,
     pending: Mapping[str, str | None],
     *,
     old_mode: str | None = None,
+    old_sso: Mapping[str, str | None] | None = None,
 ) -> None:
-    """Refuse a switch into local sign-in that no admin could sign in to.
+    """Refuse a write that leaves local sign-in with no admin able to sign in.
 
-    The new mode is the stored `auth_mode` overlaid with `pending`; a missing
-    row reads as local, as `get_auth_mode` reads it. `old_mode` is the mode
-    before this write. Left out it's the stored one, which is right for a
-    caller that hasn't written yet; a restore that already flushed its rows
-    passes the mode it started from.
+    Two writes get there: a switch into local, and taking usable SSO away
+    (turning it off, or blanking or deleting its issuer URL or client ID) while
+    sign-in is already local, since an admin who only has SSO is then locked out.
+
+    The new state is the stored four keys overlaid with `pending`; a missing
+    `auth_mode` row reads as local, as `get_auth_mode` reads it. `old_mode` and
+    `old_sso` are the mode and SSO keys before this write. Left out they're the
+    stored ones, which is right for a caller that hasn't written yet; a restore
+    that already flushed its rows passes what it started from.
 
     An instance with no users at all passes: local mode then offers first-admin
     registration.
 
     Raises:
-        AuthSettingsConflictError: The switch would leave nobody able to sign in.
+        AuthSettingsConflictError: No active admin has a password. The detail is
+            `LOCAL_MODE_NO_ADMIN_DETAIL` for a switch into local, even one that
+            also turns SSO off, else `SSO_OFF_NO_ADMIN_DETAIL`.
     """
-    stored = await db.scalar(select(Setting.stored_value).where(Setting.key == "auth_mode"))
-    new_mode = pending["auth_mode"] if "auth_mode" in pending else stored
-    before = stored if old_mode is None else old_mode
-    if _mode_or_local(new_mode) != "local" or _mode_or_local(before) == "local":
+    stored = await _stored_sign_in_values(db)
+    after = _with_pending(stored, pending)
+    if _mode_or_local(after.get("auth_mode")) != "local":
+        return
+    before_mode = stored.get("auth_mode") if old_mode is None else old_mode
+    before_sso = stored if old_sso is None else old_sso
+    entering = _mode_or_local(before_mode) != "local"
+    losing_sso = _sso_usable(before_sso) and not _sso_usable(after)
+    if not entering and not losing_sso:
         return
     if not await db.scalar(select(func.count(User.id))):
         return
-    password_admin = await db.scalar(
-        select(User.id)
-        .where(
-            User.is_admin.is_(True),
-            User.is_active.is_(True),
-            User.hashed_password.is_not(None),
+    # No row locks: the last-admin guard takes the caller's lock too, so it
+    # can't take this admin away before the commit. Locking the rows here
+    # deadlocked with a two-factor sign-in on PostgreSQL.
+    if await db.scalar(select(User.id).where(password_admin_filter()).limit(1)) is None:
+        raise AuthSettingsConflictError(
+            LOCAL_MODE_NO_ADMIN_DETAIL if entering else SSO_OFF_NO_ADMIN_DETAIL
         )
-        .limit(1)
-    )
-    if password_admin is None:
-        raise AuthSettingsConflictError(LOCAL_MODE_NO_ADMIN_DETAIL)
 
 
 def _mode_or_local(mode: str | None) -> str:
     """An `auth_mode` value as the auth reader reads it, a missing one as local."""
     return (mode or "local").strip().lower()
+
+
+async def admins_need_a_password(db: AsyncSession) -> bool:
+    """Whether only an admin with a password can sign in right now.
+
+    That's local mode, a missing `auth_mode` row included, with SSO off or
+    missing its issuer URL or client ID. Family Management's last-admin guard
+    reads it so it never removes the last admin who can get in.
+    """
+    stored = await _stored_sign_in_values(db)
+    return _mode_or_local(stored.get("auth_mode")) == "local" and not _sso_usable(stored)

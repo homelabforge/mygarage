@@ -70,6 +70,13 @@
       "expired": "Cette connexion a pris trop de temps ou a déjà été utilisée. Veuillez réessayer.",
       "failed": "L’authentification unique n’a pas fonctionné. Veuillez réessayer ou demander à un administrateur de vérifier les réglages SSO.",
       "rate_limited": "Trop de tentatives de connexion. Patientez une minute, puis réessayez."
+    },
+    "signedOut": {
+      "stepUpLockout": "Trop de tentatives échouées, vous avez donc été déconnecté. Réessayez plus tard.",
+      "stepUpLockoutRetry": "Trop de tentatives échouées, vous avez donc été déconnecté. Réessayez dans {{count}} minutes.",
+      "stepUpLockoutRetry_one": "Trop de tentatives échouées, vous avez donc été déconnecté. Réessayez dans {{count}} minute.",
+      "stepUpLockoutRetry_many": "Trop de tentatives échouées, vous avez donc été déconnecté. Réessayez dans {{count}} minutes.",
+      "stepUpLockoutRetry_other": "Trop de tentatives échouées, vous avez donc été déconnecté. Réessayez dans {{count}} minutes."
     }
   },
   "oidc": {
@@ -712,6 +719,7 @@
       "notFound": "La ressource demandée est introuvable.",
       "conflict": "Cette action entre en conflit avec des données existantes.",
       "unprocessable": "Les données envoyées n’ont pas pu être traitées.",
+      "tooManyRequests": "Trop de requêtes. Veuillez patienter, puis réessayer.",
       "serverError": "Une erreur serveur inattendue s’est produite.",
       "badGateway": "Le serveur est temporairement indisponible. Veuillez réessayer.",
       "serviceUnavailable": "Service temporairement indisponible. Veuillez réessayer dans un instant.",

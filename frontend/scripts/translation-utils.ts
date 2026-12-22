@@ -250,10 +250,13 @@ export function placeholderTokens(value: string): Set<string> {
 /**
  * Whole command lines a user pastes into a shell. The pattern spans below only
  * catch their pieces, so these have to come through verbatim as one string.
+ * Also any file name a user has to type exactly that no pattern catches.
  */
 export const PROTECTED: Readonly<Record<string, string>> = {
   'settings:backupTab.postgresRestoreMessage':
     'pg_restore --clean --if-exists --no-owner --no-privileges -d <dbname> mygarage.pgdump',
+  // the operator creates this file by hand, so a translated name does nothing
+  'settings:backupTab.postgresRestoreOldDump': '.restore-postprocess',
   'forms:modal.livelink.odometerUnitTorqueMiRepair':
     'python tools/repair_wican_odometer_unit.py --device-id {{deviceId}} --key TORQUE_ODOMETER --to km',
 }

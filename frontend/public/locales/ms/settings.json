@@ -57,12 +57,10 @@
   "twoFactorPolicy": {
     "title": "Dasar pengesahan dua faktor",
     "description": "Pilih siapa yang mesti menggunakan aplikasi pengesah apabila log masuk dengan kata laluan tempatan.",
-    "label": "Keperluan",
-    "options": {
-      "off": "Pilihan untuk semua",
-      "admins": "Wajib untuk pentadbir",
-      "all": "Wajib untuk semua akaun tempatan"
-    },
+    "requireAdmins": "Wajibkan pengesahan dua faktor untuk pentadbir",
+    "requireAdminsDesc": "Pentadbir yang log masuk dengan kata laluan mesti menggunakan aplikasi pengesah.",
+    "requireEveryone": "Wajibkan pengesahan dua faktor untuk semua orang",
+    "requireEveryoneDesc": "Setiap akaun yang log masuk dengan kata laluan mesti menggunakan aplikasi pengesah, termasuk pentadbir.",
     "hint": "Terpakai untuk log masuk kata laluan tempatan. Akaun log masuk tunggal mengikut dasar pembekal identiti mereka. Mendayakan keperluan akan terus melog keluar sesi terjejas yang belum menyelesaikan pengesahan dua faktor.",
     "confirm": "Tukar keperluan dua faktor? Pengguna terjejas mungkin dilog keluar serta-merta dan diminta menyediakan aplikasi pengesah pada log masuk seterusnya.",
     "saved": "Dasar dua faktor dikemas kini.",

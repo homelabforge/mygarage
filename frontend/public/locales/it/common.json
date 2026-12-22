@@ -70,6 +70,13 @@
       "expired": "Questo accesso ha richiesto troppo tempo o è già stato utilizzato. Riprova.",
       "failed": "Accesso SSO non riuscito. Riprova o chiedi a un amministratore di verificare le impostazioni SSO.",
       "rate_limited": "Troppi tentativi di accesso. Attendi un minuto e riprova."
+    },
+    "signedOut": {
+      "stepUpLockout": "Troppi tentativi non riusciti, quindi sei stato disconnesso. Riprova più tardi.",
+      "stepUpLockoutRetry": "Troppi tentativi non riusciti, quindi sei stato disconnesso. Riprova tra {{count}} minuti.",
+      "stepUpLockoutRetry_one": "Troppi tentativi non riusciti, quindi sei stato disconnesso. Riprova tra {{count}} minuto.",
+      "stepUpLockoutRetry_many": "Troppi tentativi non riusciti, quindi sei stato disconnesso. Riprova tra {{count}} minuti.",
+      "stepUpLockoutRetry_other": "Troppi tentativi non riusciti, quindi sei stato disconnesso. Riprova tra {{count}} minuti."
     }
   },
   "oidc": {
@@ -712,6 +719,7 @@
       "notFound": "La risorsa richiesta non è stata trovata.",
       "conflict": "Questa azione è in conflitto con dati esistenti.",
       "unprocessable": "I dati inviati non possono essere elaborati.",
+      "tooManyRequests": "Troppe richieste. Attendi e riprova.",
       "serverError": "Si è verificato un errore interno del server.",
       "badGateway": "Il server non è temporaneamente disponibile. Riprova.",
       "serviceUnavailable": "Servizio momentaneamente non disponibile. Riprova a breve.",

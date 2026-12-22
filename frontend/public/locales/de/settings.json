@@ -57,12 +57,10 @@
   "twoFactorPolicy": {
     "title": "Richtlinie zur Zwei-Faktor-Authentifizierung",
     "description": "Lege fest, wer beim Anmelden mit einem lokalen Passwort eine Authenticator-App verwenden muss.",
-    "label": "Anforderung",
-    "options": {
-      "off": "Für alle optional",
-      "admins": "Für Administratoren erforderlich",
-      "all": "Für alle lokalen Konten erforderlich"
-    },
+    "requireAdmins": "Zwei-Faktor-Authentifizierung für Administratoren verlangen",
+    "requireAdminsDesc": "Administratoren, die sich mit einem Passwort anmelden, müssen eine Authenticator-App verwenden.",
+    "requireEveryone": "Zwei-Faktor-Authentifizierung für alle verlangen",
+    "requireEveryoneDesc": "Jedes Konto, das sich mit einem Passwort anmeldet, muss eine Authenticator-App verwenden, auch die der Administratoren.",
     "hint": "Gilt für Anmeldungen mit lokalem Passwort. Single-Sign-On-Konten folgen der Richtlinie ihres Identitätsanbieters. Wird eine Anforderung aktiviert, werden betroffene Sitzungen sofort abgemeldet, die die Zwei-Faktor-Authentifizierung noch nicht abgeschlossen haben.",
     "confirm": "Zwei-Faktor-Anforderung ändern? Betroffene Benutzer werden möglicherweise sofort abgemeldet und bei der nächsten Anmeldung gebeten, eine Authenticator-App einzurichten.",
     "saved": "Zwei-Faktor-Richtlinie aktualisiert.",

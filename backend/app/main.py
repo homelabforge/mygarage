@@ -95,6 +95,18 @@ _REMOVED_AUTH_ENV_VARS: tuple[tuple[str, str], ...] = (
         "MYGARAGE_JWT_COOKIE_SAMESITE",
         "the session cookie always uses SameSite=Lax",
     ),
+    (
+        "MYGARAGE_ALGORITHM",
+        "browser sessions no longer use JWTs; remove it",
+    ),
+    (
+        "MYGARAGE_JWT_COOKIE_NAME",
+        "use MYGARAGE_SESSION_COOKIE_NAME",
+    ),
+    (
+        "MYGARAGE_JWT_COOKIE_HTTPONLY",
+        "the session cookie is always HttpOnly; remove it",
+    ),
 )
 
 

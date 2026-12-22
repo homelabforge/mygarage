@@ -399,6 +399,7 @@
     "selectNewOwner": "Select New Owner",
     "selectPoiProvider": "Select POI Provider",
     "selectUser": "Select a user...",
+    "selfAccountSecurityHint": "To change your own email or password, use Account security on the System tab in Settings.",
     "settingsSaved": "Settings saved",
     "share": "Share",
     "shareRevoked": "Share revoked",

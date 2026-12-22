@@ -60,4 +60,16 @@ describe('useDownloadExport', () => {
     expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('taxList.exportAction')
     expect(dl.downloads).toEqual([])
   })
+
+  it('tells a rate-limited export to wait, though the blob hides the reason', async () => {
+    // Exports are limited to a few a minute, and responseType blob leaves the 429's JSON unread.
+    apiGet.mockRejectedValue({
+      isAxiosError: true,
+      message: 'Request failed with status code 429',
+      response: { status: 429, data: new Blob(['{"detail":"Too many requests. Try again later."}']) },
+    })
+    const { result } = renderHook(() => useDownloadExport('/export/vehicles/V1/tax/csv', 'tax_records.csv', 'export'))
+    await act(async () => { await result.current.run() })
+    expect(toast.error).toHaveBeenCalledWith('Failed to export. Too many requests. Please wait and try again.')
+  })
 })

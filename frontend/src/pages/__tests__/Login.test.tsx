@@ -6,18 +6,22 @@ import { render } from '../../__tests__/test-utils'
 import commonEn from '../../locales/en/common.json'
 import { registeredFieldNames, validationError, whereA422Lands } from '../../__tests__/serverErrors'
 
-// The SSO sentences resolve against the real English bundle, so these tests read
-// what a person sees and a typo in common.json fails here. Every other key stays
-// raw, which is what the older tests below match on. A miss returns the key, as
-// i18next does, and that's the leak the unknown-code test watches for.
+// The SSO and signed-out sentences resolve against the real English bundle, so
+// these tests read what a person sees and a typo in common.json fails here. Every
+// other key stays raw, which is what the older tests below match on. A miss
+// returns the key, as i18next does, and that's the leak the unknown-code test
+// watches for. A count picks English's _one or _other, like i18next.
 vi.mock('react-i18next', () => {
-  const t = (key: string): string => {
-    if (!key.startsWith('login.ssoError.')) return key
-    const found = key.split('.').reduce<unknown>(
+  const t = (key: string, options?: { count?: number }): string => {
+    if (!key.startsWith('login.ssoError.') && !key.startsWith('login.signedOut.')) return key
+    const count = options?.count
+    const lookup = count === undefined ? key : `${key}_${count === 1 ? 'one' : 'other'}`
+    const found = lookup.split('.').reduce<unknown>(
       (node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined),
       commonEn,
     )
-    return typeof found === 'string' ? found : key
+    if (typeof found !== 'string') return key
+    return count === undefined ? found : found.replaceAll('{{count}}', String(count))
   }
   const i18n = { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() }
   return {
@@ -259,6 +263,78 @@ describe('Login Page: SSO error from the redirect', () => {
     })
     expect(window.location.pathname).toBe('/login')
     expect(screen.getByText(SSO_SENTENCES.expired)).toBeInTheDocument()
+  })
+})
+
+// L-1: the step-up miss that arms the lock sends the browser here with a reason.
+describe('Login Page: signed out by the server, with a reason', () => {
+  const LOCKED_15 = 'Too many failed attempts, so you were signed out. Try again in 15 minutes.'
+  const LOCKED_1 = 'Too many failed attempts, so you were signed out. Try again in 1 minute.'
+  const LOCKED_60 = 'Too many failed attempts, so you were signed out. Try again in 60 minutes.'
+  const LOCKED_NO_WAIT = 'Too many failed attempts, so you were signed out. Try again later.'
+
+  function visit(search: string): void {
+    window.history.replaceState(null, '', `/login${search}`)
+  }
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  it.each([
+    ['?signed_out=step_up_lockout&retry_minutes=15', LOCKED_15],
+    ['?signed_out=step_up_lockout&retry_minutes=1', LOCKED_1],
+    ['?signed_out=step_up_lockout&retry_minutes=60', LOCKED_60],
+    ['?signed_out=step_up_lockout&retry_minutes=61', LOCKED_NO_WAIT],
+    ['?signed_out=step_up_lockout', LOCKED_NO_WAIT],
+    ['?signed_out=step_up_lockout&retry_minutes=15%20minutes%2C%20call%20555', LOCKED_NO_WAIT],
+  ])('%s says why, in its own words', async (search, sentence) => {
+    mockOidcConfig({ enabled: false })
+    visit(search)
+    render(<Login />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(sentence)
+    expect(document.body.textContent).not.toContain('call 555')
+  })
+
+  it('an unknown reason shows nothing, never its own text', async () => {
+    mockOidcConfig({ enabled: false })
+    visit('?signed_out=Call%20555&retry_minutes=15')
+    render(<Login />)
+
+    await screen.findByPlaceholderText(USERNAME_PLACEHOLDER)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Call 555')
+    expect(document.body.textContent).not.toContain('login.signedOut')
+  })
+
+  it('drops both params from the URL after mount and keeps the sentence', async () => {
+    mockOidcConfig({ enabled: false })
+    visit('?signed_out=step_up_lockout&retry_minutes=15')
+    render(<Login />)
+
+    expect(await screen.findByText(LOCKED_15)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(window.location.search).toBe('')
+    })
+    expect(window.location.pathname).toBe('/login')
+    expect(screen.getByText(LOCKED_15)).toBeInTheDocument()
+  })
+
+  it('a new sign-in attempt clears it', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    visit('?signed_out=step_up_lockout&retry_minutes=15')
+    render(<Login />)
+    await screen.findByText(LOCKED_15)
+
+    const user = userEvent.setup()
+    await user.type(screen.getByPlaceholderText(USERNAME_PLACEHOLDER), 'jamey')
+    await user.type(screen.getByPlaceholderText(PASSWORD_PLACEHOLDER), 'hunter22')
+    await user.click(screen.getByRole('button', { name: 'login.submit' }))
+
+    await waitFor(() => expect(screen.queryByText(LOCKED_15)).not.toBeInTheDocument())
   })
 })
 
@@ -712,5 +788,87 @@ describe('Login Page: second-factor sign-in', () => {
     )
     expect(await screen.findByText('AAAA-BBBB-CCCC-DDDD')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'login.twoFactor.continue' })).toBeInTheDocument()
+  })
+})
+
+// slowapi's limit and the two-factor lock both answer 429. The limit gets the
+// same sentence as a limited SSO attempt; the lock says why in its own detail.
+describe('Login Page: a limited or locked sign-in', () => {
+  const tooMany = (data: unknown): unknown => ({
+    isAxiosError: true,
+    message: 'Request failed with status code 429',
+    response: { status: 429, data },
+  })
+  // What the backend sends today, and what slowapi sent before it had a detail.
+  const LIMITED = {
+    error: 'Rate limit exceeded: 5 per 1 minute',
+    detail: 'Too many requests. Try again later.',
+    code: 'rate_limited',
+  }
+  const LIMITED_BARE = { error: 'Rate limit exceeded: 5 per 1 minute' }
+  const LOCKED = 'Too many authentication attempts. Try again in 15 minutes.'
+
+  async function submitPassword(): Promise<void> {
+    const user = userEvent.setup()
+    await user.type(await screen.findByPlaceholderText(USERNAME_PLACEHOLDER), 'jamey')
+    await user.type(screen.getByPlaceholderText(PASSWORD_PLACEHOLDER), 'hunter22')
+    await user.click(screen.getByRole('button', { name: 'login.submit' }))
+  }
+
+  // Waits for the step to finish, so its last state update lands inside the test.
+  async function submitCode(): Promise<void> {
+    fireEvent.change(await screen.findByLabelText('login.twoFactor.codeLabel'), {
+      target: { value: '123456' },
+    })
+    const verify = screen.getByRole('button', { name: 'login.twoFactor.verify' })
+    fireEvent.click(verify)
+    await waitFor(() => expect(verifyLoginCodeMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(verify).toBeEnabled())
+  }
+
+  it.each([
+    ['with its detail and code', LIMITED],
+    ['with no detail', LIMITED_BARE],
+    ['from a proxy, as plain text', 'Too Many Requests'],
+  ])('a limited password step says to wait a minute (%s)', async (_, body) => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockRejectedValueOnce(tooMany(body))
+    render(<Login />)
+    await submitPassword()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
+  })
+
+  it('a limited code step says to wait a minute, and keeps the code form', async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    verifyLoginCodeMock.mockRejectedValueOnce(tooMany(LIMITED))
+    render(<Login />)
+    await submitPassword()
+    await submitCode()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(SSO_SENTENCES.rate_limited)
+    // The sign-in is still good, so the next code can go in a minute later.
+    expect(screen.getByLabelText('login.twoFactor.codeLabel')).toBeInTheDocument()
+  })
+
+  it("a locked factor goes back to the password step with the lock's own words", async () => {
+    mockOidcConfig({ enabled: false })
+    loginMock.mockResolvedValueOnce({ status: 'totp_required' })
+    verifyLoginCodeMock.mockRejectedValueOnce(tooMany({ detail: LOCKED }))
+    render(<Login />)
+    await submitPassword()
+    fireEvent.change(await screen.findByLabelText('login.twoFactor.codeLabel'), {
+      target: { value: '123456' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'login.twoFactor.verify' }))
+
+    // The lock outlasts this sign-in, so its code form can't work again.
+    expect(await screen.findByPlaceholderText(USERNAME_PLACEHOLDER)).toBeInTheDocument()
+    expect(screen.queryByLabelText('login.twoFactor.codeLabel')).not.toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(LOCKED)
+    expect(alert).not.toHaveTextContent(SSO_SENTENCES.rate_limited)
+    expect(alert).not.toHaveTextContent('An error occurred')
   })
 })

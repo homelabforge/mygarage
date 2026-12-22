@@ -13,7 +13,8 @@ import AuthPageLayout from '../components/AuthPageLayout'
 import { withBase } from '../utils/basePath'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { useAutofillSubmit } from '../hooks/useAutofillSubmit'
-import { actionErrorMessage, parseApiError } from '../utils/httpErrorHandler'
+import { actionErrorMessage, isRateLimited, parseApiError, type ParsedApiError } from '../utils/httpErrorHandler'
+import { RETRY_MINUTES_PARAM, SIGNED_OUT_PARAM, readSignedOut, type SignedOut } from '../services/api'
 import type { components } from '../types/api.generated'
 
 type User = components['schemas']['UserResponse']
@@ -85,12 +86,15 @@ export default function Login() {
   const [ssoError, setSsoError] = useState<SSOErrorCode | null>(() =>
     toSSOErrorCode(searchParams.get('sso_error')),
   )
+  // Why the server signed this browser out, when it said. Read once, like sso_error.
+  const [signedOut, setSignedOut] = useState<SignedOut | null>(() => readSignedOut(searchParams))
 
-  // Drop sso_error so a reload doesn't show the same reason again.
+  // Drop the reason params so a reload doesn't show the same reason again.
   useEffect(() => {
-    if (!searchParams.has('sso_error')) return
+    const shown = ['sso_error', SIGNED_OUT_PARAM, RETRY_MINUTES_PARAM].filter((name) => searchParams.has(name))
+    if (shown.length === 0) return
     const next = new URLSearchParams(searchParams)
-    next.delete('sso_error')
+    for (const name of shown) next.delete(name)
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams])
 
@@ -120,7 +124,22 @@ export default function Login() {
         return t('login.ssoError.rate_limited')
     }
   }
-  const bannerError = error || (ssoError ? ssoErrorMessage(ssoError) : '')
+  const signedOutMessage = ({ reason, retryMinutes }: SignedOut): string => {
+    switch (reason) {
+      case 'step_up_lockout':
+        return retryMinutes === undefined
+          ? t('login.signedOut.stepUpLockout')
+          : t('login.signedOut.stepUpLockoutRetry', { count: retryMinutes })
+    }
+  }
+  const bannerError =
+    error || (ssoError ? ssoErrorMessage(ssoError) : '') || (signedOut ? signedOutMessage(signedOut) : '')
+
+  // The sign-in steps have the same auth rate limit as SSO, so a limited one
+  // gets the sentence a limited SSO attempt gets. The two-factor lock answers
+  // 429 too, and its own detail says why.
+  const signInErrorMessage = (err: unknown, parsed: ParsedApiError = parseApiError(err)): string =>
+    isRateLimited(err) ? t('login.ssoError.rate_limited') : actionErrorMessage(parsed, t('login.signInAction'))
 
   // Check if OIDC is enabled
   useEffect(() => {
@@ -146,6 +165,7 @@ export default function Login() {
   const onSubmit = async (data: LoginFormData) => {
     setError('')
     setSsoError(null)
+    setSignedOut(null)
 
     try {
       const outcome = await login(data.username, data.password)
@@ -162,7 +182,7 @@ export default function Login() {
         setStep('enroll')
       } catch (setupError) {
         setStep('credentials')
-        setError(actionErrorMessage(parseApiError(setupError), t('login.signInAction')))
+        setError(signInErrorMessage(setupError))
       }
     } catch (err) {
       // attached.length === 0 catches a non-422 failure (network drop, 500):
@@ -170,13 +190,13 @@ export default function Login() {
       // empty and this banner would never show.
       const { parsed, attached, unhandled } = applyServerErrors<LoginFormData>(setFieldError, err, ['username', 'password'])
       if (attached.length === 0 || unhandled.length > 0) {
-        setError(actionErrorMessage(parsed, t('login.signInAction')))
+        setError(signInErrorMessage(err, parsed))
       }
     }
   }
 
   const showCodeError = (err: unknown) => {
-    setError(actionErrorMessage(parseApiError(err), t('login.signInAction')))
+    setError(signInErrorMessage(err))
   }
 
   const onVerifyCode = async (event: FormEvent<HTMLFormElement>) => {
@@ -187,6 +207,9 @@ export default function Login() {
       const user = await verifyLoginCode(code.trim())
       navigate(resolvePostLoginRoute(user), { replace: true })
     } catch (err) {
+      // The lock outlasts this sign-in, so its code form is dead. Back to the
+      // password, with the lock saying how long. A rate limit keeps the form.
+      if (parseApiError(err).status === 429 && !isRateLimited(err)) startOver()
       showCodeError(err)
     } finally {
       setCodeBusy(false)

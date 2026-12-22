@@ -42,6 +42,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient, Response
 from joserfc.errors import JoseError
+from limits import parse as parse_limit
 from pyotp.totp import TOTP
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -56,6 +57,7 @@ from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor
 from app.models.user import User
 from app.services.auth_sessions import create_auth_session
 from app.services.oidc import create_pending_link_token, store_oidc_state
@@ -69,6 +71,7 @@ from tests.integration._oidc_refusals import (
     NO_ACCOUNT,
     REFUSAL_CODES,
     assert_sent_to_login,
+    assert_sso_cookie_capped,
     sets_auth_cookie,
 )
 
@@ -331,6 +334,17 @@ async def _stored_user(sessionmaker: async_sessionmaker[AsyncSession], user_id: 
         user = await fresh.get(User, user_id)
         assert user is not None
         return user
+
+
+async def _session_methods(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> list[str]:
+    """How each of the user's committed sessions signed in."""
+    async with sessionmaker() as fresh:
+        rows = await fresh.execute(
+            select(AuthSession.auth_method).where(AuthSession.user_id == user_id)
+        )
+        return list(rows.scalars())
 
 
 async def _stored_pending_link(
@@ -856,6 +870,8 @@ class TestCallbackGuards:
         assert location.query == ""
         assert set(parse_qs(location.fragment)) == {"csrf_token"}
         assert sets_auth_cookie(response)
+        assert_sso_cookie_capped(response)
+        assert await _session_methods(test_sessionmaker, target.id) == ["oidc"]
         assert await _refusal_rows(test_sessionmaker, user_agent) == []
 
     async def test_an_unexpected_service_error_still_surfaces(
@@ -1140,6 +1156,8 @@ class TestEmailStepEndToEnd:
 
         assert response.status_code == 200, response.text
         assert sets_auth_cookie(response)
+        assert_sso_cookie_capped(response)
+        assert await _session_methods(test_sessionmaker, target.id) == ["oidc"]
         linked = await _stored_user(test_sessionmaker, target.id)
         assert linked.oidc_subject == claims["sub"]
         assert linked.auth_method == "oidc"
@@ -1399,13 +1417,24 @@ class TestSSORateLimit:
     async def test_other_limited_routes_still_answer_429_json(
         self, client: AsyncClient, user_agent: str
     ) -> None:
-        """/link-account shares the limiter, but it's an XHR, so it keeps slowapi's JSON."""
+        """/link-account shares the limiter, but it's an XHR, so it keeps slowapi's JSON.
+
+        Pages read ``detail`` and ``code``, and ``error`` stays for older clients.
+        """
         for _ in range(_AUTH_LIMIT):
             await _link(client, uuid.uuid4().hex, _PASSWORD, user_agent)
         response = await _link(client, uuid.uuid4().hex, _PASSWORD, user_agent)
 
         assert response.status_code == 429, response.text
-        assert response.json()["error"].startswith("Rate limit exceeded")
+        body = response.json()
+        assert body["error"].startswith("Rate limit exceeded")
+        assert body["detail"] == "Too many requests. Try again later."
+        assert body["code"] == "rate_limited"
+        assert set(body) == {"error", "detail", "code"}
+        # The whole window is the longest the wait can be.
+        assert response.headers["retry-after"] == str(
+            parse_limit(settings.rate_limit_auth).get_expiry()
+        )
 
 
 async def _enroll_factor(db_session: AsyncSession, user_id: int) -> tuple[str, list[str]]:
@@ -1491,6 +1520,37 @@ class TestLinkTwoFactor:
         assert stored.oidc_subject is None
         assert stored.auth_method == "local"
         assert await _stored_pending_link(test_sessionmaker, token) is not None
+
+    async def test_a_locked_factor_says_how_long_is_left(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[_Account],
+        user_agent: str,
+    ) -> None:
+        """The link reads the lock the same way the sign-in code step does."""
+        target = await _account(db_session, made_users)
+        _, codes = await _enroll_factor(db_session, target.id)
+        await db_session.execute(
+            update(UserTwoFactor)
+            .where(UserTwoFactor.user_id == target.id)
+            .values(locked_until=utc_now() + dt.timedelta(seconds=90))
+        )
+        await db_session.commit()
+        token = await create_pending_link_token(
+            db_session, target.username, _claims(email=target.email), None, {}
+        )
+
+        response = await _link(client, token, _PASSWORD, user_agent, two_factor_code=codes[0])
+
+        assert response.status_code == 429, response.text
+        assert response.json() == {
+            "detail": "Too many authentication attempts. Try again in 2 minutes."
+        }
+        assert response.headers["retry-after"] == "120"
+        assert not sets_auth_cookie(response)
+        assert (await _stored_user(test_sessionmaker, target.id)).oidc_subject is None
 
     async def test_a_recovery_code_links_and_signs_out_the_accounts_other_sessions(
         self,

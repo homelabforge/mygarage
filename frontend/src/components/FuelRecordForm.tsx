@@ -73,7 +73,7 @@ import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInp
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
-import { actionErrorMessage, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
+import { actionErrorMessage, detailOr, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
 import { getActiveDecimalMark } from '../constants/i18n'
 import { parseDecimalInput, readTextWith, toDisplayText, toReadersNotation } from '../utils/decimalInput'
@@ -950,7 +950,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         if (!attachable) toast.warning(receiptNotAttachable(sent.name))
       }
     } catch (e: unknown) {
-      const err = e as { response?: { status?: number; data?: { detail?: string } } }
+      const err = e as { response?: { status?: number } }
       if (err?.response?.status === 403) {
         setReceiptMessage(t('fuel.receiptDisabled'))
       } else if (isPhotoTooLarge(e)) {
@@ -958,7 +958,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       } else if (isReadTimedOut(e)) {
         setReceiptMessage(t('common:errors.readTimedOut'))
       } else {
-        setReceiptMessage(err.response?.data?.detail || t('fuel.receiptParseError'))
+        setReceiptMessage(detailOr(e, t('fuel.receiptParseError')))
       }
     } finally {
       if (receiptFileRef.current) receiptFileRef.current.value = ''

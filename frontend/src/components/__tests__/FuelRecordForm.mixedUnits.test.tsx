@@ -559,6 +559,73 @@ describe('FuelRecordForm — odometer and temperature follow their own tokens', 
     expect(screen.queryByText('fuel.receiptParseError')).not.toBeInTheDocument()
   })
 
+  it("a rate-limited receipt read says to wait in the user's language, not the limiter's English", async () => {
+    receipt.draft = {}
+    mockedApiPost.mockImplementation((url: string) =>
+      url.includes('parse-receipt')
+        ? Promise.reject({
+            isAxiosError: true,
+            message: 'Request failed with status code 429',
+            response: {
+              status: 429,
+              data: {
+                error: 'Rate limit exceeded: 20 per 1 minute',
+                detail: 'Too many requests. Try again later.',
+                code: 'rate_limited',
+              },
+            },
+          })
+        : Promise.resolve({ data: {} })
+    )
+
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'Shell 40 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('Too many requests. Please wait and try again.')).toBeInTheDocument()
+    expect(screen.queryByText('Too many requests. Try again later.')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a dropped connection', { isAxiosError: true, message: 'Network Error', code: 'ERR_NETWORK' }, 'Network Error'],
+    ['a client timeout', { isAxiosError: true, message: 'timeout of 60000ms exceeded', code: 'ECONNABORTED' }, 'timeout of 60000ms exceeded'],
+    ['a plain error', new Error('boom'), 'boom'],
+  ])("a receipt read with no server answer (%s) says it couldn't read it, not the client's English", async (_, error, raw) => {
+    receipt.draft = {}
+    mockedApiPost.mockImplementation((url: string) =>
+      url.includes('parse-receipt') ? Promise.reject(error) : Promise.resolve({ data: {} })
+    )
+
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'Shell 40 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('fuel.receiptParseError')).toBeInTheDocument()
+    expect(screen.queryByText(raw)).not.toBeInTheDocument()
+  })
+
+  it("a refused receipt read still shows the backend's own reason", async () => {
+    receipt.draft = {}
+    mockedApiPost.mockImplementation((url: string) =>
+      url.includes('parse-receipt')
+        ? Promise.reject({
+            isAxiosError: true,
+            message: 'Request failed with status code 400',
+            response: { status: 400, data: { detail: 'No text could be read from the photo' } },
+          })
+        : Promise.resolve({ data: {} })
+    )
+
+    render(<FuelRecordForm {...DEFAULT_PROPS} />)
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text'), { target: { value: 'Shell 40 L' } })
+    fireEvent.click(screen.getByRole('button', { name: 'fuel.parseReceipt' }))
+
+    expect(await screen.findByText('No text could be read from the photo')).toBeInTheDocument()
+  })
+
   it('★ the RECEIPT PREVIEW reads in the client\'s own volume unit, not canonical litres', async () => {
     // R7, and it is the one forced-unit site in this file rather than a
     // conversion branch: the preview rendered `` `${draft.liters} L` ``. The

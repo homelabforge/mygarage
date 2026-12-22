@@ -5,7 +5,7 @@ import { Car, Lock, AlertCircle, Loader } from 'lucide-react'
 import api, { setCSRFToken } from '../services/api'
 import { resolvePostLoginRoute } from '../utils/postLoginRedirect'
 import { withBase } from '../utils/basePath'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { getActionErrorMessage, isRateLimited } from '../utils/httpErrorHandler'
 import { readHashParam } from '../utils/hashParams'
 
 export default function LinkAccount() {
@@ -87,7 +87,13 @@ export default function LinkAccount() {
       // cookie, and only a fresh boot can't be raced by a read from before it.
       window.location.href = withBase(resolvePostLoginRoute(user))
     } catch (err) {
-      setError(getActionErrorMessage(err, t('linkAccountPage.linkAction')))
+      // Same auth limit and the same sentence as the sign-in page. The lock's
+      // 429 says why in its own detail.
+      setError(
+        isRateLimited(err)
+          ? t('login.ssoError.rate_limited')
+          : getActionErrorMessage(err, t('linkAccountPage.linkAction')),
+      )
     } finally {
       setIsLoading(false)
     }

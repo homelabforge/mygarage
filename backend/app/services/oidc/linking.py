@@ -136,10 +136,12 @@ async def validate_and_consume_pending_link(
     - Password verification passes
     - When the account has a confirmed local factor, a current TOTP or recovery
       code is supplied and passes; the code requirement is reported as
-      ``OIDCLinkTwoFactorRequired`` before anything is linked
+      ``OIDCLinkTwoFactorRequiredError`` before anything is linked
 
-    Every refusal deletes the pending link, except a wrong password with
-    attempts left. A link is audited as ``oidc_account_linked`` in the same
+    Every refusal deletes the pending link except two, which keep it for another
+    try: a wrong password or code with attempts left, and a ``TwoFactorError``
+    from the verifier (locked, unavailable or the factor gone). Asking for the
+    code keeps it too. A link is audited as ``oidc_account_linked`` in the same
     commit as the link and the token's delete, so one can't land without the
     other. A verified factor also signs out the account's existing sessions
     in that same commit.
@@ -159,8 +161,11 @@ async def validate_and_consume_pending_link(
     Raises:
         OIDCLoginRefusedError: The matched account is disabled. The pending
             link is already deleted and committed when it's raised.
-        OIDCLinkTwoFactorRequired: The account has a confirmed factor and no
+        OIDCLinkTwoFactorRequiredError: The account has a confirmed factor and no
             code was supplied. The pending link is still live.
+        TwoFactorError: The verifier refused the code for a reason other than a
+            wrong code (locked, unavailable or the factor gone). Whatever it
+            counted is committed first, and the pending link is still live.
     """
     # Clean up expired tokens first
     await _cleanup_expired_pending_links(db)

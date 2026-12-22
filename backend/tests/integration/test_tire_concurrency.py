@@ -37,7 +37,12 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.tire import TireMountRequest, TireReadingCreate
 from app.services.tire_service import TireService
-from app.services.vehicle_lock import LOCK_BUSY_DETAIL, LOCK_CONTRACT, lock_vehicle_for_write
+from app.services.vehicle_lock import (
+    LOCK_BUSY_DETAIL,
+    LOCK_CONTRACT,
+    lock_vehicle_for_write,
+    lock_vehicles_for_write,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -213,6 +218,27 @@ class TestLockHelper:
             await db.execute(text("BEGIN IMMEDIATE"))
             with pytest.raises(RuntimeError, match=LOCK_CONTRACT[:40]):
                 await lock_vehicle_for_write(db, "X" * 17)
+            await db.rollback()
+
+    async def test_the_batch_lock_reuses_a_held_write_lock(self, test_sessionmaker, init_test_db):
+        """The account delete takes the sign-in settings lock first, so it says so instead of nesting."""
+        async with test_sessionmaker() as db:
+            if db.get_bind().dialect.name != "sqlite":
+                pytest.skip("only SQLite's BEGIN IMMEDIATE can be held already")
+            await db.execute(text("BEGIN IMMEDIATE"))
+            await lock_vehicles_for_write(db, ["X" * 17], write_lock_held=True)
+            await db.rollback()
+
+    async def test_the_batch_lock_wont_take_a_held_write_lock_on_trust(
+        self, test_sessionmaker, init_test_db
+    ):
+        """Saying the lock's held with no transaction open is a programming error, not a pass."""
+        async with test_sessionmaker() as db:
+            if db.get_bind().dialect.name != "sqlite":
+                pytest.skip("only SQLite's BEGIN IMMEDIATE can be held already")
+            await db.execute(select(Vehicle).limit(1))
+            with pytest.raises(RuntimeError, match="write_lock_held, but no transaction is open"):
+                await lock_vehicles_for_write(db, ["X" * 17], write_lock_held=True)
             await db.rollback()
 
     async def test_helper_succeeds_after_a_plain_read(self, test_sessionmaker):

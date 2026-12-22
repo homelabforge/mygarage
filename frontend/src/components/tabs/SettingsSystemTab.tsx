@@ -406,17 +406,19 @@ export default function SettingsSystemTab() {
     setTwoFactorPolicySaving(true)
     try {
       await api.post('/settings/batch', { settings: { two_factor_policy: next } })
-      setTwoFactorPolicy(next)
-      toast.success(t('twoFactorPolicy.saved'))
-      // If the caller's own session no longer satisfies the new policy, this
-      // refresh receives the 401 and sends them to enroll at the sign-in page.
-      await refreshUser()
     } catch {
       toast.error(t('twoFactorPolicy.saveFailed'))
       await loadSettings()
+      return
     } finally {
       setTwoFactorPolicySaving(false)
     }
+    setTwoFactorPolicy(next)
+    toast.success(t('twoFactorPolicy.saved'))
+    // Outside the try: the save already landed, so nothing after it can be its failure.
+    // If the caller's own session no longer satisfies the new policy, this
+    // refresh receives the 401 and sends them to enroll at the sign-in page.
+    await refreshUser()
   }
 
   const oidcReady = Boolean(oidcConfig?.issuer_url && oidcConfig?.client_id)
@@ -941,22 +943,34 @@ export default function SettingsSystemTab() {
               </p>
             </div>
           </div>
-          <div>
-            <label htmlFor="two-factor-policy" className="mb-1.5 block text-sm font-medium text-garage-text">
-              {t('twoFactorPolicy.label')}
-            </label>
-            <select
-              id="two-factor-policy"
-              value={twoFactorPolicy}
-              onChange={(event) => void saveTwoFactorPolicy(event.target.value as TwoFactorPolicy)}
-              disabled={twoFactorPolicySaving || loadedFormData === null}
-              className="w-full rounded-lg border border-garage-border bg-garage-bg px-3 py-2 text-sm text-garage-text focus:border-transparent focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
-            >
-              <option value="off">{t('twoFactorPolicy.options.off')}</option>
-              <option value="admins">{t('twoFactorPolicy.options.admins')}</option>
-              <option value="all">{t('twoFactorPolicy.options.all')}</option>
-            </select>
-            <p className="mt-2 text-xs text-garage-text-muted">{t('twoFactorPolicy.hint')}</p>
+          {/* Two switches over the one stored policy. Everyone includes the
+              admins, so while it's on the admins switch shows on and stays put. */}
+          <div className="space-y-4">
+            <div>
+              <Toggle
+                id="two-factor-require-admins"
+                label={t('twoFactorPolicy.requireAdmins')}
+                checked={twoFactorPolicy !== 'off'}
+                onChange={(next) => void saveTwoFactorPolicy(next ? 'admins' : 'off')}
+                disabled={twoFactorPolicySaving || loadedFormData === null || twoFactorPolicy === 'all'}
+              />
+              <p className="mt-1 text-sm text-garage-text-muted">
+                {t('twoFactorPolicy.requireAdminsDesc')}
+              </p>
+            </div>
+            <div>
+              <Toggle
+                id="two-factor-require-everyone"
+                label={t('twoFactorPolicy.requireEveryone')}
+                checked={twoFactorPolicy === 'all'}
+                onChange={(next) => void saveTwoFactorPolicy(next ? 'all' : 'admins')}
+                disabled={twoFactorPolicySaving || loadedFormData === null}
+              />
+              <p className="mt-1 text-sm text-garage-text-muted">
+                {t('twoFactorPolicy.requireEveryoneDesc')}
+              </p>
+            </div>
+            <p className="text-xs text-garage-text-muted">{t('twoFactorPolicy.hint')}</p>
           </div>
         </div>
       )}

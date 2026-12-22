@@ -12,12 +12,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import math
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 import pyotp
+from fastapi import HTTPException, status
 from pyotp.totp import TOTP
 from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.engine import CursorResult
@@ -78,6 +80,30 @@ class InvalidTwoFactorCode(TwoFactorError):  # noqa: N818 - matches the service'
 class TwoFactorLocked(TwoFactorError):  # noqa: N818 - matches the service's vocabulary
     """Too many bad codes; the factor is temporarily refusing verification."""
 
+    def __init__(self, locked_until: datetime) -> None:
+        """Carry the lock's end, so the answer can say how long is left."""
+        super().__init__()
+        self.locked_until = locked_until
+
+    def minutes_left(self, now: datetime) -> int:
+        """Whole minutes until the lock lifts, rounded up, and never under one."""
+        return max(1, math.ceil((self.locked_until - now) / timedelta(minutes=1)))
+
+
+def lockout_error(exc: TwoFactorLocked) -> HTTPException:
+    """The lock's 429, saying how long is left, with a Retry-After to match.
+
+    Every route that meets the lock answers with this, so the sign-in code step,
+    a step-up, enrollment and a link all say the same thing.
+    """
+    minutes = exc.minutes_left(utc_now())
+    unit = "minute" if minutes == 1 else "minutes"
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many authentication attempts. Try again in {minutes} {unit}.",
+        headers={"Retry-After": str(minutes * 60)},
+    )
+
 
 @dataclass(frozen=True)
 class EnrollmentStart:
@@ -109,11 +135,27 @@ def _encrypt_secret(user_id: int, secret: str) -> str:
         raise TwoFactorUnavailable(str(error)) from error
 
 
-def _decrypt_secret(user_id: int, ciphertext: str) -> str:
+def _readable_secret(user_id: int, ciphertext: str) -> str | None:
     result = decrypt(two_factor_secret_name(user_id), ciphertext)
     if result.status is not DecryptStatus.DECRYPTED or result.plaintext is None:
-        raise TwoFactorUnavailable("The stored two-factor secret cannot be read")
+        return None
     return result.plaintext
+
+
+def two_factor_secret_readable(user_id: int, ciphertext: str) -> bool:
+    """Whether code checks can use this stored TOTP secret.
+
+    Only ciphertext that decrypts counts. A plaintext or empty value never does,
+    even one that would read as a secret.
+    """
+    return _readable_secret(user_id, ciphertext) is not None
+
+
+def _decrypt_secret(user_id: int, ciphertext: str) -> str:
+    secret = _readable_secret(user_id, ciphertext)
+    if secret is None:
+        raise TwoFactorUnavailable("The stored two-factor secret cannot be read")
+    return secret
 
 
 def is_two_factor_enabled(record: UserTwoFactor | None) -> bool:
@@ -121,9 +163,36 @@ def is_two_factor_enabled(record: UserTwoFactor | None) -> bool:
     return record is not None and record.confirmed_at is not None
 
 
+def lock_in_force(record: UserTwoFactor | None, now: datetime) -> TwoFactorLocked | None:
+    """The lock a factor row is under right now, confirmed or pending, or None."""
+    if record is None or record.locked_until is None or record.locked_until <= now:
+        return None
+    return TwoFactorLocked(record.locked_until)
+
+
+def factor_lock(record: UserTwoFactor | None, now: datetime) -> TwoFactorLocked | None:
+    """The lock a confirmed factor is under right now, or None."""
+    return lock_in_force(record, now) if is_two_factor_enabled(record) else None
+
+
 async def get_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
     """The account's factor row, confirmed or pending."""
     result = await db.execute(select(UserTwoFactor).where(UserTwoFactor.user_id == user_id))
+    return result.scalar_one_or_none()
+
+
+async def fresh_two_factor_record(db: AsyncSession, user_id: int) -> UserTwoFactor | None:
+    """The factor row as the database has it right now, or None once it's gone.
+
+    One SELECT that overwrites the cached copy, so there's no gap between a
+    read and a refresh for a reset to fall into. That also throws away unflushed
+    edits on a copy the caller already holds, so read before you edit.
+    """
+    result = await db.execute(
+        select(UserTwoFactor)
+        .where(UserTwoFactor.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
     return result.scalar_one_or_none()
 
 
@@ -158,8 +227,8 @@ async def _accept_totp(
     now: datetime,
 ) -> int:
     """Verify a TOTP code and atomically advance the used-step marker."""
-    if record.locked_until is not None and record.locked_until > now:
-        raise TwoFactorLocked
+    if (lock := lock_in_force(record, now)) is not None:
+        raise lock
 
     try:
         secret = _decrypt_secret(record.user_id, record.secret_ciphertext)
@@ -250,6 +319,16 @@ async def _register_failure(db: AsyncSession, record: UserTwoFactor, now: dateti
     )
 
 
+async def register_step_up_failure(
+    db: AsyncSession,
+    record: UserTwoFactor,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Count a wrong step-up password as a factor failure. Caller commits."""
+    await _register_failure(db, record, now or utc_now())
+
+
 async def begin_enrollment(
     db: AsyncSession,
     user: User,
@@ -258,9 +337,7 @@ async def begin_enrollment(
 ) -> EnrollmentStart:
     """Create a pending secret for the user's authenticator app."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if is_two_factor_enabled(record):
         raise TwoFactorAlreadyEnabled
 
@@ -296,13 +373,11 @@ async def confirm_enrollment(
 ) -> list[str]:
     """Confirm a pending secret with a TOTP code and return one-time recovery codes."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if record is None or record.confirmed_at is not None:
         raise TwoFactorNotEnabled
-    if record.locked_until is not None and record.locked_until > current:
-        raise TwoFactorLocked
+    if (lock := lock_in_force(record, current)) is not None:
+        raise lock
     if record.pending_expires_at is None or record.pending_expires_at <= current:
         raise InvalidTwoFactorCode
 
@@ -336,13 +411,11 @@ async def verify_second_factor(
 ) -> FactorMethod:
     """Verify a TOTP or recovery code for a confirmed factor."""
     current = now or utc_now()
-    record = await get_two_factor_record(db, user.id)
-    if record is not None:
-        await db.refresh(record)
+    record = await fresh_two_factor_record(db, user.id)
     if not is_two_factor_enabled(record) or record is None:
         raise TwoFactorNotEnabled
-    if record.locked_until is not None and record.locked_until > current:
-        raise TwoFactorLocked
+    if (lock := factor_lock(record, current)) is not None:
+        raise lock
 
     submitted = code.strip()
     if len(submitted) == TWO_FACTOR_DIGITS and submitted.isascii() and submitted.isdigit():

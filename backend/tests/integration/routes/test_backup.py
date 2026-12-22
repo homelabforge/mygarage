@@ -593,7 +593,9 @@ class TestBackupRoutes:
     ):
         """PostgreSQL restores with pg_restore, and nothing is staged.
 
-        A guard; mutant: drop the route's 501 (the service's RuntimeError escapes instead).
+        The detail names the marker file an older dump needs, with the real data folder.
+        A guard; mutants: drop the route's 501 (the service's RuntimeError escapes instead),
+        or drop the marker sentence from the detail.
         """
         data_dir, _ = _full_restore_setup(tmp_path, monkeypatch, sqlite=False)
 
@@ -602,6 +604,7 @@ class TestBackupRoutes:
         )
 
         assert response.status_code == 501
+        assert str(data_dir / ".restore-postprocess") in response.json()["detail"]
         assert not (data_dir / ".restore-pending").exists()
 
     async def test_backup_unauthorized(self, client: AsyncClient):

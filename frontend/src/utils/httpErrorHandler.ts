@@ -38,6 +38,9 @@ export function tSafe(key: string, fallback: string, values?: Record<string, unk
 /** A translation key paired with its hard English fallback. */
 type Message = readonly [key: string, fallback: string]
 
+/** The `code` on the backend's rate-limit 429 (`rate_limit_exceeded_handler`). */
+const RATE_LIMITED = 'rate_limited'
+
 /**
  * HTTP status code to user-friendly message mapping
  */
@@ -48,6 +51,9 @@ const STATUS_MESSAGES: Record<number, Message> = {
   404: ['httpError.status.notFound', 'The requested resource was not found.'],
   409: ['httpError.status.conflict', 'This action conflicts with existing data.'],
   422: ['httpError.status.unprocessable', 'The submitted data could not be processed.'],
+  // The rate limiter's 429. A blob download or a proxy page never shows its
+  // detail, and it said "An error occurred".
+  429: ['httpError.status.tooManyRequests', 'Too many requests. Please wait and try again.'],
   500: ['httpError.status.serverError', 'An unexpected server error occurred.'],
   502: ['httpError.status.badGateway', 'Server is temporarily unavailable. Please try again.'],
   503: [
@@ -170,8 +176,9 @@ export function parseApiError(error: unknown, context?: string): ParsedApiError 
     // MyGarage's validation handler sends the 422 list as `details`; FastAPI's
     // default and a raised HTTPException use `detail`. Reading only `detail`
     // meant no 422 ever reached a field, so every form fell back to the banner.
-    const data = error.response.data as { detail?: unknown; details?: unknown } | undefined
-    const rawDetail = data?.detail ?? data?.details
+    const data = error.response.data as { detail?: unknown; details?: unknown; code?: unknown } | undefined
+    // The limiter's own detail is English, and the status line says the same in the user's language.
+    const rawDetail = status === 429 && data?.code === RATE_LIMITED ? undefined : (data?.detail ?? data?.details)
     const fieldErrors = parseValidationErrors(rawDetail)
     // `detail` is human-facing text ONLY. A 422 sends an array, which must never
     // be stringified into a toast; fieldErrors carries that content. Falling
@@ -318,8 +325,10 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
   // beats the generic template, and login's "Incorrect username or password"
   // (401) or "User account is inactive" (403) must not read as "session
-  // expired" on a typo.
-  if ([400, 401, 403, 404, 422].includes(parsed.status) && parsed.detail) {
+  // expired" on a typo. A 429 with a detail is the two-factor lock or AutoRef's
+  // quota (the limiter's own has none by now), and "An error occurred" made a
+  // locked account look broken.
+  if ([400, 401, 403, 404, 422, 429].includes(parsed.status) && parsed.detail) {
     return parsed.detail
   }
 
@@ -347,6 +356,23 @@ function isAxiosError(error: unknown): error is AxiosError {
     'isAxiosError' in error &&
     (error as AxiosError).isAxiosError === true
   )
+}
+
+/**
+ * For a page that shows the backend's detail as is: that detail, or the
+ * translated status line for a rate limit (its own detail is English), else
+ * `fallback`. No server answer (a dropped connection, a timeout, a thrown
+ * Error) gets `fallback` too.
+ *
+ * @param error - The error from an API call
+ * @param fallback - What to say when the backend said nothing (already user-ready text)
+ * @returns The message to show
+ */
+export function detailOr(error: unknown, fallback: string): string {
+  const parsed = parseApiError(error)
+  if (isRateLimited(error)) return parsed.message
+  // Status 0 means the server never answered, and the detail is axios's or JS's own English.
+  return (parsed.status !== 0 && parsed.detail) || fallback
 }
 
 /**
@@ -405,6 +431,21 @@ export function isPdfBusy(error: unknown): boolean {
   if (!error || typeof error !== 'object' || !('response' in error)) return false
   const response = (error as { response?: { status?: number; data?: { code?: unknown } } }).response
   return response?.status === 503 && response.data?.code === 'pdf_busy'
+}
+
+/**
+ * A 429 from a rate limit: the backend's own (`code: rate_limited`), or one with
+ * no detail at all, like a proxy's or slowapi's before it had one. The
+ * two-factor lock's 429 says why in its detail, so it isn't one.
+ */
+export function isRateLimited(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false
+  const response = (error as { response?: { status?: number; data?: unknown } }).response
+  if (response?.status !== 429) return false
+  const data = response.data
+  if (!data || typeof data !== 'object') return true
+  const { code, detail } = data as { code?: unknown; detail?: unknown }
+  return code === RATE_LIMITED || typeof detail !== 'string'
 }
 
 /** The 422 any document read answers for a photo with more pixels than the server reads. */

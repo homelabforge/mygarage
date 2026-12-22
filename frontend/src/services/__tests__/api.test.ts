@@ -5,7 +5,9 @@ import api, {
   AUTH_READ,
   SESSION_WRITE_TIMEOUT_MS,
   expireSession,
+  forgetSignedOutRedirect,
   getCSRFToken,
+  readSignedOut,
   setApiAuthMode,
   setAuthStaleHandler,
   setCSRFToken,
@@ -65,9 +67,9 @@ describe('shouldRedirectToLogin under a subpath', () => {
 
 // An adapter that answers every request with this status and body, so the
 // real response interceptor sees it.
-function answer(status: number, data: unknown): AxiosAdapter {
+function answer(status: number, data: unknown, headers: Record<string, string> = {}): AxiosAdapter {
   return (config) => {
-    const response = { status, statusText: '', headers: {}, config, data } as AxiosResponse
+    const response = { status, statusText: '', headers, config, data } as AxiosResponse
     return Promise.reject(new AxiosError('refused', 'ERR_BAD_REQUEST', config, null, response))
   }
 }
@@ -253,6 +255,169 @@ describe('a 401 on a tagged auth read is left to AuthContext', () => {
 
     expect(getCSRFToken()).toBe('T')
     expect(page.href).toBe(`http://localhost${pathname}`)
+  })
+})
+
+// L-1: the step-up miss that arms the lock signs the browser out on the spot.
+// Its 401 says why, so the login page can too, instead of a bare /login.
+describe('a 401 that says why it signed the tab out', () => {
+  const LOCKOUT = { detail: 'Too many authentication attempts. Try again in 15 minutes.', code: 'step_up_lockout' }
+
+  function onPage(pathname: string): { href: string } {
+    const page = { ...window.location, pathname, href: `http://localhost${pathname}` }
+    vi.stubGlobal('location', page)
+    return page
+  }
+
+  beforeEach(() => {
+    setCSRFToken('T')
+    setApiAuthMode('local')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setApiAuthMode(null)
+    forgetSignedOutRedirect()
+    sessionStorage.clear()
+    document.head.querySelector('base')?.remove()
+  })
+
+  it('takes the reason and the wait to /login', async () => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(getCSRFToken()).toBeNull()
+    expect(page.href).toBe('/login?signed_out=step_up_lockout&retry_minutes=15')
+  })
+
+  it('rounds a part minute up, under the base path too', async () => {
+    setBase('/mygarage/')
+    const page = onPage('/mygarage/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '61' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe('/mygarage/login?signed_out=step_up_lockout&retry_minutes=2')
+  })
+
+  it.each([
+    ['no Retry-After', {}],
+    ['a date', { 'retry-after': 'Wed, 21 Dec 2026 20:35:00 GMT' }],
+    ['zero', { 'retry-after': '0' }],
+  ])('keeps the reason but drops a wait it cannot read (%s)', async (_label, headers) => {
+    const page = onPage('/settings')
+
+    await expect(api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, headers) })).rejects.toBeInstanceOf(
+      AxiosError,
+    )
+
+    expect(page.href).toBe('/login?signed_out=step_up_lockout')
+  })
+
+  it.each([
+    ['3600', '/login?signed_out=step_up_lockout&retry_minutes=60'],
+    ['3601', '/login?signed_out=step_up_lockout'],
+  ])('caps the wait at an hour (Retry-After %s)', async (retryAfter, url) => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': retryAfter }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe(url)
+  })
+
+  it('a plain 401 right after a reasoned one leaves the reason in the URL', async () => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+    // A poll or a refetch that lands before the page unloads.
+    await expect(api.get('/vehicles', { adapter: answer(401, { detail: 'expired' }) })).rejects.toBeInstanceOf(
+      AxiosError,
+    )
+
+    expect(page.href).toBe('/login?signed_out=step_up_lockout&retry_minutes=15')
+  })
+
+  it('a reasoned 401 right after a plain one still gets its reason in', async () => {
+    const page = onPage('/settings')
+
+    await expect(api.get('/vehicles', { adapter: answer(401, { detail: 'expired' }) })).rejects.toBeInstanceOf(
+      AxiosError,
+    )
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe('/login?signed_out=step_up_lockout&retry_minutes=15')
+  })
+
+  it('a code the login page does not know is a plain 401', async () => {
+    const page = onPage('/settings')
+
+    await expect(
+      api.get('/vehicles', {
+        adapter: answer(401, { detail: 'nope', code: '<b>made up</b>' }, { 'retry-after': '60' }),
+      }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe('/login')
+  })
+
+  it('stays put with auth off, reason or not (bug #98)', async () => {
+    setApiAuthMode('none')
+    const page = onPage('/settings')
+
+    await expect(
+      api.put('/auth/me', {}, { adapter: answer(401, LOCKOUT, { 'retry-after': '900' }) }),
+    ).rejects.toBeInstanceOf(AxiosError)
+
+    expect(page.href).toBe('http://localhost/settings')
+  })
+})
+
+describe('readSignedOut only lets through what it knows', () => {
+  const read = (search: string) => readSignedOut(new URLSearchParams(search))
+
+  it('reads a known reason and a whole number of minutes', () => {
+    expect(read('signed_out=step_up_lockout&retry_minutes=15')).toEqual({
+      reason: 'step_up_lockout',
+      retryMinutes: 15,
+    })
+  })
+
+  it('reads a wait of an hour, the most it keeps', () => {
+    expect(read('signed_out=step_up_lockout&retry_minutes=60')).toEqual({
+      reason: 'step_up_lockout',
+      retryMinutes: 60,
+    })
+  })
+
+  it('reads a known reason with no wait', () => {
+    expect(read('signed_out=step_up_lockout')).toEqual({ reason: 'step_up_lockout' })
+  })
+
+  it.each(['0', '-1', '1.5', '1e3', '15abc', ' 15', '0015', '61', '9999', '99999', ''])(
+    'drops a wait of %j and keeps the reason',
+    (minutes) => {
+      expect(read(`signed_out=step_up_lockout&retry_minutes=${encodeURIComponent(minutes)}`)).toEqual({
+        reason: 'step_up_lockout',
+      })
+    },
+  )
+
+  it.each(['', 'expired', 'STEP_UP_LOCKOUT', 'step_up_lockout ', '<script>'])('ignores a reason of %j', (reason) => {
+    expect(read(`signed_out=${encodeURIComponent(reason)}&retry_minutes=15`)).toBeNull()
+  })
+
+  it('is null with no reason at all', () => {
+    expect(read('retry_minutes=15')).toBeNull()
   })
 })
 

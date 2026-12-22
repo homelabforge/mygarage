@@ -7,6 +7,7 @@ const post = vi.fn().mockResolvedValue({ data: {} })
 vi.mock('@/services/api', () => ({ default: { post: (...a: unknown[]) => post(...a) } }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
+import { toast } from 'sonner'
 import BulkArchiveModal from '../BulkArchiveModal'
 
 const PROPS = {
@@ -72,6 +73,49 @@ describe('BulkArchiveModal', () => {
     expect(screen.queryByText('common:validation.amount.negative')).not.toBeInTheDocument()
     expect(price).not.toHaveAttribute('aria-invalid')
     expect(post).not.toHaveBeenCalled()
+  })
+
+  const refuse = (status: number, data: unknown): unknown => ({
+    isAxiosError: true,
+    message: `Request failed with status code ${status}`,
+    response: { status, data },
+  })
+
+  it("a rate-limited archive says to wait in the user's language, not the limiter's English", async () => {
+    post.mockRejectedValueOnce(
+      refuse(429, {
+        error: 'Rate limit exceeded: 200 per 1 minute',
+        detail: 'Too many requests. Try again later.',
+        code: 'rate_limited',
+      }),
+    )
+    render(<BulkArchiveModal {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: /archive/i }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Too many requests. Please wait and try again.'))
+  })
+
+  it.each([
+    ['a dropped connection', { isAxiosError: true, message: 'Network Error', code: 'ERR_NETWORK' }],
+    ['a client timeout', { isAxiosError: true, message: 'timeout of 30000ms exceeded', code: 'ECONNABORTED' }],
+    ['a plain error', new Error('boom')],
+  ])("an archive with no server answer (%s) says it failed, not the client's English", async (_, error) => {
+    post.mockRejectedValueOnce(error)
+    render(<BulkArchiveModal {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: /archive/i }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('modal.failedToArchive'))
+  })
+
+  it("a refused archive still shows the backend's own reason, or its own fallback", async () => {
+    post.mockRejectedValueOnce(refuse(404, { detail: 'Vehicle not found' }))
+    render(<BulkArchiveModal {...PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: /archive/i }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Vehicle not found'))
+
+    post.mockRejectedValueOnce(refuse(500, {}))
+    fireEvent.click(screen.getByRole('button', { name: /archive/i }))
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith('modal.failedToArchive'))
   })
 
   it('posts a typed sale price as a number', async () => {

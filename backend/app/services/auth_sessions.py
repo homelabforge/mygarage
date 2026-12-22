@@ -236,7 +236,10 @@ async def revoke_all_auth_sessions(db: AsyncSession) -> int:
 
 
 async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = None) -> int:
-    """Delete sessions and challenges that can no longer authenticate anything."""
+    """Delete sessions and challenges that can no longer authenticate anything.
+
+    A session exactly at a limit goes too: `session_is_valid` already refuses it.
+    """
     current = now or utc_now()
     idle_cutoff = current - timedelta(minutes=settings.session_idle_timeout_minutes)
     absolute_cutoff = current - timedelta(days=settings.session_absolute_timeout_days)
@@ -244,11 +247,11 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
     sessions = await db.execute(
         delete(AuthSession).where(
             or_(
-                AuthSession.last_seen_at < idle_cutoff,
-                AuthSession.created_at < absolute_cutoff,
+                AuthSession.last_seen_at <= idle_cutoff,
+                AuthSession.created_at <= absolute_cutoff,
                 and_(
                     AuthSession.auth_method == "oidc",
-                    AuthSession.created_at < sso_cutoff,
+                    AuthSession.created_at <= sso_cutoff,
                 ),
             )
         )

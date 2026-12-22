@@ -14,10 +14,12 @@ import {
   Shield, UserPlus, Key, Info,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import { isSettingOn } from '@/utils/settingSwitch'
 import { useAuth } from '@/contexts/AuthContext'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 import { familyService } from '@/services/familyService'
 import type { FamilyMemberData } from '@/types/family'
 import { Drawer } from '@/components/ui'
@@ -48,6 +50,7 @@ function compareCodePoints(a: string, b: string): number {
 export default function FamilyManagementModal({ isOpen, onClose }: FamilyManagementModalProps) {
   const { t } = useTranslation('forms')
   const { user: currentUser } = useAuth()
+  const queryClient = useQueryClient()
 
   // Data state
   const [users, setUsers] = useState<User[]>([])
@@ -326,6 +329,8 @@ export default function FamilyManagementModal({ isOpen, onClose }: FamilyManagem
     setShowDeleteModal(false)
     setSelectedUser(null)
     void reloadAll()
+    // The secrets warning may have named the deleted account.
+    void queryClient.invalidateQueries({ queryKey: SECRETS_STATUS_QUERY_KEY })
   }
 
   const handleMultiUserToggle = async (enabled: boolean) => {

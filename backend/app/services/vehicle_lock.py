@@ -109,6 +109,14 @@ async def sqlite_begin_immediate(db: AsyncSession, contract: str) -> None:
     await db.execute(text("BEGIN IMMEDIATE"))
 
 
+async def _require_sqlite_transaction(db: AsyncSession) -> None:
+    """RuntimeError unless the session's SQLite connection is inside a transaction."""
+    raw = await (await db.connection()).get_raw_connection()
+    driver = raw.driver_connection
+    if driver is None or not driver.in_transaction:
+        raise RuntimeError("lock_vehicles_for_write: write_lock_held, but no transaction is open")
+
+
 async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
     """Take the vehicle's write lock for the rest of this transaction.
 
@@ -149,12 +157,19 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from exc
 
 
-async def lock_vehicles_for_write(db: AsyncSession, vins: Sequence[str]) -> None:
+async def lock_vehicles_for_write(
+    db: AsyncSession, vins: Sequence[str], *, write_lock_held: bool = False
+) -> None:
     """`lock_vehicle_for_write` for several vehicles at once, in vin order.
 
     The account delete takes it so an attachment upload on one of the user's
     vehicles can't land between the purge and the cascade. No vins, no lock.
-    SQLite's `BEGIN IMMEDIATE` is database-wide, so it's taken once.
+    SQLite's `BEGIN IMMEDIATE` is database-wide, so it's taken once. A caller
+    that already took it passes `write_lock_held`, and then SQLite only checks
+    the connection is in a transaction instead of nesting a second one.
+
+    Raises:
+        RuntimeError: SQLite only, `write_lock_held` with no transaction open.
     """
     if not vins:
         return
@@ -162,7 +177,10 @@ async def lock_vehicles_for_write(db: AsyncSession, vins: Sequence[str]) -> None
 
     try:
         if db.get_bind().dialect.name == "sqlite":
-            await sqlite_begin_immediate(db, LOCK_CONTRACT)
+            if write_lock_held:
+                await _require_sqlite_transaction(db)
+            else:
+                await sqlite_begin_immediate(db, LOCK_CONTRACT)
         else:
             # key_share renders FOR NO KEY UPDATE, the single lock's mode.
             await db.execute(

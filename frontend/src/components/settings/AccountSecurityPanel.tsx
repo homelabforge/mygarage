@@ -11,7 +11,9 @@ import {
   MonitorSmartphone,
   ShieldCheck,
 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/contexts/AuthContext'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 import api from '@/services/api'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 
@@ -37,6 +39,7 @@ type Message = { type: 'success' | 'error'; text: string } | null
 export default function AccountSecurityPanel({ status, onStatusChanged }: Props) {
   const { t } = useTranslation('settings')
   const { user, applySaved } = useAuth()
+  const queryClient = useQueryClient()
 
   const [email, setEmail] = useState(user?.email ?? '')
   const [emailPassword, setEmailPassword] = useState('')
@@ -149,6 +152,8 @@ export default function AccountSecurityPanel({ status, onStatusChanged }: Props)
       if (manageAction === 'disable') {
         setRecoveryCodes([])
         setTwoFactorMessage({ type: 'success', text: t('accountSecurity.disabled') })
+        // The secrets warning may name you, so it reads again.
+        void queryClient.invalidateQueries({ queryKey: SECRETS_STATUS_QUERY_KEY })
       } else {
         setRecoveryCodes(response.data.recovery_codes ?? [])
         setTwoFactorMessage({ type: 'success', text: t('accountSecurity.codesReplaced') })

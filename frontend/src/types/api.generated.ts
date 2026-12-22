@@ -759,7 +759,9 @@ export interface paths {
          *         must be an absolute http(s) URL or blank, else a 422 and nothing is written
          *       - client_id is stripped before persisting
          *       - 409, and nothing written, when sign-in is set to SSO and this would turn SSO
-         *         off or blank its issuer URL or client ID
+         *         off or blank its issuer URL or client ID; also in local sign-in, when SSO is
+         *         on with both set, this would turn it off or blank either, and no active admin
+         *         has a password
          */
         put: operations["put_oidc_admin_config_api_auth_oidc_config_admin_put"];
         post?: never;
@@ -780,34 +782,47 @@ export interface paths {
         put?: never;
         /**
          * Link Oidc Account
-         * @description Link OIDC account to existing local account with password verification.
+         * @description Link an OIDC login to an existing local account once that account is proved.
          *
          *     This endpoint is called after an OIDC login whose email or username matches
-         *     an existing account that has a password and no OIDC link. The user must
-         *     enter that account's password to link the accounts.
+         *     an existing account that has a password and no OIDC link. The user enters
+         *     that account's password, then a TOTP or recovery code when the account has
+         *     a confirmed local factor.
+         *
+         *     A right password sent without a code, on an account with a factor, answers
+         *     `{"requires_two_factor": true}`; the pending token stays live for the code
+         *     step. A link proved with a factor signs out every session the account
+         *     already had.
          *
          *     Security:
          *     - Rate limited (5/minute via settings.rate_limit_auth)
-         *     - Max 3 password attempts per token (configured in settings)
-         *     - Token expires after 5 minutes (configured in settings)
+         *     - Wrong passwords and wrong codes count against one per-token limit
+         *       (oidc_link_max_password_attempts, default 3); the last one ends the link
+         *     - Token expires after oidc_link_token_expire_minutes (default 5)
          *     - A disabled account is refused before the password is checked
-         *     - Audited (success, failure and refusal); the link's own row commits with it
-         *     - CSRF protected (middleware)
+         *     - Audited: a link (its row commits with it), a 401 and a disabled-account 403;
+         *       the code prompt and the 429, 503 and 400 factor failures write no row
+         *     - CSRF-exempt: no session exists yet, so the one-time token is the proof
          *
          *     Args:
-         *         link_request: Token and password for verification
+         *         link_request: Token, password and, when the account has a factor, a code
          *         request: FastAPI request for audit logging
          *         response: FastAPI response for setting cookies
          *         db: Database session
          *
          *     Returns:
-         *         JSON with CSRF token and redirect URL
+         *         `{"requires_two_factor": true}` while a code is still needed; on success
+         *         `{"csrf_token", "redirect_url"}`, with the session cookie set
          *
          *     Raises:
-         *         HTTPException: 401 if token invalid/expired or password wrong
+         *         HTTPException: 401 for an invalid or expired token, or an account already
+         *             linked to another OIDC identity
+         *         HTTPException: 401 for a wrong password or a wrong code; the detail says
+         *             how many attempts remain, or that none do
          *         HTTPException: 403 if user account is disabled
-         *         HTTPException: 429 when the factor is temporarily locked
+         *         HTTPException: 429 while the factor is locked
          *         HTTPException: 503 when the factor can't be verified for a server-side reason
+         *         HTTPException: 400 only when the factor vanishes or fails mid-link
          */
         post: operations["link_oidc_account_api_auth_oidc_link_account_post"];
         delete?: never;
@@ -1048,7 +1063,10 @@ export interface paths {
          * Update User
          * @description Update a user (admin only).
          *
-         *     Cannot disable or demote the last active admin.
+         *     Cannot disable or demote the last active admin. In local sign-in with SSO off
+         *     or missing its issuer URL or client ID, cannot disable or demote the last
+         *     active admin with a password either, since no other admin could sign in.
+         *     Both are a 400.
          */
         put: operations["update_user_api_auth_users__user_id__put"];
         post?: never;
@@ -1056,7 +1074,9 @@ export interface paths {
          * Delete User
          * @description Delete a user (admin only).
          *
-         *     Cannot delete yourself or the last active admin.
+         *     Cannot delete yourself or the last active admin. In local sign-in with SSO off
+         *     or missing its issuer URL or client ID, cannot delete the last active admin
+         *     with a password either, since no other admin could sign in. Each is a 400.
          */
         delete: operations["delete_user_api_auth_users__user_id__delete"];
         options?: never;
@@ -1306,8 +1326,13 @@ export interface paths {
          *     restarts. 503 while a secret setting is still stored as plaintext and can't be encrypted first,
          *     since the safety backup would copy it.
          *
-         *     409 when a settings backup would leave sign-in set to SSO without usable SSO, or would switch
-         *     it to local with no active admin who has a password; nothing is restored then.
+         *     409 when a settings backup would leave sign-in set to SSO without usable SSO, would switch it
+         *     to local with no active admin who has a password (an instance with no users at all is let
+         *     through, for first-admin registration), or, in local sign-in with SSO on and its issuer URL
+         *     and client ID set, would turn SSO off or blank either with no active admin who has a
+         *     password; nothing is restored then. A backup that changes sign-in to any mode but SSO turns
+         *     SSO off, as a mode-only save does, unless it carries `oidc_enabled`; then SSO keeps the
+         *     backup's value.
          *
          *     A settings restore that skipped secret keys (ciphertext no key in the keyring opens, or
          *     plaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names
@@ -4271,7 +4296,7 @@ export interface paths {
          * @description Whether the keyring is usable, and which secrets can't be decrypted (admin only).
          *
          *     Computed live, so the Settings banner reflects a key fixed or a secret
-         *     re-entered since the last start. Names setting keys only.
+         *     re-entered since the last start. Names setting keys and usernames only.
          */
         get: operations["get_secrets_status_api_settings_secrets_status_get"];
         put?: never;
@@ -13599,14 +13624,20 @@ export interface components {
         };
         /**
          * LinkOIDCAccountRequest
-         * @description Request to link OIDC account with password verification.
+         * @description The pending-link token, the account's password and a factor code if needed.
+         *
+         *     The code is a TOTP or recovery code, needed only when the account has a
+         *     confirmed factor.
          */
         LinkOIDCAccountRequest: {
             /** Password */
             password: string;
             /** Token */
             token: string;
-            /** Two Factor Code */
+            /**
+             * Two Factor Code
+             * @description A current TOTP or recovery code, needed only when the account has a confirmed factor. A right password without it then answers `{"requires_two_factor": true}`.
+             */
             two_factor_code?: string | null;
         };
         /**
@@ -16861,7 +16892,7 @@ export interface components {
          * @description Whether the secret settings can be read, for the Settings page banner.
          *
          *     Computed live on each request, not from the startup sweep. Names setting
-         *     keys only, never values.
+         *     keys and usernames, never secret values.
          */
         SecretsStatusResponse: {
             /**
@@ -16880,6 +16911,11 @@ export interface components {
              * @description Secret setting keys, sorted, whose stored value can't be decrypted with the current keyring. Each reads as unset until its key is restored or it is re-entered.
              */
             unreadable_keys: string[];
+            /**
+             * Unreadable Two Factor Users
+             * @description Usernames, sorted, whose confirmed two-factor secret can't be decrypted with the current keyring. Their authenticator codes fail until the key is restored or the factor is reset; recovery codes still work.
+             */
+            unreadable_two_factor_users?: string[];
         };
         /**
          * ServiceCategoryCost

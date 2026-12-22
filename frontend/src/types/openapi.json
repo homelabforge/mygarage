@@ -12623,7 +12623,7 @@
         "type": "object"
       },
       "LinkOIDCAccountRequest": {
-        "description": "Request to link OIDC account with password verification.",
+        "description": "The pending-link token, the account's password and a factor code if needed.\n\nThe code is a TOTP or recovery code, needed only when the account has a\nconfirmed factor.",
         "properties": {
           "password": {
             "title": "Password",
@@ -12643,6 +12643,7 @@
                 "type": "null"
               }
             ],
+            "description": "A current TOTP or recovery code, needed only when the account has a confirmed factor. A right password without it then answers `{\"requires_two_factor\": true}`.",
             "title": "Two Factor Code"
           }
         },
@@ -20528,7 +20529,7 @@
         "type": "object"
       },
       "SecretsStatusResponse": {
-        "description": "Whether the secret settings can be read, for the Settings page banner.\n\nComputed live on each request, not from the startup sweep. Names setting\nkeys only, never values.",
+        "description": "Whether the secret settings can be read, for the Settings page banner.\n\nComputed live on each request, not from the startup sweep. Names setting\nkeys and usernames, never secret values.",
         "properties": {
           "keyring": {
             "description": "'unavailable' when no usable settings encryption key is configured: secret settings can't be saved, and encrypted ones can't be read.",
@@ -20557,6 +20558,14 @@
               "type": "string"
             },
             "title": "Unreadable Keys",
+            "type": "array"
+          },
+          "unreadable_two_factor_users": {
+            "description": "Usernames, sorted, whose confirmed two-factor secret can't be decrypted with the current keyring. Their authenticator codes fail until the key is restored or the factor is reset; recovery codes still work.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Two Factor Users",
             "type": "array"
           }
         },
@@ -39786,7 +39795,7 @@
         ]
       },
       "put": {
-        "description": "Update the admin OIDC configuration (admin-only).\n\nEnforces the \u00a75.4 wire contract:\n  - empty `client_secret` (or the masked placeholder) preserves the stored value\n  - issuer_url has trailing slash + whitespace stripped before persisting\n  - `redirect_uri` left out preserves the stored value; sent, it's stripped and\n    must be an absolute http(s) URL or blank, else a 422 and nothing is written\n  - client_id is stripped before persisting\n  - 409, and nothing written, when sign-in is set to SSO and this would turn SSO\n    off or blank its issuer URL or client ID",
+        "description": "Update the admin OIDC configuration (admin-only).\n\nEnforces the \u00a75.4 wire contract:\n  - empty `client_secret` (or the masked placeholder) preserves the stored value\n  - issuer_url has trailing slash + whitespace stripped before persisting\n  - `redirect_uri` left out preserves the stored value; sent, it's stripped and\n    must be an absolute http(s) URL or blank, else a 422 and nothing is written\n  - client_id is stripped before persisting\n  - 409, and nothing written, when sign-in is set to SSO and this would turn SSO\n    off or blank its issuer URL or client ID; also in local sign-in, when SSO is\n    on with both set, this would turn it off or blank either, and no active admin\n    has a password",
         "operationId": "put_oidc_admin_config_api_auth_oidc_config_admin_put",
         "requestBody": {
           "content": {
@@ -39833,7 +39842,7 @@
     },
     "/api/auth/oidc/link-account": {
       "post": {
-        "description": "Link OIDC account to existing local account with password verification.\n\nThis endpoint is called after an OIDC login whose email or username matches\nan existing account that has a password and no OIDC link. The user must\nenter that account's password to link the accounts.\n\nSecurity:\n- Rate limited (5/minute via settings.rate_limit_auth)\n- Max 3 password attempts per token (configured in settings)\n- Token expires after 5 minutes (configured in settings)\n- A disabled account is refused before the password is checked\n- Audited (success, failure and refusal); the link's own row commits with it\n- CSRF protected (middleware)\n\nArgs:\n    link_request: Token and password for verification\n    request: FastAPI request for audit logging\n    response: FastAPI response for setting cookies\n    db: Database session\n\nReturns:\n    JSON with CSRF token and redirect URL\n\nRaises:\n    HTTPException: 401 if token invalid/expired or password wrong\n    HTTPException: 403 if user account is disabled\n    HTTPException: 429 when the factor is temporarily locked\n    HTTPException: 503 when the factor can't be verified for a server-side reason",
+        "description": "Link an OIDC login to an existing local account once that account is proved.\n\nThis endpoint is called after an OIDC login whose email or username matches\nan existing account that has a password and no OIDC link. The user enters\nthat account's password, then a TOTP or recovery code when the account has\na confirmed local factor.\n\nA right password sent without a code, on an account with a factor, answers\n`{\"requires_two_factor\": true}`; the pending token stays live for the code\nstep. A link proved with a factor signs out every session the account\nalready had.\n\nSecurity:\n- Rate limited (5/minute via settings.rate_limit_auth)\n- Wrong passwords and wrong codes count against one per-token limit\n  (oidc_link_max_password_attempts, default 3); the last one ends the link\n- Token expires after oidc_link_token_expire_minutes (default 5)\n- A disabled account is refused before the password is checked\n- Audited: a link (its row commits with it), a 401 and a disabled-account 403;\n  the code prompt and the 429, 503 and 400 factor failures write no row\n- CSRF-exempt: no session exists yet, so the one-time token is the proof\n\nArgs:\n    link_request: Token, password and, when the account has a factor, a code\n    request: FastAPI request for audit logging\n    response: FastAPI response for setting cookies\n    db: Database session\n\nReturns:\n    `{\"requires_two_factor\": true}` while a code is still needed; on success\n    `{\"csrf_token\", \"redirect_url\"}`, with the session cookie set\n\nRaises:\n    HTTPException: 401 for an invalid or expired token, or an account already\n        linked to another OIDC identity\n    HTTPException: 401 for a wrong password or a wrong code; the detail says\n        how many attempts remain, or that none do\n    HTTPException: 403 if user account is disabled\n    HTTPException: 429 while the factor is locked\n    HTTPException: 503 when the factor can't be verified for a server-side reason\n    HTTPException: 400 only when the factor vanishes or fails mid-link",
         "operationId": "link_oidc_account_api_auth_oidc_link_account_post",
         "requestBody": {
           "content": {
@@ -40197,7 +40206,7 @@
     },
     "/api/auth/users/{user_id}": {
       "delete": {
-        "description": "Delete a user (admin only).\n\nCannot delete yourself or the last active admin.",
+        "description": "Delete a user (admin only).\n\nCannot delete yourself or the last active admin. In local sign-in with SSO off\nor missing its issuer URL or client ID, cannot delete the last active admin\nwith a password either, since no other admin could sign in. Each is a 400.",
         "operationId": "delete_user_api_auth_users__user_id__delete",
         "parameters": [
           {
@@ -40286,7 +40295,7 @@
         ]
       },
       "put": {
-        "description": "Update a user (admin only).\n\nCannot disable or demote the last active admin.",
+        "description": "Update a user (admin only).\n\nCannot disable or demote the last active admin. In local sign-in with SSO off\nor missing its issuer URL or client ID, cannot disable or demote the last\nactive admin with a password either, since no other admin could sign in.\nBoth are a 400.",
         "operationId": "update_user_api_auth_users__user_id__put",
         "parameters": [
           {
@@ -40763,7 +40772,7 @@
     },
     "/api/backup/restore/{filename}": {
       "post": {
-        "description": "Restore a settings backup now, or stage a full backup for the next start.\n\nEither way a safety backup comes first. A full restore is SQLite only and finishes when MyGarage\nrestarts. 503 while a secret setting is still stored as plaintext and can't be encrypted first,\nsince the safety backup would copy it.\n\n409 when a settings backup would leave sign-in set to SSO without usable SSO, or would switch\nit to local with no active admin who has a password; nothing is restored then.\n\nA settings restore that skipped secret keys (ciphertext no key in the keyring opens, or\nplaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names\nthem in `warning`; those keys keep their current values.\n\nA bad name is a 400 and a missing backup a 404, both checked before the preflight, so neither\nreads as a 503 while a secret can't be encrypted.\n\nArgs:\n    filename: Name of the backup file to restore from\n    db: Database session\n\nReturns:\n    Success message with details about restore operation",
+        "description": "Restore a settings backup now, or stage a full backup for the next start.\n\nEither way a safety backup comes first. A full restore is SQLite only and finishes when MyGarage\nrestarts. 503 while a secret setting is still stored as plaintext and can't be encrypted first,\nsince the safety backup would copy it.\n\n409 when a settings backup would leave sign-in set to SSO without usable SSO, would switch it\nto local with no active admin who has a password (an instance with no users at all is let\nthrough, for first-admin registration), or, in local sign-in with SSO on and its issuer URL\nand client ID set, would turn SSO off or blank either with no active admin who has a\npassword; nothing is restored then. A backup that changes sign-in to any mode but SSO turns\nSSO off, as a mode-only save does, unless it carries `oidc_enabled`; then SSO keeps the\nbackup's value.\n\nA settings restore that skipped secret keys (ciphertext no key in the keyring opens, or\nplaintext with no keyring to encrypt it) lists them in `details.skipped_secret_keys` and names\nthem in `warning`; those keys keep their current values.\n\nA bad name is a 400 and a missing backup a 404, both checked before the preflight, so neither\nreads as a 503 while a secret can't be encrypted.\n\nArgs:\n    filename: Name of the backup file to restore from\n    db: Database session\n\nReturns:\n    Success message with details about restore operation",
         "operationId": "restore_backup_api_backup_restore__filename__post",
         "parameters": [
           {
@@ -47729,7 +47738,7 @@
     },
     "/api/settings/secrets/status": {
       "get": {
-        "description": "Whether the keyring is usable, and which secrets can't be decrypted (admin only).\n\nComputed live, so the Settings banner reflects a key fixed or a secret\nre-entered since the last start. Names setting keys only.",
+        "description": "Whether the keyring is usable, and which secrets can't be decrypted (admin only).\n\nComputed live, so the Settings banner reflects a key fixed or a secret\nre-entered since the last start. Names setting keys and usernames only.",
         "operationId": "get_secrets_status_api_settings_secrets_status_get",
         "responses": {
           "200": {

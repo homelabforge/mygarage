@@ -38,7 +38,8 @@ const LABEL_KEYS: ReadonlyMap<string, string> = new Map(
  * One warning when the instance's secret settings can't all be read: the
  * settings encryption key is unavailable, or some stored secrets can't be
  * decrypted with it (they read as unset until their key is back or they are
- * re-entered).
+ * re-entered), or some accounts' two-factor secrets can't (their authenticator
+ * codes fail until the key is back or the factor is reset).
  *
  * The status endpoint is admin-only, so the Settings page mounts this only for
  * someone who can manage the instance (`useCanManageInstance`): a non-admin
@@ -46,7 +47,8 @@ const LABEL_KEYS: ReadonlyMap<string, string> = new Map(
  * refetch keeps the last answer.
  *
  * A Settings save marks it stale, so a re-entered secret drops off the list
- * without a reload.
+ * without a reload. A two-factor reset, turning your own off and a user
+ * delete do too, so a fixed account drops off the same way.
  */
 export default function SecretsStatusBanner(): ReactElement | null {
   const { t } = useTranslation('settings')
@@ -62,7 +64,12 @@ export default function SecretsStatusBanner(): ReactElement | null {
         ? t('secretsStatus.keyringUnavailableEnvFile')
         : t('secretsStatus.keyringUnavailable')
   const unreadable = Array.isArray(status?.unreadable_keys) ? status.unreadable_keys : []
-  if (!keyringUnavailable && unreadable.length === 0) return null
+  const twoFactorUsers = Array.isArray(status?.unreadable_two_factor_users)
+    ? status.unreadable_two_factor_users
+    : []
+  if (!keyringUnavailable && unreadable.length === 0 && twoFactorUsers.length === 0) return null
+  // Only accounts are broken, so a title about secret settings would point the wrong way.
+  const accountsOnly = !keyringUnavailable && unreadable.length === 0
 
   return (
     <div className="container mx-auto px-4 pt-6">
@@ -72,7 +79,9 @@ export default function SecretsStatusBanner(): ReactElement | null {
       >
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
         <div className="space-y-2">
-          <p className="font-semibold">{t('secretsStatus.title')}</p>
+          <p className="font-semibold">
+            {accountsOnly ? t('secretsStatus.twoFactorOnlyTitle') : t('secretsStatus.title')}
+          </p>
           {keyringUnavailable && <p>{keyringText}</p>}
           {unreadable.length > 0 && (
             <div>
@@ -90,6 +99,18 @@ export default function SecretsStatusBanner(): ReactElement | null {
                     </li>
                   )
                 })}
+              </ul>
+            </div>
+          )}
+          {twoFactorUsers.length > 0 && (
+            <div>
+              <p>{t('secretsStatus.unreadableTwoFactor')}</p>
+              <ul className="mt-1 flex flex-wrap gap-2">
+                {twoFactorUsers.map((username) => (
+                  <li key={username}>
+                    <span className="rounded bg-garage-bg px-1.5 py-0.5 text-xs">{username}</span>
+                  </li>
+                ))}
               </ul>
             </div>
           )}

@@ -70,6 +70,11 @@
       "expired": "Proses log masuk ini mengambil masa terlalu lama atau telah digunakan. Sila cuba lagi.",
       "failed": "Log masuk tunggal (SSO) tidak berjaya. Sila cuba lagi atau minta pentadbir menyemak tetapan SSO.",
       "rate_limited": "Terlalu banyak percubaan log masuk. Tunggu sebentar, kemudian cuba lagi."
+    },
+    "signedOut": {
+      "stepUpLockout": "Terlalu banyak percubaan gagal, jadi anda telah dilog keluar. Cuba lagi kemudian.",
+      "stepUpLockoutRetry": "Terlalu banyak percubaan gagal, jadi anda telah dilog keluar. Cuba lagi dalam {{count}} minit.",
+      "stepUpLockoutRetry_other": "Terlalu banyak percubaan gagal, jadi anda telah dilog keluar. Cuba lagi dalam {{count}} minit."
     }
   },
   "oidc": {
@@ -708,6 +713,7 @@
       "notFound": "Sumber yang diminta tidak ditemui.",
       "conflict": "Tindakan ini bercanggah dengan data sedia ada.",
       "unprocessable": "Data yang dihantar tidak dapat diproses.",
+      "tooManyRequests": "Terlalu banyak permintaan. Sila tunggu dan cuba lagi.",
       "serverError": "Ralat pelayan yang tidak dijangka berlaku.",
       "badGateway": "Pelayan tidak tersedia buat sementara waktu. Sila cuba lagi.",
       "serviceUnavailable": "Perkhidmatan tidak tersedia buat sementara waktu. Sila cuba sebentar lagi.",

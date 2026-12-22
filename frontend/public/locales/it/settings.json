@@ -57,12 +57,10 @@
   "twoFactorPolicy": {
     "title": "Politica di autenticazione a due fattori",
     "description": "Scegli chi deve usare un'app di autenticazione quando accede con una password locale.",
-    "label": "Requisito",
-    "options": {
-      "off": "Facoltativa per tutti",
-      "admins": "Obbligatoria per gli amministratori",
-      "all": "Obbligatoria per tutti gli account locali"
-    },
+    "requireAdmins": "Richiedi l'autenticazione a due fattori per gli amministratori",
+    "requireAdminsDesc": "Gli amministratori che accedono con una password devono usare un'app di autenticazione.",
+    "requireEveryone": "Richiedi l'autenticazione a due fattori per tutti",
+    "requireEveryoneDesc": "Ogni account che accede con una password deve usare un'app di autenticazione, amministratori compresi.",
     "hint": "Si applica agli accessi con password locale. Gli account con single sign-on seguono la politica del loro provider di identità. Attivare un requisito disconnette subito le sessioni interessate che non hanno completato l'autenticazione a due fattori.",
     "confirm": "Cambiare il requisito di autenticazione a due fattori? Gli utenti interessati potrebbero essere disconnessi subito e invitati a configurare un'app di autenticazione al prossimo accesso.",
     "saved": "Politica di autenticazione a due fattori aggiornata.",

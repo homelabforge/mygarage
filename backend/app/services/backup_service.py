@@ -22,6 +22,8 @@ from app.services import restore_staging
 from app.services.auth_sessions import revoke_all_auth_sessions
 from app.services.auth_settings import (
     AUTH_KEYS,
+    LOCAL_MODE_NO_ADMIN_DETAIL,
+    SSO_OFF_NO_ADMIN_DETAIL,
     AuthSettingsConflictError,
     disable_sso_for_non_sso_mode,
     ensure_local_mode_usable,
@@ -67,6 +69,16 @@ RESTORE_LOCAL_REFUSED_DETAIL = (
     "This backup would switch sign-in to local, but no active admin account has a "
     "password, so nobody could sign in. Nothing was restored."
 )
+RESTORE_SSO_OFF_REFUSED_DETAIL = (
+    "This backup would turn SSO off, but no active admin account has a password, so no "
+    "admin could sign in. Nothing was restored."
+)
+
+#: The restore's own wording for each local-mode refusal; any other is the SSO-mode one.
+_RESTORE_REFUSALS: dict[str, str] = {
+    LOCAL_MODE_NO_ADMIN_DETAIL: RESTORE_LOCAL_REFUSED_DETAIL,
+    SSO_OFF_NO_ADMIN_DETAIL: RESTORE_SSO_OFF_REFUSED_DETAIL,
+}
 
 #: What the restore did with one secret setting from the file.
 type _SecretRestore = Literal["restored", "placeholder", "skipped"]
@@ -516,9 +528,9 @@ class BackupService:
 
         Takes the sign-in settings lock before its first read, so `db` must not be
         inside a transaction. When the file touched a sign-in key and the result
-        would be SSO mode without usable SSO, or a switch to local mode with no
-        active admin who has a password, it rolls back, deletes the safety
-        backup it wrote, and raises.
+        would be SSO mode without usable SSO, or, with no active admin who has a
+        password, a switch to local mode or SSO turned off in it, it rolls back,
+        deletes the safety backup it wrote, and raises.
 
         Raises:
             AuthSettingsConflictError: The restore would leave nobody able to sign in.
@@ -582,6 +594,7 @@ class BackupService:
         skipped_secret_keys: list[str] = []
         touched_sign_in = False
         touched_auth_mode = False
+        touched_sso_switch = False
         touched_policy = False
         old_auth_mode_row = await SettingsService.get(db, "auth_mode")
         old_auth_mode = (
@@ -673,6 +686,7 @@ class BackupService:
                 restored_count += 1
                 touched_sign_in = touched_sign_in or key in AUTH_KEYS
                 touched_auth_mode = touched_auth_mode or key == "auth_mode"
+                touched_sso_switch = touched_sso_switch or key == "oidc_enabled"
                 touched_policy = touched_policy or key == "two_factor_policy"
 
             except Exception as e:
@@ -683,12 +697,11 @@ class BackupService:
         # state still restores a file that leaves those alone (F1-1).
         if touched_sign_in:
             await db.flush()
-            refused_detail = RESTORE_SSO_REFUSED_DETAIL
             try:
                 await ensure_sso_mode_usable(db, {})
-                refused_detail = RESTORE_LOCAL_REFUSED_DETAIL
-                await ensure_local_mode_usable(db, {}, old_mode=old_auth_mode)
+                await ensure_local_mode_usable(db, {}, old_mode=old_auth_mode, old_sso=old_sso)
             except AuthSettingsConflictError as exc:
+                refused_detail = _RESTORE_REFUSALS.get(exc.detail, RESTORE_SSO_REFUSED_DETAIL)
                 await db.rollback()
                 # Nothing changed, so the safety copy is a stray (R12).
                 if safety_path is not None:
@@ -717,7 +730,13 @@ class BackupService:
                 (new_auth_mode_row.value if new_auth_mode_row is not None else None) or "local"
             ).lower()
             auth_mode_changed = new_auth_mode != old_auth_mode
-            if auth_mode_changed and await disable_sso_for_non_sso_mode(db, new_auth_mode):
+            # A file that carries the SSO switch gets it back as it was backed up.
+            # Only a mode-only file turns SSO off, like a mode-only save does (R2-6).
+            if (
+                auth_mode_changed
+                and not touched_sso_switch
+                and await disable_sso_for_non_sso_mode(db, new_auth_mode)
+            ):
                 new_sso["oidc_enabled"] = "false"
             if auth_mode_changed:
                 sessions_revoked += await revoke_all_auth_sessions(db)

@@ -16,17 +16,32 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import Request
 from httpx import AsyncClient, Response
+from pyotp.totp import TOTP
 from sqlalchemy import delete, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_db
+from app.main import app
+from app.models.auth_session import AuthSession
 from app.models.settings import Setting
+from app.models.two_factor import UserTwoFactor, two_factor_secret_name
 from app.models.user import User
+from app.routes import auth as auth_routes
+from app.routes import settings as settings_routes
+from app.services.auth_sessions import create_auth_challenge, create_auth_session
+from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
+from app.utils.datetime_utils import utc_now
+from app.utils.settings_crypto import encrypt
+from tests._users import TEST_PASSWORD_HASH
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -66,6 +81,15 @@ NO_PASSWORD_ADMIN = (
 RESTORE_LOCAL_REFUSED = (
     "This backup would switch sign-in to local, but no active admin account has a "
     "password, so nobody could sign in. Nothing was restored."
+)
+SSO_OFF_NO_ADMIN = (
+    "No active admin account has a password, so turning SSO off would leave no admin "
+    "able to sign in. In Family Management, add an account with a password, activate "
+    "it and make it an admin, then turn SSO off."
+)
+RESTORE_SSO_OFF_REFUSED = (
+    "This backup would turn SSO off, but no active admin account has a password, so no "
+    "admin could sign in. Nothing was restored."
 )
 
 ISSUER = "https://auth.example.com"
@@ -401,6 +425,40 @@ class TestSettingsRestore:
         assert response.status_code == 200, response.text
         assert await stored(test_sessionmaker, "ntfy_topic") == "light"
 
+    async def test_a_restore_that_leaves_sso_mode_keeps_the_backups_sso_switch(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """A local + SSO hybrid comes back as it was backed up, SSO switch and all (R2-6)."""
+        await seed(auth_mode="oidc", **USABLE)
+        name = _backup_file(
+            backup_dir, "mygarage-settings-hybrid.json", {"auth_mode": "local", **USABLE}
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert await stored(test_sessionmaker, "auth_mode") == "local"
+        assert await stored(test_sessionmaker, "oidc_enabled") == "true"
+
+    async def test_a_restore_that_leaves_sso_mode_without_an_sso_switch_turns_sso_off(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """Guard: a file with no SSO switch turns SSO off, like a mode-only save does.
+
+        Mutation: drop the SSO disable from the restore and this goes red.
+        """
+        await seed(auth_mode="oidc", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-mode-only.json",
+            {"auth_mode": "local", "ntfy_topic": "light"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert await stored(test_sessionmaker, "oidc_enabled") == "false"
+
 
 @pytest_asyncio.fixture
 async def sso_only_admins(db_session):
@@ -494,6 +552,83 @@ class TestSwitchingToLocal:
         assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
         assert sorted(p.name for p in backup_dir.iterdir()) == [name]
 
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_a_hybrid_restore_into_local_still_needs_a_password_admin(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        """SSO staying on doesn't relax the rule: entering local still needs a password admin."""
+        await seed(auth_mode="oidc", ntfy_topic="dark", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-hybrid-local.json",
+            {"ntfy_topic": "light", "auth_mode": "local", **USABLE},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == RESTORE_LOCAL_REFUSED
+        assert await stored(test_sessionmaker, "auth_mode") == "oidc"
+        assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
+        assert sorted(p.name for p in backup_dir.iterdir()) == [name]
+
+
+class TestTurningSsoOffInLocalMode:
+    """Local mode with SSO on: an admin who only has SSO needs it to get back in (plan Fable F-3).
+
+    So taking SSO away needs an active admin with a password, on every writer.
+    """
+
+    @pytest.mark.parametrize(("endpoint", "key", "value"), _TAKE_SSO_AWAY)
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_with_no_password_admin_it_is_a_409_and_nothing_changes(
+        self, client, auth_headers, seed, test_sessionmaker, endpoint, key, value
+    ):
+        await seed(auth_mode="local", **USABLE)
+
+        response = await write(client, auth_headers, endpoint, key, value)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == SSO_OFF_NO_ADMIN
+        assert await stored(test_sessionmaker, key) == USABLE[key]
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_the_oidc_put_is_refused_the_same_way(
+        self, client, auth_headers, seed, test_sessionmaker
+    ):
+        await seed(auth_mode="local", oidc_provider_name="Before", **USABLE)
+
+        response = await client.put(
+            "/api/auth/oidc/config/admin",
+            headers=auth_headers,
+            json=admin_payload(provider_name="After", enabled=False),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == SSO_OFF_NO_ADMIN
+        for key, value in USABLE.items():
+            assert await stored(test_sessionmaker, key) == value
+        assert await stored(test_sessionmaker, "oidc_provider_name") == "Before"
+
+    @pytest.mark.usefixtures("sso_only_admins")
+    async def test_a_restore_that_turns_sso_off_is_a_409_and_restores_nothing(
+        self, client, auth_headers, seed, test_sessionmaker, backup_dir
+    ):
+        await seed(auth_mode="local", ntfy_topic="dark", **USABLE)
+        name = _backup_file(
+            backup_dir,
+            "mygarage-settings-sso-off.json",
+            {"ntfy_topic": "light", "oidc_enabled": "false"},
+        )
+
+        response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == RESTORE_SSO_OFF_REFUSED
+        assert await stored(test_sessionmaker, "oidc_enabled") == "true"
+        assert await stored(test_sessionmaker, "ntfy_topic") == "dark"
+        assert sorted(p.name for p in backup_dir.iterdir()) == [name]
+
 
 async def test_a_restore_that_changes_the_sso_client_keeps_the_acting_admin_signed_in(
     client, db_session, test_user, seed, backup_dir
@@ -513,6 +648,42 @@ async def test_a_restore_that_changes_the_sso_client_keeps_the_acting_admin_sign
     assert response.status_code == 200, response.text
     assert (await client.get("/api/auth/me", headers=acting)).status_code == 200
     assert (await client.get("/api/auth/me", headers=other)).status_code == 401
+
+
+async def test_a_restore_that_changes_the_sign_in_mode_signs_everyone_out(
+    client,
+    auth_headers,
+    db_session,
+    test_user,
+    non_admin_user,
+    test_sessionmaker,
+    seed,
+    backup_dir,
+):
+    """Same as the settings routes: a mode change ends every session, local ones too.
+
+    Someone else's session too, so a restore that only signs out the acting
+    admin can't pass.
+    """
+    await seed(auth_mode="local", **USABLE)
+    user = await db_session.get(User, test_user["id"])
+    assert user is not None
+    member = await db_session.get(User, non_admin_user["id"])
+    assert member is not None
+    other = await create_auth_session(db_session, user, auth_method="local")
+    member_session = await create_auth_session(db_session, member, auth_method="local")
+    await db_session.commit()
+    other_id = other.session.id
+    member_session_id = member_session.session.id
+    name = _backup_file(backup_dir, "mygarage-settings-mode.json", {"auth_mode": "oidc", **USABLE})
+
+    response = await client.post(f"/api/backup/restore/{name}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["details"]["auth_mode_changed"] is True
+    async with test_sessionmaker() as fresh:
+        assert await fresh.get(AuthSession, other_id) is None
+        assert await fresh.get(AuthSession, member_session_id) is None
 
 
 class _FrozenClock(datetime):
@@ -736,3 +907,113 @@ class TestTheLockSerialises:
             await db.execute(select(Setting.key).limit(1))
             await lock_auth_settings(db)
             await db.rollback()
+
+
+TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+
+class TestASwitchToLocalAndATwoFactorSignIn:
+    """A switch to local sign-in and a two-factor sign-in finishing at the same time.
+
+    The switch row-locked every admin with a password, then deleted the login
+    challenges. A two-factor sign-in deletes its challenge, then writes its own
+    user row. Run together, PostgreSQL found the cycle and failed one of them
+    with a 500 (Codex R1-H2).
+    """
+
+    async def test_on_postgresql_both_finish(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        seed: Seed,
+        test_engine,
+        test_sessionmaker,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        if test_engine.dialect.name != "postgresql":
+            pytest.skip("SQLite's write lock is database-wide, so the two can't interleave")
+        await seed(auth_mode="oidc", **USABLE)
+        tag = uuid.uuid4().hex[:10]
+        signer = User(
+            username=f"switch2fa_{tag}",
+            email=f"switch2fa_{tag}@example.com",
+            hashed_password=TEST_PASSWORD_HASH,
+            is_active=True,
+            is_admin=True,
+        )
+        db_session.add(signer)
+        await db_session.commit()
+        signer_id = signer.id
+        shared_db = app.dependency_overrides[get_db]
+        try:
+            db_session.add(
+                UserTwoFactor(
+                    user_id=signer_id,
+                    secret_ciphertext=encrypt(two_factor_secret_name(signer_id), TOTP_SECRET),
+                    confirmed_at=utc_now(),
+                )
+            )
+            challenge = await create_auth_challenge(db_session, signer, "totp")
+            await db_session.commit()
+
+            # The sign-in has deleted its challenge and the switch has run its
+            # check; each waits for the other to get there before going on.
+            consumed = asyncio.Event()
+            checked = asyncio.Event()
+            real_consume = auth_routes.consume_auth_challenge
+            real_check = settings_routes._refuse_unusable_sso
+
+            async def consume_then_wait(db: AsyncSession, challenge_id: int) -> bool:
+                used = await real_consume(db, challenge_id)
+                consumed.set()
+                await asyncio.wait_for(checked.wait(), 10)
+                return used
+
+            async def check_then_wait(db: AsyncSession, pending: dict[str, str | None]) -> None:
+                await real_check(db, pending)
+                checked.set()
+                await asyncio.wait_for(consumed.wait(), 10)
+
+            monkeypatch.setattr(auth_routes, "consume_auth_challenge", consume_then_wait)
+            monkeypatch.setattr(settings_routes, "_refuse_unusable_sso", check_then_wait)
+
+            async def own_db_by_header(request: Request) -> AsyncIterator[AsyncSession]:
+                # The switch gets its own connection; the sign-in keeps the test's.
+                session = (
+                    test_sessionmaker()
+                    if request.headers.get("x-own-db")
+                    else contextlib.nullcontext(db_session)
+                )
+                async with session as db:
+                    try:
+                        yield db
+                    except Exception:
+                        await db.rollback()
+                        raise
+
+            app.dependency_overrides[get_db] = own_db_by_header
+            login, switch = await asyncio.wait_for(
+                asyncio.gather(
+                    client.post(
+                        "/api/auth/login/2fa",
+                        json={"code": TOTP(TOTP_SECRET).now()},
+                        headers={"Cookie": f"{LOGIN_CHALLENGE_COOKIE_NAME}={challenge.token}"},
+                    ),
+                    client.put(
+                        "/api/settings/auth_mode",
+                        json={"value": "local"},
+                        headers={**auth_headers, "X-Own-Db": "1"},
+                    ),
+                ),
+                60,
+            )
+        finally:
+            app.dependency_overrides[get_db] = shared_db
+            await db_session.rollback()
+            await db_session.execute(delete(User).where(User.id == signer_id))
+            await db_session.commit()
+
+        assert (login.status_code, switch.status_code) == (200, 200), (login.text, switch.text)
+        assert login.json()["status"] == "authenticated"
+        assert await stored(test_sessionmaker, "auth_mode") == "local"

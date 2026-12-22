@@ -2,8 +2,11 @@
 
 import logging
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import validate_email
+from pydantic_core import PydanticCustomError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import delete, exists, func, select, update
@@ -12,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
 from app.database import get_db, refresh_if_expired
+from app.exceptions import SignedOutError
 from app.models.auth_challenge import AuthChallenge
 from app.models.settings import Setting
 from app.models.user import User
@@ -59,6 +63,11 @@ from app.services.auth_sessions import (
     revoke_auth_sessions_for_user,
     session_absolute_expiry,
 )
+from app.services.auth_settings import (
+    admins_need_a_password,
+    lock_auth_settings,
+    password_admin_filter,
+)
 from app.services.hashed_tokens import issue_csrf_token
 from app.services.settings_service import parse_bool
 from app.services.two_factor import (
@@ -71,11 +80,15 @@ from app.services.two_factor import (
     begin_enrollment,
     confirm_enrollment,
     delete_two_factor,
+    factor_lock,
+    fresh_two_factor_record,
     get_two_factor_policy,
     get_two_factor_record,
     is_two_factor_enabled,
+    lockout_error,
     policy_requires_two_factor,
     regenerate_recovery_codes,
+    register_step_up_failure,
     remaining_recovery_codes,
     verify_second_factor,
 )
@@ -99,6 +112,18 @@ limiter = Limiter(key_func=get_remote_address)
 
 _LAST_ADMIN_UPDATE = "Cannot disable or demote the last active admin"
 _LAST_ADMIN_DELETE = "Cannot delete the last active admin"
+_LAST_PASSWORD_ADMIN_UPDATE = (
+    "Cannot disable or demote the last active admin with a password while SSO is off "
+    "or not set up: no other admin could sign in"
+)
+_LAST_PASSWORD_ADMIN_DELETE = (
+    "Cannot delete the last active admin with a password while SSO is off or not set up: "
+    "no other admin could sign in"
+)
+
+#: The 401's code when a step-up miss locked the factor and signed this browser
+#: out, and the audit row's reason for that sign-out. The login page says why from it.
+STEP_UP_LOCKOUT_CODE = "step_up_lockout"
 
 
 def _login_error(detail: str, status_code: int = status.HTTP_401_UNAUTHORIZED) -> HTTPException:
@@ -128,11 +153,7 @@ def _factor_error(
     if isinstance(exc, InvalidTwoFactorCode):
         return _login_error("Invalid authentication code", invalid_code_status)
     if isinstance(exc, TwoFactorLocked):
-        return HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        )
+        return lockout_error(exc)
     if isinstance(exc, TwoFactorUnavailable):
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -191,18 +212,120 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
+def _is_new_email(submitted: str, stored: str) -> bool:
+    """Tell whether a submitted email really differs from the stored one.
+
+    EmailStr lowercases the domain, so a stored "...@EXAMPLE.com" comes back
+    as "...@example.com" on every save. Compare it the same way. An IdP
+    address like admin@localhost doesn't validate, so that one compares raw.
+    """
+    try:
+        normalised = validate_email(stored)[1]
+    except PydanticCustomError:
+        normalised = stored
+    return submitted != normalised
+
+
+def _no_local_password_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="This account signs in through SSO and has no local password",
+    )
+
+
+def _wrong_password_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Current password is incorrect",
+    )
+
+
+def _lockout_sign_out_error(request: Request, lock: TwoFactorLocked) -> SignedOutError:
+    """The 401 for the step-up miss that locked the factor and signed this browser out.
+
+    A 429 left the page looking signed in until its next click. The session is
+    gone, so 401 is the truth, and it sends the page to sign in now with the code
+    saying why. It keeps the lock's sentence and Retry-After, and drops the cookie.
+    """
+    locked = lockout_error(lock)
+    cleared = Response()
+    clear_session_cookie(cleared, request)
+    return SignedOutError(
+        str(locked.detail),
+        STEP_UP_LOCKOUT_CODE,
+        {**(locked.headers or {}), "set-cookie": cleared.headers["set-cookie"]},
+    )
+
+
 def _check_local_password(user: User, password: str | None) -> None:
     """Require the account's current password for an account-security change."""
     if user.hashed_password is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This account signs in through SSO and has no local password",
-        )
+        raise _no_local_password_error()
     if not password or not verify_password(password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
-        )
+        raise _wrong_password_error()
+
+
+async def _check_step_up_password(
+    db: AsyncSession, request: Request, user: User, password: str | None
+) -> None:
+    """Check a step-up password, counting a miss against a confirmed factor's lockout.
+
+    Without a factor it's the plain password check. With one, the lock is read
+    first, and a locked factor answers 429 without looking at the password. A
+    missing password is a plain 400 and isn't counted. A wrong one is counted,
+    and a miss that leaves the factor locked signs out the session that made it,
+    in the same commit as the count, and answers 401 so the page goes to sign in
+    straight away. A right one reads the lock again. It commits the session on a
+    miss, so call it before the route writes anything.
+    """
+    if user.hashed_password is None:
+        raise _no_local_password_error()
+    record = await fresh_two_factor_record(db, user.id)
+    if record is None or not is_two_factor_enabled(record):
+        _check_local_password(user, password)
+        return
+    if (lock := factor_lock(record, utc_now())) is not None:
+        # Already locked: don't even look at the password, so nothing is learned or counted.
+        raise _factor_error(lock)
+    if not password:
+        # Nothing was guessed, so there's nothing to count.
+        raise _wrong_password_error()
+    if verify_password(password, user.hashed_password):
+        # The first read and the hash check aren't atomic with anyone else's count,
+        # so look again. A factor reset in the meantime reads as None: no lock.
+        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
+            raise _factor_error(lock)
+        return
+    await register_step_up_failure(db, record)
+    # Read the lock in the count's own transaction, so the count, the lock it may
+    # arm and the sign-out land in one commit or not at all. A reset reads as None.
+    lock = factor_lock(await fresh_two_factor_record(db, user.id), utc_now())
+    session = getattr(request.state, "auth_session", None)
+    if lock is not None and session is not None:
+        # Otherwise a stolen session could keep re-arming the lock on the owner.
+        await revoke_auth_session(db, session.id)
+    # The count has to survive the request's rollback.
+    await db.commit()
+    if lock is None:
+        raise _wrong_password_error()
+    if session is None:
+        raise _factor_error(lock)
+    await _audit(db, request, user, "session_revoked", details={"reason": STEP_UP_LOCKOUT_CODE})
+    raise _lockout_sign_out_error(request, lock)
+
+
+async def _action_factor_error(db: AsyncSession, user: User, exc: TwoFactorError) -> HTTPException:
+    """Keep a signed-in action's code miss counted, and build its answer.
+
+    The miss that arms the lock answers with it, as on the sign-in code step.
+    A wrong code is still a 400, so it doesn't sign the browser out.
+    """
+    if isinstance(exc, InvalidTwoFactorCode):
+        # The failure counter must survive the request's rollback.
+        await db.commit()
+        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
+            exc = lock
+    return _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST)
 
 
 async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) -> FactorMethod:
@@ -215,10 +338,7 @@ async def _verify_action_factor(db: AsyncSession, user: User, code: str | None) 
     try:
         return await verify_second_factor(db, user, code)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            # The failure counter must survive the request's rollback.
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, user, exc) from exc
 
 
 async def _finish_login(
@@ -285,14 +405,28 @@ async def _record_challenge_failure(
     challenge: AuthChallenge,
     exc: TwoFactorError,
 ) -> HTTPException:
-    """Persist failure state and build the error raised to the caller."""
+    """Persist failure state and build the error raised to the caller.
+
+    The miss that arms a confirmed factor's lock answers with the lock, the way
+    a step-up does, so the fifth wrong code says how long to wait. A miss that
+    uses up the challenge otherwise says to sign in again.
+    """
     if isinstance(exc, InvalidTwoFactorCode):
-        if await record_challenge_failure(db, challenge.id) >= 5:
+        used_up = await record_challenge_failure(db, challenge.id) >= 5
+        if used_up:
             await consume_auth_challenge(db, challenge.id)
             clear_login_challenge_cookie(response, request)
+        # Read the lock in the count's own transaction. Only a confirmed factor's
+        # lock is worth waiting out: signing in again restarts a pending one's
+        # enrollment with its count cleared.
+        lock = factor_lock(await fresh_two_factor_record(db, challenge.user_id), utc_now())
         # Factor counters and the challenge counter must outlive this failed
         # request (get_db rolls back on an exception).
         await db.commit()
+        if lock is not None:
+            exc = lock
+        elif used_up:
+            return _with_response_headers(_login_error("Sign in again"), response)
     return _with_response_headers(_factor_error(exc), response)
 
 
@@ -306,21 +440,30 @@ async def _required_login_step(db: AsyncSession, user: User) -> str | None:
     return None
 
 
-async def _locked_active_admin_count(db: AsyncSession) -> int:
-    """Count the active admins, row-locking them on PostgreSQL.
+class _AdminCounts(NamedTuple):
+    """What the guard's locked pre-read found."""
 
-    The last-admin guard's one pre-read. PostgreSQL rejects `count(*) ... FOR
-    UPDATE`, so it selects the ids and counts them here. SQLite drops the
-    FOR UPDATE; the guard's flush and re-count cover it there. The rows lock
-    in id order, so two guards queue on them instead of deadlocking.
+    active: int
+    with_password: int
+
+
+async def _locked_admin_counts(db: AsyncSession) -> _AdminCounts:
+    """Count the active admins and those with a password, under the sign-in settings lock.
+
+    The last-admin guard's one pre-read, for both halves. The route took
+    `lock_auth_settings` first, so no other guard or sign-in settings save
+    lands until it commits. No row locks: on PostgreSQL they made every
+    admin's sign-in wait out the guard, and could deadlock with one.
     """
     result = await db.execute(
-        select(User.id)
-        .where(User.is_admin.is_(True), User.is_active.is_(True))
-        .order_by(User.id)
-        .with_for_update()
+        select(User.id, password_admin_filter()).where(
+            User.is_admin.is_(True), User.is_active.is_(True)
+        )
     )
-    return len(result.all())
+    rows = result.all()
+    return _AdminCounts(
+        active=len(rows), with_password=sum(1 for _, has_password in rows if has_password)
+    )
 
 
 async def _active_admin_count(db: AsyncSession) -> int:
@@ -336,12 +479,55 @@ async def _active_admin_count(db: AsyncSession) -> int:
     return result.scalar_one()
 
 
+async def _password_admin_count(db: AsyncSession) -> int:
+    """Count the active admins with a password with a plain count, for the re-count."""
+    result = await db.execute(select(func.count(User.id)).where(password_admin_filter()))
+    return result.scalar_one()
+
+
+async def _password_guard_pre_read(
+    db: AsyncSession, target: User, password_admins: int, detail: str
+) -> None:
+    """The password half's refusal, judged on the locked pre-read.
+
+    In local mode with SSO off or not set up an SSO-only admin can't sign in,
+    so the last active admin with a password has to stay. `password_admins` is
+    counted in every mode for the re-count, the backstop for a settings writer
+    that skips the guard's lock and turns SSO off before the flush.
+    """
+    if (
+        await admins_need_a_password(db)
+        and target.is_admin
+        and target.is_active
+        and target.hashed_password is not None
+        and password_admins <= 1
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
+async def _password_guard_recount(db: AsyncSession, password_admins: int, detail: str) -> None:
+    """The password half's re-count, once the write is flushed.
+
+    It reads the sign-in settings again too. Every writer of those takes the
+    guard's lock, so this is a backstop for one that doesn't. No password admin
+    at the pre-read is the recovery path, left alone as the plain guard leaves
+    it; that count was read under the lock, so no save can turn SSO off behind it.
+    """
+    if password_admins < 1:
+        return
+    await db.flush()
+    if await admins_need_a_password(db) and await _password_admin_count(db) == 0:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
 async def _locked_target(db: AsyncSession, user_id: int) -> User:
     """Re-read the guard's target after the pre-read, row-locked on PostgreSQL.
 
     The route's first read can be stale: a disabled admin might have been
-    enabled since. PostgreSQL holds this lock to commit, so the flags can't
-    move again; on SQLite the re-count after the flush covers it.
+    enabled since. PostgreSQL holds this row lock to commit, so the flags can't
+    move again and a vehicle transfer to a user being deleted waits. SQLite's
+    write lock is already held, so nothing moves there either.
     """
     result = await db.execute(
         select(User)
@@ -472,7 +658,9 @@ async def login(
 
 
 @router.post("/login/2fa", response_model=LoginAuthenticated)
-@limiter.limit(settings.rate_limit_auth)
+# Its own limit, above the lock: at the auth limit, a sign-in a moment earlier
+# used one of the five, and the per-client 429 beat the fifth miss to the lock.
+@limiter.limit(settings.rate_limit_login_code)
 async def complete_two_factor_login(
     request: Request,
     response: Response,
@@ -699,6 +887,10 @@ async def setup_two_factor(
 ) -> TwoFactorSetupResponse:
     """Start an authenticator-app enrollment after re-entering the password."""
     _no_store(response)
+    # A confirmed factor gets its 409 before the password is looked at, or
+    # setup becomes a free password oracle for whoever holds the session.
+    if is_two_factor_enabled(await fresh_two_factor_record(db, current_user.id)):
+        raise _factor_error(TwoFactorAlreadyEnabled())
     _check_local_password(current_user, payload.current_password)
     try:
         started = await begin_enrollment(db, current_user)
@@ -759,7 +951,7 @@ async def disable_two_factor(
 ) -> None:
     """Remove the factor after password and current-code verification."""
     _no_store(response)
-    _check_local_password(current_user, payload.current_password)
+    await _check_step_up_password(db, request, current_user, payload.current_password)
     if policy_requires_two_factor(current_user, await get_two_factor_policy(db)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -769,9 +961,7 @@ async def disable_two_factor(
         method = await verify_second_factor(db, current_user, payload.code)
         await delete_two_factor(db, current_user.id)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, current_user, exc) from exc
 
     session = _current_auth_session(request)
     session.two_factor_verified = False
@@ -805,13 +995,11 @@ async def replace_recovery_codes(
 ) -> RecoveryCodesResponse:
     """Replace recovery codes after password and current-factor verification."""
     _no_store(response)
-    _check_local_password(current_user, payload.current_password)
+    await _check_step_up_password(db, request, current_user, payload.current_password)
     try:
         codes, method = await regenerate_recovery_codes(db, current_user, payload.code)
     except TwoFactorError as exc:
-        if isinstance(exc, InvalidTwoFactorCode):
-            await db.commit()
-        raise _factor_error(exc, invalid_code_status=status.HTTP_400_BAD_REQUEST) from exc
+        raise await _action_factor_error(db, current_user, exc) from exc
     await db.commit()
     await _audit(
         db,
@@ -880,7 +1068,11 @@ async def update_current_user(
     changes = user_update.model_dump(exclude_unset=True)
     supplied_password = changes.pop("current_password", None)
     supplied_code = changes.pop("two_factor_code", None)
-    email_changing = "email" in changes and changes.get("email") != current_user.email
+    email_changing = "email" in changes and _is_new_email(changes["email"], current_user.email)
+    if "email" in changes and not email_changing:
+        # Same address, so keep the stored spelling. Writing the normalised one
+        # could collide with a user who holds that exact spelling.
+        changes.pop("email")
     factor_method: FactorMethod | None = None
     other_revoked = 0
     if email_changing:
@@ -894,7 +1086,7 @@ async def update_current_user(
                 detail="Email already registered",
             )
     if email_changing and is_two_factor_enabled(await get_two_factor_record(db, current_user.id)):
-        _check_local_password(current_user, supplied_password)
+        await _check_step_up_password(db, request, current_user, supplied_password)
         factor_method = await _verify_action_factor(db, current_user, supplied_code)
     if email_changing:
         # The current browser stays signed in; every other session must prove
@@ -1003,12 +1195,7 @@ async def update_password(
             detail="This account signs in through SSO and has no password to change",
         )
 
-    # Verify current password
-    if not verify_password(password_update.current_password, current_user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
-        )
+    await _check_step_up_password(db, request, current_user, password_update.current_password)
 
     factor_method: FactorMethod | None = None
     if is_two_factor_enabled(await get_two_factor_record(db, current_user.id)):
@@ -1247,7 +1434,10 @@ async def update_user(
 ):
     """Update a user (admin only).
 
-    Cannot disable or demote the last active admin.
+    Cannot disable or demote the last active admin. In local sign-in with SSO off
+    or missing its issuer URL or client ID, cannot disable or demote the last
+    active admin with a password either, since no other admin could sign in.
+    Both are a 400.
     """
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -1264,7 +1454,11 @@ async def update_user(
     changes = user_update.model_dump(exclude_unset=True)
     requested_fields = sorted(changes)
     is_self = current_user is not None and user.id == current_user.id
-    email_changing = "email" in changes and changes["email"] != user.email
+    email_changing = "email" in changes and _is_new_email(changes["email"], user.email)
+    if "email" in changes and not email_changing:
+        # Same address, so keep the stored spelling. The audit still lists the
+        # field through requested_fields.
+        changes.pop("email")
     if is_self and email_changing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1286,13 +1480,18 @@ async def update_user(
     # it might have been enabled since, so it's judged from the re-read. The
     # dialog re-sends true on an untouched save, so only an actual false counts.
     active_admins = 0
+    password_admins = 0
     if changes.get("is_active") is False or changes.get("is_admin") is False:
-        active_admins = await _locked_active_admin_count(db)
+        # The sign-in settings saves take this lock too, so SSO can't go off
+        # mid-guard. Only reads so far, so SQLite's BEGIN IMMEDIATE fits here.
+        await lock_auth_settings(db)
+        active_admins, password_admins = await _locked_admin_counts(db)
         # On PostgreSQL a target enabled between the two reads isn't in the
         # locked count, so this can 400 it. That fails closed; a retry works.
         user = await _locked_target(db, user_id)
         if user.is_admin and user.is_active and active_admins <= 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
+        await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)
@@ -1310,14 +1509,14 @@ async def update_user(
     user.updated_at = utc_now()
 
     if active_admins >= 1:
-        # The flush takes SQLite's write lock (PostgreSQL has its row locks),
-        # so this count is current. Admins at the pre-read and none now means
-        # this write took the last one. None at the pre-read is the recovery
-        # path, and it's left alone.
+        # A backstop for a writer that skips the lock: admins at the pre-read
+        # and none now means this write took the last one. None at the pre-read
+        # is the recovery path, and it's left alone.
         await db.flush()
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
+    await _password_guard_recount(db, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
 
     revoked_sessions = 0
     if email_changing or user.is_active != was_active or user.is_admin != was_admin:
@@ -1361,7 +1560,9 @@ async def delete_user(
 ):
     """Delete a user (admin only).
 
-    Cannot delete yourself or the last active admin.
+    Cannot delete yourself or the last active admin. In local sign-in with SSO off
+    or missing its issuer URL or client ID, cannot delete the last active admin
+    with a password either, since no other admin could sign in. Each is a 400.
     """
     # None means auth is off, so there's no caller to compare against.
     if current_user is not None and user_id == current_user.id:
@@ -1373,12 +1574,14 @@ async def delete_user(
     # Same guard as update_user, and every delete takes it: a target that reads
     # as a disabled admin or a plain user might have been enabled or promoted
     # since. The locked re-read is also the 404. A disabled admin can still go.
-    active_admins = await _locked_active_admin_count(db)
+    await lock_auth_settings(db)
+    active_admins, password_admins = await _locked_admin_counts(db)
     # Same PostgreSQL race as update_user: a target enabled since the count can
     # 400 here. Fail closed, and a retry works.
     user = await _locked_target(db, user_id)
     if user.is_admin and user.is_active and active_admins <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
+    await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
 
     # FK hygiene: shares GRANTED by this user (shared_by) and transfer-history
     # rows naming this user carry NOT NULL FKs with no ON DELETE action, so an
@@ -1398,14 +1601,11 @@ async def delete_user(
         Vehicle.user_id == user_id
     )
     # Their vehicles' locks, so an attachment upload can't land between the
-    # purge below and the cascade. Right here: any earlier and the last-admin
-    # race turns into "database is locked", any later and SQLite refuses it.
-    # Then read again under them: a transfer can commit in between, and one
-    # that moved away keeps its files. One that moved in is covered too:
-    # SQLite's lock is database-wide, and on PostgreSQL the user row lock
-    # above holds the transfer's FK check back.
+    # purge below and the cascade. SQLite's write lock is already ours, so only
+    # PostgreSQL takes anything here. There a transfer away can commit before
+    # the locks, hence the second read, and the user row lock holds one in back.
     owned = (await db.execute(owned_query)).all()
-    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned])
+    await vehicle_lock.lock_vehicles_for_write(db, [v.vin for v in owned], write_lock_held=True)
     owned = (await db.execute(owned_query)).all()
 
     await db.execute(delete(VehicleShare).where(VehicleShare.shared_by == user_id))
@@ -1452,6 +1652,7 @@ async def delete_user(
         if await _active_admin_count(db) == 0:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
+    await _password_guard_recount(db, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
 
     await db.commit()
 

@@ -20,25 +20,30 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Admins can require local two-factor authentication for administrators or for all local password accounts. The default is optional, and OIDC sign-ins continue under the identity provider's policy.
 - A password or email change on an account with two-factor authentication asks for a current TOTP or recovery code. Account security, available to every signed-in person, can also sign out every other browser session and change their own password.
 - Linking an SSO identity to an account with a confirmed factor asks for a TOTP or recovery code and signs out that account's other sessions.
+- The sign-in code step has its own rate limit, `MYGARAGE_RATE_LIMIT_LOGIN_CODE` (default 10 a minute), kept above the five wrong codes that lock two-factor for 15 minutes.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
 - Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 90 days at most by default, while SSO sessions are capped at 7 days. They survive restarts and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, an SSO provider change, or a full backup restore.
 - Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
 - CSRF tokens now belong to the session that issued them, and logout requires the token. Admin enforcement changes immediately revoke local sessions that have not completed two-factor authentication.
-- Saving a sign-in mode other than SSO turns SSO off in the same save, and changing SSO's issuer or client ID signs out existing SSO sessions.
+- Saving a sign-in mode other than SSO turns SSO off in the same save, and changing SSO's issuer or client ID signs out existing SSO sessions. A settings restore that changes the sign-in mode keeps the backup's SSO switch when the backup has one.
 - Setting your own email or password from the admin user editor is disabled; Account security asks for the current factor when one is enrolled. Admins still change other users' email and passwords, and an email change signs that user out.
 - Saving a profile preference is no longer throttled as a password check.
-- Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable.
-- Switching sign-in to local is refused while no active admin has a password, since nobody could sign in afterwards. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
+- Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
+- Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
 - A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.
 - Logging out of an already revoked session returns 401, so the browser clears its offline copy instead of stopping at a CSRF error.
 - The break-glass two-factor reset tool deletes session-bound CSRF rows explicitly on SQLite.
-- PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker described in the restore instructions.
-- The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`) log a startup warning when still set.
+- PostgreSQL full backups leave browser auth state out of the dump, so a manual `pg_restore` cannot bring sessions back. Restoring an older dump also needs the post-restore marker, described in the restore instructions and in Settings > Backup.
+- The removed JWT environment variables (`MYGARAGE_SECRET_KEY`, `MYGARAGE_ACCESS_TOKEN_EXPIRE_MINUTES`, `MYGARAGE_JWT_COOKIE_SAMESITE`, `MYGARAGE_ALGORITHM`, `MYGARAGE_JWT_COOKIE_NAME`, `MYGARAGE_JWT_COOKIE_HTTPONLY`) log a startup warning when still set.
+- On a two-factor account, a wrong current password counts toward the two-factor lockout when changing the email or password, regenerating recovery codes or turning two-factor off, and a miss that leaves the factor locked signs that browser out. A missing password isn't counted.
+- Saving a user whose stored email has an uppercase domain no longer counts as an email change.
+- A request that runs into a database deadlock or gives up waiting on a lock returns 503 to try again instead of a server error.
+- Going over a rate limit, on sign-in or an export, now says to wait and try again instead of "An error occurred."
 
 ## [3.12.1] - 2026-12-15
 

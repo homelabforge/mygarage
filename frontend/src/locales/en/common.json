@@ -70,6 +70,12 @@
       "expired": "This sign-in took too long or was already used. Please try again.",
       "failed": "Single sign-on didn't work. Please try again, or ask an administrator to check the SSO settings.",
       "rate_limited": "Too many sign-in attempts. Wait a minute, then try again."
+    },
+    "signedOut": {
+      "stepUpLockout": "Too many failed attempts, so you were signed out. Try again later.",
+      "stepUpLockoutRetry": "Too many failed attempts, so you were signed out. Try again in {{count}} minutes.",
+      "stepUpLockoutRetry_one": "Too many failed attempts, so you were signed out. Try again in {{count}} minute.",
+      "stepUpLockoutRetry_other": "Too many failed attempts, so you were signed out. Try again in {{count}} minutes."
     }
   },
   "oidc": {
@@ -710,6 +716,7 @@
       "notFound": "The requested resource was not found.",
       "conflict": "This action conflicts with existing data.",
       "unprocessable": "The submitted data could not be processed.",
+      "tooManyRequests": "Too many requests. Please wait and try again.",
       "serverError": "An unexpected server error occurred.",
       "badGateway": "Server is temporarily unavailable. Please try again.",
       "serviceUnavailable": "Service temporarily unavailable. Please try again shortly.",

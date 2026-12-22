@@ -3,8 +3,10 @@
  * nested drawers over it. Esc closes only the top one, and the delete token
  * never carries over from one user to the next.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
 import { render, screen, fireEvent, waitFor } from '../../../__tests__/test-utils'
+import { SECRETS_STATUS_QUERY_KEY } from '@/hooks/queries/useSecretsStatus'
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/services/api', () => ({ default: { get, put: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
@@ -130,5 +132,21 @@ describe('FamilyManagementModal on Drawer', () => {
     expect(document.body.textContent).toContain('modal.email: carol@example.com')
     expect(second.input).toHaveValue('')
     expect(second.button).toBeDisabled()
+  })
+})
+
+describe('FamilyManagementModal delete', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // The deleted account may be one the secrets warning names.
+  it('a completed delete refreshes the secrets warning', async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+    await renderFamily()
+    const { input, button } = await openDelete(0)
+    fireEvent.change(input, { target: { value: 'DELETE' } })
+    fireEvent.click(button)
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: SECRETS_STATUS_QUERY_KEY }))
   })
 })
