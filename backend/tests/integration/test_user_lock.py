@@ -70,14 +70,15 @@ async def test_lock_user_row_blocks_writers_but_not_key_share(
                 .where(User.id == target.id)
                 .with_for_update(read=True, key_share=True)
             )
-        # FOR UPDATE, then FOR NO KEY UPDATE: a delete's lock and a sign-in's.
-        for key_share in (False, True):
+        # FOR UPDATE and FOR NO KEY UPDATE are a delete's lock and a sign-in's.
+        # FOR SHARE is the one a FOR SHARE holder would let through.
+        for read, key_share in ((False, False), (False, True), (True, False)):
             async with impatient() as s:
                 with pytest.raises(DBAPIError) as caught:
                     await s.execute(
                         select(User.id)
                         .where(User.id == target.id)
-                        .with_for_update(key_share=key_share)
+                        .with_for_update(read=read, key_share=key_share)
                     )
                 assert gave_up_waiting(caught.value)
 
@@ -126,12 +127,16 @@ async def test_lock_every_user_row_blocks_a_sign_in_but_not_key_share(
                     .where(User.id == user_id)
                     .with_for_update(read=True, key_share=True)
                 )
-            async with impatient() as s:
-                with pytest.raises(DBAPIError) as caught:
-                    await s.execute(
-                        select(User.id).where(User.id == user_id).with_for_update(key_share=True)
-                    )
-                assert gave_up_waiting(caught.value)
+            # A sign-in's NO KEY UPDATE, then FOR SHARE, which a FOR SHARE holder lets through.
+            for read in (False, True):
+                async with impatient() as s:
+                    with pytest.raises(DBAPIError) as caught:
+                        await s.execute(
+                            select(User.id)
+                            .where(User.id == user_id)
+                            .with_for_update(read=read, key_share=not read)
+                        )
+                    assert gave_up_waiting(caught.value)
 
 
 async def test_reread_actor_sees_what_changed(
@@ -208,7 +213,7 @@ async def test_take_sqlite_write_lock_holds_the_write_lock(
                 other.execute("BEGIN IMMEDIATE")
         finally:
             other.close()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="take_sqlite_write_lock must open"):
             await take_sqlite_write_lock(s)
         await s.rollback()
 

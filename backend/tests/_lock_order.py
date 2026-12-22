@@ -28,7 +28,7 @@ from sqlalchemy.engine import Result
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState
 from sqlalchemy.sql.util import find_tables
-from sqlalchemy.util import await_only
+from sqlalchemy.util import await_
 
 from app.config import settings
 from app.database import get_db
@@ -38,6 +38,7 @@ from app.models.auth_session import AuthSession
 from app.models.csrf_token import CSRFToken
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor, two_factor_secret_name
 from app.models.user import User
+from app.models.vehicle_share import VehicleShare
 from app.models.vehicle_transfer import VehicleTransfer
 from app.services.auth_sessions import (
     AUTH_CHALLENGE_TTL,
@@ -286,7 +287,7 @@ def after_statement(
             return None
         fired = True
         result = state.invoke_statement()
-        await_only(hook())
+        await_(hook())
         return result
 
     event.listen(session.sync_session, "do_orm_execute", listener)
@@ -434,7 +435,7 @@ class LockUsers:
     async def cleanup(self) -> None:
         """Delete the accounts; the FK cascade takes their auth rows and vehicles.
 
-        Transfers and audit rows don't cascade, so they go first.
+        Transfers, shares they made and audit rows don't cascade, so they go first.
         """
         if not self._ids:
             return
@@ -450,6 +451,8 @@ class LockUsers:
                 )
             )
         )
+        # shared_by has no ondelete, and the vehicle and recipient can be someone else's.
+        await db.execute(delete(VehicleShare).where(VehicleShare.shared_by.in_(ids)))
         await db.execute(
             delete(AuditLog).where(
                 or_(AuditLog.user_id.in_(ids), AuditLog.resource_id.in_([str(i) for i in ids]))
