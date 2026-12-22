@@ -4,7 +4,8 @@ A sign-in or self-service change holds its user's row before it writes that
 user's auth rows, so an admin change that writes them takes the row first too.
 The delete revokes the sessions itself, before the user goes, so it takes them
 in housekeeping's order instead of whatever order the cascade picks. Row locks
-only exist on PostgreSQL, so these skip on SQLite.
+only exist on PostgreSQL, so those pairs skip on SQLite. There the fence before
+the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
 from collections.abc import Callable, Coroutine
@@ -15,6 +16,8 @@ from httpx import AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.models.user import User
+from app.routes import auth as auth_routes
 from app.services.auth_sessions import purge_expired_auth_state
 from tests._lock_order import (
     NKU,
@@ -24,6 +27,7 @@ from tests._lock_order import (
     landed,
     party_sessions,
     waits_on_users,
+    wrap_after,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -123,3 +127,48 @@ async def test_purge_vs_delete_user(
     )
     landed(purged)
     assert landed(deleted).status_code == 204
+
+
+@pytest.mark.parametrize("case", list(_CHANGES))
+async def test_sqlite_delete_vs_admin_change(
+    sqlite_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    # On main the change reads the target before the delete commits, then
+    # waits at its first write and gives up, or writes to a row that's gone.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make(session=False)
+    if case == "reset_two_factor":
+        await lock_users.factor(target.id, confirmed=True, recovery_codes=True)
+    send, _ = _CHANGES[case]
+    # The guard parks holding the write lock it took in lock_auth_settings.
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+    fence = auth_routes.take_sqlite_write_lock
+
+    async def mark_then_fence(db: AsyncSession) -> None:
+        # The guard never calls the fence, so only the change can set the mark.
+        await crossing.mark()
+        await fence(db)
+
+    monkeypatch.setattr(auth_routes, "take_sqlite_write_lock", mark_then_fence)
+
+    async with party_sessions(test_sessionmaker):
+        deleted, change = await crossing.run(
+            client.delete(f"/api/auth/users/{target.id}", headers=admin.headers),
+            lambda: send(client, target.id, admin.headers),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(deleted).status_code == 204
+    response = landed(change)
+    # The fence waited out the delete, so the locked re-read finds nobody.
+    # Status first: a 204 has no body to read.
+    assert response.status_code == 404, response.text
+    assert response.json() == {"detail": "User not found"}
+    async with test_sessionmaker() as s:
+        assert await s.get(User, target.id) is None
