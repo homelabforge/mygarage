@@ -38,6 +38,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.sqlite_lock import sqlite_begin_immediate
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
@@ -85,28 +86,6 @@ def is_lock_contention(exc: DBAPIError) -> bool:
         return (sqlite_code & 0xFF) in _SQLITE_CONTENTION_CODES
     message = str(orig).lower()
     return any(fragment in message for fragment in _SQLITE_CONTENTION_MESSAGES)
-
-
-async def sqlite_begin_immediate(db: AsyncSession, contract: str) -> None:
-    """`BEGIN IMMEDIATE` on the session's connection, or a RuntimeError if the call is misplaced.
-
-    Shared by the vehicle lock and the sign-in settings lock. A driver
-    connection already inside a transaction means the caller broke its lock's
-    contract, so that raises `contract` instead of letting the driver's "cannot
-    start a transaction within a transaction" surface as a 503. Contention is
-    left to the caller, which knows what sentence to show.
-
-    Raises:
-        RuntimeError: The connection is already in a transaction, or has no
-            driver connection at all.
-    """
-    raw = await (await db.connection()).get_raw_connection()
-    driver = raw.driver_connection
-    if driver is None:
-        raise RuntimeError("SQLite lock: the pooled connection has no driver connection")
-    if driver.in_transaction:
-        raise RuntimeError(contract)
-    await db.execute(text("BEGIN IMMEDIATE"))
 
 
 async def _require_sqlite_transaction(db: AsyncSession) -> None:

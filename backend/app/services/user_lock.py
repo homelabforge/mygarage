@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services.vehicle_lock import sqlite_begin_immediate
+from app.services.sqlite_lock import sqlite_begin_immediate
 
 WRITE_FENCE_CONTRACT: Final = (
     "take_sqlite_write_lock must open its transaction: call it once, before any "

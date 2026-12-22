@@ -29,7 +29,8 @@ from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth_sessions import revoke_sso_auth_state
 from app.services.settings_service import SettingsService, parse_bool
-from app.services.vehicle_lock import is_lock_contention, sqlite_begin_immediate
+from app.services.sqlite_lock import sqlite_begin_immediate
+from app.services.vehicle_lock import is_lock_contention
 from app.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
