@@ -15,12 +15,13 @@ audited, and any SSO sign-in that already works cancels it.
 
 import datetime as dt
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError
@@ -32,12 +33,15 @@ from app.services.oidc import (
     create_pending_link_token,
     validate_and_consume_pending_link,
 )
+from app.services.oidc.users import _consume_armed_relink
+from app.services.user_emails import email_holders
 from app.utils.datetime_utils import utc_now
 from tests.integration._oidc_refusals import (
     CODES,
     DISABLED,
     EMAIL_LINKED_ELSEWHERE,
     EMAIL_NO_PASSWORD,
+    EMAIL_SHARED,
     NO_ACCOUNT,
     USERNAME_LINKED_ELSEWHERE,
     USERNAME_NO_PASSWORD,
@@ -137,13 +141,15 @@ def _claims(
     }
 
 
-async def _login(db_session: AsyncSession, claims: dict[str, Any]) -> object:
+async def _login(
+    db_session: AsyncSession, claims: dict[str, Any], config: dict[str, str] | None = None
+) -> object:
     """Run the SSO resolution and hand back what came out: a user, a refusal or a pending link.
 
     Anything else raised is a bug, so it escapes and the test errors on it.
     """
     try:
-        return await create_or_update_user_from_oidc(db_session, claims, None, {})
+        return await create_or_update_user_from_oidc(db_session, claims, None, config or {})
     except (OIDCLoginRefusedError, PendingLinkRequiredError) as exc:
         return exc
 
@@ -698,3 +704,567 @@ async def test_an_unknown_link_token_is_not_logged(
     assert user is None and error is not None
     assert "not found or expired" in caplog.text
     assert "Zq7xxxx" not in caplog.text
+
+
+# 12. The email claim is matched and stored with its domain lowercased. Accounts saved
+# before that can hold the same address in another domain case.
+async def _user_count(db_session: AsyncSession) -> int:
+    """How many accounts there are, so a test can tell nothing was created."""
+    return (await db_session.execute(select(func.count(User.id)))).scalar_one()
+
+
+async def test_email_match_ignores_the_domains_case(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """A claim that only differs in the domain's case still finds the account."""
+    account = await _account(db_session, made_users)  # stored with a lowercase domain
+    local, domain = account.email.rsplit("@", 1)
+    claims = _claims(email=f"{local}@{domain.upper()}")
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == account.username
+    # the pending link stores the claims as the IdP sent them
+    assert outcome.claims["email"] == f"{local}@{domain.upper()}"
+
+
+async def test_email_match_still_minds_the_local_parts_case(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """Another case before the @ is another address, so it gets its own account."""
+    account = await _account(db_session, made_users)
+    local, domain = account.email.rsplit("@", 1)
+    assert local.swapcase() != local  # the fixture's local part has letters
+    claims = _claims(email=f"{local.swapcase()}@{domain}")
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, User), f"got {outcome!r}"
+    made_users.append(outcome.id)
+    assert outcome.id != account.id
+    assert outcome.email == f"{local.swapcase()}@{domain}"
+
+
+async def test_auto_created_account_stores_the_normalized_email(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """A new account keeps the local part as sent and lowercases the domain."""
+    claims = _claims()
+    local, domain = claims["email"].rsplit("@", 1)
+    claims["email"] = f"{local.capitalize()}@{domain.upper()}"
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, User), f"got {outcome!r}"
+    made_users.append(outcome.id)
+    assert outcome.email == f"{local.capitalize()}@{domain}"
+
+
+async def test_email_match_finds_a_lone_twin_spelling(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """An account saved with another domain case still matches when it's the only one."""
+    # the holder left: the only account with this address is stored with an uppercase domain
+    account = await _account(db_session, made_users)
+    local, domain = account.email.rsplit("@", 1)
+    account.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == account.username
+
+
+async def test_email_held_by_several_twins_is_refused(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """Several twins and none in normal form leave nothing to pick, so it's refused."""
+    first = await _account(db_session, made_users)
+    local, domain = first.email.rsplit("@", 1)
+    second = await _account(db_session, made_users)
+    first.email = f"{local}@{domain.upper()}"
+    second.email = f"{local}@{domain.capitalize()}"
+    await db_session.commit()
+    users_before = await _user_count(db_session)
+
+    claimed = f"{local}@{domain}"
+
+    outcome = await _login(db_session, _claims(email=claimed))
+
+    _assert_refused(
+        outcome, EMAIL_SHARED, None, {"claimed_email": claimed, "holder_ids": [first.id, second.id]}
+    )
+    assert await _user_count(db_session) == users_before  # nothing was created
+
+
+async def test_exact_holder_wins_over_a_twin(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """The account stored in normal form wins over a twin, as the exact match always did."""
+    exact = await _account(db_session, made_users)  # stored in normal form
+    local, domain = exact.email.rsplit("@", 1)
+    twin = await _account(db_session, made_users)
+    twin.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == exact.username
+
+
+async def test_exact_holder_wins_over_an_older_twin(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """The exact holder wins on its spelling, not on having the lowest id."""
+    twin = await _account(db_session, made_users)
+    exact = await _account(db_session, made_users)  # stored in normal form, newer than the twin
+    local, domain = exact.email.rsplit("@", 1)
+    twin.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+    assert twin.id < exact.id
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == exact.username
+
+
+async def test_several_twins_refusal_logs_ids_not_the_address(
+    db_session: AsyncSession, made_users: list[int], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log names the holders by id only; the audit details get the claim and the ids."""
+    first = await _account(db_session, made_users)
+    local, domain = first.email.rsplit("@", 1)
+    second = await _account(db_session, made_users)
+    first.email = f"{local}@{domain.upper()}"
+    second.email = f"{local}@{domain.capitalize()}"
+    await db_session.commit()
+    claimed = f"{local}@{domain}"
+
+    with caplog.at_level("WARNING", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, _claims(email=claimed))
+
+    _assert_refused(
+        outcome, EMAIL_SHARED, None, {"claimed_email": claimed, "holder_ids": [first.id, second.id]}
+    )
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    assert str([first.id, second.id]) in warnings[0]
+    assert local not in warnings[0]
+
+
+@pytest.mark.parametrize("kind", ["int", "list"])
+async def test_an_email_claim_that_isnt_a_string_counts_as_missing(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
+    """It's turned away like a missing one, and the log gives its type, never its value."""
+    claims = _claims()
+    address = claims["email"]
+    # a list is a multi-valued attribute, as some IdPs map it
+    value: Any = 123 if kind == "int" else [address]
+    claims["email"] = value
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims)
+
+    assert outcome is None
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: not a string" in errors[0]
+    assert f"type: {type(value).__name__}" in errors[0]
+    assert ("123" if kind == "int" else address) not in errors[0]
+
+
+@pytest.mark.parametrize("claim", ["not-a-string", "display-name", "missing"])
+async def test_a_subject_login_signs_in_whatever_the_email_claim_is(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+    claim: str,
+) -> None:
+    """Step 1 matches on the subject alone and never reads the email, so a linked user gets in.
+
+    Main turned a missing email away before step 1 too. Now only an email match or a
+    new account needs a usable one.
+    """
+    sub = f"sub-{uuid.uuid4().hex[:10]}"
+    account = await _account(db_session, made_users, subject=sub)
+    stored_email = account.email
+    claims = _claims(sub=sub)
+    if claim == "not-a-string":
+        claims["email"] = [account.email]  # a multi-valued attribute, as some IdPs map it
+    elif claim == "display-name":
+        claims["email"] = f"Someone <{account.email}>"
+    else:
+        del claims["email"]
+
+    outcome = await _login(db_session, claims)
+
+    assert outcome is account, f"got {outcome!r}"
+    stored = await _stored(test_sessionmaker, account.id)
+    assert stored["oidc_subject"] == sub
+    assert stored["full_name"] == "Claimed Name"
+    assert stored["oidc_provider"] == "OIDC Provider"
+    assert stored["last_login"] is not None and stored["last_login"] > _LAST_LOGIN
+    assert account.email == stored_email  # step 1 never writes the email
+
+
+@pytest.mark.parametrize("claim", ["absent", "empty"])
+async def test_a_missing_email_claim_with_no_subject_match_is_turned_away(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, claim: str
+) -> None:
+    """With no linked account there's nothing to sign into, and nothing to match or create by."""
+    claims = _claims()
+    if claim == "absent":
+        del claims["email"]
+    else:
+        claims["email"] = ""
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims)
+
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: missing" in errors[0]
+
+
+async def test_a_bad_email_claim_never_reaches_the_username_fallback(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With no username claim the username comes from the email, so the email is checked first.
+
+    A list there would fail on ``.split`` instead of being turned away.
+    """
+    claims = _claims()
+    del claims["preferred_username"]
+    claims["email"] = [claims["email"]]  # a multi-valued attribute, as some IdPs map it
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims)
+
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: not a string" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "bad_claim",
+    ["preferred_username", "email"],
+    ids=["preferred-username-list", "raw-email-list-under-another-email-claim"],
+)
+async def test_a_username_fallback_that_isnt_text_is_turned_away(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, bad_claim: str
+) -> None:
+    """The fallback reads claims the email check doesn't cover, so it checks the type itself.
+
+    With the email under another claim name, the raw ``email`` key is never checked
+    above, and a list there (or in preferred_username) used to fail on ``.split``.
+    """
+    claims = _claims()
+    claims["mail"] = claims.pop("email")  # the configured email claim, and it's fine
+    if bad_claim == "email":
+        del claims["preferred_username"]
+    claims[bad_claim] = ["a@example.com", "b@example.com"]  # multi-valued, as some IdPs map it
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims, {"email_claim": "mail"})
+
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "username claim can't be used" in errors[0]
+    assert "type: list" in errors[0]
+    assert "example.com" not in errors[0]  # never the value
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "Evil <{}>",
+        '"Evil" <{}>',
+        " {} ",
+        "<{}",
+        "{}>",
+        "{local}@ｅｘａｍｐｌｅ.com",
+        "{local}@example。com",
+    ],
+    ids=[
+        "display-name",
+        "quoted-display-name",
+        "padded",
+        "open-bracket",
+        "close-bracket",
+        "fullwidth-domain",
+        "ideographic-full-stop",
+    ],
+)
+async def test_an_email_claim_that_isnt_a_bare_address_counts_as_missing(
+    db_session: AsyncSession,
+    made_users: list[int],
+    caplog: pytest.LogCaptureFixture,
+    spelling: str,
+) -> None:
+    """None of these is a bare address. All but the brackets would normalize onto the account's."""
+    account = await _account(db_session, made_users)
+    local = account.email.split("@")[0]
+    users_before = await _user_count(db_session)
+    claim = spelling.format(account.email, local=local)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, _claims(email=claim))
+
+    assert not isinstance(outcome, PendingLinkRequiredError), f"offered {outcome.username}"
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: not a bare address" in errors[0]
+    assert local not in errors[0]
+
+
+@pytest.mark.parametrize("auto_create", ["true", "false"], ids=["creates", "refuses"])
+async def test_no_match_logs_the_claimed_username_not_the_email(
+    db_session: AsyncSession,
+    made_users: list[int],
+    caplog: pytest.LogCaptureFixture,
+    auto_create: str,
+) -> None:
+    """Step 4 names the sign-in by its claimed username; no address reaches the log.
+
+    It covers claims that carry a username. With none, the name falls back to the
+    part of the raw email before the @, which the log does show.
+    """
+    local = f"mail_{uuid.uuid4().hex[:10]}"
+    claims = _claims(email=f"{local}@example.com")
+
+    with caplog.at_level("INFO", logger="app.services.oidc.users"):
+        try:
+            outcome: object = await create_or_update_user_from_oidc(
+                db_session, claims, None, {"auto_create_users": auto_create}
+            )
+        except OIDCLoginRefusedError as exc:
+            outcome = exc
+
+    if isinstance(outcome, User):
+        made_users.append(outcome.id)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(f"claimed username: {claims['preferred_username']}" in m for m in messages)
+    assert not any(local in m for m in messages), messages
+
+
+# 13. The account the email matched can change before step 2 loads it. Whatever
+# it holds by then is what counts, so a stale match never offers or links it.
+def _holders_then(
+    test_sessionmaker: async_sessionmaker[AsyncSession], **changes: Any
+) -> Callable[[AsyncSession, str], Awaitable[list[int]]]:
+    """``email_holders`` that changes the first holder over a second session before it answers.
+
+    With no changes it deletes the row instead.
+    """
+
+    async def holders_then_change(db: AsyncSession, email: str) -> list[int]:
+        ids = await email_holders(db, email)
+        async with test_sessionmaker() as other:
+            if changes:
+                await other.execute(update(User).where(User.id == ids[0]).values(**changes))
+            else:
+                await other.execute(delete(User).where(User.id == ids[0]))
+            await other.commit()
+        return ids
+
+    return holders_then_change
+
+
+@pytest.mark.parametrize("moved_to", ["another", "display-name"])
+async def test_a_holder_whose_email_changed_since_the_match_is_refused(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    moved_to: str,
+) -> None:
+    """An admin moves the address and arms a relink mid-login; the old address's claimant gets nothing.
+
+    A display name still folds onto the address, but it isn't a bare one any more.
+    """
+    old_sub = f"old-{uuid.uuid4().hex[:10]}"
+    account = await _account(db_session, made_users, subject=old_sub)
+    # The callback's session has never loaded the account, so step 2 reads the row.
+    db_session.expunge(account)
+    claimed = account.email
+    local = claimed.split("@")[0]
+    new_email = (
+        f"moved_{uuid.uuid4().hex[:10]}@example.com"
+        if moved_to == "another"
+        else f"Someone <{claimed}>"
+    )
+    until = _minutes_from_now(30)
+    monkeypatch.setattr(
+        "app.services.oidc.users.email_holders",
+        _holders_then(test_sessionmaker, email=new_email, oidc_relink_until=until),
+    )
+
+    with caplog.at_level("WARNING", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, _claims(email=claimed))
+
+    assert outcome is None, f"got {outcome!r}"
+    # Only the admin's edit landed: no link, no login, the arm still open.
+    assert await _stored(test_sessionmaker, account.id) == {
+        "oidc_subject": old_sub,
+        "oidc_provider": "Old IdP",
+        "auth_method": "oidc",
+        "last_login": _LAST_LOGIN,
+        "full_name": "Original Name",
+        "oidc_relink_until": until,
+    }
+    async with test_sessionmaker() as fresh:
+        assert await fresh.scalar(select(User.email).where(User.id == account.id)) == new_email
+    await db_session.commit()
+    assert await _relink_used_rows(test_sessionmaker, account.id) == []
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    assert str([account.id]) in warnings[0]
+    assert local not in warnings[0]
+
+
+async def test_a_holder_deleted_since_the_match_is_refused(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row goes between the match and the load, so the login fails and makes nobody.
+
+    The session still holds the account it stored, so only a fresh read sees it's gone.
+    """
+    account = await _account(db_session, made_users)
+    claims = _claims(email=account.email)
+    users_before = await _user_count(db_session)
+    monkeypatch.setattr("app.services.oidc.users.email_holders", _holders_then(test_sessionmaker))
+
+    outcome = await _login(db_session, claims)
+
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before - 1  # only the deleted one is gone
+    created = await db_session.execute(select(User).where(User.oidc_subject == claims["sub"]))
+    assert created.scalar_one_or_none() is None
+
+
+@pytest.mark.parametrize("change", ["email", "disabled"])
+async def test_an_arm_is_only_spent_on_the_row_that_was_checked(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+    change: str,
+) -> None:
+    """The in-memory copy still holds the address and is active; the database row doesn't.
+
+    The email is only checked when step 2 passes it in. Active is checked for every caller.
+    """
+    old_sub = f"old-{uuid.uuid4().hex[:10]}"
+    until = _minutes_from_now(30)
+    account = await _account(db_session, made_users, subject=old_sub, relink_until=until)
+    checked = account.email
+    values: dict[str, Any] = (
+        {"email": f"moved_{uuid.uuid4().hex[:10]}@example.com"}
+        if change == "email"
+        else {"is_active": False}
+    )
+    async with test_sessionmaker() as other:
+        await other.execute(update(User).where(User.id == account.id).values(**values))
+        await other.commit()
+    assert account.email == checked and account.is_active
+
+    linked = await _consume_armed_relink(
+        db_session,
+        account,
+        f"new-{uuid.uuid4().hex[:10]}",
+        "OIDC Provider",
+        "Claimed Name",
+        ip_address=None,
+        user_agent=None,
+        **({"expected_email": checked} if change == "email" else {}),
+    )
+
+    assert linked is False
+    stored = await _stored(test_sessionmaker, account.id)
+    assert stored["oidc_subject"] == old_sub
+    assert stored["oidc_relink_until"] == until, "the arm was spent"
+    await db_session.commit()
+    assert await _relink_used_rows(test_sessionmaker, account.id) == []
+
+
+async def test_an_email_moved_after_the_check_does_not_spend_the_arm(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The address moves after step 2 checked the row but before the relink UPDATE runs."""
+    old_sub = f"old-{uuid.uuid4().hex[:10]}"
+    until = _minutes_from_now(30)
+    account = await _account(db_session, made_users, subject=old_sub, relink_until=until)
+    claimed = account.email
+    moved = f"moved_{uuid.uuid4().hex[:10]}@example.com"
+
+    async def moved_then_consume(db: AsyncSession, user: User, *args: Any, **kwargs: Any) -> bool:
+        async with test_sessionmaker() as other:
+            await other.execute(update(User).where(User.id == user.id).values(email=moved))
+            await other.commit()
+        return await _consume_armed_relink(db, user, *args, **kwargs)
+
+    monkeypatch.setattr("app.services.oidc.users._consume_armed_relink", moved_then_consume)
+
+    outcome = await _login(db_session, _claims(email=claimed))
+
+    # The in-memory copy still says it's linked elsewhere, so that's the refusal.
+    _assert_refused(outcome, EMAIL_LINKED_ELSEWHERE, account.username)
+    stored = await _stored(test_sessionmaker, account.id)
+    assert stored["oidc_subject"] == old_sub
+    assert stored["oidc_relink_until"] == until, "the moved address spent the arm"
+    await db_session.commit()
+    assert await _relink_used_rows(test_sessionmaker, account.id) == []
+
+
+async def test_several_twins_refusal_leaves_an_armed_twin_alone(
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    made_users: list[int],
+) -> None:
+    """The first twin is armed, but with no exact holder there's nothing to pick, so neither moves."""
+    old_sub = f"old-{uuid.uuid4().hex[:10]}"
+    until = _minutes_from_now(30)
+    first = await _account(db_session, made_users, subject=old_sub, relink_until=until)
+    local, domain = first.email.rsplit("@", 1)
+    second = await _account(db_session, made_users)
+    first.email = f"{local}@{domain.upper()}"
+    second.email = f"{local}@{domain.capitalize()}"
+    await db_session.commit()
+    first_before, second_before = _snapshot(first), _snapshot(second)
+    claimed = f"{local}@{domain}"
+
+    outcome = await _login(db_session, _claims(email=claimed))
+
+    _assert_refused(
+        outcome, EMAIL_SHARED, None, {"claimed_email": claimed, "holder_ids": [first.id, second.id]}
+    )
+    await _assert_untouched(db_session, first, first_before)
+    await _assert_untouched(db_session, second, second_before)
+    assert (await _stored(test_sessionmaker, first.id))["oidc_relink_until"] == until
+    await db_session.commit()
+    assert await _relink_used_rows(test_sessionmaker, first.id) == []
+    assert await _relink_used_rows(test_sessionmaker, second.id) == []

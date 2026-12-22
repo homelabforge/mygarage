@@ -28,7 +28,9 @@ from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.services.settings_service import parse_bool
+from app.services.user_emails import email_holders
 from app.utils.datetime_utils import utc_now
+from app.utils.emails import is_bare_address, normalize_email
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.unit_resolution import new_user_unit_kwargs
 
@@ -59,6 +61,9 @@ _NO_ACCOUNT = (
     "No MyGarage account matches this sign-in, and automatic account creation is off. "
     "Ask an administrator to create your account."
 )
+_EMAIL_SHARED = (
+    "More than one MyGarage account uses this email. Ask an administrator to sort them out."
+)
 
 
 async def _consume_armed_relink(
@@ -70,12 +75,15 @@ async def _consume_armed_relink(
     *,
     ip_address: str | None,
     user_agent: str | None,
+    expected_email: str | None = None,
 ) -> bool:
     """Link the account to this sub if an admin armed a relink on it, spending the arm.
 
     One conditional UPDATE links it and disarms it together, so an arm links once
-    even when two SSO logins race for it, and an expired one links nothing. The
-    link is audited as ``oidc_relink_used`` in the same commit.
+    even when two SSO logins race for it, and an expired one links nothing. It
+    also needs the account to still be active, and to still hold the email the
+    caller checked when one is given. The link is audited as ``oidc_relink_used``
+    in the same commit.
 
     Args:
         db: Database session
@@ -85,9 +93,12 @@ async def _consume_armed_relink(
         full_name: The name claim, or empty to keep the account's
         ip_address: Where the sign-in came from, for the audit row
         user_agent: The sign-in's user agent, for the audit row
+        expected_email: The stored email the email match checked, or None for a
+            username match
 
     Returns:
-        True if the account is now linked to ``sub``, False if nothing was armed.
+        True if the account is now linked to ``sub``, False if nothing was armed
+        or the row changed since it was read.
     """
     if user.oidc_relink_until is None:
         return False
@@ -103,14 +114,18 @@ async def _consume_armed_relink(
     }
     if full_name:
         values["full_name"] = full_name
+    conditions = [User.id == user.id, User.oidc_relink_until > now, User.is_active.is_(True)]
+    if expected_email is not None:
+        # An admin can move the address after the match, and then it isn't this claim's.
+        conditions.append(User.email == expected_email)
     result = await db.execute(
         update(User)
-        .where(User.id == user.id, User.oidc_relink_until > now)
+        .where(*conditions)
         .values(**values)
         .execution_options(synchronize_session=False)
     )
     if cast(CursorResult[Any], result).rowcount != 1:
-        # Expired, or spent or revoked since this login read the row.
+        # Expired, spent, revoked, disabled or moved since this login read the row.
         return False
 
     # Who used it and from where, so an admin can tell the user's own sign-in
@@ -133,6 +148,22 @@ async def _consume_armed_relink(
     await db.refresh(user)
     logger.info("OIDC relink approved by an admin was used: %s", sanitize_for_log(user.username))
     return True
+
+
+def _email_claim_problem(value: Any) -> str | None:
+    """Why an email claim can't be used, or None when it's a bare address.
+
+    OIDC says the claim is a bare address. The normalizer would also read
+    ``Name <addr>``, a padded address or lookalike characters as that address,
+    so those count as missing too, or they could steer the match onto someone's account.
+    """
+    if not value:
+        return "missing"
+    if not isinstance(value, str):
+        return "not a string"
+    if not is_bare_address(value):
+        return "not a bare address"
+    return None
 
 
 def generate_state() -> str:
@@ -242,14 +273,20 @@ async def create_or_update_user_from_oidc(
     Strategy:
     1. A user with this oidc_subject logs in, and their name, provider and
        last_login are refreshed. A disabled account is refused. Any open
-       relink is cancelled, since the sign-in it was for already works.
-    2. A user with this email. In order: a disabled account is refused; an
-       account with an unexpired admin-armed relink is linked to this subject
-       and disarmed; an account already linked to a different subject is
-       refused; an account with a password goes to the password-link page for
-       its own username; an account with no password is refused. Only the armed
-       relink writes to the row. The IdP's email-verified flag is not read, since
-       the IdP verifying an address doesn't prove who owns the MyGarage account.
+       relink is cancelled, since the sign-in it was for already works. The
+       email claim isn't read here, so whatever it holds doesn't matter.
+    2. A user with this email, which from here on has to be usable. If the
+       account it matched changed before it's read, the login fails. In order:
+       a disabled account is refused; an account with an unexpired admin-armed
+       relink is linked to this subject and disarmed; an account already linked
+       to a different subject is refused; an account with a password goes to the
+       password-link page for its own username; an account with no password is
+       refused. Only the armed relink writes to the row. The IdP's email-verified
+       flag is not read, since the IdP verifying an address doesn't prove who
+       owns the MyGarage account. The claim is compared with its domain
+       lowercased: the account stored that way wins, else the only account
+       holding it in another domain case, and several such accounts with none
+       stored that way are refused.
     3. A user with this username: a disabled account is refused; an armed
        relink links it as in step 2; an SSO-only account, or one linked to a
        different subject, is refused; otherwise the password-link page.
@@ -266,13 +303,16 @@ async def create_or_update_user_from_oidc(
         user_agent: The sign-in's user agent, recorded the same way
 
     Returns:
-        User object, or None when the claims have no subject or no email
+        User object, or None when the claims have no subject, when no account has
+        the subject and the email isn't usable (missing, not a string, or not a
+        bare address), or when the account the email matched changed mid-login
 
     Raises:
         PendingLinkRequiredError: An email or username match needs the matched
             account's password before it can be linked.
         OIDCLoginRefusedError: The matched account can't be signed into this way,
-            or nothing matched and auto-create is off.
+            several accounts hold the email and none exactly, or nothing matched
+            and auto-create is off.
     """
     # Extract claims using configured claim names
     sub = claims.get("sub")
@@ -290,17 +330,7 @@ async def create_or_update_user_from_oidc(
     email_claim = effective_oidc_value(config, "email_claim")
     name_claim = effective_oidc_value(config, "full_name_claim")
 
-    username = all_claims.get(
-        username_claim,
-        all_claims.get("preferred_username", all_claims.get("email", "")),
-    ).split("@")[0]
-    email = all_claims.get(email_claim, "")
     full_name = all_claims.get(name_claim, "")
-
-    if not email:
-        logger.error("OIDC claims missing email (claim: %s)", email_claim)
-        return None
-
     provider_name = config.get("provider_name", "OIDC Provider")
 
     # Step 1: subject match. A disabled account is refused before the row is touched.
@@ -326,11 +356,65 @@ async def create_or_update_user_from_oidc(
         await db.refresh(user)
         return user
 
+    # No linked account, so the email has to be usable. Only the claim's name,
+    # the problem and its type are logged, never the value.
+    email = all_claims.get(email_claim, "")
+    problem = _email_claim_problem(email)
+    if problem:
+        logger.error(
+            "OIDC email claim can't be used (claim: %s, reason: %s, type: %s)",
+            email_claim,
+            problem,
+            type(email).__name__,
+        )
+        return None
+    # Match and store it the way EmailStr would, domain lowercased. The stored
+    # claims keep what the IdP sent.
+    email = normalize_email(email)
+
+    # The fallback reads preferred_username and the raw email key, which the check
+    # above only covers when email is the configured claim. Anything that isn't
+    # text gets turned away here instead of blowing up on the split.
+    claimed_username = all_claims.get(
+        username_claim,
+        all_claims.get("preferred_username", all_claims.get("email", "")),
+    )
+    if not isinstance(claimed_username, str):
+        logger.error(
+            "OIDC username claim can't be used (claim: %s, type: %s)",
+            username_claim,
+            type(claimed_username).__name__,
+        )
+        return None
+    username = claimed_username.split("@")[0]
+
     # Step 2: email match. The email only says which account to offer, it never
     # proves the claimant owns it, so the row is only written when an admin armed
     # a relink on it.
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    holders = await email_holders(db, email)
+    # A fresh read, so a copy this session already holds can't stand in for the row.
+    user = await db.get(User, holders[0], populate_existing=True) if holders else None
+    # The row can change or go between the match and this read. What it holds now
+    # is what counts, so a stale match fails closed.
+    if holders and (
+        user is None or not is_bare_address(user.email) or normalize_email(user.email) != email
+    ):
+        logger.warning(
+            "OIDC login refused, the account the email matched changed mid-login: ids %s",
+            holders,
+        )
+        return None
+
+    # Accounts saved before domains were normalized can hold this address in
+    # another case. The exact spelling or a lone twin is the match; several
+    # twins and no exact one leave nothing to pick.
+    if user and user.email != email and len(holders) > 1:
+        logger.warning("OIDC login refused, email matched several accounts: ids %s", holders)
+        raise OIDCLoginRefusedError(
+            _EMAIL_SHARED,
+            code=SSOError.FAILED,
+            details={"claimed_email": email, "holder_ids": holders},
+        )
 
     if user:
         if not user.is_active:
@@ -350,6 +434,7 @@ async def create_or_update_user_from_oidc(
             full_name,
             ip_address=ip_address,
             user_agent=user_agent,
+            expected_email=user.email,
         ):
             return user
 
@@ -440,7 +525,8 @@ async def create_or_update_user_from_oidc(
     auto_create = parse_bool(config.get("auto_create_users", "true"), default=False)
     if not auto_create:
         logger.warning(
-            "User not found for email %s and auto-create is disabled", sanitize_for_log(email)
+            "No account matches this sign-in and auto-create is disabled (claimed username: %s)",
+            sanitize_for_log(username),
         )
         # No account to name in the audit row, so it names who the sign-in claimed to be.
         raise OIDCLoginRefusedError(
@@ -450,7 +536,9 @@ async def create_or_update_user_from_oidc(
         )
 
     # Create new user from OIDC claims
-    logger.info("Creating new user from OIDC claims: %s", sanitize_for_log(email))
+    logger.info(
+        "Creating new user from OIDC claims (claimed username: %s)", sanitize_for_log(username)
+    )
 
     # Determine if user should be admin based on groups
     is_admin = False

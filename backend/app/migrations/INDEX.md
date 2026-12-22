@@ -183,3 +183,4 @@ migrations must swallow their own operational errors.
 | `171_repair_fill_fuel_type` | Relabel plug-in fill-ups the form saved with the car's fuel instead of the pump's. |
 | `172_auth_sessions` | **FATAL**: Add server-side browser sessions and challenge-gated sign-in. |
 | `173_two_factor` | **FATAL**: Add per-user TOTP credentials, recovery codes, and the policy setting. |
+| `174_normalize_email_domains` | Store account emails normalized, so domain case no longer splits an address. |

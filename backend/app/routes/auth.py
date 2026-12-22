@@ -5,8 +5,6 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import validate_email
-from pydantic_core import PydanticCustomError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import delete, exists, func, select, update
@@ -92,6 +90,7 @@ from app.services.two_factor import (
     remaining_recovery_codes,
     verify_second_factor,
 )
+from app.services.user_emails import email_holders
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -100,6 +99,7 @@ from app.utils.auth_cookies import (
     set_session_cookie,
 )
 from app.utils.datetime_utils import utc_now
+from app.utils.emails import normalize_email
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.unit_resolution import new_user_unit_kwargs
 
@@ -215,15 +215,11 @@ def _no_store(response: Response) -> None:
 def _is_new_email(submitted: str, stored: str) -> bool:
     """Tell whether a submitted email really differs from the stored one.
 
-    EmailStr lowercases the domain, so a stored "...@EXAMPLE.com" comes back
-    as "...@example.com" on every save. Compare it the same way. An IdP
-    address like admin@localhost doesn't validate, so that one compares raw.
+    The submitted one already came through EmailStr, so only the stored one
+    needs normalizing. That way a stored "...@EXAMPLE.com" isn't a change when
+    the save sends back "...@example.com".
     """
-    try:
-        normalised = validate_email(stored)[1]
-    except PydanticCustomError:
-        normalised = stored
-    return submitted != normalised
+    return submitted != normalize_email(stored)
 
 
 def _no_local_password_error() -> HTTPException:
@@ -1076,11 +1072,9 @@ async def update_current_user(
     factor_method: FactorMethod | None = None
     other_revoked = 0
     if email_changing:
-        # Check if email is already taken by another user
-        result = await db.execute(
-            select(User).where(User.email == changes["email"], User.id != current_user.id)
-        )
-        if result.scalar_one_or_none():
+        # Taken in any domain case counts. Our own row can't hold it, since the
+        # address is new to us.
+        if await email_holders(db, changes["email"]):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",
@@ -1314,9 +1308,8 @@ async def create_user(
             detail="Username already registered",
         )
 
-    # Check if email already exists
-    result = await db.execute(select(User).where(User.email == user_data.email))
-    if result.scalar_one_or_none():
+    # Taken in any domain case counts, so an old uppercase row still blocks it.
+    if await email_holders(db, user_data.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
@@ -1464,12 +1457,10 @@ async def update_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Change your own email in Account security settings",
         )
-    if "email" in changes:
-        # Check if email is already taken
-        result = await db.execute(
-            select(User).where(User.email == changes["email"], User.id != user_id)
-        )
-        if result.scalar_one_or_none():
+    if email_changing:
+        # Taken in any domain case counts. The target's own row can't hold it,
+        # since the address is new to them.
+        if await email_holders(db, changes["email"]):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",

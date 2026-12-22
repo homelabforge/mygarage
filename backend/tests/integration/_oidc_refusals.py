@@ -35,6 +35,9 @@ NO_ACCOUNT = (
     "No MyGarage account matches this sign-in, and automatic account creation is off. "
     "Ask an administrator to create your account."
 )
+EMAIL_SHARED = (
+    "More than one MyGarage account uses this email. Ask an administrator to sort them out."
+)
 
 # The code each refusal sends the login page, as the frontend matches it.
 CODES: dict[str, str] = {
@@ -44,6 +47,7 @@ CODES: dict[str, str] = {
     USERNAME_LINKED_ELSEWHERE: "username_linked_elsewhere",
     USERNAME_NO_PASSWORD: "username_no_password",
     NO_ACCOUNT: "no_account",
+    EMAIL_SHARED: "failed",
 }
 
 # Every code a refusal can send the login page.
