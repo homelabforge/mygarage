@@ -67,7 +67,7 @@ class IssuedLogin:
 
 @dataclass(frozen=True)
 class ResolvedAuthSession:
-    """A live session, its user, and whether this lookup extended activity."""
+    """A live session, its user, and whether its activity is due a touch."""
 
     session: AuthSession
     user: User
@@ -156,7 +156,9 @@ async def authenticate_session(
     """Resolve a session token and its user in one lookup.
 
     The caller handles the user's active flag, but this is the one place that
-    decides whether the session itself is live and whether it was touched.
+    decides whether the session itself is live and whether it's due a touch.
+    It doesn't write the touch: the caller does, matched on the token hash, so
+    a session revoked since this read can't be written back.
     """
     current = now or utc_now()
     result = await db.execute(
@@ -171,19 +173,23 @@ async def authenticate_session(
     if not session_is_valid(session, current):
         return None
     touched = current - session.last_seen_at >= SESSION_TOUCH_INTERVAL
-    if touched:
-        session.last_seen_at = current
     return ResolvedAuthSession(session=session, user=user, touched=touched)
 
 
-async def revoke_auth_session(db: AsyncSession, session_id: int) -> None:
-    """Delete one session. Its CSRF rows go with it through the foreign key."""
+async def revoke_auth_session(db: AsyncSession, token_hash: str) -> None:
+    """Delete one session, found by its token hash. Its CSRF rows go with it through the foreign key.
+
+    The hash, not the id: on SQLite a deleted session's id can go to the next
+    sign-in, maybe someone else's. A miss is a session that's already gone, so
+    it deletes nothing.
+    """
     user_id = (
-        await db.execute(select(AuthSession.user_id).where(AuthSession.id == session_id))
+        await db.execute(select(AuthSession.user_id).where(AuthSession.token_hash == token_hash))
     ).scalar_one_or_none()
-    if user_id is not None:
-        await db.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
-    await db.execute(delete(AuthSession).where(AuthSession.id == session_id))
+    if user_id is None:
+        return
+    await db.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
+    await db.execute(delete(AuthSession).where(AuthSession.token_hash == token_hash))
 
 
 async def revoke_auth_sessions_for_user(

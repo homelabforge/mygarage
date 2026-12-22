@@ -15,6 +15,7 @@ from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
 from app.database import get_db, refresh_if_expired
 from app.exceptions import SignedOutError
 from app.models.auth_challenge import AuthChallenge
+from app.models.auth_session import AuthSession
 from app.models.settings import Setting
 from app.models.user import User
 from app.schemas.user import (
@@ -171,6 +172,14 @@ def _factor_error(
     return _login_error("Two-factor authentication is not enabled", status.HTTP_400_BAD_REQUEST)
 
 
+def _credentials_error() -> HTTPException:
+    """The 401 `get_current_user` answers for an account or session that's gone."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+    )
+
+
 def _current_auth_session(request: Request):
     """The live session the auth dependency resolved for this request."""
     session = getattr(request.state, "auth_session", None)
@@ -300,7 +309,7 @@ async def _check_step_up_password(
     session = getattr(request.state, "auth_session", None)
     if lock is not None and session is not None:
         # Otherwise a stolen session could keep re-arming the lock on the owner.
-        await revoke_auth_session(db, session.id)
+        await revoke_auth_session(db, session.token_hash)
     # The count has to survive the request's rollback.
     await db.commit()
     if lock is None:
@@ -538,6 +547,41 @@ async def _locked_target(db: AsyncSession, user_id: int) -> User:
     return user
 
 
+async def _lock_signed_in_user(db: AsyncSession, request: Request, user: User) -> User:
+    """Lock the signed-in user's row, then this request's own session, and return the row fresh.
+
+    The first thing a self-service security change does. On SQLite it takes the
+    write lock first, so the re-reads hold until the commit. The refusals come
+    in `get_current_user`'s order, so a disabled account whose sessions went
+    with it gets the 401.
+
+    Raises:
+        HTTPException: 401 when the account or this session is gone, 403 when
+            the account has been turned off.
+    """
+    # The row before any auth row, so this waits for an admin change instead of
+    # crossing it. Holding the session keeps it here to the commit, and the
+    # step-up reads the factor under both.
+    await take_sqlite_write_lock(db)
+    locked = await lock_user_row(db, user.id)
+    if locked is None:
+        raise _credentials_error()
+    session = _current_auth_session(request)
+    # The token hash, not the id: on SQLite a deleted session's id can go to the next one.
+    held = await db.execute(
+        select(AuthSession.id)
+        .where(AuthSession.token_hash == session.token_hash)
+        .with_for_update(key_share=True)
+    )
+    if held.scalar_one_or_none() is None:
+        raise _credentials_error()
+    if not locked.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="User account is inactive"
+        )
+    return locked
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit(settings.rate_limit_auth)
 async def register(
@@ -769,8 +813,11 @@ async def logout(
 ):
     """Logout the current browser session and clear its cookie."""
     session = getattr(request.state, "auth_session", None)
+    # The row first, as every writer of this user's auth rows takes it. A
+    # session that's gone by then is a miss, and logout still answers 200.
+    await lock_user_row(db, current_user.id)
     if session is not None:
-        await revoke_auth_session(db, session.id)
+        await revoke_auth_session(db, session.token_hash)
     await db.commit()
     clear_session_cookie(response, request)
     clear_login_challenge_cookie(response, request)
@@ -842,6 +889,13 @@ async def refresh_csrf_token(
     session = getattr(request.state, "auth_session", None)
     if session is None:
         return {"csrf_token": None}
+    try:
+        current_user = await _lock_signed_in_user(db, request, current_user)
+    except HTTPException:
+        # Signed out or turned off since the session was read. A normal return
+        # would leave the fence's transaction open, so end it here.
+        await db.rollback()
+        return {"csrf_token": None}
     csrf_token_value = await issue_csrf_token(
         db,
         current_user.id,
@@ -883,6 +937,7 @@ async def setup_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
     """Start an authenticator-app enrollment after re-entering the password."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     # A confirmed factor gets its 409 before the password is looked at, or
     # setup becomes a free password oracle for whoever holds the session.
@@ -907,6 +962,7 @@ async def confirm_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> RecoveryCodesResponse:
     """Confirm enrollment, revoke other sessions, and show recovery codes once."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     try:
         codes = await confirm_enrollment(db, current_user, payload.code)
@@ -947,6 +1003,7 @@ async def disable_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Remove the factor after password and current-code verification."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     await _check_step_up_password(db, request, current_user, payload.current_password)
     if policy_requires_two_factor(current_user, await get_two_factor_policy(db)):
@@ -991,6 +1048,7 @@ async def replace_recovery_codes(
     db: AsyncSession = Depends(get_db),
 ) -> RecoveryCodesResponse:
     """Replace recovery codes after password and current-factor verification."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     await _check_step_up_password(db, request, current_user, payload.current_password)
     try:
@@ -1015,6 +1073,7 @@ async def revoke_other_sessions(
     db: AsyncSession = Depends(get_db),
 ) -> RevokedSessionsResponse:
     """Sign out every other browser session for this account."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     session = _current_auth_session(request)
     revoked = await revoke_auth_sessions_for_user(
         db,
@@ -1059,6 +1118,7 @@ async def update_current_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Update current user information (non-admin fields only)."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     # An omitted field keeps its value and an explicit null clears a nullable
     # one; the schema refuses null on the NOT NULL preferences. Every field
     # used to be `if x is not None`, so nothing here could be cleared.
@@ -1124,7 +1184,7 @@ async def update_current_user(
             },
         )
 
-    # #211 — the country and the inspection preference decide whether each of
+    # #211: the country and the inspection preference decide whether each of
     # this person's vehicles gets an automatic inspection reminder.
     if changes.keys() & {"country", "inspection_auto_schedule"}:
         from app.services.inspection_schedule_service import resync_user_vehicles
@@ -1183,6 +1243,7 @@ async def update_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Update current user password."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     # An SSO-only account has no password here to check or change.
     if current_user.hashed_password is None:
         raise HTTPException(
