@@ -244,8 +244,10 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
     idle_cutoff = current - timedelta(minutes=settings.session_idle_timeout_minutes)
     absolute_cutoff = current - timedelta(days=settings.session_absolute_timeout_days)
     sso_cutoff = current - SSO_SESSION_MAX_AGE
-    sessions = await db.execute(
-        delete(AuthSession).where(
+    # Housekeeping never waits on a writer; a row someone holds goes next time.
+    expired_sessions = (
+        select(AuthSession.id)
+        .where(
             or_(
                 AuthSession.last_seen_at <= idle_cutoff,
                 AuthSession.created_at <= absolute_cutoff,
@@ -255,8 +257,15 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
                 ),
             )
         )
+        .with_for_update(skip_locked=True)
     )
-    await db.execute(delete(AuthChallenge).where(AuthChallenge.expires_at <= current))
+    sessions = await db.execute(delete(AuthSession).where(AuthSession.id.in_(expired_sessions)))
+    expired_challenges = (
+        select(AuthChallenge.id)
+        .where(AuthChallenge.expires_at <= current)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(AuthChallenge).where(AuthChallenge.id.in_(expired_challenges)))
     return int(cast(CursorResult[Any], sessions).rowcount or 0)
 
 

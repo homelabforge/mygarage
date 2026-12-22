@@ -45,7 +45,13 @@ async def _cleanup_expired_pending_links(db: AsyncSession) -> None:
         db: Database session
     """
     cutoff = utc_now()
-    await db.execute(delete(OIDCPendingLink).where(OIDCPendingLink.expires_at <= cutoff))
+    # Housekeeping never waits on a writer; a link someone holds goes next time.
+    expired = (
+        select(OIDCPendingLink.token)
+        .where(OIDCPendingLink.expires_at <= cutoff)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(OIDCPendingLink).where(OIDCPendingLink.token.in_(expired)))
     await db.commit()
 
 

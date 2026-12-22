@@ -24,7 +24,13 @@ async def _cleanup_expired_states(db: AsyncSession) -> None:
         db: Database session
     """
     cutoff = utc_now()
-    await db.execute(delete(OIDCState).where(OIDCState.expires_at <= cutoff))
+    # Housekeeping never waits on a writer; a state someone holds goes next time.
+    expired = (
+        select(OIDCState.state)
+        .where(OIDCState.expires_at <= cutoff)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(OIDCState).where(OIDCState.state.in_(expired)))
     await db.commit()
 
 
