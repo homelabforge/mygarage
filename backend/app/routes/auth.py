@@ -1449,25 +1449,6 @@ async def update_user(
     # null for an emptied name or a "None" relationship said saved and stayed.
     changes = user_update.model_dump(exclude_unset=True)
     requested_fields = sorted(changes)
-    is_self = current_user is not None and user.id == current_user.id
-    email_changing = "email" in changes and _is_new_email(changes["email"], user.email)
-    if "email" in changes and not email_changing:
-        # Same address, so keep the stored spelling. The audit still lists the
-        # field through requested_fields.
-        changes.pop("email")
-    if is_self and email_changing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Change your own email in Account security settings",
-        )
-    if email_changing:
-        # Taken in any domain case counts. The target's own row can't hold it,
-        # since the address is new to them.
-        if await email_holders(db, changes["email"]):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email already registered",
-            )
 
     # Turning off an active admin could leave none. Any false flag takes the
     # lock, even when the first read says the target isn't an active admin:
@@ -1493,6 +1474,28 @@ async def update_user(
         user = await lock_user_row(db, user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    # The email's judged on the locked row: after a wait the stored one may
+    # have moved, and the first read would revoke sessions for nothing.
+    is_self = current_user is not None and user.id == current_user.id
+    email_changing = "email" in changes and _is_new_email(changes["email"], user.email)
+    if "email" in changes and not email_changing:
+        # Same address, so keep the stored spelling. The audit still lists the
+        # field through requested_fields.
+        changes.pop("email")
+    if is_self and email_changing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Change your own email in Account security settings",
+        )
+    if email_changing:
+        # Taken in any domain case counts. The target's own row can't hold it,
+        # since the address is new to them.
+        if await email_holders(db, changes["email"]):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already registered",
+            )
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)

@@ -8,14 +8,16 @@ only exist on PostgreSQL, so those pairs skip on SQLite. There the fence before
 the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
+import uuid
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services.auth_sessions import purge_expired_auth_state
@@ -127,6 +129,47 @@ async def test_purge_vs_delete_user(
     )
     landed(purged)
     assert landed(deleted).status_code == 204
+
+
+async def test_admin_email_change_judged_on_the_locked_row(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+) -> None:
+    # Judged on the first read, the old address made this look like a change,
+    # so the target got signed out though the row already had the new one.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make()
+    moved = f"moved_{uuid.uuid4().hex[:12]}@example.com"
+
+    async def hold() -> None:
+        # Stands in for the target's own email change, which takes the row first.
+        async with test_sessionmaker() as holder:
+            await holder.execute(
+                text("SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE"), {"id": target.id}
+            )
+            await holder.execute(update(User).where(User.id == target.id).values(email=moved))
+            await crossing.park()
+            await holder.commit()
+
+    async with party_sessions(test_sessionmaker):
+        held, change = await crossing.run(
+            hold(),
+            lambda: client.put(
+                f"/api/auth/users/{target.id}", json={"email": moved}, headers=admin.headers
+            ),
+        )
+
+    landed(held)
+    assert waits_on_users(crossing.waited_on, NKU)
+    response = landed(change)
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == moved
+    async with test_sessionmaker() as s:
+        kept = select(func.count()).select_from(AuthSession).where(AuthSession.user_id == target.id)
+        assert await s.scalar(kept) == 1
 
 
 @pytest.mark.parametrize("case", list(_CHANGES))
