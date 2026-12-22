@@ -9,7 +9,8 @@ the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -17,9 +18,12 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
+from app.models.two_factor import UserRecoveryCode, UserTwoFactor
 from app.models.user import User
 from app.routes import auth as auth_routes
+from app.services.auth import verify_password
 from app.services.auth_sessions import purge_expired_auth_state
 from tests._lock_order import (
     NKU,
@@ -36,30 +40,61 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 type Sessions = async_sessionmaker[AsyncSession]
 type Change = Callable[[AsyncClient, int, dict[str, str]], Coroutine[Any, Any, Response]]
+type Committed = Callable[[AsyncSession, int], Coroutine[Any, Any, None]]
 
 NEW_PASSWORD = "N3w-passw0rd!"
 
-# Each admin change, and the status it answers once the held row is let go.
-_CHANGES: dict[str, tuple[Change, int]] = {
-    "reset_password": (
-        lambda client, user_id, headers: client.put(
+
+async def _password_reset(s: AsyncSession, user_id: int) -> None:
+    user = await s.get(User, user_id)
+    assert user is not None and verify_password(NEW_PASSWORD, user.hashed_password)
+
+
+async def _two_factor_cleared(s: AsyncSession, user_id: int) -> None:
+    assert await s.get(UserTwoFactor, user_id) is None
+    codes = select(func.count()).select_from(UserRecoveryCode)
+    assert await s.scalar(codes.where(UserRecoveryCode.user_id == user_id)) == 0
+
+
+async def _promoted(s: AsyncSession, user_id: int) -> None:
+    user = await s.get(User, user_id)
+    assert user is not None and user.is_admin is True
+
+
+@dataclass(frozen=True)
+class AdminChange:
+    """One admin change: the request, its status once it lands, and what it leaves committed."""
+
+    send: Change
+    status: int
+    committed: Committed
+    body: Mapping[str, object] | None = None
+
+
+_CHANGES: dict[str, AdminChange] = {
+    "reset_password": AdminChange(
+        send=lambda client, user_id, headers: client.put(
             f"/api/auth/users/{user_id}/password",
             json={"new_password": NEW_PASSWORD},
             headers=headers,
         ),
-        204,
+        status=204,
+        committed=_password_reset,
     ),
-    "reset_two_factor": (
-        lambda client, user_id, headers: client.post(
+    "reset_two_factor": AdminChange(
+        send=lambda client, user_id, headers: client.post(
             f"/api/auth/users/{user_id}/2fa/reset", headers=headers
         ),
-        204,
+        status=204,
+        committed=_two_factor_cleared,
     ),
-    "promote": (
-        lambda client, user_id, headers: client.put(
+    "promote": AdminChange(
+        send=lambda client, user_id, headers: client.put(
             f"/api/auth/users/{user_id}", json={"is_admin": True}, headers=headers
         ),
-        200,
+        status=200,
+        committed=_promoted,
+        body={"is_admin": True},
     ),
 }
 
@@ -79,7 +114,11 @@ async def test_admin_change_waits_on_a_held_user_row(
     target = await lock_users.make(session=False)
     if case == "reset_two_factor":
         await lock_users.factor(target.id, confirmed=True, recovery_codes=True)
-    send, expected_status = _CHANGES[case]
+    change = _CHANGES[case]
+    async with test_sessionmaker() as s:
+        # The committed check starts false, so passing it later means the change landed.
+        with pytest.raises(AssertionError):
+            await change.committed(s, target.id)
 
     async def hold() -> None:
         # Stands in for a sign-in that took the target's row first.
@@ -91,11 +130,18 @@ async def test_admin_change_waits_on_a_held_user_row(
             await holder.rollback()
 
     async with party_sessions(test_sessionmaker):
-        held, change = await crossing.run(hold(), lambda: send(client, target.id, admin.headers))
+        held, sent = await crossing.run(
+            hold(), lambda: change.send(client, target.id, admin.headers)
+        )
 
     landed(held)
     assert waits_on_users(crossing.waited_on, NKU)
-    assert landed(change).status_code == expected_status
+    response = landed(sent)
+    assert response.status_code == change.status, response.text
+    if change.body is not None:
+        assert {key: response.json()[key] for key in change.body} == change.body
+    async with test_sessionmaker() as s:
+        await change.committed(s, target.id)
 
 
 async def test_purge_vs_delete_user(
@@ -109,8 +155,14 @@ async def test_purge_vs_delete_user(
     # session the purge holds.
     admin = await lock_users.make(admin=True)
     target = await lock_users.make(session=False)
-    await lock_users.session(target.id, expired=True)
+    session_id = await lock_users.session(target.id, expired=True)
     await lock_users.challenge(target.id, "totp", expired=True)
+    challenges = (
+        select(func.count()).select_from(AuthChallenge).where(AuthChallenge.user_id == target.id)
+    )
+    async with test_sessionmaker() as s:
+        assert await s.get(AuthSession, session_id) is not None
+        assert await s.scalar(challenges) == 1
 
     async def purge() -> None:
         async with test_sessionmaker() as p:
@@ -129,6 +181,10 @@ async def test_purge_vs_delete_user(
     )
     landed(purged)
     assert landed(deleted).status_code == 204
+    async with test_sessionmaker() as s:
+        assert await s.get(User, target.id) is None
+        assert await s.get(AuthSession, session_id) is None
+        assert await s.scalar(challenges) == 0
 
 
 async def test_admin_email_change_judged_on_the_locked_row(
@@ -172,6 +228,43 @@ async def test_admin_email_change_judged_on_the_locked_row(
         assert await s.scalar(kept) == 1
 
 
+async def test_password_reset_hashes_before_the_fence_and_the_lock(
+    client: AsyncClient,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Argon2 runs first, so neither the row nor SQLite's write lock waits it out.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make(session=False)
+    calls: list[str] = []
+    hash_password = auth_routes.hash_password
+    fence = auth_routes.take_sqlite_write_lock
+    lock = auth_routes.lock_user_row
+
+    def record_hash(password: str) -> str:
+        calls.append("hash")
+        return hash_password(password)
+
+    async def record_fence(db: AsyncSession) -> None:
+        calls.append("fence")
+        await fence(db)
+
+    async def record_lock(db: AsyncSession, user_id: int) -> User | None:
+        calls.append("lock")
+        return await lock(db, user_id)
+
+    monkeypatch.setattr(auth_routes, "hash_password", record_hash)
+    monkeypatch.setattr(auth_routes, "take_sqlite_write_lock", record_fence)
+    monkeypatch.setattr(auth_routes, "lock_user_row", record_lock)
+
+    async with party_sessions(test_sessionmaker):
+        response = await _CHANGES["reset_password"].send(client, target.id, admin.headers)
+
+    assert response.status_code == 204, response.text
+    assert calls == ["hash", "fence", "lock"]
+
+
 @pytest.mark.parametrize("case", list(_CHANGES))
 async def test_sqlite_delete_vs_admin_change(
     sqlite_only: None,
@@ -188,7 +281,7 @@ async def test_sqlite_delete_vs_admin_change(
     target = await lock_users.make(session=False)
     if case == "reset_two_factor":
         await lock_users.factor(target.id, confirmed=True, recovery_codes=True)
-    send, _ = _CHANGES[case]
+    send = _CHANGES[case].send
     # The guard parks holding the write lock it took in lock_auth_settings.
     wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
     fence = auth_routes.take_sqlite_write_lock
