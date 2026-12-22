@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
+from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.services.auth_sessions import purge_expired_auth_state
@@ -66,6 +67,8 @@ async def _purge(users: LockUsers, sessions: Sessions) -> Housekeeping:
             select(func.count())
             .select_from(AuthChallenge)
             .where(AuthChallenge.user_id == target.id),
+            # The purged session's CSRF row goes with it; the held one's stays.
+            select(func.count()).select_from(CSRFToken).where(CSRFToken.user_id == target.id),
         ],
     )
 
@@ -138,7 +141,9 @@ async def test_housekeeping_skips_locked_rows(
     try:
         async with test_sessionmaker() as holder:
             for statement in seeded.held:
-                await holder.execute(statement.with_for_update())
+                # A hold that locks nothing tests nothing, so make sure it caught its row.
+                locked = (await holder.execute(statement.with_for_update())).scalars().all()
+                assert len(locked) == 1
             async with impatient() as s:
                 await seeded.run(s)
             async with test_sessionmaker() as s:
