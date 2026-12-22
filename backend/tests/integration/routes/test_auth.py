@@ -77,12 +77,14 @@ async def empty_db(
     await engine.dispose()
 
 
-async def _make_user(db_session: AsyncSession, made_users: list[str]) -> tuple[int, str]:
-    """A throwaway active non-admin user; its email is `<name>@example.com`."""
+async def _make_user(
+    db_session: AsyncSession, made_users: list[str], *, domain: str = "example.com"
+) -> tuple[int, str]:
+    """A throwaway active non-admin user; its email is `<name>@<domain>`, stored as given."""
     name = f"dup_{uuid.uuid4().hex[:10]}"
     user = User(
         username=name,
-        email=f"{name}@example.com",
+        email=f"{name}@{domain}",
         hashed_password=TEST_PASSWORD_HASH,
         is_active=True,
         is_admin=False,
@@ -757,6 +759,76 @@ class TestDuplicateUserChecks:
         """An admin moving a user onto someone else's email is a 400, and nothing changes."""
         target_id, target = await _make_user(db_session, made_users)
         _, other = await _make_user(db_session, made_users)
+
+        response = await client.put(
+            f"/api/auth/users/{target_id}",
+            json={"email": f"{other}@example.com"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Email already registered"
+        assert (
+            await _count_users(test_sessionmaker, username=target, email=f"{target}@example.com")
+            == 1
+        )
+
+    async def test_admin_create_refuses_a_domain_twin(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[str],
+        multi_user_on: None,
+    ) -> None:
+        """An address held under another domain case is taken, and no row is written."""
+        _, owner = await _make_user(db_session, made_users, domain="Example.COM")
+        email = f"{owner}@example.com"
+        name = f"dup_{uuid.uuid4().hex[:10]}"
+        made_users.append(name)
+
+        response = await client.post(
+            "/api/auth/users",
+            json={"username": name, "email": email, "password": _NEW_PASSWORD},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Email already registered"
+        assert await _count_users(test_sessionmaker, username=name) == 0
+
+    async def test_update_me_refuses_a_domain_twin(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[str],
+    ) -> None:
+        """PUT /me onto an address held under another domain case is a 400; nothing moves."""
+        me_id, me = await _make_user(db_session, made_users)
+        _, other = await _make_user(db_session, made_users, domain="Example.COM")
+        headers = await session_headers(db_session, {"id": me_id})
+
+        response = await client.put(
+            "/api/auth/me", json={"email": f"{other}@example.com"}, headers=headers
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Email already registered"
+        assert await _count_users(test_sessionmaker, username=me, email=f"{me}@example.com") == 1
+
+    async def test_admin_update_user_refuses_a_domain_twin(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[str],
+    ) -> None:
+        """An admin moving a user onto an address held under another domain case is a 400."""
+        target_id, target = await _make_user(db_session, made_users)
+        _, other = await _make_user(db_session, made_users, domain="Example.COM")
 
         response = await client.put(
             f"/api/auth/users/{target_id}",

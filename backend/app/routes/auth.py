@@ -90,6 +90,7 @@ from app.services.two_factor import (
     remaining_recovery_codes,
     verify_second_factor,
 )
+from app.services.user_emails import email_holders
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -1071,11 +1072,9 @@ async def update_current_user(
     factor_method: FactorMethod | None = None
     other_revoked = 0
     if email_changing:
-        # Check if email is already taken by another user
-        result = await db.execute(
-            select(User).where(User.email == changes["email"], User.id != current_user.id)
-        )
-        if result.scalar_one_or_none():
+        # Taken in any domain case counts. Our own row can't hold it, since the
+        # address is new to us.
+        if await email_holders(db, changes["email"]):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",
@@ -1309,9 +1308,8 @@ async def create_user(
             detail="Username already registered",
         )
 
-    # Check if email already exists
-    result = await db.execute(select(User).where(User.email == user_data.email))
-    if result.scalar_one_or_none():
+    # Taken in any domain case counts, so an old uppercase row still blocks it.
+    if await email_holders(db, user_data.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
@@ -1459,12 +1457,10 @@ async def update_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Change your own email in Account security settings",
         )
-    if "email" in changes:
-        # Check if email is already taken
-        result = await db.execute(
-            select(User).where(User.email == changes["email"], User.id != user_id)
-        )
-        if result.scalar_one_or_none():
+    if email_changing:
+        # Taken in any domain case counts. The target's own row can't hold it,
+        # since the address is new to them.
+        if await email_holders(db, changes["email"]):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",
