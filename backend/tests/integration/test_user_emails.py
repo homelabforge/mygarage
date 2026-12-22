@@ -68,3 +68,19 @@ async def test_email_holders(db_session: AsyncSession, made_users: list[int]) ->
     d = await _stored_as(db_session, made_users, f"eve_{tag}@ExAmple.com")
 
     assert await email_holders(db_session, f"eve_{tag}@example.com") == [c, a, b, d]
+
+
+async def test_a_stored_value_that_isnt_a_bare_address_holds_nothing(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """A display name or a lookalike domain would normalize onto the address, but holds nothing."""
+    tag = uuid.uuid4().hex[:10]
+    await _stored_as(db_session, made_users, f"Eve <eve_{tag}@example.com>")
+    await _stored_as(db_session, made_users, f"eve_{tag}@ｅｘａｍｐｌｅ.com")  # fullwidth domain
+
+    assert await email_holders(db_session, f"eve_{tag}@example.com") == []
+
+    # A bare twin stored after them is the only holder.
+    bare = await _stored_as(db_session, made_users, f"eve_{tag}@EXAMPLE.com")
+
+    assert await email_holders(db_session, f"eve_{tag}@example.com") == [bare]

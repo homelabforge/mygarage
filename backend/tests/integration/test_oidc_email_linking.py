@@ -893,8 +893,24 @@ async def test_a_subject_login_with_an_email_claim_that_isnt_a_string_is_turned_
 
 @pytest.mark.parametrize(
     "spelling",
-    ["Evil <{}>", '"Evil" <{}>', " {} ", "<{}", "{}>"],
-    ids=["display-name", "quoted-display-name", "padded", "open-bracket", "close-bracket"],
+    [
+        "Evil <{}>",
+        '"Evil" <{}>',
+        " {} ",
+        "<{}",
+        "{}>",
+        "{local}@ｅｘａｍｐｌｅ.com",
+        "{local}@example。com",
+    ],
+    ids=[
+        "display-name",
+        "quoted-display-name",
+        "padded",
+        "open-bracket",
+        "close-bracket",
+        "fullwidth-domain",
+        "ideographic-full-stop",
+    ],
 )
 async def test_an_email_claim_that_isnt_a_bare_address_counts_as_missing(
     db_session: AsyncSession,
@@ -902,13 +918,14 @@ async def test_an_email_claim_that_isnt_a_bare_address_counts_as_missing(
     caplog: pytest.LogCaptureFixture,
     spelling: str,
 ) -> None:
-    """None of these is a bare address. The first three would normalize onto the account's."""
+    """None of these is a bare address. All but the brackets would normalize onto the account's."""
     account = await _account(db_session, made_users)
     local = account.email.split("@")[0]
     users_before = await _user_count(db_session)
+    claim = spelling.format(account.email, local=local)
 
     with caplog.at_level("ERROR", logger="app.services.oidc.users"):
-        outcome = await _login(db_session, _claims(email=spelling.format(account.email)))
+        outcome = await _login(db_session, _claims(email=claim))
 
     assert not isinstance(outcome, PendingLinkRequiredError), f"offered {outcome.username}"
     assert outcome is None, f"got {outcome!r}"

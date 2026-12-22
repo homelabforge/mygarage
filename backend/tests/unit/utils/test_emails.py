@@ -64,8 +64,24 @@ def test_normalize_email_matches_emailstr() -> None:
         ("Bob <bob@example.com>", False),
         ('"Bob" <bob@example.com>', False),
         ("", True),  # nothing to pad or bracket; the SSO path calls it missing before this
+        # Non-ASCII may only change by case in the same script, plus an ASCII role name.
+        ("victim@ｅｘａｍｐｌｅ.com", False),  # fullwidth, remapped to example.com
+        ("victim@example。com", False),  # ideographic full stop, remapped to a dot
+        ("victim@ＥＸＡＭＰＬＥ.ＣＯＭ", False),
+        ("x@bücher.de", True),
+        ("Bob@Bücher.DE", True),  # only ASCII changes
+        ("x@BÜCHER.de", True),  # case in the same script
+        ("admin@İNTRANET", True),  # the validator refuses it, and the fallback is ASCII-only
+        ("x@XN--BCHER-KVA.de", True),  # ASCII passes as it is
+        ("Support@bücher.de", True),  # the validator lowercases RFC 2142 role names
+        ("SUPPORT@Bücher.DE", True),
+        ("vic\u0301tim@bücher.de", False),  # decomposed, the validator composes it
+        ("mar\u212aeting@example.com", False),  # Kelvin sign becomes K, then the role name lowers
+        ("mar\u212aeting@bücher.de", False),
+        ("x@example.\u212aom", False),  # Kelvin sign in the domain lowercases to k
+        ("x@İstanbul.com", False),  # İ lowercases to i plus a combining dot
     ],
 )
 def test_is_bare_address(value: str, bare: bool) -> None:
-    """Padding or an angle bracket anywhere means it isn't a bare address."""
+    """Padding, an angle bracket, or a lookalike the normalizer would fold onto plain letters."""
     assert is_bare_address(value) is bare

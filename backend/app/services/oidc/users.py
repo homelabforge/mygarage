@@ -144,8 +144,8 @@ def _email_claim_problem(value: Any) -> str | None:
     """Why an email claim can't be used, or None when it's a bare address.
 
     OIDC says the claim is a bare address. The normalizer would also read
-    ``Name <addr>`` or a padded address as that address, so those count as
-    missing too, or a display name could steer the match onto someone's account.
+    ``Name <addr>``, a padded address or lookalike characters as that address,
+    so those count as missing too, or they could steer the match onto someone's account.
     """
     if not value:
         return "missing"

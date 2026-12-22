@@ -14,13 +14,31 @@ from pydantic_core import PydanticCustomError
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
-def is_bare_address(value: str) -> bool:
-    """True when the value has no padding and no angle bracket anywhere.
+def _lowers_into_ascii(text: str) -> bool:
+    """True when a non-ASCII character lowercases into ASCII, like the Kelvin sign or İ."""
+    return any(c.isascii() for ch in text if not ch.isascii() for c in ch.lower())
 
-    The normalizer would read ``Name <addr>`` or a padded address as plain
-    ``addr``, so anything that isn't bare shouldn't be matched against an account.
+
+def is_bare_address(value: str) -> bool:
+    """True when the value isn't padded or bracketed and can't fold onto another address.
+
+    ASCII passes, since case and punycode aren't lookalikes. A non-ASCII value may
+    only change by case in the same script, so a fullwidth domain or a Kelvin sign
+    can't pass for plain letters.
     """
-    return value == value.strip() and "<" not in value and ">" not in value
+    if value != value.strip() or "<" in value or ">" in value:
+        return False
+    if value.isascii():
+        return True
+    raw_local, _, raw_domain = value.rpartition("@")
+    local, _, domain = normalize_email(value).rpartition("@")
+    # The first is the validator's refusal fallback, the second its own lowercasing.
+    domain_ok = domain == raw_domain.translate(_ASCII_LOWER) or (
+        domain == raw_domain.lower() and not _lowers_into_ascii(raw_domain)
+    )
+    # Only an ASCII role name like Support gets lowercased.
+    local_ok = local == raw_local or (raw_local.isascii() and local == raw_local.lower())
+    return domain_ok and local_ok
 
 
 def normalize_email(value: str) -> str:
