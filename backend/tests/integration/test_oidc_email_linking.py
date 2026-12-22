@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError
@@ -38,6 +38,7 @@ from tests.integration._oidc_refusals import (
     DISABLED,
     EMAIL_LINKED_ELSEWHERE,
     EMAIL_NO_PASSWORD,
+    EMAIL_SHARED,
     NO_ACCOUNT,
     USERNAME_LINKED_ELSEWHERE,
     USERNAME_NO_PASSWORD,
@@ -698,3 +699,247 @@ async def test_an_unknown_link_token_is_not_logged(
     assert user is None and error is not None
     assert "not found or expired" in caplog.text
     assert "Zq7xxxx" not in caplog.text
+
+
+# 12. The email claim is matched and stored with its domain lowercased. Accounts saved
+# before that can hold the same address in another domain case.
+async def _user_count(db_session: AsyncSession) -> int:
+    """How many accounts there are, so a test can tell nothing was created."""
+    return (await db_session.execute(select(func.count(User.id)))).scalar_one()
+
+
+async def test_email_match_ignores_the_domains_case(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """A claim that only differs in the domain's case still finds the account."""
+    account = await _account(db_session, made_users)  # stored with a lowercase domain
+    local, domain = account.email.rsplit("@", 1)
+    claims = _claims(email=f"{local}@{domain.upper()}")
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == account.username
+    # the pending link stores the claims as the IdP sent them
+    assert outcome.claims["email"] == f"{local}@{domain.upper()}"
+
+
+async def test_email_match_still_minds_the_local_parts_case(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """Another case before the @ is another address, so it gets its own account."""
+    account = await _account(db_session, made_users)
+    local, domain = account.email.rsplit("@", 1)
+    assert local.swapcase() != local  # the fixture's local part has letters
+    claims = _claims(email=f"{local.swapcase()}@{domain}")
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, User), f"got {outcome!r}"
+    made_users.append(outcome.id)
+    assert outcome.id != account.id
+    assert outcome.email == f"{local.swapcase()}@{domain}"
+
+
+async def test_auto_created_account_stores_the_normalized_email(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """A new account keeps the local part as sent and lowercases the domain."""
+    claims = _claims()
+    local, domain = claims["email"].rsplit("@", 1)
+    claims["email"] = f"{local.capitalize()}@{domain.upper()}"
+
+    outcome = await _login(db_session, claims)
+
+    assert isinstance(outcome, User), f"got {outcome!r}"
+    made_users.append(outcome.id)
+    assert outcome.email == f"{local.capitalize()}@{domain}"
+
+
+async def test_email_match_finds_a_lone_twin_spelling(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """An account saved with another domain case still matches when it's the only one."""
+    # the holder left: the only account with this address is stored with an uppercase domain
+    account = await _account(db_session, made_users)
+    local, domain = account.email.rsplit("@", 1)
+    account.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == account.username
+
+
+async def test_email_held_by_several_twins_is_refused(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """Several twins and none in normal form leave nothing to pick, so it's refused."""
+    first = await _account(db_session, made_users)
+    local, domain = first.email.rsplit("@", 1)
+    second = await _account(db_session, made_users)
+    first.email = f"{local}@{domain.upper()}"
+    second.email = f"{local}@{domain.capitalize()}"
+    await db_session.commit()
+    users_before = await _user_count(db_session)
+
+    claimed = f"{local}@{domain}"
+
+    outcome = await _login(db_session, _claims(email=claimed))
+
+    _assert_refused(
+        outcome, EMAIL_SHARED, None, {"claimed_email": claimed, "holder_ids": [first.id, second.id]}
+    )
+    assert await _user_count(db_session) == users_before  # nothing was created
+
+
+async def test_exact_holder_wins_over_a_twin(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """The account stored in normal form wins over a twin, as the exact match always did."""
+    exact = await _account(db_session, made_users)  # stored in normal form
+    local, domain = exact.email.rsplit("@", 1)
+    twin = await _account(db_session, made_users)
+    twin.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == exact.username
+
+
+async def test_exact_holder_wins_over_an_older_twin(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """The exact holder wins on its spelling, not on having the lowest id."""
+    twin = await _account(db_session, made_users)
+    exact = await _account(db_session, made_users)  # stored in normal form, newer than the twin
+    local, domain = exact.email.rsplit("@", 1)
+    twin.email = f"{local}@{domain.upper()}"
+    await db_session.commit()
+    assert twin.id < exact.id
+
+    outcome = await _login(db_session, _claims(email=f"{local}@{domain}"))
+
+    assert isinstance(outcome, PendingLinkRequiredError), f"got {outcome!r}"
+    assert outcome.username == exact.username
+
+
+async def test_several_twins_refusal_logs_ids_not_the_address(
+    db_session: AsyncSession, made_users: list[int], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log names the holders by id only; the audit details get the claim and the ids."""
+    first = await _account(db_session, made_users)
+    local, domain = first.email.rsplit("@", 1)
+    second = await _account(db_session, made_users)
+    first.email = f"{local}@{domain.upper()}"
+    second.email = f"{local}@{domain.capitalize()}"
+    await db_session.commit()
+    claimed = f"{local}@{domain}"
+
+    with caplog.at_level("WARNING", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, _claims(email=claimed))
+
+    _assert_refused(
+        outcome, EMAIL_SHARED, None, {"claimed_email": claimed, "holder_ids": [first.id, second.id]}
+    )
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    assert str([first.id, second.id]) in warnings[0]
+    assert local not in warnings[0]
+
+
+@pytest.mark.parametrize("kind", ["int", "list"])
+async def test_an_email_claim_that_isnt_a_string_counts_as_missing(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
+    """It's turned away like a missing one, and the log gives its type, never its value."""
+    claims = _claims()
+    address = claims["email"]
+    # a list is a multi-valued attribute, as some IdPs map it
+    value: Any = 123 if kind == "int" else [address]
+    claims["email"] = value
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims)
+
+    assert outcome is None
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: not a string" in errors[0]
+    assert f"type: {type(value).__name__}" in errors[0]
+    assert ("123" if kind == "int" else address) not in errors[0]
+
+
+async def test_a_subject_login_with_an_email_claim_that_isnt_a_string_is_turned_away(
+    db_session: AsyncSession, made_users: list[int]
+) -> None:
+    """The claim is checked before the subject step, so the linked row isn't touched."""
+    sub = f"sub-{uuid.uuid4().hex[:10]}"
+    account = await _account(db_session, made_users, subject=sub)
+    before = _snapshot(account)
+    claims = _claims(sub=sub)
+    claims["email"] = [account.email]  # a multi-valued attribute, as some IdPs map it
+
+    outcome = await _login(db_session, claims)
+
+    assert outcome is None, f"got {outcome!r}"
+    await _assert_untouched(db_session, account, before)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["Evil <{}>", '"Evil" <{}>', " {} ", "<{}", "{}>"],
+    ids=["display-name", "quoted-display-name", "padded", "open-bracket", "close-bracket"],
+)
+async def test_an_email_claim_that_isnt_a_bare_address_counts_as_missing(
+    db_session: AsyncSession,
+    made_users: list[int],
+    caplog: pytest.LogCaptureFixture,
+    spelling: str,
+) -> None:
+    """None of these is a bare address. The first three would normalize onto the account's."""
+    account = await _account(db_session, made_users)
+    local = account.email.split("@")[0]
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, _claims(email=spelling.format(account.email)))
+
+    assert not isinstance(outcome, PendingLinkRequiredError), f"offered {outcome.username}"
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "reason: not a bare address" in errors[0]
+    assert local not in errors[0]
+
+
+@pytest.mark.parametrize("auto_create", ["true", "false"], ids=["creates", "refuses"])
+async def test_no_match_logs_the_claimed_username_not_the_email(
+    db_session: AsyncSession,
+    made_users: list[int],
+    caplog: pytest.LogCaptureFixture,
+    auto_create: str,
+) -> None:
+    """Step 4 names the sign-in by its claimed username; no address reaches the log."""
+    local = f"mail_{uuid.uuid4().hex[:10]}"
+    claims = _claims(email=f"{local}@example.com")
+
+    with caplog.at_level("INFO", logger="app.services.oidc.users"):
+        try:
+            outcome: object = await create_or_update_user_from_oidc(
+                db_session, claims, None, {"auto_create_users": auto_create}
+            )
+        except OIDCLoginRefusedError as exc:
+            outcome = exc
+
+    if isinstance(outcome, User):
+        made_users.append(outcome.id)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(f"claimed username: {claims['preferred_username']}" in m for m in messages)
+    assert not any(local in m for m in messages), messages

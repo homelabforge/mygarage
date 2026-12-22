@@ -622,7 +622,7 @@ async def oidc_callback(
         await _audit_login_refused(db, request, e.message, e.username, details=e.details)
         return _to_login(request, e.code)
 
-    # None means the claims had no subject or no email, which the service logged.
+    # None means the claims had no subject or no usable email, which the service logged.
     if not user:
         return _to_login(request, SSOError.FAILED)
 

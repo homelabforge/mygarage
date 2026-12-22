@@ -2,12 +2,13 @@
 
 ``normalize_email`` lowercases the domain the way EmailStr does, so two
 account emails that differ only in domain case come out the same.
+``is_bare_address`` flags the padded and bracketed spellings it would fold.
 """
 
 import pytest
 from pydantic import EmailStr, TypeAdapter
 
-from app.utils.emails import normalize_email
+from app.utils.emails import is_bare_address, normalize_email
 
 
 @pytest.mark.parametrize(
@@ -48,3 +49,23 @@ def test_normalize_email_matches_emailstr() -> None:
         "Bob <Bob@Example.com>",
     ):
         assert normalize_email(raw) == adapter.validate_python(raw)
+
+
+@pytest.mark.parametrize(
+    ("value", "bare"),
+    [
+        ("bob@example.com", True),
+        ("Bob@EXAMPLE.COM", True),  # case is the normalizer's job, not this one's
+        (" bob@example.com", False),
+        ("bob@example.com ", False),
+        ("\tbob@example.com\n", False),
+        ("<bob@example.com", False),
+        ("bob@example.com>", False),
+        ("Bob <bob@example.com>", False),
+        ('"Bob" <bob@example.com>', False),
+        ("", True),  # nothing to pad or bracket; the SSO path calls it missing before this
+    ],
+)
+def test_is_bare_address(value: str, bare: bool) -> None:
+    """Padding or an angle bracket anywhere means it isn't a bare address."""
+    assert is_bare_address(value) is bare

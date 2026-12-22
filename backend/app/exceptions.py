@@ -65,8 +65,9 @@ class OIDCLoginRefusedError(Exception):
 
     Raised during OIDC login resolution when the matched account is disabled,
     is already linked to a different OIDC subject, or has no password to confirm
-    ownership with, and when nothing matched and automatic account creation is
-    off. Nothing on the matched account has been changed when it is raised.
+    ownership with, when several accounts hold the claimed email and none holds
+    it exactly, and when nothing matched and automatic account creation is off.
+    Nothing on the matched account has been changed when it is raised.
 
     ``message`` is written for the person signing in. It's the audit row's
     reason and the log line, and the link step shows it as its 403 detail.

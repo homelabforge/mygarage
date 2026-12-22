@@ -28,7 +28,9 @@ from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.services.settings_service import parse_bool
+from app.services.user_emails import email_holders
 from app.utils.datetime_utils import utc_now
+from app.utils.emails import is_bare_address, normalize_email
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.unit_resolution import new_user_unit_kwargs
 
@@ -58,6 +60,9 @@ _USERNAME_NO_PASSWORD = (
 _NO_ACCOUNT = (
     "No MyGarage account matches this sign-in, and automatic account creation is off. "
     "Ask an administrator to create your account."
+)
+_EMAIL_SHARED = (
+    "More than one MyGarage account uses this email. Ask an administrator to sort them out."
 )
 
 
@@ -133,6 +138,22 @@ async def _consume_armed_relink(
     await db.refresh(user)
     logger.info("OIDC relink approved by an admin was used: %s", sanitize_for_log(user.username))
     return True
+
+
+def _email_claim_problem(value: Any) -> str | None:
+    """Why an email claim can't be used, or None when it's a bare address.
+
+    OIDC says the claim is a bare address. The normalizer would also read
+    ``Name <addr>`` or a padded address as that address, so those count as
+    missing too, or a display name could steer the match onto someone's account.
+    """
+    if not value:
+        return "missing"
+    if not isinstance(value, str):
+        return "not a string"
+    if not is_bare_address(value):
+        return "not a bare address"
+    return None
 
 
 def generate_state() -> str:
@@ -250,6 +271,9 @@ async def create_or_update_user_from_oidc(
        its own username; an account with no password is refused. Only the armed
        relink writes to the row. The IdP's email-verified flag is not read, since
        the IdP verifying an address doesn't prove who owns the MyGarage account.
+       The claim is compared with its domain lowercased: the account stored that
+       way wins, else the only account holding it in another domain case, and
+       several such accounts with none stored that way are refused.
     3. A user with this username: a disabled account is refused; an armed
        relink links it as in step 2; an SSO-only account, or one linked to a
        different subject, is refused; otherwise the password-link page.
@@ -266,13 +290,15 @@ async def create_or_update_user_from_oidc(
         user_agent: The sign-in's user agent, recorded the same way
 
     Returns:
-        User object, or None when the claims have no subject or no email
+        User object, or None when the claims have no subject or no usable email
+        (missing, not a string, or not a bare address)
 
     Raises:
         PendingLinkRequiredError: An email or username match needs the matched
             account's password before it can be linked.
         OIDCLoginRefusedError: The matched account can't be signed into this way,
-            or nothing matched and auto-create is off.
+            several accounts hold the email and none exactly, or nothing matched
+            and auto-create is off.
     """
     # Extract claims using configured claim names
     sub = claims.get("sub")
@@ -290,16 +316,27 @@ async def create_or_update_user_from_oidc(
     email_claim = effective_oidc_value(config, "email_claim")
     name_claim = effective_oidc_value(config, "full_name_claim")
 
+    # The email goes first, so a bad one never reaches the username fallback.
+    # Only the claim's name, the problem and its type are logged, never the value.
+    email = all_claims.get(email_claim, "")
+    problem = _email_claim_problem(email)
+    if problem:
+        logger.error(
+            "OIDC email claim can't be used (claim: %s, reason: %s, type: %s)",
+            email_claim,
+            problem,
+            type(email).__name__,
+        )
+        return None
+    # Match and store it the way EmailStr would, domain lowercased. The stored
+    # claims keep what the IdP sent.
+    email = normalize_email(email)
+
     username = all_claims.get(
         username_claim,
         all_claims.get("preferred_username", all_claims.get("email", "")),
     ).split("@")[0]
-    email = all_claims.get(email_claim, "")
     full_name = all_claims.get(name_claim, "")
-
-    if not email:
-        logger.error("OIDC claims missing email (claim: %s)", email_claim)
-        return None
 
     provider_name = config.get("provider_name", "OIDC Provider")
 
@@ -329,8 +366,19 @@ async def create_or_update_user_from_oidc(
     # Step 2: email match. The email only says which account to offer, it never
     # proves the claimant owns it, so the row is only written when an admin armed
     # a relink on it.
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    holders = await email_holders(db, email)
+    user = await db.get(User, holders[0]) if holders else None
+
+    # Accounts saved before domains were normalized can hold this address in
+    # another case. The exact spelling or a lone twin is the match; several
+    # twins and no exact one leave nothing to pick.
+    if user and user.email != email and len(holders) > 1:
+        logger.warning("OIDC login refused, email matched several accounts: ids %s", holders)
+        raise OIDCLoginRefusedError(
+            _EMAIL_SHARED,
+            code=SSOError.FAILED,
+            details={"claimed_email": email, "holder_ids": holders},
+        )
 
     if user:
         if not user.is_active:
@@ -440,7 +488,8 @@ async def create_or_update_user_from_oidc(
     auto_create = parse_bool(config.get("auto_create_users", "true"), default=False)
     if not auto_create:
         logger.warning(
-            "User not found for email %s and auto-create is disabled", sanitize_for_log(email)
+            "No account matches this sign-in and auto-create is disabled (claimed username: %s)",
+            sanitize_for_log(username),
         )
         # No account to name in the audit row, so it names who the sign-in claimed to be.
         raise OIDCLoginRefusedError(
@@ -450,7 +499,9 @@ async def create_or_update_user_from_oidc(
         )
 
     # Create new user from OIDC claims
-    logger.info("Creating new user from OIDC claims: %s", sanitize_for_log(email))
+    logger.info(
+        "Creating new user from OIDC claims (claimed username: %s)", sanitize_for_log(username)
+    )
 
     # Determine if user should be admin based on groups
     is_admin = False
