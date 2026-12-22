@@ -2,7 +2,9 @@
 
 ``normalize_email`` lowercases the domain the way EmailStr does, so two
 account emails that differ only in domain case come out the same.
-``is_bare_address`` flags the padded and bracketed spellings it would fold.
+``is_bare_address`` flags the spellings it would fold onto some other
+address: padded or bracketed ones, and lookalikes like a fullwidth domain,
+a dot lookalike, a Kelvin sign or a decomposed local part.
 """
 
 import pytest
@@ -19,6 +21,9 @@ from app.utils.emails import is_bare_address, normalize_email
         ("Bob@example.com", "Bob@example.com"),
         ("Support@EXAMPLE.COM", "support@example.com"),  # RFC 2142 role name, as EmailStr does
         ("x@XN--BCHER-KVA.de", "x@bücher.de"),
+        # Greek capital KOS: each sigma lowercases to the plain one, never the final one.
+        ("x@\u039a\u039f\u03a3-1.gr", "x@\u03ba\u03bf\u03c3-1.gr"),
+        ("x@\u03ba\u03bf\u03c2-1.gr", "x@\u03ba\u03bf\u03c2-1.gr"),  # a final sigma stays one
         (" bob@example.com ", "bob@example.com"),
         ("admin@LOCALHOST", "admin@localhost"),
         ("Admin@LocalHost", "Admin@localhost"),
@@ -80,6 +85,16 @@ def test_normalize_email_matches_emailstr() -> None:
         ("mar\u212aeting@bücher.de", False),
         ("x@example.\u212aom", False),  # Kelvin sign in the domain lowercases to k
         ("x@İstanbul.com", False),  # İ lowercases to i plus a combining dot
+        # A punycode label beside a non-ASCII one decodes, in either case.
+        ("\u00f1@xn--bcher-kva.de", True),
+        ("\u00f1@XN--BCHER-KVA.de", True),
+        ("x@xn--bcher-kva.\u4e2d\u56fd", True),
+        ("x@XN--BCHER-KVA.\u4e2d\u56fd", True),
+        ("\u00f1@example\uff0ecom", False),  # fullwidth full stop, remapped to a dot
+        ("\u00f1@example\uff61com", False),  # halfwidth ideographic full stop
+        # Greek capitals KOS lowercase letter by letter, so the sigma isn't the final one.
+        ("x@\u039a\u039f\u03a3-1.gr", True),
+        ("x@\u03ba\u03bf\u03c2-1.gr", True),
     ],
 )
 def test_is_bare_address(value: str, bare: bool) -> None:

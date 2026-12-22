@@ -170,6 +170,31 @@ def test_leaves_a_non_bare_address_alone(
 
 
 @_BOTH
+def test_normalizes_punycode_and_greek_spellings(
+    engine_for_migration: tuple[str, Engine, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A Unicode local part with an A-label domain, and Greek capitals, are bare and normalized.
+
+    A final sigma is another letter, so 16 keeps its spelling and stays its own address.
+    """
+    _dialect, engine, _url = engine_for_migration
+    rows = {
+        14: ("\u00f1@XN--BCHER-KVA.de", "\u00f1@b\u00fccher.de"),
+        15: ("x@\u039a\u039f\u03a3-1.gr", "x@\u03ba\u03bf\u03c3-1.gr"),  # Greek capitals KOS
+        16: ("x@\u03ba\u03bf\u03c2-1.gr", "x@\u03ba\u03bf\u03c2-1.gr"),  # ends in a final sigma
+    }
+    _users(engine, {user_id: before for user_id, (before, _after) in rows.items()})
+    with caplog.at_level(logging.INFO):
+        _upgrade(engine)
+
+    assert _emails(engine) == {user_id: after for user_id, (_before, after) in rows.items()}
+    assert _logged(caplog, logging.WARNING) == []
+    infos = _logged(caplog, logging.INFO)
+    assert len(infos) == 1, infos
+    assert "[14, 15]" in infos[0]
+
+
+@_BOTH
 def test_second_run_writes_nothing(
     engine_for_migration: tuple[str, Engine, str], caplog: pytest.LogCaptureFixture
 ) -> None:

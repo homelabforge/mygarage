@@ -84,3 +84,23 @@ async def test_a_stored_value_that_isnt_a_bare_address_holds_nothing(
     bare = await _stored_as(db_session, made_users, f"eve_{tag}@EXAMPLE.com")
 
     assert await email_holders(db_session, f"eve_{tag}@example.com") == [bare]
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [
+        # n with a tilde, then an uppercase punycode label for bücher.de
+        ("\u00f1_{tag}@XN--BCHER-KVA.de", "\u00f1_{tag}@b\u00fccher.de"),
+        # Greek capitals KOS, held by the plain-sigma spelling
+        ("x_{tag}@\u039a\u039f\u03a3-1.gr", "x_{tag}@\u03ba\u03bf\u03c3-1.gr"),
+    ],
+    ids=["punycode", "greek"],
+)
+async def test_a_punycode_or_greek_spelling_holds_its_address(
+    db_session: AsyncSession, made_users: list[int], stored: str, typed: str
+) -> None:
+    """A stored A-label or uppercase Greek domain holds the address as it's typed."""
+    tag = uuid.uuid4().hex[:10]
+    holder = await _stored_as(db_session, made_users, stored.format(tag=tag))
+
+    assert await email_holders(db_session, typed.format(tag=tag)) == [holder]

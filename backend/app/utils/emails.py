@@ -19,12 +19,32 @@ def _lowers_into_ascii(text: str) -> bool:
     return any(c.isascii() for ch in text if not ch.isascii() for c in ch.lower())
 
 
+def _lower_each(text: str) -> str:
+    """Lowercase one character at a time, the way the validator maps case.
+
+    ``str.lower()`` turns a sigma at the end of a word final, and the validator doesn't.
+    """
+    return "".join(ch.lower() for ch in text)
+
+
+def _label_ok(raw: str, normalized: str) -> bool:
+    """True when the validator only changed this domain label's case, or decoded its A-label."""
+    if raw.isascii():
+        # No A-label decodes to ASCII, so a decoded one can't pass for another plain name.
+        return normalized == raw.lower() or raw.lower().startswith("xn--")
+    # The first is the validator's refusal fallback, the second its own lowercasing.
+    return normalized == raw.translate(_ASCII_LOWER) or (
+        normalized == _lower_each(raw) and not _lowers_into_ascii(raw)
+    )
+
+
 def is_bare_address(value: str) -> bool:
     """True when the value isn't padded or bracketed and can't fold onto another address.
 
-    ASCII passes, since case and punycode aren't lookalikes. A non-ASCII value may
-    only change by case in the same script, so a fullwidth domain or a Kelvin sign
-    can't pass for plain letters.
+    ASCII passes, since case and punycode aren't lookalikes. In a non-ASCII value
+    each domain label may only change by case in the same script, or decode from
+    an A-label, so a fullwidth domain, a dot lookalike or a Kelvin sign can't
+    pass for plain letters.
     """
     if value != value.strip() or "<" in value or ">" in value:
         return False
@@ -32,10 +52,11 @@ def is_bare_address(value: str) -> bool:
         return True
     raw_local, _, raw_domain = value.rpartition("@")
     local, _, domain = normalize_email(value).rpartition("@")
-    # The first is the validator's refusal fallback, the second its own lowercasing.
-    domain_ok = domain == raw_domain.translate(_ASCII_LOWER) or (
-        domain == raw_domain.lower() and not _lowers_into_ascii(raw_domain)
-    )
+    raw_labels, labels = raw_domain.split("."), domain.split(".")
+    # A dot lookalike becomes a real dot, so it adds a label.
+    if len(raw_labels) != len(labels):
+        return False
+    domain_ok = all(_label_ok(raw, norm) for raw, norm in zip(raw_labels, labels))
     # Only an ASCII role name like Support gets lowercased.
     local_ok = local == raw_local or (raw_local.isascii() and local == raw_local.lower())
     return domain_ok and local_ok

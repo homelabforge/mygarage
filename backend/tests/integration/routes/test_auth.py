@@ -798,6 +798,53 @@ class TestDuplicateUserChecks:
         assert response.json()["detail"] == "Email already registered"
         assert await _count_users(test_sessionmaker, username=name) == 0
 
+    @pytest.mark.parametrize(
+        ("stored", "typed"),
+        [
+            # n with a tilde, then an uppercase punycode label for bücher.de
+            ("\u00f1{name}@XN--BCHER-KVA.de", "\u00f1{name}@b\u00fccher.de"),
+            # Greek capitals KOS, taken by the plain-sigma spelling
+            ("{name}@\u039a\u039f\u03a3-1.gr", "{name}@\u03ba\u03bf\u03c3-1.gr"),
+        ],
+        ids=["punycode", "greek"],
+    )
+    async def test_admin_create_refuses_a_punycode_or_greek_twin(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        made_users: list[str],
+        multi_user_on: None,
+        stored: str,
+        typed: str,
+    ) -> None:
+        """An A-label or uppercase Greek domain holds the address as typed, so it's taken."""
+        owner = f"dup_{uuid.uuid4().hex[:10]}"
+        db_session.add(
+            User(
+                username=owner,
+                email=stored.format(name=owner),
+                hashed_password=TEST_PASSWORD_HASH,
+                is_active=True,
+                is_admin=False,
+            )
+        )
+        await db_session.commit()
+        made_users.append(owner)
+        name = f"dup_{uuid.uuid4().hex[:10]}"
+        made_users.append(name)
+
+        response = await client.post(
+            "/api/auth/users",
+            json={"username": name, "email": typed.format(name=owner), "password": _NEW_PASSWORD},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Email already registered"
+        assert await _count_users(test_sessionmaker, username=name) == 0
+
     async def test_update_me_refuses_a_domain_twin(
         self,
         client: AsyncClient,
