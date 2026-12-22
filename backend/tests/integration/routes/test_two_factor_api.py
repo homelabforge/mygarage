@@ -865,8 +865,11 @@ def _during_password_check(
 ) -> Callable[[], None]:
     """Send `change` from another connection while the route checks the password.
 
-    It takes the user's row first, as every writer of the factor does now, so it
-    waits for the route: on that row on PostgreSQL, on the write lock on SQLite.
+    It takes the user's row first, as the admin reset and the self-service
+    routes (their step-up misses too) already do, so it waits for the route: on
+    that row on PostgreSQL, on the write lock on SQLite. The sign-in's own miss
+    and the reset CLI don't take it yet.
+
     Call what this returns once the response is in. It waits for the change to
     land, and fails if it landed while the route was still checking.
     """
@@ -1052,7 +1055,7 @@ async def test_an_admin_reset_during_a_right_password_waits_for_the_route(
     monkeypatch: pytest.MonkeyPatch,
     _local_user: User,
 ) -> None:
-    await _enable(client, db_session, _local_user)
+    secret, _ = await _enable(client, db_session, _local_user)
     user_id = _local_user.id
     landed = _during_password_check(
         monkeypatch,
@@ -1063,8 +1066,10 @@ async def test_an_admin_reset_during_a_right_password_waits_for_the_route(
         change=_admin_reset(user_id),
     )
 
+    # A code that's wrong for sure: the answer turns on it now.
     response = await client.post(
-        "/api/auth/2fa/disable", json={"current_password": PASSWORD, "code": "000000"}
+        "/api/auth/2fa/disable",
+        json={"current_password": PASSWORD, "code": _wrong_totp(secret)},
     )
     landed()
     # The factor can't vanish mid-check, so the code is judged against the one the route holds.

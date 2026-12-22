@@ -466,8 +466,11 @@ async def test_refused_csrf_refresh_ends_its_transaction(
     s0_id = target.session_id
     assert s0_id is not None
 
+    revoked: list[int] = []
+
     async def revoke() -> None:
         # After the sign-in check, so the refresh reaches its own lock.
+        revoked.append(s0_id)
         await _reuse_id(test_sessionmaker, s0_id, None)
 
     wrap_after(monkeypatch, auth_service, "authenticate_session", revoke)
@@ -477,6 +480,8 @@ async def test_refused_csrf_refresh_ends_its_transaction(
     issued = await client.get("/api/auth/csrf-token", headers=other.headers)
     assert issued.status_code == 200, issued.text
     assert isinstance(issued.json()["csrf_token"], str)
+    # wrap_after fires once, so the other account's request ran with no hook.
+    assert revoked == [s0_id]
 
 
 async def test_sqlite_disable_vs_two_factor_disable(
