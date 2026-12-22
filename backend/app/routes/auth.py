@@ -5,8 +5,6 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import validate_email
-from pydantic_core import PydanticCustomError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import delete, exists, func, select, update
@@ -100,6 +98,7 @@ from app.utils.auth_cookies import (
     set_session_cookie,
 )
 from app.utils.datetime_utils import utc_now
+from app.utils.emails import normalize_email
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.unit_resolution import new_user_unit_kwargs
 
@@ -215,15 +214,11 @@ def _no_store(response: Response) -> None:
 def _is_new_email(submitted: str, stored: str) -> bool:
     """Tell whether a submitted email really differs from the stored one.
 
-    EmailStr lowercases the domain, so a stored "...@EXAMPLE.com" comes back
-    as "...@example.com" on every save. Compare it the same way. An IdP
-    address like admin@localhost doesn't validate, so that one compares raw.
+    The submitted one already came through EmailStr, so only the stored one
+    needs normalizing. That way a stored "...@EXAMPLE.com" isn't a change when
+    the save sends back "...@example.com".
     """
-    try:
-        normalised = validate_email(stored)[1]
-    except PydanticCustomError:
-        normalised = stored
-    return submitted != normalised
+    return submitted != normalize_email(stored)
 
 
 def _no_local_password_error() -> HTTPException:
