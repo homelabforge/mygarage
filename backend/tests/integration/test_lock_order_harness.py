@@ -12,7 +12,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import ColumnElement, delete, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import DBAPIError
@@ -215,17 +215,19 @@ async def test_party_sessions_gives_each_request_its_own_session(
     user = await lock_users.make()
     previous = app.dependency_overrides[get_db]
     got: list[AsyncSession] = []
-    async with party_sessions(test_sessionmaker, {"me": got.append}):
+    async with party_sessions(test_sessionmaker, {"me": got.append, "you": got.append}):
         assert app.dependency_overrides[get_db] is not previous
-        plain = await client.get("/api/auth/me", headers=user.headers)
-        tagged = await client.get("/api/auth/me", headers={**user.headers, PARTY_HEADER: "me"})
-        stranger = await client.get(
-            "/api/auth/me", headers={**user.headers, PARTY_HEADER: "nobody"}
-        )
+        # No party and an unknown party get no setup, so only three land in got.
+        responses: list[Response] = []
+        for party in (None, "me", "nobody", "me", "you"):
+            headers = user.headers if party is None else {**user.headers, PARTY_HEADER: party}
+            responses.append(await client.get("/api/auth/me", headers=headers))
     assert app.dependency_overrides[get_db] is previous
-    assert [r.status_code for r in (plain, tagged, stranger)] == [200, 200, 200]
-    assert tagged.json()["username"] == user.username
-    assert len(got) == 1 and got[0] is not db_session
+    assert [r.status_code for r in responses] == [200] * 5
+    assert {r.json()["username"] for r in responses} == {user.username}
+    assert len(got) == 3
+    assert all(a is not b for i, a in enumerate(got) for b in got[i + 1 :])
+    assert all(s is not db_session for s in got)
 
 
 async def test_party_sessions_leaves_no_override_behind(test_sessionmaker: Sessions) -> None:
@@ -243,7 +245,7 @@ async def test_two_requests_cross_on_postgresql(
     test_sessionmaker: Sessions,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The shape the pair tests take. One shared session would fail the second request.
+    # The shape the pair tests take: the first request parks mid-flight while the second runs.
     one, two = await lock_users.make(), await lock_users.make()
     wrap_after(monkeypatch, auth_service, "authenticate_session", crossing.park)
     async with party_sessions(test_sessionmaker):
