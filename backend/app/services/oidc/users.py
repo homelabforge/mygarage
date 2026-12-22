@@ -356,9 +356,8 @@ async def create_or_update_user_from_oidc(
         await db.refresh(user)
         return user
 
-    # No linked account, so the email has to be usable. It's checked before the
-    # username fallback, so a bad one never reaches the split. Only the claim's
-    # name, the problem and its type are logged, never the value.
+    # No linked account, so the email has to be usable. Only the claim's name,
+    # the problem and its type are logged, never the value.
     email = all_claims.get(email_claim, "")
     problem = _email_claim_problem(email)
     if problem:
@@ -373,10 +372,21 @@ async def create_or_update_user_from_oidc(
     # claims keep what the IdP sent.
     email = normalize_email(email)
 
-    username = all_claims.get(
+    # The fallback reads preferred_username and the raw email key, which the check
+    # above only covers when email is the configured claim. Anything that isn't
+    # text gets turned away here instead of blowing up on the split.
+    claimed_username = all_claims.get(
         username_claim,
         all_claims.get("preferred_username", all_claims.get("email", "")),
-    ).split("@")[0]
+    )
+    if not isinstance(claimed_username, str):
+        logger.error(
+            "OIDC username claim can't be used (claim: %s, type: %s)",
+            username_claim,
+            type(claimed_username).__name__,
+        )
+        return None
+    username = claimed_username.split("@")[0]
 
     # Step 2: email match. The email only says which account to offer, it never
     # proves the claimant owns it, so the row is only written when an admin armed

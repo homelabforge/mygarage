@@ -46,6 +46,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Going over a rate limit, on sign-in or an export, now says to wait and try again instead of "An error occurred."
 - Account email addresses that differ only in the case of the domain are treated as the same address: SSO sign-in finds the account whatever case the provider sends, and stored addresses get a lowercase domain.
 - SSO sign-in no longer reads a padded, display-name or lookalike email claim as some other address: such a claim can't match or create an account by email.
+- SSO sign-in turns away a username claim that isn't text (a multi-valued attribute, say) instead of failing with a server error.
 
 ## [3.12.1] - 2026-12-15
 

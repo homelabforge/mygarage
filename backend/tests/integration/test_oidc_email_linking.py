@@ -141,13 +141,15 @@ def _claims(
     }
 
 
-async def _login(db_session: AsyncSession, claims: dict[str, Any]) -> object:
+async def _login(
+    db_session: AsyncSession, claims: dict[str, Any], config: dict[str, str] | None = None
+) -> object:
     """Run the SSO resolution and hand back what came out: a user, a refusal or a pending link.
 
     Anything else raised is a bug, so it escapes and the test errors on it.
     """
     try:
-        return await create_or_update_user_from_oidc(db_session, claims, None, {})
+        return await create_or_update_user_from_oidc(db_session, claims, None, config or {})
     except (OIDCLoginRefusedError, PendingLinkRequiredError) as exc:
         return exc
 
@@ -954,6 +956,38 @@ async def test_a_bad_email_claim_never_reaches_the_username_fallback(
     errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1, errors
     assert "reason: not a string" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "bad_claim",
+    ["preferred_username", "email"],
+    ids=["preferred-username-list", "raw-email-list-under-another-email-claim"],
+)
+async def test_a_username_fallback_that_isnt_text_is_turned_away(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, bad_claim: str
+) -> None:
+    """The fallback reads claims the email check doesn't cover, so it checks the type itself.
+
+    With the email under another claim name, the raw ``email`` key is never checked
+    above, and a list there (or in preferred_username) used to fail on ``.split``.
+    """
+    claims = _claims()
+    claims["mail"] = claims.pop("email")  # the configured email claim, and it's fine
+    if bad_claim == "email":
+        del claims["preferred_username"]
+    claims[bad_claim] = ["a@example.com", "b@example.com"]  # multi-valued, as some IdPs map it
+    users_before = await _user_count(db_session)
+
+    with caplog.at_level("ERROR", logger="app.services.oidc.users"):
+        outcome = await _login(db_session, claims, {"email_claim": "mail"})
+
+    assert outcome is None, f"got {outcome!r}"
+    assert await _user_count(db_session) == users_before  # nothing was created
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "username claim can't be used" in errors[0]
+    assert "type: list" in errors[0]
+    assert "example.com" not in errors[0]  # never the value
 
 
 @pytest.mark.parametrize(
