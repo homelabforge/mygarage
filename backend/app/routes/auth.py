@@ -91,6 +91,7 @@ from app.services.two_factor import (
     verify_second_factor,
 )
 from app.services.user_emails import email_holders
+from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -1394,7 +1395,9 @@ async def admin_reset_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Clear another account's factor and sign out all of its sessions."""
-    target = await db.get(User, user_id)
+    # The target's row before its factor and sessions, the way its sign-in takes them.
+    await take_sqlite_write_lock(db)
+    target = await lock_user_row(db, user_id)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if current_user is not None and current_user.id == user_id:
@@ -1483,6 +1486,13 @@ async def update_user(
         if user.is_admin and user.is_active and active_admins <= 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
         await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
+    else:
+        # The target's row before its sessions, the way its sign-in takes them.
+        # Never ahead of lock_auth_settings: the guard above takes that, then the row.
+        await take_sqlite_write_lock(db)
+        user = await lock_user_row(db, user_id)
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)
@@ -1636,6 +1646,8 @@ async def delete_user(
         # cascade deletes the links first and the ORM's delete finds nothing.
         await db.flush()
 
+    # Sessions before challenges, not whatever order the cascade picks.
+    await revoke_auth_sessions_for_user(db, user_id)
     await db.delete(user)
 
     if active_admins >= 1:
@@ -1672,8 +1684,12 @@ async def admin_reset_user_password(
 
     Only available for local auth users (not OIDC users).
     """
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    # Hashed first, so neither the row nor SQLite's write lock waits out Argon2.
+    # Validation is the AdminPasswordReset schema's.
+    new_hash = hash_password(password_data.new_password)
+    # Then the target's row before its sessions, the way its sign-in takes them.
+    await take_sqlite_write_lock(db)
+    user = await lock_user_row(db, user_id)
 
     if not user:
         raise HTTPException(
@@ -1694,8 +1710,7 @@ async def admin_reset_user_password(
             detail="Use Account security settings to change your own password",
         )
 
-    # Update password (validation handled by AdminPasswordReset schema)
-    user.hashed_password = hash_password(password_data.new_password)
+    user.hashed_password = new_hash
     user.updated_at = utc_now()
     revoked_sessions = await revoke_auth_sessions_for_user(db, user.id)
 
