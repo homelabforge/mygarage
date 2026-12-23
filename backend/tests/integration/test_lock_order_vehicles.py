@@ -757,7 +757,8 @@ async def test_no_access_fill_up_is_refused_before_any_lock(
 ) -> None:
     # Guard (passes on main, which gates first too): the gate stays ahead of
     # the users and V, so a caller with no way into V is refused holding
-    # nothing. A share-first order would key-share X and wait out the delete.
+    # nothing. A share-first order would key-share X and wait out the delete
+    # (on SQLite, run into the write lock).
     g = garage
     nobody = await lock_users.make()
 
@@ -824,6 +825,18 @@ async def test_transfer_vs_fuel_with_a_driver(
     assert await _driven_by(test_sessionmaker, g.vin, g.x) == 0
 
 
+async def _settle(locked: asyncio.Task[Any]) -> None:
+    """Let a held-row test's helper call finish, and raise its own error if it failed.
+
+    Called from the test's `finally`, before its session closes: a helper still
+    running there leaks a transaction that hangs the next test's teardown. A helper
+    that failed before it marked is the real cause, not the mark's timeout.
+    """
+    await asyncio.wait([locked], timeout=10)
+    if locked.done() and not locked.cancelled() and (error := locked.exception()) is not None:
+        raise error
+
+
 async def test_lock_rereads_a_held_share(
     garage: Garage,
     lock_users: LockUsers,
@@ -870,9 +883,7 @@ async def test_lock_rereads_a_held_share(
                 await until_lock_waiters(test_sessionmaker, 1)
         finally:
             await holder.commit()
-            # Let the helper finish before its session closes, even when the wait
-            # failed, or it leaks a transaction that hangs the next test's teardown.
-            await asyncio.wait([locked], timeout=10)
+            await _settle(locked)
         vehicle = await locked
         with pytest.raises(HTTPException) as refused:
             await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
@@ -1749,9 +1760,7 @@ async def test_lock_rereads_held_rows_on_every_vehicle(
                 await until_lock_waiters(test_sessionmaker, 1)
         finally:
             await holder.commit()
-            # Let the helper finish before its session closes, even when the wait
-            # failed, or it leaks a transaction that hangs the next test's teardown.
-            await asyncio.wait([locked], timeout=10)
+            await _settle(locked)
         await locked
         with pytest.raises(HTTPException) as refused:
             await auth_service.get_vehicle_or_403(changed_vin, actor, s, require_write=True)
