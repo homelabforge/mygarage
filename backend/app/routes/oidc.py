@@ -457,6 +457,9 @@ async def oidc_login(
     Returns:
         Redirect to OIDC provider authorization endpoint, or to the login page
     """
+    # Read before the config, so a sweep that runs from here on refuses this login's state row.
+    seen = await read_revocation_generation(db)
+
     # Get OIDC configuration
     config = await oidc_service.get_oidc_config(db)
 
@@ -487,8 +490,12 @@ async def oidc_login(
     # Create authorization URL
     try:
         auth_url, state = await oidc_service.create_authorization_url(
-            db, config, metadata, base_url
+            db, config, metadata, base_url, generation=seen
         )
+    except SignInOvertakenError:
+        # A sweep ran since the read. FAILED is what a login after a disable gets,
+        # and a retry starts clean.
+        return _to_login(request, SSOError.FAILED)
     except httpx.TimeoutException:
         logger.error("OIDC provider timeout creating authorization URL")
         return _to_login(request, SSOError.FAILED)

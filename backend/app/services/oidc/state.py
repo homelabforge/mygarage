@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.oidc_state import OIDCState
+from app.services.auth_revocation import SignInOvertakenError, revocation_generation_unchanged
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -40,6 +41,8 @@ async def store_oidc_state(
     redirect_uri: str,
     nonce: str,
     code_verifier: str | None = None,
+    *,
+    generation: int | None = None,
 ) -> None:
     """Store OIDC state in database for validation after callback.
 
@@ -52,6 +55,12 @@ async def store_oidc_state(
         redirect_uri: Redirect URI used in auth request
         nonce: Nonce value for ID token validation
         code_verifier: PKCE code_verifier to be sent in token exchange
+        generation: The revocation generation the login read before it
+            started, checked before the commit. None skips the check.
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            Nothing is committed.
     """
     await _cleanup_expired_states(db)
 
@@ -64,6 +73,13 @@ async def store_oidc_state(
         expires_at=OIDCState.get_expiry_time(minutes=10),
     )
     db.add(oidc_state)
+    # The insert goes first, so a sweep still in flight waits for this commit or
+    # makes the check wait for its own.
+    await db.flush()
+    if generation is not None and not await revocation_generation_unchanged(db, generation):
+        await db.rollback()
+        logger.warning("SSO login start refused, a sign-in sweep ran mid-login")
+        raise SignInOvertakenError
     await db.commit()
     logger.debug("Stored OIDC state: %s...", state[:16])
 

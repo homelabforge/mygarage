@@ -6,6 +6,7 @@ Each route reads the revocation generation before its first step, and checks it
 before every commit after that: the callback's account change and pending link,
 and both issuances, which take the account's row first. A sweep that ran since
 moved it, so the sign-in answers the refusal a sweep that beat it already gets.
+The login start checks it too, before its state row commits.
 
 The gap tests run on both dialects with no crossing, since the sign-in holds
 nothing in the gap and the sweep never waits. The row and generation locks
@@ -36,6 +37,7 @@ from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.auth_session import AuthSession
 from app.models.oidc_pending_link import OIDCPendingLink
+from app.models.oidc_state import OIDCState
 from app.models.settings import Setting
 from app.models.user import User
 from app.routes import oidc as oidc_routes
@@ -43,6 +45,7 @@ from app.routes import settings as settings_routes
 from app.services import backup_service
 from app.services import oidc as oidc_service
 from app.services.auth_revocation import (
+    bump_revocation_generation,
     read_revocation_generation,
     revocation_generation_unchanged,
 )
@@ -302,10 +305,25 @@ async def _free(impatient: Sessions, user_id: int) -> bool:
     return True
 
 
-def _free_on_return(
-    monkeypatch: pytest.MonkeyPatch, sessions: Sessions, impatient: Sessions, user_id: int
+async def _generation_free(impatient: Sessions) -> bool:
+    """Whether a sweep's bump gets the generation row right now. It's rolled back."""
+    async with impatient() as s:
+        try:
+            await bump_revocation_generation(s)
+        except DBAPIError as exc:
+            if gave_up_waiting(exc):
+                return False
+            raise
+        await s.rollback()
+    return True
+
+
+def _on_return(
+    monkeypatch: pytest.MonkeyPatch,
+    sessions: Sessions,
+    probe: Callable[[], Coroutine[Any, Any, bool]],
 ) -> list[bool]:
-    """Give each request its own session, and record `_free` once the route returns.
+    """Give each request its own session, and record `probe()` once the route returns.
 
     That's after the route's last statement and before its session closes, so a
     refusal that kept its locks until the close shows up as False.
@@ -315,10 +333,17 @@ def _free_on_return(
     async def per_request() -> AsyncIterator[AsyncSession]:
         async with sessions() as session:
             yield session
-            free.append(await _free(impatient, user_id))
+            free.append(await probe())
 
     monkeypatch.setitem(app.dependency_overrides, get_db, per_request)
     return free
+
+
+def _free_on_return(
+    monkeypatch: pytest.MonkeyPatch, sessions: Sessions, impatient: Sessions, user_id: int
+) -> list[bool]:
+    """`_on_return` with `_free`: SQLite's write lock and the user's row."""
+    return _on_return(monkeypatch, sessions, lambda: _free(impatient, user_id))
 
 
 def _sweeper(
@@ -343,6 +368,12 @@ def _sweeper(
                 swept.append(
                     await client.put(
                         "/api/settings/auth_mode", json={"value": mode}, headers=admin.headers
+                    )
+                )
+            elif kind == "sso_off":
+                swept.append(
+                    await client.put(
+                        "/api/settings/oidc_enabled", json={"value": "false"}, headers=admin.headers
                     )
                 )
             else:
@@ -952,6 +983,75 @@ async def test_stale_callback_keeps_a_new_relink(
         )
         assert await s.scalar(used) == 0
     assert await _sessions_of(test_sessionmaker, account.id) == 0
+
+
+async def test_disable_during_sso_login_start(
+    client: AsyncClient,
+    lock_users: LockUsers,
+    seed: Seed,
+    test_sessionmaker: Sessions,
+    tmp_path: Path,
+) -> None:
+    # On main the login redirects to the provider, and its state row outlives the
+    # disable. The callback never reads oidc_enabled, so it could still finish it.
+    await seed(auth_mode="local", two_factor_policy="off", **USABLE)
+    admin = await lock_users.make(admin=True)
+    sweeps: list[Any] = []
+    disable = _sweeper("sso_off", client, admin, test_sessionmaker, tmp_path, sweeps)
+
+    async def disable_then_discover(*_args: Any, **_kwargs: Any) -> dict[str, str]:
+        # After the login read the generation and found SSO on, before its state row.
+        await disable()
+        return {"authorization_endpoint": "https://auth.example.com/authorize"}
+
+    async with party_sessions(test_sessionmaker):
+        with patch(
+            "app.services.oidc.get_provider_metadata",
+            new_callable=AsyncMock,
+            side_effect=disable_then_discover,
+        ):
+            response = await client.get("/api/auth/oidc/login", follow_redirects=False)
+
+    (swept,) = sweeps
+    assert landed(swept).status_code == 200
+    assert_sent_to_login(response, "failed")
+    async with test_sessionmaker() as s:
+        assert await s.scalar(select(func.count()).select_from(OIDCState)) == 0
+
+
+async def test_disable_after_the_login_reads_its_config(
+    client: AsyncClient,
+    impatient: Sessions,
+    lock_users: LockUsers,
+    seed: Seed,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Read after the config, the generation would already hold this disable, and
+    # the state row would commit after it. The refusal also lets the generation
+    # row go right then, not when its session closes.
+    await seed(auth_mode="local", two_factor_policy="off", **USABLE)
+    admin = await lock_users.make(admin=True)
+    sweeps: list[Any] = []
+    disable = _sweeper("sso_off", client, admin, test_sessionmaker, tmp_path, sweeps)
+    wrap_after(monkeypatch, oidc_service, "get_oidc_config", disable)
+    free = _on_return(monkeypatch, test_sessionmaker, lambda: _generation_free(impatient))
+
+    with patch(
+        "app.services.oidc.get_provider_metadata",
+        new_callable=AsyncMock,
+        return_value={"authorization_endpoint": "https://auth.example.com/authorize"},
+    ):
+        response = await client.get("/api/auth/oidc/login", follow_redirects=False)
+
+    (swept,) = sweeps
+    assert landed(swept).status_code == 200
+    assert_sent_to_login(response, "failed")
+    # The disable's request returned first, then the login's.
+    assert free == [True, True]
+    async with test_sessionmaker() as s:
+        assert await s.scalar(select(func.count()).select_from(OIDCState)) == 0
 
 
 @pytest.mark.parametrize("route", ["callback", "link"])

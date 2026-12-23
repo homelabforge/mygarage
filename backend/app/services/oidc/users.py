@@ -219,6 +219,8 @@ async def create_authorization_url(
     config: dict[str, str],
     metadata: dict[str, Any],
     base_url: str,
+    *,
+    generation: int | None = None,
 ) -> tuple[str, str]:
     """Create OIDC authorization URL.
 
@@ -227,9 +229,15 @@ async def create_authorization_url(
         config: OIDC configuration from database
         metadata: Provider metadata
         base_url: Application base URL (e.g., https://mygarage.example.com)
+        generation: The revocation generation the login read before it
+            started, checked before the state row commits. None skips the check.
 
     Returns:
         Tuple of (authorization_url, state)
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            No state row is committed.
     """
     # Generate state, nonce, and PKCE verifier/challenge (RFC 7636 S256)
     state = generate_state()
@@ -257,7 +265,9 @@ async def create_authorization_url(
         )
 
     # Store state for validation in database
-    await store_oidc_state(db, state, redirect_uri, nonce, code_verifier=code_verifier)
+    await store_oidc_state(
+        db, state, redirect_uri, nonce, code_verifier=code_verifier, generation=generation
+    )
 
     # Build authorization URL
     auth_endpoint = metadata.get("authorization_endpoint")
