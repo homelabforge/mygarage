@@ -67,6 +67,7 @@ NO_VEHICLE = {"detail": "Vehicle not found"}
 NO_RECIPIENT = {"detail": "Recipient user not found"}
 NO_DRIVER = {"detail": "driver_user_id: no such user"}
 NOT_YOURS = {"detail": "Not authorized to access this vehicle"}
+WRITE_NEEDED = {"detail": "Write permission required for this action"}
 NO_POLICY = {"detail": "Insurance policy not found"}
 BUSY = {"detail": LOCK_BUSY_DETAIL}
 
@@ -810,6 +811,38 @@ async def test_transfer_vs_fuel_with_a_driver(
     assert (response.status_code, response.json()) == (503, BUSY)
     assert await _owner(test_sessionmaker, g.vin) == g.z.id
     assert await _driven_by(test_sessionmaker, g.vin, g.x) == 0
+
+
+async def test_lock_rereads_a_held_share(
+    garage: Garage, lock_users: LockUsers, test_sessionmaker: Sessions
+) -> None:
+    # A caller's session can still hold the actor's share for V from its first
+    # gate, and a plain select hands that object back unchanged. The gate after
+    # the lock has to judge the stored permission.
+    g = garage
+    sharee = await lock_users.make()
+    async with test_sessionmaker() as s:
+        s.add(
+            VehicleShare(vehicle_vin=g.vin, user_id=sharee.id, permission="write", shared_by=g.x.id)
+        )
+        await s.commit()
+
+    async with test_sessionmaker() as s:
+        actor = await s.get(User, sharee.id)
+        assert actor is not None
+        vehicle = await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
+        mine = VehicleShare.vehicle_vin == g.vin, VehicleShare.user_id == sharee.id
+        held = (await s.execute(select(VehicleShare).where(*mine))).scalar_one()
+        assert held.permission == "write"
+        async with test_sessionmaker() as other:
+            await other.execute(update(VehicleShare).where(*mine).values(permission="read"))
+            await other.commit()
+        vehicle = await vehicle_lock.lock_vehicle_after_users(s, vehicle, actor, [g.x.id])
+        with pytest.raises(HTTPException) as refused:
+            await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
+        assert held.permission == "read"
+
+    assert (refused.value.status_code, refused.value.detail) == (403, WRITE_NEEDED["detail"])
 
 
 async def test_delete_vs_share_by_owner(

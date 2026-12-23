@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.models.vehicle_share import VehicleShare
 from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
 from app.services.user_lock import reread_actor, share_user_rows
 from app.utils.logging_utils import sanitize_for_log
@@ -145,7 +146,7 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
 async def lock_vehicle_after_users(
     db: AsyncSession, vehicle: Vehicle, actor: User | None, user_ids: Iterable[int | None]
 ) -> Vehicle:
-    """Key-share the users a vehicle write references, lock the vehicle, then re-read both.
+    """Key-share the users a vehicle write references, lock the vehicle, then re-read them.
 
     Users before the vehicle: an account delete holds the user's row and then
     wants their vehicles, so a writer that held the vehicle and then wanted a
@@ -156,7 +157,8 @@ async def lock_vehicle_after_users(
 
     `actor` has to be loaded in `db`'s own session, as a route's
     `get_current_user` is: the re-read refreshes that object in place, and the
-    caller re-runs its own permission check on it.
+    caller re-runs its own permission check on it. The actor's share of the
+    vehicle is refreshed too, for a caller whose session still holds it.
 
     Returns:
         The vehicle, re-read after the lock.
@@ -187,6 +189,14 @@ async def lock_vehicle_after_users(
             fresh.user_id,
         )
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+    if actor_id is not None:
+        # A plain select hands back a share the session still holds, unchanged,
+        # so the caller's next gate would judge it as it was before the wait.
+        await db.execute(
+            select(VehicleShare)
+            .where(VehicleShare.vehicle_vin == vin, VehicleShare.user_id == actor_id)
+            .execution_options(populate_existing=True)
+        )
     return fresh
 
 
