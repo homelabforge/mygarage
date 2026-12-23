@@ -817,6 +817,8 @@ export interface paths {
          *     Raises:
          *         HTTPException: 401 for an invalid or expired token, or an account already
          *             linked to another OIDC identity
+         *         HTTPException: 401 when a sign-in sweep ran mid-link, or the account went
+         *             or changed subject before its session was issued
          *         HTTPException: 401 for a wrong password or a wrong code; the detail says
          *             how many attempts remain, or that none do
          *         HTTPException: 403 if user account is disabled
