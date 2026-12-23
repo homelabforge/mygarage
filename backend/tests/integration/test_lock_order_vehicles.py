@@ -20,7 +20,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -46,7 +46,7 @@ from app.routes import auth as auth_routes
 from app.routes.import_data._matching import _DuplicateMatcher
 from app.schemas.family import VehicleTransferRequest
 from app.services import auth as auth_service
-from app.services import fuel_service, user_lock, vehicle_lock, vehicle_service
+from app.services import fuel_service, sharing_service, user_lock, vehicle_lock, vehicle_service
 from app.services.insurance_service import InsuranceService
 from app.services.transfer_service import TransferService
 from app.services.vehicle_lock import LOCK_BUSY_DETAIL
@@ -943,6 +943,45 @@ async def test_delete_vs_share_recipient(
     assert landed(deleted).status_code == 204
     response = landed(share)
     assert (response.status_code, response.json()) == (404, NO_RECIPIENT)
+    assert await _share_count(test_sessionmaker, g.vin) == 0
+
+
+async def test_share_refuses_an_actor_whose_id_was_reused(
+    client: AsyncClient,
+    garage: Garage,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both dialects, no crossing: A's account goes and a new admin takes its id
+    # just before the share's first lock. On b4c17838 the re-read matched on the
+    # id alone, so the share went on as the new account.
+    g = garage
+    share_rows = sharing_service.share_user_rows
+
+    async def replace_a_first(db: AsyncSession, user_ids: Iterable[int | None]) -> None:
+        async with test_sessionmaker() as s:
+            created_at = await s.scalar(select(User.created_at).where(User.id == g.a.id))
+            assert created_at is not None
+            await s.execute(delete(User).where(User.id == g.a.id))
+            tag = uuid.uuid4().hex[:12]
+            s.add(
+                User(
+                    id=g.a.id,
+                    username=f"lockorder_{tag}",
+                    email=f"lockorder_{tag}@example.com",
+                    is_active=True,
+                    is_admin=True,
+                    created_at=created_at + timedelta(seconds=1),
+                )
+            )
+            await s.commit()
+        await share_rows(db, user_ids)
+
+    monkeypatch.setattr(sharing_service, "share_user_rows", replace_a_first)
+
+    response = await _share(client, g.a, g.vin, g.z)
+
+    assert (response.status_code, response.json()) == (401, SIGNED_OUT)
     assert await _share_count(test_sessionmaker, g.vin) == 0
 
 

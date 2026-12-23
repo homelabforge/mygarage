@@ -135,20 +135,25 @@ async def reread_actor(db: AsyncSession, actor: User | None) -> User | None:
     shows here, or waits for this transaction. On SQLite call it after the write
     lock instead. The caller still re-runs its own permission check on the row.
 
+    It's matched on `created_at` as well as the id, since SQLite's tables have no
+    AUTOINCREMENT and a new account can take a deleted one's id.
+
     Returns:
         None for None (auth off), else the same object, refreshed.
 
     Raises:
-        HTTPException: 401 if the user is gone, 403 if they've been disabled,
-            the answers `get_current_user` gives.
+        HTTPException: 401 if the user is gone or their id now belongs to someone
+            else, 403 if they've been disabled, the answers `get_current_user` gives.
     """
     if actor is None:
         return None
+    # The re-read overwrites this same object, so note who it was first.
+    created_at = actor.created_at
     result = await db.execute(
         select(User).where(User.id == actor.id).execution_options(populate_existing=True)
     )
     fresh = result.scalar_one_or_none()
-    if fresh is None:
+    if fresh is None or fresh.created_at != created_at:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

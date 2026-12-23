@@ -8,6 +8,8 @@ hold the write lock. The last three tests prove the instrument itself.
 
 import asyncio
 import sqlite3
+import uuid
+from datetime import timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -241,6 +243,45 @@ async def test_reread_actor_sees_what_changed(
         fresh = await reread_actor(a, stale[demoted.id])
         assert fresh is not None
         assert fresh is stale[demoted.id] and fresh.is_admin is False
+
+
+async def test_reread_actor_refuses_a_reused_id(
+    test_sessionmaker: Sessions, lock_users: LockUsers
+) -> None:
+    # SQLite's create_all has no AUTOINCREMENT, so a new account can take a
+    # deleted max id. Forced here with an explicit id, which PG allows too. A
+    # rename keeps the account, so only created_at decides.
+    replaced = await lock_users.make(admin=True, session=False)
+    renamed = await lock_users.make(session=False)
+    async with test_sessionmaker() as a, test_sessionmaker() as b:
+        stale = await a.get(User, replaced.id)
+        kept = await a.get(User, renamed.id)
+        assert stale is not None and kept is not None
+        tag = uuid.uuid4().hex[:12]
+        await b.execute(delete(User).where(User.id == replaced.id))
+        b.add(
+            User(
+                id=replaced.id,
+                username=f"lockorder_{tag}",
+                email=f"lockorder_{tag}@example.com",
+                is_active=True,
+                is_admin=True,
+                created_at=stale.created_at + timedelta(seconds=1),
+            )
+        )
+        await b.execute(
+            update(User).where(User.id == renamed.id).values(username=f"lockorder_{tag}_r")
+        )
+        await b.commit()
+        with pytest.raises(HTTPException) as reused:
+            await reread_actor(a, stale)
+        assert (reused.value.status_code, reused.value.detail) == (
+            401,
+            "Could not validate credentials",
+        )
+        fresh = await reread_actor(a, kept)
+        assert fresh is kept
+        assert kept.username == f"lockorder_{tag}_r"
 
 
 @pytest.mark.parametrize(
