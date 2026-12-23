@@ -4,8 +4,8 @@ Imports take the same lock for a different reason: on SQLite it opens the one
 transaction every per-row savepoint nests in, so a failed import rolls back
 whole instead of leaving the rows its released savepoints already committed.
 
-A transfer takes it through `lock_vehicle_after_users`, which key-shares the
-users the write names first. An account delete holds the user and then wants
+A transfer and a fill-up with a driver take it through
+`lock_vehicle_after_users`, which key-shares the users the write names first. An account delete holds the user and then wants
 their vehicles, so the users have to come before the vehicle.
 
 The rule "one open mount period per corner per vehicle" cannot be a database

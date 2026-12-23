@@ -4,9 +4,10 @@ An account delete holds the user's row and then wants their vehicles and the
 policies on them. A transfer used to hold the vehicle and a policy first and
 want a key share on its owner, recipient or actor at the commit, so the two
 deadlocked. Now it key-shares those users, then takes the vehicle lock, then
-re-reads the actor and the vehicle before it writes. A fill-up with a driver,
-a share, a pinned supply and a policy's renewal or switch do the same with the
-users they name, ahead of their vehicle lock, write fence or policy lock.
+re-reads the actor and the vehicle before it writes. A fill-up with a driver
+goes through the same helper after its gate, then gates again. A share, a
+pinned supply and a policy's renewal or switch do the same with the users
+they name, ahead of their write fence or policy lock.
 
 Row locks only exist on PostgreSQL, so those pairs skip on SQLite. There the
 write lock is the only wait, and the `test_sqlite_*` pairs pin the re-reads
@@ -734,6 +735,83 @@ async def test_demotion_vs_fuel_with_a_driver(
     assert await _driven_by(test_sessionmaker, g.vin, g.x) == 0
 
 
+async def test_no_access_fill_up_is_refused_before_any_lock(
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The gate comes before the users and V, so a caller with no way into V is
+    # refused holding nothing. On main it key-shares X and waits out the delete
+    # (on SQLite, runs into the write lock), then answers for the vehicle.
+    g = garage
+    nobody = await lock_users.make()
+
+    deleted, fuel = await _crossed(
+        crossing,
+        test_sessionmaker,
+        monkeypatch,
+        _delete_user(client, g.a, g.x),
+        lambda: _drive(client, nobody, g.vin, g.x, None),
+    )
+
+    assert crossing.waited_on is None
+    assert landed(deleted).status_code == 204
+    response = landed(fuel)
+    assert (response.status_code, response.json()) == (403, NOT_YOURS)
+    assert await _gone(test_sessionmaker, g.vin)
+
+
+@pytest.mark.parametrize(
+    "kind", [pytest.param("fuel_create", id="create"), pytest.param("fuel_update", id="update")]
+)
+async def test_transfer_vs_fuel_with_a_driver(
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: WriteKind,
+) -> None:
+    # X's fill-up passed its gate before A's transfer moved V to Z. The helper
+    # re-reads V after its lock and refuses, where a second gate alone would
+    # get back the V the first one loaded and land. On main the one gate says 403.
+    g = garage
+    send = await _writer(client, g, kind)
+    lock = vehicle_lock.lock_vehicle_for_write
+
+    async def mark_then_lock(db: AsyncSession, vin: str) -> None:
+        await crossing.mark()
+        await lock(db, vin)
+
+    async def park_then_watch() -> None:
+        if crossing.dialect != "postgresql":
+            # No lock to find on SQLite: mark the fill-up where it takes the
+            # write lock, under main's name for it too.
+            monkeypatch.setattr(vehicle_lock, "lock_vehicle_for_write", mark_then_lock)
+            monkeypatch.setattr(fuel_service, "lock_vehicle_for_write", mark_then_lock)
+        await crossing.park()
+
+    wrap_after(monkeypatch, vehicle_lock, "lock_vehicle_for_write", park_then_watch)
+
+    async with party_sessions(test_sessionmaker):
+        moved, fuel = await crossing.run(_transfer(client, g.a, g.vin, g.z), lambda: send(g.x))
+
+    waited = crossing.waited_on
+    if crossing.dialect == "postgresql":
+        assert waited is not None and waited.startswith("SELECT vin FROM vehicles")
+        assert NKU in waited
+    else:
+        assert waited is None
+    assert landed(moved).status_code == 200
+    response = landed(fuel)
+    assert (response.status_code, response.json()) == (503, BUSY)
+    assert await _owner(test_sessionmaker, g.vin) == g.z.id
+    assert await _driven_by(test_sessionmaker, g.vin, g.x) == 0
+
+
 async def test_delete_vs_share_by_owner(
     pg_only: None,
     client: AsyncClient,
@@ -799,6 +877,9 @@ async def test_delete_vs_pinned_supply(
     # On main the supply waits on INSERT INTO supplies. It deadlocks if its vin
     # FK check comes first, else its creator's FK fails for a 500.
     g = garage
+    named = select(func.count()).select_from(Supply).where(Supply.name == "Oil filter")
+    async with test_sessionmaker() as s:
+        before = await s.scalar(named)
 
     deleted, supply = await _crossed(
         crossing,
@@ -812,6 +893,10 @@ async def test_delete_vs_pinned_supply(
     assert landed(deleted).status_code == 204
     response = landed(supply)
     assert (response.status_code, response.json()) == (401, SIGNED_OUT)
+    assert await _gone(test_sessionmaker, g.vin)
+    async with test_sessionmaker() as s:
+        assert await s.get(User, g.x.id) is None
+        assert await s.scalar(named) == before
 
 
 @pytest.mark.parametrize("kind", ["renew", "replace"])
@@ -930,8 +1015,8 @@ _SQLITE_WRITES: dict[str, SQLiteWrite] = {
 
 #: Where each write takes SQLite's write lock: the vehicle lock, the fence, `_lock`.
 _WRITE_LOCK: dict[WriteKind, tuple[object, str]] = {
-    "fuel_create": (fuel_service, "lock_vehicle_for_write"),
-    "fuel_update": (fuel_service, "lock_vehicle_for_write"),
+    "fuel_create": (vehicle_lock, "lock_vehicle_for_write"),
+    "fuel_update": (vehicle_lock, "lock_vehicle_for_write"),
     "share": (user_lock, "sqlite_begin_immediate"),
     "supply": (user_lock, "sqlite_begin_immediate"),
     "renew": (InsuranceService, "_lock"),

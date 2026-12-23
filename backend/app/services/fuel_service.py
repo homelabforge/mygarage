@@ -32,8 +32,7 @@ from app.schemas.fuel import (
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
-from app.services.user_lock import reread_actor, share_user_rows
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
     ensure_def_capable,
@@ -805,24 +804,6 @@ class FuelRecordService:
         if await self.db.get(User, driver_user_id) is None:
             raise HTTPException(status_code=422, detail="driver_user_id: no such user")
 
-    async def _lock_driver_then_vehicle(
-        self, vin: str, driver_user_id: int, current_user: User | None
-    ) -> User | None:
-        """Key-share the driver and the actor, lock the vehicle, then re-read the actor.
-
-        A driver is a key share on a user at the commit, and an account delete
-        holds that user and then wants the vehicle, so the users go first. The
-        actor's re-read comes after the vehicle lock, the last wait on both
-        dialects, and the caller runs its write gate on what this returns.
-
-        Raises:
-            HTTPException: 401 or 403 from `reread_actor`.
-        """
-        actor_id = current_user.id if current_user else None
-        await share_user_rows(self.db, [driver_user_id, actor_id])
-        await lock_vehicle_for_write(self.db, vin)
-        return await reread_actor(self.db, current_user)
-
     async def _economy_for(self, vin: str, record: FuelRecord) -> Decimal | None:
         """L/100km for a single just-written/read full-tank record.
 
@@ -968,16 +949,17 @@ class FuelRecordService:
 
         try:
             driver_user_id = record_data.driver_user_id
+            vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
             if driver_user_id is None:
-                vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
                 # The odometer sync's claim reads the day first, so no other write
                 # to this vehicle may land in between.
                 await lock_vehicle_for_write(self.db, vin)
             else:
-                # The gate runs after the waits, so an owner deleted meanwhile
-                # gets the 401, not a 404 for the vehicle that went with them.
-                current_user = await self._lock_driver_then_vehicle(
-                    vin, driver_user_id, current_user
+                # A driver is a key share on a user at the commit, and an account
+                # delete holds that user and then wants V, so the users go first.
+                # Then the gate again, on the actor and V as they are after the wait.
+                vehicle = await lock_vehicle_after_users(
+                    self.db, vehicle, current_user, [driver_user_id]
                 )
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
@@ -1139,14 +1121,14 @@ class FuelRecordService:
 
         try:
             driver_user_id = record_data.driver_user_id
+            vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
             if driver_user_id is None:
-                vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
                 # A moved or lowered reading hands its day back, which reads the day.
                 await lock_vehicle_for_write(self.db, vin)
             else:
-                # As on create: the gate after the waits.
-                current_user = await self._lock_driver_then_vehicle(
-                    vin, driver_user_id, current_user
+                # As on create: the users, V, then the gate again.
+                vehicle = await lock_vehicle_after_users(
+                    self.db, vehicle, current_user, [driver_user_id]
                 )
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
