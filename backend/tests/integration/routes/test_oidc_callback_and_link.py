@@ -1480,6 +1480,8 @@ class TestLinkTwoFactor:
         assert user is not None
         prior = await create_auth_session(db_session, user)
         await db_session.commit()
+        # Read now: asking for the code rolls the shared session back, which expires it.
+        prior_id = prior.session.id
         token = await create_pending_link_token(
             db_session, target.username, _claims(email=target.email), None, {}
         )
@@ -1494,7 +1496,7 @@ class TestLinkTwoFactor:
         assert stored.auth_method == "local"
         assert await _stored_pending_link(test_sessionmaker, token) is not None
         async with test_sessionmaker() as fresh:
-            assert await fresh.get(AuthSession, prior.session.id) is not None
+            assert await fresh.get(AuthSession, prior_id) is not None
 
     async def test_a_wrong_factor_code_does_not_link_and_keeps_the_token(
         self,

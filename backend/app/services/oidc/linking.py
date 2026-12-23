@@ -32,6 +32,7 @@ from app.services.two_factor import (
     is_two_factor_enabled,
     verify_second_factor,
 )
+from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -118,6 +119,37 @@ async def create_pending_link_token(
     return token
 
 
+async def _refuse_spent_link(
+    db: AsyncSession, pending_link: OIDCPendingLink, max_attempts: int
+) -> tuple[None, str] | None:
+    """Delete a pending link that has expired or used up its attempts, and say why.
+
+    Args:
+        db: Database session
+        pending_link: The link as last read
+        max_attempts: The per-link attempt limit
+
+    Returns:
+        The refusal, with the delete already committed, or None while the link is good.
+    """
+    if pending_link.is_expired():
+        logger.warning("Pending link token expired: %s", sanitize_for_log(pending_link.username))
+        await db.delete(pending_link)
+        await db.commit()
+        return (None, "Link expired, please log in again")
+
+    if pending_link.attempt_count >= max_attempts:
+        logger.warning(
+            "Max password attempts exceeded for username: %s",
+            sanitize_for_log(pending_link.username),
+        )
+        await db.delete(pending_link)
+        await db.commit()
+        return (None, "Too many failed attempts. Please log in again.")
+
+    return None
+
+
 async def validate_and_consume_pending_link(
     db: AsyncSession,
     token: str,
@@ -143,6 +175,14 @@ async def validate_and_consume_pending_link(
     - When the account has a confirmed local factor, a current TOTP or recovery
       code is supplied and passes; the code requirement is reported as
       ``OIDCLinkTwoFactorRequiredError`` before anything is linked
+
+    Once it has found the account, the link locks the account's row (after
+    SQLite's write lock), then reads the pending link again under a lock, and
+    holds both until it commits, or rolls back to ask for the code. The expiry
+    and attempt checks run again on that row, so the checks after them, every
+    attempt count and the delete act on rows nobody else can change meanwhile:
+    a disable or another attempt either landed first and shows, or waits. A
+    link that expired or was revoked while it waited reads as expired.
 
     Every refusal deletes the pending link except two, which keep it for another
     try: a wrong password or code with attempts left, and a ``TwoFactorError``
@@ -187,13 +227,6 @@ async def validate_and_consume_pending_link(
         logger.warning("Pending link token not found or expired")
         return (None, "Link expired, please log in again")
 
-    # Check if expired
-    if pending_link.is_expired():
-        logger.warning("Pending link token expired: %s", sanitize_for_log(pending_link.username))
-        await db.delete(pending_link)
-        await db.commit()
-        return (None, "Link expired, please log in again")
-
     # Get max attempts from settings (need to fetch from DB)
     result = await db.execute(
         select(Setting).where(Setting.key == "oidc_link_max_password_attempts")
@@ -201,25 +234,41 @@ async def validate_and_consume_pending_link(
     setting = result.scalar_one_or_none()
     max_attempts = int(setting.value) if setting and setting.value else 3
 
-    # Check attempt count
-    if pending_link.attempt_count >= max_attempts:
-        logger.warning(
-            "Max password attempts exceeded for username: %s",
-            sanitize_for_log(pending_link.username),
-        )
-        await db.delete(pending_link)
-        await db.commit()
-        return (None, "Too many failed attempts. Please log in again.")
+    if (refusal := await _refuse_spent_link(db, pending_link, max_attempts)) is not None:
+        return refusal
 
     # Find user by username
     result = await db.execute(select(User).where(User.username == pending_link.username))
     user = result.scalar_one_or_none()
+    if user is not None:
+        # The account's row before any of its auth rows, so this waits for a
+        # disable, a reset or another attempt instead of crossing it.
+        await take_sqlite_write_lock(db)
+        user = await lock_user_row(db, user.id)
 
     if not user:
         logger.error("User not found for pending link: %s", sanitize_for_log(pending_link.username))
         await db.delete(pending_link)
         await db.commit()
         return (None, "Link expired, please log in again")
+    user_id = user.id
+
+    # Then the link itself, under a lock: whatever landed while this waited
+    # shows here, and nobody else can count or delete it until the commit.
+    relocked = await db.execute(
+        select(OIDCPendingLink)
+        .where(OIDCPendingLink.token == pending_link.token)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked_link = relocked.scalar_one_or_none()
+    if locked_link is None:
+        await db.rollback()
+        logger.warning("Pending SSO link for user %s was revoked while it waited", user_id)
+        return (None, "Link expired, please log in again")
+    pending_link = locked_link
+    if (refusal := await _refuse_spent_link(db, pending_link, max_attempts)) is not None:
+        return refusal
 
     # A disabled account is refused before its password is checked, so the answer
     # never depends on the password, and nothing gets linked or counted.
@@ -297,7 +346,10 @@ async def validate_and_consume_pending_link(
     revoked_sessions = 0
     if is_two_factor_enabled(await get_two_factor_record(db, user.id)):
         if not two_factor_code or not two_factor_code.strip():
-            raise OIDCLinkTwoFactorRequiredError(user.username)
+            # Nothing's written yet, so let the rows go now, not when the session ends.
+            username = user.username
+            await db.rollback()
+            raise OIDCLinkTwoFactorRequiredError(username)
         try:
             two_factor_method = await verify_second_factor(db, user, two_factor_code)
         except InvalidTwoFactorCode:
