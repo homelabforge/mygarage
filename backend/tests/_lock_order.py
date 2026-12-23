@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import secrets
 import time
 import uuid
@@ -19,6 +20,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Final, Literal
 
 import pyotp
@@ -48,6 +50,7 @@ from app.services.auth_sessions import (
     create_auth_challenge,
     create_auth_session,
 )
+from app.services.backup_service import BackupService
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token
 from app.services.oidc import create_pending_link_token
 from app.services.two_factor import RECOVERY_CODE_COUNT, begin_enrollment
@@ -330,6 +333,23 @@ async def party_sessions(
             app.dependency_overrides.pop(get_db, None)
         else:
             app.dependency_overrides[get_db] = previous
+
+
+def settings_backup(tmp_path: Path, values: dict[str, str]) -> tuple[BackupService, str]:
+    """A settings backup of `values`, in key order as the app writes one, and a service for it."""
+    backups = tmp_path / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    service = BackupService(
+        backup_dir=backups,
+        database_path=tmp_path / "mygarage.db",
+        data_dir=tmp_path / "data",
+        is_sqlite=True,
+    )
+    filename = "mygarage-settings-test.json"
+    rows = [{"key": key, "value": value} for key, value in sorted(values.items())]
+    payload = {"version": "2.0", "type": "settings", "settings": rows}
+    (backups / filename).write_text(json.dumps(payload))
+    return service, filename
 
 
 def wrong_code(secret: str) -> str:

@@ -10,7 +10,6 @@ locks only exist on PostgreSQL, so those pairs skip on SQLite. There a policy
 save's `lock_auth_settings` is the fence, and the `test_sqlite_*` pair pins it.
 """
 
-import json
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any
@@ -39,7 +38,6 @@ from app.services.auth_sessions import (
     revoke_all_auth_sessions,
     revoke_sso_auth_state,
 )
-from app.services.backup_service import BackupService
 from app.services.hashed_tokens import hash_token
 from app.services.oidc import linking, validate_and_consume_pending_link
 from app.utils.auth_cookies import LOGIN_CHALLENGE_COOKIE_NAME
@@ -53,6 +51,7 @@ from tests._lock_order import (
     after_statement,
     landed,
     party_sessions,
+    settings_backup,
     waits_on_users,
     wrap_after,
     wrong_code,
@@ -107,23 +106,6 @@ async def seed(db_session: AsyncSession, keep_rows: Keep) -> Seed:
 
 def _challenge_cookie(token: str) -> dict[str, str]:
     return {"Cookie": f"{LOGIN_CHALLENGE_COOKIE_NAME}={token}"}
-
-
-def _settings_file(tmp_path: Path, values: dict[str, str]) -> tuple[BackupService, str]:
-    """A settings backup of `values`, in key order as the app writes one, and a service for it."""
-    backups = tmp_path / "backups"
-    backups.mkdir(parents=True, exist_ok=True)
-    service = BackupService(
-        backup_dir=backups,
-        database_path=tmp_path / "mygarage.db",
-        data_dir=tmp_path / "data",
-        is_sqlite=True,
-    )
-    filename = "mygarage-settings-test.json"
-    rows = [{"key": key, "value": value} for key, value in sorted(values.items())]
-    payload = {"version": "2.0", "type": "settings", "settings": rows}
-    (backups / filename).write_text(json.dumps(payload))
-    return service, filename
 
 
 def _policy_save(
@@ -485,7 +467,7 @@ async def test_restore_vs_sso_link(
     secret = await lock_users.factor(target.id, confirmed=True)
     await lock_users.session(target.id)
     raw = await links.make(target.username)
-    service, filename = _settings_file(
+    service, filename = settings_backup(
         tmp_path,
         {
             "auth_mode": "local",
@@ -530,7 +512,7 @@ async def test_policy_save_vs_restore(
     admin = await lock_users.make(admin=True)
     target = await lock_users.make(session=False)
     await lock_users.session(target.id)
-    service, filename = _settings_file(tmp_path, {"two_factor_policy": "admins"})
+    service, filename = settings_backup(tmp_path, {"two_factor_policy": "admins"})
 
     async def restore() -> dict[str, Any]:
         async with test_sessionmaker() as r:
@@ -601,7 +583,7 @@ async def test_restore_vs_new_account_sign_in(
     await seed(auth_mode="local", two_factor_policy="off")
     target = await lock_users.make(session=False)
     await lock_users.session(target.id)
-    service, filename = _settings_file(tmp_path, {"two_factor_policy": "all"})
+    service, filename = settings_backup(tmp_path, {"two_factor_policy": "all"})
     late: list[Account] = []
 
     async def restore() -> dict[str, Any]:
@@ -682,7 +664,7 @@ async def test_sqlite_policy_save_vs_restore(
     # 503; unparked, as in prod, it would commit on what it read before the restore.
     await seed(auth_mode="local", two_factor_policy=None if case == "create" else "off")
     admin = await lock_users.make(admin=True)
-    service, filename = _settings_file(tmp_path, {"two_factor_policy": "all"})
+    service, filename = settings_backup(tmp_path, {"two_factor_policy": "all"})
     # The restore parks holding the write lock its lock_auth_settings took.
     wrap_after(monkeypatch, backup_service, "lock_auth_settings", crossing.park)
     lock = settings_routes.lock_auth_settings
