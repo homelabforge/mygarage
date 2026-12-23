@@ -129,22 +129,25 @@ async def test_lock_waiters_skip_a_backend_snapshotted_between_statements(
     async with test_sessionmaker() as holder, test_sessionmaker() as waiter:
         await lock_user_row(holder, target.id)
         pid = await waiter.scalar(text("SELECT pg_backend_pid()"))
-        async with test_sessionmaker() as observer:
-            await observer.execute(text("SELECT count(*) FROM pg_stat_activity"))
-            blocked = asyncio.create_task(lock_user_row(waiter, target.id))
-            await lock_order.until_lock_waiters(test_sessionmaker, 1)
-            row = (
-                await observer.execute(
-                    text("SELECT state, wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
-                    {"pid": pid},
+        blocked: asyncio.Task[object] | None = None
+        try:
+            async with test_sessionmaker() as observer:
+                await observer.execute(text("SELECT count(*) FROM pg_stat_activity"))
+                blocked = asyncio.create_task(lock_user_row(waiter, target.id))
+                await lock_order.until_lock_waiters(test_sessionmaker, 1)
+                looked = text(
+                    "SELECT state, wait_event_type FROM pg_stat_activity WHERE pid = :pid"
                 )
-            ).one()
-            assert (row.state, row.wait_event_type) == ("idle in transaction", "Lock")
-            assert (await observer.execute(text(lock_order._LOCK_WAITERS))).all() == []
-            await observer.rollback()
-        await holder.rollback()
-        await blocked
-        await waiter.rollback()
+                row = (await observer.execute(looked, {"pid": pid})).one()
+                assert (row.state, row.wait_event_type) == ("idle in transaction", "Lock")
+                assert (await observer.execute(text(lock_order._LOCK_WAITERS))).all() == []
+                await observer.rollback()
+        finally:
+            # The held row goes first, or a failed assert leaves the waiter stuck on it.
+            await holder.rollback()
+            if blocked is not None:
+                await blocked
+            await waiter.rollback()
 
 
 async def test_blocked_statement_takes_a_waiter_once_two_polls_agree(
