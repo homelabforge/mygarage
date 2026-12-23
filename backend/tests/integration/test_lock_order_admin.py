@@ -222,7 +222,8 @@ async def test_admin_email_change_judged_on_the_locked_row(
         )
 
     landed(held)
-    assert waits_on_users(crossing.waited_on, NKU)
+    # An email change takes the full lock: the commit's UPDATE of a unique column needs it.
+    assert waits_on_users(crossing.waited_on, "FOR UPDATE")
     response = landed(change)
     assert response.status_code == 200, response.text
     assert response.json()["email"] == moved

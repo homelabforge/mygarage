@@ -41,7 +41,7 @@ _SHARE_CHUNK: Final = 1000
 _SCANNED_IN: Final = "lock_every_user_row.scanned_in"
 
 
-async def lock_user_row(db: AsyncSession, user_id: int) -> User | None:
+async def lock_user_row(db: AsyncSession, user_id: int, *, key_update: bool = False) -> User | None:
     """Lock the user's row for the rest of this transaction and return it fresh.
 
     PostgreSQL takes `FOR NO KEY UPDATE`, the lock a `last_login` or password
@@ -49,6 +49,10 @@ async def lock_user_row(db: AsyncSession, user_id: int) -> User | None:
     `FOR UPDATE` or a delete, but not for the key share an FK insert takes, so
     ordinary writes that reference the user don't queue behind it. On SQLite
     both statements are plain reads.
+
+    `key_update` takes `FOR UPDATE` instead, for a save that changes the email.
+    The commit's UPDATE of a unique column needs that strength, and a key share
+    blocks it, so the save waits here, before it touches any auth row.
 
     The lock is an id-only statement so its clause stays inside the 1024 bytes
     `pg_stat_activity` keeps. The re-read uses `populate_existing`, which
@@ -59,7 +63,7 @@ async def lock_user_row(db: AsyncSession, user_id: int) -> User | None:
         The user, re-read after the lock, or None if there's no such user.
     """
     locked = await db.execute(
-        select(User.id).where(User.id == user_id).with_for_update(key_share=True)
+        select(User.id).where(User.id == user_id).with_for_update(key_share=not key_update)
     )
     if locked.scalar_one_or_none() is None:
         return None
@@ -109,8 +113,9 @@ async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> N
     """Key-share the given users' rows, in id order, before locking a vehicle or policy.
 
     It's the lock the writer's own FK checks take at commit, taken up front. It
-    only conflicts with `FOR UPDATE` and DELETE, so it waits on the guard and on
-    `delete_user`, never on a sign-in or a sweep. None and ids no user can have
+    conflicts with `FOR UPDATE`, DELETE and an UPDATE of a unique column (`email`,
+    `username`), so it waits on the guard, on `delete_user` and on an email
+    change, never on a sign-in or a sweep. None and ids no user can have
     are dropped, since the imports pass ids straight from the file and asyncpg
     refuses an out-of-range bind. On SQLite it runs nothing.
     """

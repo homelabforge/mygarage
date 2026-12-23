@@ -596,13 +596,36 @@ async def _lock_target_and_actor[T](
     return target
 
 
-async def _lock_signed_in_user(db: AsyncSession, request: Request, user: User) -> User:
+async def _lock_user_for_save(
+    db: AsyncSession, user_id: int, new_email: str | None, stored_email: str
+) -> User | None:
+    """`lock_user_row`, taken `FOR UPDATE` when the save changes the email.
+
+    Judged on the read before the lock, then again on the locked row: if the
+    address moved in between, the save is a change after all, so it locks the
+    row again, still ahead of every auth row.
+    """
+    changing = new_email is not None and _is_new_email(new_email, stored_email)
+    locked = await lock_user_row(db, user_id, key_update=changing)
+    if (
+        locked is not None
+        and not changing
+        and new_email is not None
+        and _is_new_email(new_email, locked.email)
+    ):
+        locked = await lock_user_row(db, user_id, key_update=True)
+    return locked
+
+
+async def _lock_signed_in_user(
+    db: AsyncSession, request: Request, user: User, *, new_email: str | None = None
+) -> User:
     """Lock the signed-in user's row, then this request's own session, and return the row fresh.
 
     The first thing a self-service security change does. On SQLite it takes the
     write lock first, so the re-reads hold until the commit. The refusals come
     in `get_current_user`'s order, so a disabled account whose sessions went
-    with it gets the 401.
+    with it gets the 401. `new_email` is the address an email change sends.
 
     Raises:
         HTTPException: 401 when the account or this session is gone, 403 when
@@ -612,7 +635,7 @@ async def _lock_signed_in_user(db: AsyncSession, request: Request, user: User) -
     # crossing it. Holding the session keeps it here to the commit, and the
     # step-up reads the factor under both.
     await take_sqlite_write_lock(db)
-    locked = await lock_user_row(db, user.id)
+    locked = await _lock_user_for_save(db, user.id, new_email, user.email)
     if locked is None:
         raise _credentials_error()
     session = _current_auth_session(request)
@@ -1184,7 +1207,9 @@ async def update_current_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Update current user information (non-admin fields only)."""
-    current_user = await _lock_signed_in_user(db, request, current_user)
+    current_user = await _lock_signed_in_user(
+        db, request, current_user, new_email=user_update.email
+    )
     # An omitted field keeps its value and an explicit null clears a nullable
     # one; the schema refuses null on the NOT NULL preferences. Every field
     # used to be `if x is not None`, so nothing here could be cleared.
@@ -1602,8 +1627,12 @@ async def update_user(
         # The target's row before its sessions, the way its sign-in takes them.
         # Never ahead of lock_auth_settings: the guard above takes that, then the row.
         await take_sqlite_write_lock(db)
+        stored_email = user.email
         user = await _lock_target_and_actor(
-            db, user_id, current_user, lambda: lock_user_row(db, user_id)
+            db,
+            user_id,
+            current_user,
+            lambda: _lock_user_for_save(db, user_id, changes.get("email"), stored_email),
         )
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")

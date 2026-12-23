@@ -7,6 +7,10 @@ the row too. The session touch is one UPDATE matched on the token hash, so a
 session revoked since its read is a 401, not a 500 or a touch on whoever took
 its id. Row locks only exist on PostgreSQL, so those pairs skip on SQLite.
 There the fence is the only wait, and the `test_sqlite_*` pairs pin it.
+
+An email change takes `FOR UPDATE` at that first lock, since the commit's
+UPDATE of a unique column needs that strength and a vehicle writer's key
+share would otherwise stall it there, holding the auth rows it wrote.
 """
 
 import secrets
@@ -18,16 +22,20 @@ from typing import Any
 import pytest
 from httpx import AsyncClient, Response
 from pyotp.totp import TOTP
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import ORMExecuteState
+from sqlalchemy.sql import ClauseElement
 
 from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
 from app.models.csrf_token import CSRFToken
 from app.models.two_factor import UserTwoFactor
+from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services import auth as auth_service
 from app.services.hashed_tokens import hash_token
+from app.services.user_lock import share_user_rows
 from app.utils.datetime_utils import utc_now
 from tests._lock_order import (
     NKU,
@@ -50,6 +58,8 @@ type Send = Callable[[AsyncClient, dict[str, str], str | None], Coroutine[Any, A
 PASSWORD = "testpassword123"
 NEW_PASSWORD = "N3w-passw0rd!"
 SIGNED_OUT = {"detail": "Could not validate credentials"}
+#: The full row lock an email change takes. Not a substring of NKU.
+FOR_UPDATE = "FOR UPDATE"
 
 
 def _code(secret: str | None) -> str:
@@ -138,9 +148,125 @@ async def test_disable_vs_credential_change(
             _disable(client, admin, target), lambda: _SEND[case](client, target.headers, None)
         )
 
-    assert waits_on_users(crossing.waited_on, NKU)
+    assert waits_on_users(crossing.waited_on, FOR_UPDATE if case == "email" else NKU)
     assert landed(disable).status_code == 200
     _signed_out(landed(change))
+
+
+def _email_change(
+    client: AsyncClient, who: str, target: Account, admin: Account, email: str
+) -> Coroutine[Any, Any, Response]:
+    """The target changing its own email, or an admin changing it, as party "email"."""
+    if who == "self":
+        headers = target.headers | {PARTY_HEADER: "email"}
+        return client.put("/api/auth/me", json={"email": email}, headers=headers)
+    headers = admin.headers | {PARTY_HEADER: "email"}
+    return client.put(f"/api/auth/users/{target.id}", json={"email": email}, headers=headers)
+
+
+def _recorded(statements: list[str]) -> Callable[[AsyncSession], None]:
+    """Note every statement the party's session executes, compiled for its own dialect.
+
+    `do_orm_execute` sees `session.execute(...)`, which is how every lock and
+    every auth-row write here is sent, never a flush.
+    """
+
+    def setup(session: AsyncSession) -> None:
+        def listener(state: ORMExecuteState) -> None:
+            statement = state.statement
+            assert isinstance(statement, ClauseElement)
+            statements.append(str(statement.compile(dialect=state.session.get_bind().dialect)))
+
+        event.listen(session.sync_session, "do_orm_execute", listener)
+
+    return setup
+
+
+def _auth_row_writes(statements: list[str]) -> list[str]:
+    return [s for s in statements if "auth_sessions" in s and not s.startswith("SELECT")]
+
+
+@pytest.mark.parametrize("who", ["self", "admin"])
+async def test_key_share_vs_email_change(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    who: str,
+) -> None:
+    # A vehicle writer's key share on U. On b4c17838 the change took FOR NO KEY
+    # UPDATE, revoked U's other sessions, then waited at the commit's UPDATE of
+    # the email, still holding them.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make()
+    await lock_users.session(target.id)
+    statements: list[str] = []
+    at_wait: list[str] = []
+
+    async def hold() -> None:
+        async with test_sessionmaker() as holder:
+            await share_user_rows(holder, [target.id])
+            await crossing.park()
+            at_wait.extend(statements)
+            await holder.commit()
+
+    async with party_sessions(test_sessionmaker, {"email": _recorded(statements)}):
+        held, change = await crossing.run(
+            hold(), lambda: _email_change(client, who, target, admin, _fresh_email())
+        )
+
+    landed(held)
+    assert waits_on_users(crossing.waited_on, FOR_UPDATE)
+    assert _auth_row_writes(at_wait) == []
+    response = landed(change)
+    assert response.status_code == 200, response.text
+    # The recorder does see the revoke, once the change gets past its wait.
+    assert _auth_row_writes(statements) != []
+
+
+@pytest.mark.parametrize("who", ["self", "admin"])
+async def test_email_moved_before_the_lock_takes_it_again(
+    pg_only: None,
+    client: AsyncClient,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    who: str,
+) -> None:
+    # The save resends U's address, so the first read says no change and the
+    # lock is FOR NO KEY UPDATE. Another admin moves the address before it, so
+    # on the locked row it is a change, and the row is locked again FOR UPDATE
+    # before any auth row. On b4c17838 nothing took FOR UPDATE at all.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make()
+    await lock_users.session(target.id)
+    async with test_sessionmaker() as s:
+        stored = await s.scalar(select(User.email).where(User.id == target.id))
+    assert stored is not None
+    fence = auth_routes.take_sqlite_write_lock
+
+    async def moved_first(db: AsyncSession) -> None:
+        async with test_sessionmaker() as other:
+            moved = update(User).where(User.id == target.id).values(email=_fresh_email())
+            await other.execute(moved)
+            await other.commit()
+        await fence(db)
+
+    monkeypatch.setattr(auth_routes, "take_sqlite_write_lock", moved_first)
+    statements: list[str] = []
+
+    async with party_sessions(test_sessionmaker, {"email": _recorded(statements)}):
+        response = await _email_change(client, who, target, admin, stored)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == stored
+    row_locks = [i for i, s in enumerate(statements) if "FROM users" in s and " FOR " in s]
+    full = [i for i in row_locks if statements[i].endswith(FOR_UPDATE)]
+    auth = [i for i, s in enumerate(statements) if "auth_sessions" in s and " FOR " in s]
+    writes = [i for i, s in enumerate(statements) if s in _auth_row_writes(statements)]
+    assert full != [] and writes != []
+    assert full[0] < min(auth + writes)
 
 
 async def test_disable_vs_two_factor_disable(
