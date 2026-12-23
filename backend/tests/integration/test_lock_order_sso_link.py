@@ -360,11 +360,9 @@ async def test_step_up_right_password_vs_sso_link_factor_miss(
     monkeypatch: pytest.MonkeyPatch,
     with_code: bool,
 ) -> None:
-    # The link's fifth factor miss would arm the lock. It takes the account's
-    # row first now, so it can't land while a step-up holds the row through its
-    # password check, and the step-up's second look at the lock never sees a
-    # change. On main the miss arms the lock mid-check and the step-up answers
-    # 429. Without a code that second look is the only lock read the step-up has.
+    # The link's fifth factor miss would arm the lock, but it takes the account's
+    # row first, so it waits out the step-up and the step-up's one lock read
+    # still stands. On main the miss lands mid-check.
     target = await lock_users.make()
     secret = await lock_users.factor(target.id, confirmed=True)
     async with test_sessionmaker() as s:

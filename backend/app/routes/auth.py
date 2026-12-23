@@ -282,7 +282,8 @@ async def _check_step_up_password(
     and a miss that leaves the factor locked signs out the session that made it,
     in the same commit as the count, and answers 401 so the page goes to sign in
     straight away. It commits the session on a miss, so call it before the route
-    writes anything.
+    writes anything. Call it after `_lock_signed_in_user`, too: the one lock read
+    only stands because the caller holds the user's row.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
