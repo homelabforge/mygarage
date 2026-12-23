@@ -303,16 +303,13 @@ async def uncounted_caller(
 ) -> AsyncIterator[None]:
     """Who `_reduce` acts as: nobody counted as an active admin, so the target can be the last.
 
-    A delete gets `disabled_caller`'s admin. An update re-reads its caller after
-    the wait and refuses that one, so it runs with auth off instead.
+    Every op re-reads its caller after the wait and refuses a disabled admin, so
+    this runs with auth off. A disabled admin's row is still there for the
+    counts to leave out.
     """
-    if op != "delete":
-        await set_auth_mode("none")
-        yield
-        return
-    await _disabled_admin_calls(db_session, made_users)
+    await set_auth_mode("none")
+    await _user(db_session, made_users, active=False)
     yield
-    app.dependency_overrides.pop(get_current_admin_user, None)
 
 
 @pytest_asyncio.fixture
@@ -448,13 +445,19 @@ class TestDelete:
         sole_admin: _Account,
         disabled_caller: _Account,
     ):
-        """The old count included disabled admins, so this was a 204 and left none."""
+        """The old count included disabled admins, so this was a 204 and left none.
+
+        The count still leaves them out, but the caller's re-read after the guard
+        lock refuses a disabled admin before it gets that far.
+        """
         assert await _stored(test_sessionmaker, disabled_caller.id) == _Stored(False, True, _NAME)
 
         response = await client.delete(f"/api/auth/users/{sole_admin.id}")
 
-        assert response.status_code == 400, response.text
-        assert response.json()["detail"] == _REFUSED["delete"]
+        assert (response.status_code, response.json()) == (
+            403,
+            {"detail": "User account is inactive"},
+        )
         assert await _stored(test_sessionmaker, sole_admin.id) == _Stored(True, True, _NAME)
 
     @pytest.mark.parametrize(

@@ -548,6 +548,13 @@ _SELF_CHANGES: dict[str, SelfChange] = {
         ),
         first_lock="lock_auth_settings",
     ),
+    # Both resets refuse your own account, but only after the lock.
+    "reset_password": SelfChange(
+        send=_CHANGES["reset_password"].send, first_lock="take_sqlite_write_lock"
+    ),
+    "reset_two_factor": SelfChange(
+        send=_CHANGES["reset_two_factor"].send, first_lock="take_sqlite_write_lock"
+    ),
 }
 
 
@@ -562,6 +569,7 @@ async def test_self_change_after_the_actor_id_was_reused(
     # Both dialects, no crossing: A goes and a new admin takes its id just before
     # A's first lock. On 09874ef9 that lock re-read A's own object first, so the
     # actor check compared the new account with itself and A's save landed on it.
+    # The resets had no actor check, so they answered their own-account 400.
     a = await lock_users.make(admin=True)
     # Another active admin, so the guard has nothing else to refuse.
     await lock_users.make(admin=True)
@@ -588,3 +596,122 @@ async def test_self_change_after_the_actor_id_was_reused(
             True,
             None,
         )
+
+
+# ---- delete and the resets re-read the acting admin too ------------------------
+
+
+async def _deleted(s: AsyncSession, user_id: int) -> None:
+    assert await s.get(User, user_id) is None
+
+
+#: An admin change to another account, and what it leaves committed once it lands.
+_ON_ANOTHER: dict[str, tuple[Change, Committed]] = {
+    "delete": (
+        lambda client, user_id, headers: client.delete(
+            f"/api/auth/users/{user_id}", headers=headers
+        ),
+        _deleted,
+    ),
+    "reset_password": (_CHANGES["reset_password"].send, _password_reset),
+    "reset_two_factor": (_CHANGES["reset_two_factor"].send, _two_factor_cleared),
+}
+
+
+async def _left_alone(sessions: Sessions, case: str, user_id: int) -> None:
+    """Fail unless the change to `user_id` is still unmade."""
+    async with sessions() as s:
+        with pytest.raises(AssertionError):
+            await _ON_ANOTHER[case][1](s, user_id)
+
+
+@pytest.mark.parametrize("order", ["actor_first", "target_first"])
+@pytest.mark.parametrize("case", list(_ON_ANOTHER))
+async def test_demotion_vs_admin_change_to_another(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    order: str,
+) -> None:
+    # B's guard holds the sign-in settings lock and A's row. A's delete waits on
+    # the first, each reset on its key share of A, on whichever side of C's lock
+    # its id puts it. On 09874ef9 none of them looked at A again, so they landed.
+    if order == "actor_first":
+        a = await lock_users.make(admin=True)
+        c = await lock_users.make(session=False)
+    else:
+        c = await lock_users.make(session=False)
+        a = await lock_users.make(admin=True)
+    assert (a.id < c.id) == (order == "actor_first")
+    b = await lock_users.make(admin=True)
+    if case == "reset_two_factor":
+        await lock_users.factor(c.id, confirmed=True, recovery_codes=True)
+    await _left_alone(test_sessionmaker, case, c.id)
+    send = _ON_ANOTHER[case][0]
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        demoted, sent = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json={"is_admin": False}, headers=b.headers),
+            lambda: send(client, c.id, a.headers),
+        )
+
+    waited = crossing.waited_on
+    if case == "delete":
+        assert waited is not None and "pg_advisory_xact_lock" in waited
+    else:
+        assert waits_on_users(waited, KS)
+    assert landed(demoted).status_code == 200
+    response = landed(sent)
+    assert (response.status_code, response.json()) == (403, NOT_AN_ADMIN)
+    await _left_alone(test_sessionmaker, case, c.id)
+
+
+@pytest.mark.parametrize("case", list(_ON_ANOTHER))
+async def test_sqlite_demotion_vs_admin_change_to_another(
+    sqlite_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    # Marked where A's change waits on B's write lock: the delete's guard lock,
+    # or a reset's fence. On 09874ef9 it never looked at A again, so it landed.
+    a = await lock_users.make(admin=True)
+    b = await lock_users.make(admin=True)
+    c = await lock_users.make(session=False)
+    if case == "reset_two_factor":
+        await lock_users.factor(c.id, confirmed=True, recovery_codes=True)
+    await _left_alone(test_sessionmaker, case, c.id)
+    send = _ON_ANOTHER[case][0]
+    name = "lock_auth_settings" if case == "delete" else "take_sqlite_write_lock"
+    take_lock = getattr(auth_routes, name)
+
+    async def mark_then_lock(db: AsyncSession) -> None:
+        await crossing.mark()
+        await take_lock(db)
+
+    async def park_then_watch() -> None:
+        # Installed now, so B's own lock_auth_settings can't set the mark.
+        monkeypatch.setattr(auth_routes, name, mark_then_lock)
+        await crossing.park()
+
+    wrap_after(monkeypatch, auth_routes, "_locked_target", park_then_watch)
+
+    async with party_sessions(test_sessionmaker):
+        demoted, sent = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json={"is_admin": False}, headers=b.headers),
+            lambda: send(client, c.id, a.headers),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(demoted).status_code == 200
+    response = landed(sent)
+    assert (response.status_code, response.json()) == (403, NOT_AN_ADMIN)
+    await _left_alone(test_sessionmaker, case, c.id)

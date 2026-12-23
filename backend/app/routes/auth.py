@@ -1550,11 +1550,18 @@ async def admin_reset_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Clear another account's factor and sign out all of its sessions."""
+    # Noted before the lock, which refreshes this same object when the target is you.
+    actor_created_at = current_user.created_at if current_user is not None else None
     # The target's row before its factor and sessions, the way its sign-in takes them.
+    # The actor's key share keeps a demotion from landing behind the re-read below.
     await take_sqlite_write_lock(db)
-    target = await lock_user_row(db, user_id)
+    target = await _lock_target_and_actor(
+        db, user_id, current_user, lambda: lock_user_row(db, user_id)
+    )
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Another admin can demote or disable this one while it waits.
+    current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
     if current_user is not None and current_user.id == user_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1755,6 +1762,9 @@ async def delete_user(
     # Same PostgreSQL race as update_user: a target enabled since the count can
     # 400 here. Fail closed, and a retry works.
     user = await _locked_target(db, user_id)
+    # Another admin can demote or disable this one while the guard lock waits.
+    # Every one of them holds that lock, so nothing changes this caller after it.
+    current_user = await _reread_admin(db, current_user)
     if user.is_admin and user.is_active and active_admins <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
     await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
@@ -1862,15 +1872,22 @@ async def admin_reset_user_password(
     # Hashed first, so neither the row nor SQLite's write lock waits out Argon2.
     # Validation is the AdminPasswordReset schema's.
     new_hash = hash_password(password_data.new_password)
+    # Noted before the lock, which refreshes this same object when the target is you.
+    actor_created_at = current_user.created_at if current_user is not None else None
     # Then the target's row before its sessions, the way its sign-in takes them.
+    # The actor's key share keeps a demotion from landing behind the re-read below.
     await take_sqlite_write_lock(db)
-    user = await lock_user_row(db, user_id)
+    user = await _lock_target_and_actor(
+        db, user_id, current_user, lambda: lock_user_row(db, user_id)
+    )
 
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
+    # Another admin can demote or disable this one while it waits.
+    current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
 
     # Cannot reset password for OIDC users
     if user.auth_method == "oidc":
