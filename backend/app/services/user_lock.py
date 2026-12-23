@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services.sqlite_lock import sqlite_begin_immediate
+from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
 
 WRITE_FENCE_CONTRACT: Final = (
     "take_sqlite_write_lock must open its transaction: call it once, before any "
@@ -33,10 +33,6 @@ _SHARE_CHUNK: Final = 1000
 
 #: Where `lock_every_user_row` keeps the transaction it scanned in.
 _SCANNED_IN: Final = "lock_every_user_row.scanned_in"
-
-
-def _on_sqlite(db: AsyncSession) -> bool:
-    return db.get_bind().dialect.name == "sqlite"
 
 
 async def lock_user_row(db: AsyncSession, user_id: int) -> User | None:
@@ -82,7 +78,7 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     user's SSO sign-in. A commit or rollback starts a new transaction, which
     scans again.
     """
-    if _on_sqlite(db):
+    if on_sqlite(db):
         return
     scanned = db.info.get(_SCANNED_IN)
     if scanned is not None and scanned is db.sync_session.get_transaction():
@@ -101,7 +97,7 @@ async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> N
     refuses an out-of-range bind. On SQLite it runs nothing.
     """
     ids = sorted({uid for uid in user_ids if uid is not None and 1 <= uid <= _MAX_USER_ID})
-    if not ids or _on_sqlite(db):
+    if not ids or on_sqlite(db):
         return
     for start in range(0, len(ids), _SHARE_CHUNK):
         chunk = ids[start : start + _SHARE_CHUNK]
@@ -160,5 +156,5 @@ async def take_sqlite_write_lock(db: AsyncSession) -> None:
     Raises:
         RuntimeError: SQLite only, the driver is already inside a transaction.
     """
-    if _on_sqlite(db):
+    if on_sqlite(db):
         await sqlite_begin_immediate(db, WRITE_FENCE_CONTRACT)

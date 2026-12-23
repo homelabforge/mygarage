@@ -10,7 +10,7 @@ only way an email or username match ever links.
 import json
 import logging
 import secrets
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,9 @@ from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
+
+#: What a link that can't finish tells the person, whatever stopped it.
+LINK_EXPIRED: Final = "Link expired, please log in again"
 
 
 async def _cleanup_expired_pending_links(db: AsyncSession) -> None:
@@ -176,7 +179,7 @@ async def _refuse_spent_link(
         logger.warning("Pending link token expired: %s", sanitize_for_log(pending_link.username))
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     if pending_link.attempt_count >= max_attempts:
         logger.warning(
@@ -265,7 +268,7 @@ async def validate_and_consume_pending_link(
     if not pending_link:
         # No part of the token is logged: an expired one was real (B2-5).
         logger.warning("Pending link token not found or expired")
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Get max attempts from settings (need to fetch from DB)
     result = await db.execute(
@@ -290,7 +293,7 @@ async def validate_and_consume_pending_link(
         logger.error("User not found for pending link: %s", sanitize_for_log(pending_link.username))
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
     user_id = user.id
 
     # Then the link itself, under a lock: whatever landed while this waited
@@ -305,7 +308,7 @@ async def validate_and_consume_pending_link(
     if locked_link is None:
         await db.rollback()
         logger.warning("Pending SSO link for user %s was revoked while it waited", user_id)
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
     pending_link = locked_link
     if (refusal := await _refuse_spent_link(db, pending_link, max_attempts)) is not None:
         return refusal
@@ -329,7 +332,7 @@ async def validate_and_consume_pending_link(
         )
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Deserialize claims
     claims = json.loads(pending_link.oidc_claims)
@@ -340,7 +343,7 @@ async def validate_and_consume_pending_link(
         logger.error("Pending link missing 'sub' claim")
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Security check: user not already linked to different OIDC account
     if user.oidc_subject and user.oidc_subject != sub:

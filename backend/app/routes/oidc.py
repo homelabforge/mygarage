@@ -52,6 +52,7 @@ from app.services.oidc.config import (
     checked_redirect_uri,
     effective_oidc_value,
 )
+from app.services.oidc.linking import LINK_EXPIRED
 from app.services.settings_service import SettingsService, parse_bool, reenter_message
 from app.services.two_factor import (
     TwoFactorError,
@@ -100,9 +101,6 @@ def _to_login(request: Request, code: SSOError) -> RedirectResponse:
 
 # The IdP's error text is free-form and goes to the log, so it's cut short.
 _IDP_ERROR_LOG_LENGTH = 200
-
-# What the link page shows when the link can't finish, the service's own wording.
-_LINK_EXPIRED = "Link expired, please log in again"
 
 # One shot per process, module-level so tests can reset it. No await between
 # the check and the set, so one event loop can't log it twice.
@@ -926,13 +924,13 @@ async def link_oidc_account(
     await take_sqlite_write_lock(db)
     user = await lock_user_row(db, user_id)
     if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
     if user.oidc_subject != linked_subject:
         # Relinked to someone else since this link went in.
         logger.warning(
             "SSO sign-in for user %s refused, the account changed subject mid-login", user_id
         )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
 
     # Backstop: the link step refuses a disabled account up front, so this only
     # fires when an admin disables it while the link is being committed. The link
@@ -947,7 +945,7 @@ async def link_oidc_account(
     if not await revocation_generation_unchanged(db, seen):
         await db.rollback()
         logger.warning("SSO sign-in for user %s refused, a sign-in sweep ran mid-login", user_id)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
     await db.commit()
     csrf_token_value = issued.csrf_token
 

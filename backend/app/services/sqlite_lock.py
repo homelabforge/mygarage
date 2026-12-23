@@ -1,13 +1,19 @@
 """SQLite's write lock, taken as the opening statement of a transaction.
 
-A leaf module on purpose: the vehicle lock, the sign-in settings lock and the
-user write fence all import it, so it can't import any of them back.
+A leaf module on purpose: the vehicle lock, the sign-in settings lock, the
+user write fence and the revocation generation all import it, so it can't
+import any of them back.
 """
 
 from __future__ import annotations
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def on_sqlite(db: AsyncSession) -> bool:
+    """Whether the session's database is SQLite, where the write lock is the only wait."""
+    return db.get_bind().dialect.name == "sqlite"
 
 
 async def sqlite_begin_immediate(db: AsyncSession, contract: str) -> None:

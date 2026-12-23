@@ -19,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth_revocation import AuthRevocationGeneration
+from app.services.sqlite_lock import on_sqlite
 
 #: The one row the counter lives in.
 REVOCATION_ROW_ID: Final = 1
@@ -30,10 +31,6 @@ _GENERATION = select(AuthRevocationGeneration.generation).where(
 
 class SignInOvertakenError(Exception):
     """A sweep that ends SSO sign-ins ran since this sign-in started."""
-
-
-def _on_sqlite(db: AsyncSession) -> bool:
-    return db.get_bind().dialect.name == "sqlite"
 
 
 async def read_revocation_generation(db: AsyncSession) -> int:
@@ -49,7 +46,7 @@ async def bump_revocation_generation(db: AsyncSession) -> None:
     PostgreSQL the row stays locked to the sweep's commit, so a sign-in's check
     waits for it, or the bump waits for a check that got there first.
     """
-    insert = sqlite_insert if _on_sqlite(db) else pg_insert
+    insert = sqlite_insert if on_sqlite(db) else pg_insert
     statement = insert(AuthRevocationGeneration).values(id=REVOCATION_ROW_ID, generation=1)
     await db.execute(
         statement.on_conflict_do_update(
@@ -71,7 +68,7 @@ async def revocation_generation_unchanged(db: AsyncSession, seen: int) -> bool:
     Returns:
         True when no sweep ran since `seen` was read.
     """
-    insert = sqlite_insert if _on_sqlite(db) else pg_insert
+    insert = sqlite_insert if on_sqlite(db) else pg_insert
     await db.execute(
         insert(AuthRevocationGeneration)
         .values(id=REVOCATION_ROW_ID, generation=0)
