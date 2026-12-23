@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.constants.oidc import SSO_ACCOUNT_DISABLED, SSOError
@@ -77,8 +78,17 @@ async def _refuse_if_overtaken(db: AsyncSession, generation: int | None) -> None
     the sweep's user lock, so one waits for the other's commit. A new user's row
     is invisible to the sweep, so the check orders that one. On
     SQLite the sign-in's write already holds the database write lock.
+
+    A matched account deleted since it was read gets the same refusal, since
+    its UPDATE matches no row.
     """
-    await db.flush()
+    try:
+        await db.flush()
+    except StaleDataError as exc:
+        # The subject match reads the row unlocked, so an admin delete can beat it here.
+        await db.rollback()
+        logger.warning("SSO sign-in change refused, the account was deleted mid-login")
+        raise SignInOvertakenError from exc
     if generation is not None and not await revocation_generation_unchanged(db, generation):
         await db.rollback()
         logger.warning("SSO sign-in change refused, a sign-in sweep ran mid-login")
@@ -353,8 +363,9 @@ async def create_or_update_user_from_oidc(
         OIDCLoginRefusedError: The matched account can't be signed into this way,
             several accounts hold the email and none exactly, or nothing matched
             and auto-create is off.
-        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
-            Nothing is committed.
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read,
+            or the matched account was deleted before its update. Nothing is
+            committed.
     """
     # Extract claims using configured claim names
     sub = claims.get("sub")

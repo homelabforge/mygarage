@@ -30,7 +30,7 @@ _GENERATION = select(AuthRevocationGeneration.generation).where(
 
 
 class SignInOvertakenError(Exception):
-    """A sweep that ends SSO sign-ins ran since this sign-in started."""
+    """A sweep that ends SSO sign-ins ran since this sign-in started, or its matched account went."""
 
 
 async def read_revocation_generation(db: AsyncSession) -> int:

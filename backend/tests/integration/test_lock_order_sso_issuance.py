@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Generator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import DEFAULT, AsyncMock, patch
 from urllib.parse import urlsplit
 
@@ -29,6 +29,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, event, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.util import await_
@@ -736,6 +737,54 @@ async def test_overtaken_callback_commits_nothing(
         assert user is not None
         # Step 1 would have cleared the arm and stamped the sign-in.
         assert user.oidc_relink_until is not None and user.last_login is None
+    assert await _sessions_of(test_sessionmaker, account.id) == 0
+
+
+async def test_matched_account_deleted_before_its_update(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    lock_users: LockUsers,
+    seed: Seed,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The subject match reads the account without a lock, so a delete can land
+    # before its UPDATE. That UPDATE matches nothing, and b4c17838 let the
+    # StaleDataError out as a 500 (Fable F-1).
+    await seed(auth_mode="oidc", two_factor_policy="off", **USABLE)
+    account = await lock_users.make(session=False)
+    claims = _claims()
+    await db_session.execute(
+        update(User)
+        .where(User.id == account.id)
+        .values(oidc_subject=claims["sub"], auth_method="oidc")
+    )
+    await db_session.commit()
+    dropped: list[int] = []
+
+    async def drop() -> None:
+        # An admin deleted the account right after the sign-in matched it.
+        async with test_sessionmaker() as s:
+            gone = await s.execute(delete(User).where(User.id == account.id))
+            await s.commit()
+            dropped.append(cast(CursorResult[Any], gone).rowcount)
+
+    async def per_request() -> AsyncIterator[AsyncSession]:
+        async with test_sessionmaker() as session:
+            # Nothing before the service reads users, so this is the subject match.
+            after_statement(session, "select", "users", drop)
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, per_request)
+
+    with _idp(claims):
+        response = await _callback(client)
+
+    assert dropped == [1]
+    assert_sent_to_login(response, "expired")
+    assert not sets_auth_cookie(response)
+    async with test_sessionmaker() as s:
+        assert await s.get(User, account.id) is None
     assert await _sessions_of(test_sessionmaker, account.id) == 0
 
 
