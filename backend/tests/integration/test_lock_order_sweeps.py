@@ -380,8 +380,9 @@ async def test_auth_revoke_vs_sso_link(
     case: str,
 ) -> None:
     # On main the link takes the account's row, then waits on its pending row
-    # FOR UPDATE, behind R's delete. A link that passes its factor goes on to
-    # the account's sessions, which a sweep without the user rows wants too.
+    # FOR UPDATE, behind R's delete. A link that passes its factor then revokes
+    # the account's sessions and challenges, which a sweep that starts on those
+    # tables may already hold.
     target = await lock_users.make(session=False)
     secret = await lock_users.factor(target.id, confirmed=True)
     await lock_users.session(target.id, auth_method="oidc")
@@ -657,8 +658,9 @@ async def test_sqlite_policy_save_vs_restore(
     case: str,
 ) -> None:
     # Marked at the save's lock, so the restore commits while the save waits
-    # there, and the save judges the row the restore left. On main a policy
-    # save takes no lock, so the mark never comes and the parked restore gives up.
+    # there, and the save judges the row the restore left. On main the save takes
+    # no lock, waits out the 5 s busy timeout behind the parked restore and answers
+    # 503; unparked, as in prod, it would commit on what it read before the restore.
     await seed(auth_mode="local", two_factor_policy=None if case == "create" else "off")
     admin = await lock_users.make(admin=True)
     service, filename = _settings_file(tmp_path, {"two_factor_policy": "all"})
