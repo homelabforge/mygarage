@@ -31,6 +31,9 @@ _MAX_USER_ID: Final = 2**31 - 1
 #: Ids per share statement, well under asyncpg's 32767 bind arguments.
 _SHARE_CHUNK: Final = 1000
 
+#: Where `lock_every_user_row` keeps the transaction it scanned in.
+_SCANNED_IN: Final = "lock_every_user_row.scanned_in"
+
 
 def _on_sqlite(db: AsyncSession) -> bool:
     return db.get_bind().dialect.name == "sqlite"
@@ -72,10 +75,20 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     holds its own user's row, finishes first. On SQLite it runs nothing: the
     sweep's deletes take the database write lock, which already orders it
     against every writer.
+
+    It scans once per transaction. A save that runs two or three sweeps bumps
+    the revocation generation after the first, so a second scan would take a
+    user committed since then after the generation row, which cycles with that
+    user's SSO sign-in. A commit or rollback starts a new transaction, which
+    scans again.
     """
     if _on_sqlite(db):
         return
+    scanned = db.info.get(_SCANNED_IN)
+    if scanned is not None and scanned is db.sync_session.get_transaction():
+        return
     await db.execute(select(User.id).order_by(User.id).with_for_update(key_share=True))
+    db.info[_SCANNED_IN] = db.sync_session.get_transaction()
 
 
 async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> None:

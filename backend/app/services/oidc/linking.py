@@ -22,6 +22,10 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth import verify_password
+from app.services.auth_revocation import (
+    SignInOvertakenError,
+    revocation_generation_unchanged,
+)
 from app.services.auth_sessions import revoke_auth_sessions_for_user
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token
 from app.services.oidc.config import effective_oidc_value, get_oidc_config
@@ -62,6 +66,8 @@ async def create_pending_link_token(
     claims: dict[str, Any],
     userinfo: dict[str, Any] | None,
     config: dict[str, str],
+    *,
+    generation: int | None = None,
 ) -> str:
     """Create a pending link token for a password-confirmed OIDC account link.
 
@@ -75,9 +81,15 @@ async def create_pending_link_token(
         claims: ID token claims from OIDC provider
         userinfo: Optional userinfo endpoint claims
         config: OIDC configuration
+        generation: The revocation generation the sign-in read before it
+            started, checked before the commit. None skips the check.
 
     Returns:
         64-character URL-safe token string
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            Nothing is committed.
     """
     # Clean up expired tokens first
     await _cleanup_expired_pending_links(db)
@@ -109,6 +121,13 @@ async def create_pending_link_token(
     )
 
     db.add(pending_link)
+    # The insert goes first, so a sweep still in flight waits for this commit or
+    # makes the check wait for its own.
+    await db.flush()
+    if generation is not None and not await revocation_generation_unchanged(db, generation):
+        await db.rollback()
+        logger.warning("Pending SSO link refused, a sign-in sweep ran mid-login")
+        raise SignInOvertakenError
     await db.commit()
 
     logger.info(
@@ -117,6 +136,27 @@ async def create_pending_link_token(
         expire_minutes,
     )
     return token
+
+
+async def pending_link_subject(db: AsyncSession, token: str) -> str | None:
+    """The OIDC subject a pending link would link, read the way the link looks it up.
+
+    Args:
+        db: Database session
+        token: Pending link token from the URL
+
+    Returns:
+        The ``sub`` from the stored claims, or None when there's no such link
+        or its claims carry no subject.
+    """
+    result = await db.execute(
+        select(OIDCPendingLink.oidc_claims).where(OIDCPendingLink.token == hash_token(token))
+    )
+    stored = result.scalar_one_or_none()
+    if stored is None:
+        return None
+    sub = json.loads(stored).get("sub")
+    return sub if isinstance(sub, str) else None
 
 
 async def _refuse_spent_link(

@@ -522,9 +522,14 @@ class TestCallbackRefusal:
         """The service refuses a disabled account itself, so this is an admin disable mid-login."""
         target = await _account(db_session, made_users, active=False)
         disabled = await db_session.get(User, target.id)
+        assert disabled is not None
+        claims = _claims()
+        # Linked to this sign-in, so the route's re-read gets past its subject check.
+        disabled.oidc_subject = claims["sub"]
+        await db_session.commit()
 
         with (
-            _idp(_claims()),
+            _idp(claims),
             patch(
                 "app.services.oidc.create_or_update_user_from_oidc",
                 new_callable=AsyncMock,

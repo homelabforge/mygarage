@@ -34,6 +34,11 @@ from app.models.audit_log import USER_AGENT_MAX_LENGTH, AuditLog
 from app.models.user import User
 from app.services import oidc as oidc_service
 from app.services.auth import get_current_admin_user
+from app.services.auth_revocation import (
+    SignInOvertakenError,
+    read_revocation_generation,
+    revocation_generation_unchanged,
+)
 from app.services.auth_sessions import issue_authenticated_session
 from app.services.auth_settings import (
     AuthSettingsConflictError,
@@ -55,6 +60,7 @@ from app.services.two_factor import (
     TwoFactorUnavailable,
     lockout_error,
 )
+from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.auth_cookies import set_session_cookie
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
@@ -94,6 +100,9 @@ def _to_login(request: Request, code: SSOError) -> RedirectResponse:
 
 # The IdP's error text is free-form and goes to the log, so it's cut short.
 _IDP_ERROR_LOG_LENGTH = 200
+
+# What the link page shows when the link can't finish, the service's own wording.
+_LINK_EXPIRED = "Link expired, please log in again"
 
 # One shot per process, module-level so tests can reset it. No await between
 # the check and the set, so one event loop can't log it twice.
@@ -548,6 +557,9 @@ async def oidc_callback(
         cancelled = error == "access_denied"
         return _to_login(request, SSOError.CANCELLED if cancelled else SSOError.FAILED)
 
+    # Read before anything else, so a sweep that runs from here on refuses this sign-in.
+    seen = await read_revocation_generation(db)
+
     # Validate and consume state from database. state.py logs a bad one.
     state_data = await oidc_service.validate_and_consume_state(db, state)
     if not state_data:
@@ -584,6 +596,7 @@ async def oidc_callback(
     claims = await oidc_service.verify_id_token(id_token, config, metadata, nonce)
     if not claims:
         return _to_login(request, SSOError.FAILED)
+    subject = claims.get("sub")
 
     # Fetch userinfo (optional, provides additional claims)
     access_token = tokens.get("access_token")
@@ -597,20 +610,32 @@ async def oidc_callback(
     ip_address, user_agent = _request_origin(request)
     try:
         user = await oidc_service.create_or_update_user_from_oidc(
-            db, claims, userinfo, config, ip_address=ip_address, user_agent=user_agent
+            db,
+            claims,
+            userinfo,
+            config,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            generation=seen,
         )
+    except SignInOvertakenError:
+        return _to_login(request, SSOError.EXPIRED)
     except PendingLinkRequiredError as e:
         # Email or username matched a password account, so confirm it with that password first
         logger.info("Pending link required for username: %s", sanitize_for_log(e.username))
 
         # Create pending link token
-        pending_token = await oidc_service.create_pending_link_token(
-            db,
-            e.username,
-            e.claims,
-            e.userinfo,
-            e.config,
-        )
+        try:
+            pending_token = await oidc_service.create_pending_link_token(
+                db,
+                e.username,
+                e.claims,
+                e.userinfo,
+                e.config,
+                generation=seen,
+            )
+        except SignInOvertakenError:
+            return _to_login(request, SSOError.EXPIRED)
 
         # Redirect to link account page with token (#107: prefix-aware). The token
         # rides in the fragment, which a browser never sends to a server, so proxy
@@ -627,6 +652,19 @@ async def oidc_callback(
     if not user:
         return _to_login(request, SSOError.FAILED)
 
+    user_id = user.id
+    # The service committed and let the row go, so take it back before issuing.
+    await take_sqlite_write_lock(db)
+    user = await lock_user_row(db, user_id)
+    if user is None:
+        return _to_login(request, SSOError.FAILED)
+    if user.oidc_subject != subject:
+        # Relinked to someone else since this sign-in proved who it is.
+        logger.warning(
+            "SSO sign-in for user %s refused, the account changed subject mid-login", user_id
+        )
+        return _to_login(request, SSOError.FAILED)
+
     # Backstop: the service refuses a disabled account itself, so this only
     # fires when an admin disables it while the login is in flight.
     if not user.is_active:
@@ -634,6 +672,12 @@ async def oidc_callback(
         return _to_login(request, SSOError.ACCOUNT_DISABLED)
 
     issued = await issue_authenticated_session(db, user, auth_method="oidc")
+    # A sweep that ran since this sign-in started has to win. Checked after the insert,
+    # so a sweep still in flight either waits for this commit or makes this wait.
+    if not await revocation_generation_unchanged(db, seen):
+        await db.rollback()
+        logger.warning("SSO sign-in for user %s refused, a sign-in sweep ran mid-login", user_id)
+        return _to_login(request, SSOError.EXPIRED)
     await db.commit()
     csrf_token_value = issued.csrf_token
 
@@ -805,6 +849,8 @@ async def link_oidc_account(
     Raises:
         HTTPException: 401 for an invalid or expired token, or an account already
             linked to another OIDC identity
+        HTTPException: 401 when a sign-in sweep ran mid-link, or the account went
+            or changed subject before its session was issued
         HTTPException: 401 for a wrong password or a wrong code; the detail says
             how many attempts remain, or that none do
         HTTPException: 403 if user account is disabled
@@ -812,6 +858,10 @@ async def link_oidc_account(
         HTTPException: 503 when the factor can't be verified for a server-side reason
         HTTPException: 400 only when the factor vanishes or fails mid-link
     """
+    # Read before anything else, so a sweep that runs from here on refuses this link.
+    seen = await read_revocation_generation(db)
+    linked_subject = await oidc_service.pending_link_subject(db, link_request.token)
+
     # Validate and consume pending link token. A link writes its own audit row.
     ip_address, user_agent = _request_origin(request)
     try:
@@ -871,6 +921,19 @@ async def link_oidc_account(
             detail=error_message,
         )
 
+    user_id = user.id
+    # The link committed and let the row go, so take it back before issuing.
+    await take_sqlite_write_lock(db)
+    user = await lock_user_row(db, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
+    if user.oidc_subject != linked_subject:
+        # Relinked to someone else since this link went in.
+        logger.warning(
+            "SSO sign-in for user %s refused, the account changed subject mid-login", user_id
+        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
+
     # Backstop: the link step refuses a disabled account up front, so this only
     # fires when an admin disables it while the link is being committed. The link
     # and its audit row are already in, so this just refuses the login.
@@ -880,6 +943,11 @@ async def link_oidc_account(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SSO_ACCOUNT_DISABLED)
 
     issued = await issue_authenticated_session(db, user, auth_method="oidc")
+    # A sweep that ran since this link started has to win, as in the callback.
+    if not await revocation_generation_unchanged(db, seen):
+        await db.rollback()
+        logger.warning("SSO sign-in for user %s refused, a sign-in sweep ran mid-login", user_id)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_LINK_EXPIRED)
     await db.commit()
     csrf_token_value = issued.csrf_token
 

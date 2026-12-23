@@ -139,6 +139,37 @@ async def test_lock_every_user_row_blocks_a_sign_in_but_not_key_share(
                     assert gave_up_waiting(caught.value)
 
 
+async def test_lock_every_user_row_scans_once_per_transaction(
+    pg_only: None, test_sessionmaker: Sessions, impatient: Sessions, lock_users: LockUsers
+) -> None:
+    # A mode switch runs two sweeps in one transaction; a second scan would take
+    # a user committed after the first sweep's generation bump (R1-H1).
+    early = await lock_users.make(session=False)
+    async with test_sessionmaker() as sweep:
+        await lock_every_user_row(sweep)
+        late = await lock_users.make(session=False)  # committed after the scan
+        await lock_every_user_row(sweep)  # same transaction: no second scan
+        async with impatient() as s:
+            await s.execute(
+                select(User.id).where(User.id == late.id).with_for_update(key_share=True)
+            )
+        async with impatient() as s:
+            with pytest.raises(DBAPIError) as caught:
+                await s.execute(
+                    select(User.id).where(User.id == early.id).with_for_update(key_share=True)
+                )
+            assert gave_up_waiting(caught.value)
+        await sweep.rollback()
+        await lock_every_user_row(sweep)  # a new transaction scans again
+        async with impatient() as s:
+            with pytest.raises(DBAPIError) as caught:
+                await s.execute(
+                    select(User.id).where(User.id == late.id).with_for_update(key_share=True)
+                )
+            assert gave_up_waiting(caught.value)
+        await sweep.rollback()
+
+
 async def test_reread_actor_sees_what_changed(
     test_sessionmaker: Sessions, lock_users: LockUsers
 ) -> None:

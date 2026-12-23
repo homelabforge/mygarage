@@ -1197,7 +1197,7 @@ async def test_an_arm_is_only_spent_on_the_row_that_was_checked(
         "Claimed Name",
         ip_address=None,
         user_agent=None,
-        **({"expected_email": checked} if change == "email" else {}),
+        expected_email=checked if change == "email" else None,
     )
 
     assert linked is False

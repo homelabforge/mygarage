@@ -24,6 +24,7 @@ from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.user import User
+from app.services.auth_revocation import bump_revocation_generation
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token, issue_csrf_token
 from app.services.user_lock import lock_every_user_row
 from app.utils.datetime_utils import utc_now
@@ -221,6 +222,8 @@ async def revoke_sso_auth_state(db: AsyncSession, *, except_session_id: int | No
     """
     # Every user row first, so it waits for sign-ins in flight instead of crossing them.
     await lock_every_user_row(db)
+    # Before the deletes, so a sign-in checking it waits for this commit.
+    await bump_revocation_generation(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     statement = delete(AuthSession).where(AuthSession.auth_method == "oidc")
@@ -241,6 +244,8 @@ async def revoke_all_auth_sessions(db: AsyncSession) -> int:
     """
     # Every user row first, so it waits for sign-ins in flight instead of crossing them.
     await lock_every_user_row(db)
+    # Before the deletes, so a sign-in checking it waits for this commit.
+    await bump_revocation_generation(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     result = await db.execute(delete(AuthSession))
