@@ -49,6 +49,13 @@ def _challenge_cookie(token: str) -> dict[str, str]:
     return {"Cookie": f"{LOGIN_CHALLENGE_COOKIE_NAME}={token}"}
 
 
+def _challenge_cookie_cleared(response: Response) -> bool:
+    return any(
+        header.startswith(f"{LOGIN_CHALLENGE_COOKIE_NAME}=") and "Max-Age=0" in header
+        for header in response.headers.get_list("set-cookie")
+    )
+
+
 def _wrong_code(secret: str) -> str:
     """Six digits that no step near now accepts, with room for a step to tick over."""
     totp = TOTP(secret)
@@ -577,6 +584,8 @@ async def test_sqlite_guard_vs_two_factor_sign_in(
     response = landed(login)
     assert response.status_code == 401, response.text
     assert response.json() == SIGN_IN_AGAIN
+    # Refused after the lock, and that refusal drops the cookie too.
+    assert _challenge_cookie_cleared(response)
     assert await _sessions_of(test_sessionmaker, target.id) == 0
     if guard == "disable":
         await _no_step_used(test_sessionmaker, target.id)
