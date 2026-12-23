@@ -29,6 +29,7 @@ from app.services.auth_settings import (
     ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    lock_two_factor_policy,
     revoke_sso_sessions_if_needed,
 )
 from app.services.oidc.tokens import MASKED_SECRET_PLACEHOLDER
@@ -526,11 +527,11 @@ class BackupService:
         (`ensure_secrets_encrypted`) first: a plaintext secret row is refused here,
         so the safety backup never holds one.
 
-        Takes the sign-in settings lock before its first read, so `db` must not be
-        inside a transaction. When the file touched a sign-in key and the result
-        would be SSO mode without usable SSO, or, with no active admin who has a
-        password, a switch to local mode or SSO turned off in it, it rolls back,
-        deletes the safety backup it wrote, and raises.
+        Takes the sign-in settings lock, then the 2FA policy lock, before its first
+        read, so `db` must not be inside a transaction. When the file touched a
+        sign-in key and the result would be SSO mode without usable SSO, or, with
+        no active admin who has a password, a switch to local mode or SSO turned
+        off in it, it rolls back, deletes the safety backup it wrote, and raises.
 
         Raises:
             AuthSettingsConflictError: The restore would leave nobody able to sign in.
@@ -558,6 +559,7 @@ class BackupService:
 
         # Before the safety backup's read, so it copies what the restore replaces.
         await lock_auth_settings(db)
+        await lock_two_factor_policy(db)
         # Under the lock, so it checks the rows the safety backup would copy.
         try:
             await _require_no_plaintext_secrets(db)
@@ -722,7 +724,7 @@ class BackupService:
 
         auth_mode_changed = False
         policy_changed = False
-        sessions_revoked = 0
+        new_policy = old_policy
         new_sso = await _sso_config_values(db)
         if touched_auth_mode:
             new_auth_mode_row = await SettingsService.get(db, "auth_mode")
@@ -738,16 +740,17 @@ class BackupService:
                 and await disable_sso_for_non_sso_mode(db, new_auth_mode)
             ):
                 new_sso["oidc_enabled"] = "false"
-            if auth_mode_changed:
-                sessions_revoked += await revoke_all_auth_sessions(db)
         if touched_policy:
             new_policy = await get_two_factor_policy(db)
             policy_changed = new_policy != old_policy
-            if policy_changed:
-                sessions_revoked += await enforce_two_factor_policy(db, new_policy)
-        sessions_revoked += await revoke_sso_sessions_if_needed(
+        # Every setting is written by now, and the sweeps run in the settings routes' order.
+        sessions_revoked = await revoke_sso_sessions_if_needed(
             db, old_sso, new_sso, except_session_id=keep_session_id
         )
+        if auth_mode_changed:
+            sessions_revoked += await revoke_all_auth_sessions(db)
+        if policy_changed:
+            sessions_revoked += await enforce_two_factor_policy(db, new_policy)
 
         await db.commit()
 

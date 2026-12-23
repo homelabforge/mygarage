@@ -52,6 +52,16 @@ AUTH_LOCK_BUSY_DETAIL = "Another change to sign-in settings or accounts is in pr
 #: a missing auth_mode row would have nothing to lock (R9).
 AUTH_SETTINGS_LOCK_KEY = int.from_bytes(b"mgauthst", "big")
 
+#: The 2FA policy lock's key, "mg2fapol" as bytes. Not the policy row either: an
+#: admin can delete it, and a create has nothing to share until it commits (R2-H1).
+TWO_FACTOR_POLICY_LOCK_KEY = int.from_bytes(b"mg2fapol", "big")
+
+# The alias tells these apart from lock_auth_settings' statement in pg_stat_activity.
+_POLICY_LOCK = text("SELECT pg_advisory_xact_lock(CAST(:key AS BIGINT)) AS two_factor_policy_lock")
+_POLICY_LOCK_SHARED = text(
+    "SELECT pg_advisory_xact_lock_shared(CAST(:key AS BIGINT)) AS two_factor_policy_lock"
+)
+
 SWITCH_TO_SSO_DETAIL = (
     "Turn on SSO and fill in its issuer URL and client ID before switching sign-in to SSO."
 )
@@ -110,6 +120,25 @@ async def lock_auth_settings(db: AsyncSession) -> None:
             raise
         logger.warning("Sign-in settings lock unavailable: %s", exc)
         raise HTTPException(status_code=503, detail=AUTH_LOCK_BUSY_DETAIL) from exc
+
+
+async def lock_two_factor_policy(db: AsyncSession, *, shared: bool = False) -> None:
+    """Take the 2FA policy lock for the rest of this transaction.
+
+    A save or restore that can raise the policy takes it exclusive, right after
+    `lock_auth_settings`, and holds it to its commit. The password sign-in takes
+    it shared before its user row, so a sign-in for an account the policy sweep
+    never locked, one created after its user scan, still waits for the new
+    policy. PostgreSQL: `pg_advisory_xact_lock`, or `pg_advisory_xact_lock_shared`
+    when `shared`, on one fixed key, released at commit or rollback. SQLite:
+    nothing; `lock_auth_settings`' `BEGIN IMMEDIATE` and the sign-in's fence
+    already order the two there.
+    """
+    if db.get_bind().dialect.name == "sqlite":
+        return
+    await db.execute(
+        _POLICY_LOCK_SHARED if shared else _POLICY_LOCK, {"key": TWO_FACTOR_POLICY_LOCK_KEY}
+    )
 
 
 def _sso_usable(values: Mapping[str, str | None]) -> bool:

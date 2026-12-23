@@ -35,6 +35,7 @@ from app.models.two_factor import (
 from app.models.user import User
 from app.services.auth import acts_as_admin
 from app.services.hashed_tokens import hash_token
+from app.services.user_lock import lock_every_user_row
 from app.utils.datetime_utils import utc_now
 from app.utils.settings_crypto import (
     DecryptStatus,
@@ -494,6 +495,8 @@ async def enforce_two_factor_policy(db: AsyncSession, policy: str) -> int:
     """
     if policy not in ("admins", "all"):
         return 0
+    # Every user row first, so it waits for sign-ins in flight instead of crossing them.
+    await lock_every_user_row(db)
     scoped_users = select(User.id).where(User.hashed_password.is_not(None))
     if policy == "admins":
         scoped_users = scoped_users.where(User.__table__.c["is_admin"].is_(True))

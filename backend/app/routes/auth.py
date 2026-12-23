@@ -65,6 +65,7 @@ from app.services.auth_sessions import (
 from app.services.auth_settings import (
     admins_need_a_password,
     lock_auth_settings,
+    lock_two_factor_policy,
     password_admin_filter,
 )
 from app.services.hashed_tokens import issue_csrf_token
@@ -682,6 +683,9 @@ async def login(
             response,
         )
 
+    # A sign-in for an account the policy sweep never locked waits here for the
+    # new policy, whether or not the policy row exists.
+    await lock_two_factor_policy(db, shared=True)
     # The row's locked after Argon2, not before, so a stranger typing a username
     # can't hold an account's row through a hash.
     verified_hash = user.hashed_password

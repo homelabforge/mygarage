@@ -25,6 +25,7 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.user import User
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token, issue_csrf_token
+from app.services.user_lock import lock_every_user_row
 from app.utils.datetime_utils import utc_now
 
 #: Persist an activity touch no more often than this. The idle boundary is
@@ -218,6 +219,8 @@ async def revoke_sso_auth_state(db: AsyncSession, *, except_session_id: int | No
     it, an SSO-only admin who saves a typo in the client ID is signed out and
     can't sign back in to fix it.
     """
+    # Every user row first, so it waits for sign-ins in flight instead of crossing them.
+    await lock_every_user_row(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     statement = delete(AuthSession).where(AuthSession.auth_method == "oidc")
@@ -231,13 +234,18 @@ async def revoke_all_auth_sessions(db: AsyncSession) -> int:
     """Delete every browser login, challenge, CSRF, and OIDC flow for the instance.
 
     Used when the auth mode changes, where a login started under the old mode
-    must not finish under the new one.
+    must not finish under the new one. It locks every user row first, so a
+    sign-in in flight, which holds its own user's row, commits before this
+    deletes anything, and its session goes with the rest. Sessions go before
+    any leftover CSRF rows, the order housekeeping's cascade takes them in.
     """
-    await db.execute(delete(AuthChallenge))
-    await db.execute(delete(CSRFToken))
+    # Every user row first, so it waits for sign-ins in flight instead of crossing them.
+    await lock_every_user_row(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     result = await db.execute(delete(AuthSession))
+    await db.execute(delete(AuthChallenge))
+    await db.execute(delete(CSRFToken))
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
