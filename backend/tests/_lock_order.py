@@ -23,7 +23,7 @@ from typing import Any, Final, Literal
 import pyotp
 import pytest
 from fastapi import Request
-from sqlalchemy import Select, UpdateBase, delete, event, or_, select, text
+from sqlalchemy import Select, UpdateBase, delete, event, or_, select, text, update
 from sqlalchemy.engine import Result
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState
@@ -36,6 +36,7 @@ from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.auth_session import AuthSession
 from app.models.csrf_token import CSRFToken
+from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.two_factor import UserRecoveryCode, UserTwoFactor, two_factor_secret_name
 from app.models.user import User
 from app.models.vehicle_share import VehicleShare
@@ -46,6 +47,7 @@ from app.services.auth_sessions import (
     create_auth_session,
 )
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token
+from app.services.oidc import create_pending_link_token
 from app.services.two_factor import RECOVERY_CODE_COUNT, begin_enrollment
 from app.utils.datetime_utils import utc_now
 from app.utils.settings_crypto import encrypt
@@ -460,3 +462,32 @@ class LockUsers:
         )
         await db.execute(delete(User).where(User.id.in_(ids)))
         await db.commit()
+
+
+class Links:
+    """Pending SSO links for the pair tests, made by the service, deleted afterwards."""
+
+    def __init__(self, sessions: Sessions) -> None:
+        self._sessions = sessions
+        self._digests: list[str] = []
+
+    async def make(self, username: str, *, attempts: int = 0) -> str:
+        """A live link to `username`'s account with `attempts` misses on it; returns the token."""
+        claims = {"sub": f"sub-{uuid.uuid4().hex}"}
+        async with self._sessions() as s:
+            raw = await create_pending_link_token(s, username, claims, None, {})
+            if attempts:
+                await s.execute(
+                    update(OIDCPendingLink)
+                    .where(OIDCPendingLink.token == hash_token(raw))
+                    .values(attempt_count=attempts)
+                )
+                await s.commit()
+        self._digests.append(hash_token(raw))
+        return raw
+
+    async def cleanup(self) -> None:
+        """Delete whatever the tests' links left behind."""
+        async with self._sessions() as s:
+            await s.execute(delete(OIDCPendingLink).where(OIDCPendingLink.token.in_(self._digests)))
+            await s.commit()

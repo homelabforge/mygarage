@@ -11,11 +11,10 @@ is the only wait, and the `test_sqlite_*` pair pins it.
 import asyncio
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 from pyotp.totp import TOTP
 from sqlalchemy import Executable, delete, text, update
@@ -27,7 +26,7 @@ from app.models.two_factor import UserTwoFactor
 from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services.hashed_tokens import hash_token
-from app.services.oidc import create_pending_link_token, linking, validate_and_consume_pending_link
+from app.services.oidc import linking, validate_and_consume_pending_link
 from app.services.two_factor import MAX_FAILED_ATTEMPTS
 from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
@@ -35,6 +34,7 @@ from tests._lock_order import (
     NKU,
     PARK_DEADLINE,
     Crossing,
+    Links,
     LockUsers,
     after_statement,
     landed,
@@ -59,42 +59,6 @@ def _wrong_code(secret: str) -> str:
     now = time.time()
     near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
     return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
-
-
-class Links:
-    """Pending SSO links for the pair tests, made by the service, deleted afterwards."""
-
-    def __init__(self, sessions: Sessions) -> None:
-        self._sessions = sessions
-        self._digests: list[str] = []
-
-    async def make(self, username: str, *, attempts: int = 0) -> str:
-        """A live link to `username`'s account with `attempts` misses on it; returns the token."""
-        claims = {"sub": f"sub-{uuid.uuid4().hex}"}
-        async with self._sessions() as s:
-            raw = await create_pending_link_token(s, username, claims, None, {})
-            if attempts:
-                await s.execute(
-                    update(OIDCPendingLink)
-                    .where(OIDCPendingLink.token == hash_token(raw))
-                    .values(attempt_count=attempts)
-                )
-                await s.commit()
-        self._digests.append(hash_token(raw))
-        return raw
-
-    async def cleanup(self) -> None:
-        """Delete whatever the tests' links left behind."""
-        async with self._sessions() as s:
-            await s.execute(delete(OIDCPendingLink).where(OIDCPendingLink.token.in_(self._digests)))
-            await s.commit()
-
-
-@pytest_asyncio.fixture
-async def links(test_sessionmaker: Sessions) -> AsyncIterator[Links]:
-    made = Links(test_sessionmaker)
-    yield made
-    await made.cleanup()
 
 
 async def _link(

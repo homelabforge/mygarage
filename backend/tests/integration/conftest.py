@@ -21,7 +21,7 @@ from app.utils.settings_crypto import (
     _reset_keyring_for_tests,  # the suite's reset hook
     current_kid,
 )
-from tests._lock_order import Crossing, LockUsers
+from tests._lock_order import Crossing, Links, LockUsers
 from tests._lock_waits import impatient_engine
 from tests.integration._secret_helpers import Keep, UseKeys
 
@@ -83,6 +83,14 @@ async def lock_users(db_session: AsyncSession) -> AsyncIterator[LockUsers]:
     users = LockUsers(db_session)
     yield users
     await users.cleanup()
+
+
+@pytest_asyncio.fixture
+async def links(test_sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[Links]:
+    """Pending SSO links for the lock-order tests, deleted afterwards."""
+    made = Links(test_sessionmaker)
+    yield made
+    await made.cleanup()
 
 
 @pytest_asyncio.fixture
