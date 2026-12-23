@@ -870,6 +870,9 @@ async def test_lock_rereads_a_held_share(
                 await until_lock_waiters(test_sessionmaker, 1)
         finally:
             await holder.commit()
+            # Let the helper finish before its session closes, even when the wait
+            # failed, or it leaks a transaction that hangs the next test's teardown.
+            await asyncio.wait([locked], timeout=10)
         vehicle = await locked
         with pytest.raises(HTTPException) as refused:
             await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
@@ -1746,6 +1749,9 @@ async def test_lock_rereads_held_rows_on_every_vehicle(
                 await until_lock_waiters(test_sessionmaker, 1)
         finally:
             await holder.commit()
+            # Let the helper finish before its session closes, even when the wait
+            # failed, or it leaks a transaction that hangs the next test's teardown.
+            await asyncio.wait([locked], timeout=10)
         await locked
         with pytest.raises(HTTPException) as refused:
             await auth_service.get_vehicle_or_403(changed_vin, actor, s, require_write=True)
