@@ -26,13 +26,19 @@ WRITE_FENCE_CONTRACT: Final = (
     "write, and never ahead of a later lock_auth_settings or vehicle lock"
 )
 
+SWEEP_SAVEPOINT_CONTRACT: Final = (
+    "lock_every_user_row must not run inside a savepoint: rolling one back drops "
+    "the row locks it took, and releasing one would make the next sweep's rescan "
+    "take users after the revocation generation"
+)
+
 #: `users.id` is a PostgreSQL `integer`, so no user has an id outside this range.
 _MAX_USER_ID: Final = 2**31 - 1
 
 #: Ids per share statement, well under asyncpg's 32767 bind arguments.
 _SHARE_CHUNK: Final = 1000
 
-#: Where `lock_every_user_row` keeps the innermost transaction it scanned in.
+#: Where `lock_every_user_row` keeps the root transaction it scanned in.
 _SCANNED_IN: Final = "lock_every_user_row.scanned_in"
 
 
@@ -77,19 +83,25 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     the revocation generation after the first, so a second scan would take a
     user committed since then after the generation row, which cycles with that
     user's SSO sign-in. A commit or rollback starts a new transaction, which
-    scans again. A scan inside a savepoint counts only while that savepoint is
-    still open, since rolling it back drops the locks it took.
+    scans again. A savepoint opened and closed after the scan changes nothing,
+    since the root still holds the locks.
+
+    It won't run inside a savepoint, on either dialect. Rolling one back drops
+    the locks the scan took, and releasing one hands them and the generation
+    bump to the root, where a rescan would take users after the generation.
+
+    Raises:
+        RuntimeError: The session is inside a savepoint.
     """
+    if db.in_nested_transaction():
+        raise RuntimeError(SWEEP_SAVEPOINT_CONTRACT)
     if on_sqlite(db):
         return
-    # The innermost transaction the scan ran in. Only the open ones are this
-    # session's current chain, so open means its locks still hold.
     scanned: SessionTransaction | None = db.info.get(_SCANNED_IN)
-    if scanned is not None and scanned.is_active:
+    if scanned is not None and scanned is db.sync_session.get_transaction():
         return
     await db.execute(select(User.id).order_by(User.id).with_for_update(key_share=True))
-    session = db.sync_session
-    db.info[_SCANNED_IN] = session.get_nested_transaction() or session.get_transaction()
+    db.info[_SCANNED_IN] = db.sync_session.get_transaction()
 
 
 async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> None:

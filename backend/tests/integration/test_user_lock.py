@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.database import sqlite_database_path
 from app.models.user import User
 from app.services.user_lock import (
+    SWEEP_SAVEPOINT_CONTRACT,
     lock_every_user_row,
     lock_user_row,
     reread_actor,
@@ -170,24 +171,44 @@ async def test_lock_every_user_row_scans_once_per_transaction(
         await sweep.rollback()
 
 
-async def test_lock_every_user_row_rescans_after_a_rolled_back_savepoint(
-    pg_only: None, test_sessionmaker: Sessions, impatient: Sessions, lock_users: LockUsers
-) -> None:
-    # A savepoint's rollback takes the row locks it took, so a scan made inside
-    # one can't stand in for the enclosing transaction afterwards.
-    user = await lock_users.make(session=False)
-    nku = select(User.id).where(User.id == user.id).with_for_update(key_share=True)
+async def test_lock_every_user_row_refuses_a_savepoint(test_sessionmaker: Sessions) -> None:
+    # Both dialects. A rolled-back savepoint drops the scan's locks, and a released
+    # one hands them to a transaction whose next sweep would rescan after the bump.
     async with test_sessionmaker() as sweep:
-        savepoint = await sweep.begin_nested()
+        async with sweep.begin_nested():
+            with pytest.raises(RuntimeError) as caught:
+                await lock_every_user_row(sweep)
+        assert str(caught.value) == SWEEP_SAVEPOINT_CONTRACT
+        await sweep.rollback()
+
+
+@pytest.mark.parametrize("end", ["rollback", "release"])
+async def test_lock_every_user_row_keeps_the_root_scan_past_a_savepoint(
+    pg_only: None,
+    test_sessionmaker: Sessions,
+    impatient: Sessions,
+    lock_users: LockUsers,
+    end: str,
+) -> None:
+    # A savepoint that ends inside the sweep's transaction leaves the root's scan
+    # standing, so the next sweep there still skips and never takes a later user.
+    early = await lock_users.make(session=False)
+    async with test_sessionmaker() as sweep:
         await lock_every_user_row(sweep)
-        await savepoint.rollback()
+        late = await lock_users.make(session=False)  # committed after the scan
+        savepoint = await sweep.begin_nested()
+        await (savepoint.rollback() if end == "rollback" else savepoint.commit())
+        await lock_every_user_row(sweep)  # still the root's scan: no second one
         async with impatient() as s:
-            await s.execute(nku)  # the rollback let it go
-        await lock_every_user_row(sweep)  # so this has to scan again
+            await s.execute(
+                select(User.id).where(User.id == late.id).with_for_update(key_share=True)
+            )
         async with impatient() as s:
             with pytest.raises(DBAPIError) as caught:
-                await s.execute(nku)
-            assert gave_up_waiting(caught.value)
+                await s.execute(
+                    select(User.id).where(User.id == early.id).with_for_update(key_share=True)
+                )
+            assert gave_up_waiting(caught.value)  # the root still holds it
         await sweep.rollback()
 
 
