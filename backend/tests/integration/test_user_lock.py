@@ -172,8 +172,8 @@ async def test_lock_every_user_row_scans_once_per_transaction(
 
 
 async def test_lock_every_user_row_refuses_a_savepoint(test_sessionmaker: Sessions) -> None:
-    # Both dialects. A rolled-back savepoint drops the scan's locks, and a released
-    # one hands them to a transaction whose next sweep would rescan after the bump.
+    # Both dialects. A scan can't know how its savepoint ends: a rollback drops its
+    # locks while the root's memo still counts them, so the next sweep skips holding none.
     async with test_sessionmaker() as sweep:
         async with sweep.begin_nested():
             with pytest.raises(RuntimeError) as caught:

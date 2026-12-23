@@ -28,8 +28,7 @@ WRITE_FENCE_CONTRACT: Final = (
 
 SWEEP_SAVEPOINT_CONTRACT: Final = (
     "lock_every_user_row must not run inside a savepoint: rolling one back drops "
-    "the row locks it took, and releasing one would make the next sweep's rescan "
-    "take users after the revocation generation"
+    "the row locks it took while the transaction's scan-once memo still counts them"
 )
 
 #: `users.id` is a PostgreSQL `integer`, so no user has an id outside this range.
@@ -86,9 +85,11 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     scans again. A savepoint opened and closed after the scan changes nothing,
     since the root still holds the locks.
 
-    It won't run inside a savepoint, on either dialect. Rolling one back drops
-    the locks the scan took, and releasing one hands them and the generation
-    bump to the root, where a rescan would take users after the generation.
+    It won't run inside a savepoint, on either dialect, since a scan can't know
+    how its savepoint will end. A rollback drops the scan's locks while the
+    root's memo still counts them, so the next sweep would skip holding no user
+    rows. Keying the memo on the savepoint just moves the bug to a release,
+    whose next sweep would rescan after the bump.
 
     Raises:
         RuntimeError: The session is inside a savepoint.
