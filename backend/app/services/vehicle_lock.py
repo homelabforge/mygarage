@@ -1,8 +1,12 @@
-"""Serialise the writers that change where a vehicle's tires are, and imports.
+"""Serialise each vehicle's writers: tire changes, imports, transfers and more.
 
 Imports take the same lock for a different reason: on SQLite it opens the one
 transaction every per-row savepoint nests in, so a failed import rolls back
 whole instead of leaving the rows its released savepoints already committed.
+
+A transfer takes it through `lock_vehicle_after_users`, which key-shares the
+users the write names first. An account delete holds the user and then wants
+their vehicles, so the users have to come before the vehicle.
 
 The rule "one open mount period per corner per vehicle" cannot be a database
 constraint: `tire_mount_periods` carries no `vin`. It is enforced by a
@@ -47,9 +51,9 @@ from app.utils.logging_utils import sanitize_for_log
 logger = logging.getLogger(__name__)
 
 LOCK_CONTRACT = (
-    "lock_vehicle_for_write must precede every write of a tire change or an "
-    "import: call it once, after the route's authorization check, and before any "
-    "write or any tire or period read"
+    "lock_vehicle_for_write must precede every write of a tire change, an import "
+    "or a transfer: call it once, after the route's authorization check, and before "
+    "any write or any read the write is judged on"
 )
 
 LOCK_BUSY_DETAIL = "Another change to this vehicle is in progress. Try again."
@@ -146,10 +150,13 @@ async def lock_vehicle_after_users(
     Users before the vehicle: an account delete holds the user's row and then
     wants their vehicles, so a writer that held the vehicle and then wanted a
     key share on its owner, actor or `user_ids` would deadlock with it. The
-    actor's re-read comes after the vehicle lock, the last wait on both
-    dialects. On SQLite that lock is the only one, so a re-read before it could
-    miss a demotion that commits while it waits. The caller still re-runs its
-    own permission check on the actor, which is refreshed in place.
+    actor's re-read comes after the vehicle lock. On SQLite that lock is the
+    only wait, so a re-read before it could miss a demotion that commits while
+    it waits; on PostgreSQL the share already holds the actor's row.
+
+    `actor` has to be loaded in `db`'s own session, as a route's
+    `get_current_user` is: the re-read refreshes that object in place, and the
+    caller re-runs its own permission check on it.
 
     Returns:
         The vehicle, re-read after the lock.

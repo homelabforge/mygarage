@@ -68,9 +68,15 @@ class TransferService:
 
         Raises:
             HTTPException 400: requires_sign_in if auth_mode='none'
-            HTTPException 403: If current_user is not admin
+            HTTPException 401: "Could not validate credentials" if current_user
+                was deleted while the transfer waited for its locks
+            HTTPException 403: "Only admins can transfer vehicles" if current_user
+                is not admin, checked again after the locks; "User account is
+                inactive" if they were disabled while it waited
             HTTPException 404: If vehicle or recipient not found
             HTTPException 400: If recipient is current owner or disabled
+            HTTPException 503: LOCK_BUSY_DETAIL if the vehicle changed owner
+                while the transfer waited, or its lock couldn't be taken in time
         """
         # The audit row has to say who did it (transferred_by can't be null),
         # and with auth off there's nobody to put there.
