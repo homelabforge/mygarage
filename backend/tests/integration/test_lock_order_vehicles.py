@@ -7,7 +7,9 @@ deadlocked. Now it key-shares those users, then takes the vehicle lock, then
 re-reads the actor and the vehicle before it writes. A fill-up with a driver
 goes through the same helper after its gate, then gates again. A share, a
 pinned supply and a policy's renewal or switch do the same with the users
-they name, ahead of their write fence or policy lock.
+they name, ahead of their write fence or policy lock. The fuel CSV, insurance
+CSV and vehicle JSON imports go through the helper too, and the JSON import
+locks the other vehicles its usages move to along with its own.
 
 Row locks only exist on PostgreSQL, so those pairs skip on SQLite. There the
 write lock is the only wait, and the `test_sqlite_*` pairs pin the re-reads
@@ -15,6 +17,7 @@ after it.
 """
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
@@ -32,12 +35,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.fuel import FuelRecord
 from app.models.insurance import InsurancePolicy, InsurancePolicyVehicle
-from app.models.supply import Supply
+from app.models.service_line_item import ServiceLineItem
+from app.models.service_visit import ServiceVisit
+from app.models.supply import Supply, SupplyUsage
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.models.vehicle_transfer import VehicleTransfer
 from app.routes import auth as auth_routes
+from app.routes.import_data._matching import _DuplicateMatcher
 from app.schemas.family import VehicleTransferRequest
 from app.services import auth as auth_service
 from app.services import fuel_service, user_lock, vehicle_lock, vehicle_service
@@ -48,9 +54,11 @@ from app.utils.household_time import household_today
 from tests._lock_order import (
     KS,
     NKU,
+    PARTY_HEADER,
     Account,
     Crossing,
     LockUsers,
+    after_statement,
     landed,
     party_sessions,
     until_lock_waiters,
@@ -58,6 +66,7 @@ from tests._lock_order import (
     wrap_after,
 )
 from tests._policy_scope import PolicyScope
+from tests.integration.routes._json_backup import V9
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -1138,3 +1147,657 @@ async def test_sqlite_change_vs_write(
         assert await _driven_by(test_sessionmaker, g.vin, g.x) == 0
     seeded = 1 if spec.write in ("renew", "replace") else 0
     assert await _policy_count(test_sessionmaker, policies) == seeded
+
+
+# ---- imports -----------------------------------------------------------------
+
+type ImportKind = Literal["fuel_csv", "insurance_csv", "vehicle_json"]
+
+IMPORT_KINDS: list[ImportKind] = ["fuel_csv", "insurance_csv", "vehicle_json"]
+
+_IMPORT_ROUTES: dict[ImportKind, tuple[str, str, str]] = {
+    "fuel_csv": ("fuel/csv", "fuel.csv", "text/csv"),
+    "insurance_csv": ("insurance/csv", "insurance.csv", "text/csv"),
+    "vehicle_json": ("json", "vehicle.json", "application/json"),
+}
+
+_FUEL_CSV_HEADER = "Date,Odometer (km),Liters,Full Tank,Driver ID,Driver"
+_INSURANCE_CSV = (
+    "Provider,Policy Number,Type,Start Date,End Date,Premium,Premium Frequency,"
+    "Deductible,Coverage Limits,Notes\n"
+    "Progressive,P-LOCK,Full Coverage,2026-01-01,2026-07-01,600.00,Semi-Annual,500.00,,\n"
+)
+#: The day of the job a can was used on, at the visit `Cans.seed` makes.
+_JOB_DAY = "2026-03-01"
+
+
+@dataclass(frozen=True)
+class Can:
+    """A shared can used on the job at a visit to `vin`, as that vehicle's own restore leaves it."""
+
+    id: int
+    name: str
+    vin: str
+    visit_id: int
+
+
+class Cans:
+    """Shared cans for the import tests, deleted afterwards. They outlive the vehicles."""
+
+    def __init__(self, sessions: Sessions) -> None:
+        self._sessions = sessions
+        self._ids: list[int] = []
+
+    async def seed(self, vin: str) -> Can:
+        """A visit to `vin` whose one job used 2 of a new shared can."""
+        name = f"Can {uuid.uuid4().hex[:8]}"
+        async with self._sessions() as s:
+            can = Supply(name=name, unit_type="count")
+            visit = ServiceVisit(
+                vin=vin, date=date.fromisoformat(_JOB_DAY), service_category="Maintenance"
+            )
+            s.add_all([can, visit])
+            await s.flush()
+            job = ServiceLineItem(visit_id=visit.id, description="Job")
+            s.add(job)
+            await s.flush()
+            s.add(SupplyUsage(supply_id=can.id, service_line_item_id=job.id, quantity=Decimal("2")))
+            await s.commit()
+            self._ids.append(can.id)
+            return Can(id=can.id, name=name, vin=vin, visit_id=visit.id)
+
+    async def cleanup(self) -> None:
+        async with self._sessions() as s:
+            await s.execute(delete(Supply).where(Supply.id.in_(self._ids)))
+            await s.commit()
+
+
+@pytest_asyncio.fixture
+async def cans(test_sessionmaker: Sessions) -> AsyncIterator[Cans]:
+    """Shared cans, deleted afterwards."""
+    made = Cans(test_sessionmaker)
+    yield made
+    await made.cleanup()
+
+
+def _upload(
+    client: AsyncClient,
+    actor: Account,
+    vin: str,
+    kind: ImportKind,
+    content: str,
+    *,
+    party: str | None = None,
+) -> Coroutine[Any, Any, Response]:
+    """Post `content` to `kind`'s import into `vin`, tagged with `party` when given."""
+    route, filename, media = _IMPORT_ROUTES[kind]
+    headers = actor.headers if party is None else actor.headers | {PARTY_HEADER: party}
+    return client.post(
+        f"/api/import/vehicles/{vin}/{route}",
+        files={"file": (filename, content.encode(), media)},
+        headers=headers,
+    )
+
+
+def _fuel_csv(driver: Account | None) -> str:
+    """One fill-up, with `driver` driving when given."""
+    cells = f"{driver.id},{driver.username}" if driver is not None else ","
+    return f"{_FUEL_CSV_HEADER}\n2032-03-01,5000,40,True,{cells}\n"
+
+
+def _fuel_row(driver: Account | None) -> dict[str, Any]:
+    """A backup's fill-up, with `driver` driving when given."""
+    row: dict[str, Any] = {"date": "2032-03-02", "odometer_km": 5000, "liters": 40}
+    if driver is not None:
+        row |= {"driver_user_id": driver.id, "driver_username": driver.username}
+    return row
+
+
+def _one_row(kind: ImportKind, driver: Account | None) -> str:
+    """One row of `kind`: a fill-up with `driver` driving, a policy, or a pinned supply."""
+    if kind == "fuel_csv":
+        return _fuel_csv(driver)
+    if kind == "insurance_csv":
+        return _INSURANCE_CSV
+    supply = {"name": f"Lock order {uuid.uuid4().hex[:8]}", "unit_type": "count"}
+    return json.dumps({**V9, "supplies": [supply]})
+
+
+def _moving(can: Can, *, driver: Account | None = None) -> str:
+    """A backup whose pinned can was used on `can`'s job, plus a fill-up when `driver` is given."""
+    use = {"vin": can.vin, "date": _JOB_DAY, "description": "Job", "quantity": "2"}
+    backup: dict[str, Any] = {
+        **V9,
+        "supplies": [{"name": can.name, "unit_type": "count", "used_elsewhere": [use]}],
+    }
+    if driver is not None:
+        backup["fuel_records"] = [_fuel_row(driver)]
+    return json.dumps(backup)
+
+
+def _unmatched(can: Can) -> str:
+    """The import's warning for a use of `can` it didn't place."""
+    return (
+        f'2 of supply "{can.name}" was used on {can.vin}\'s service on {_JOB_DAY} '
+        "and couldn't be matched here, so it isn't counted"
+    )
+
+
+async def _job_supplies(sessions: Sessions, can: Can) -> list[int]:
+    """The supplies the usages on `can`'s job name now."""
+    async with sessions() as s:
+        found = await s.scalars(
+            select(SupplyUsage.supply_id)
+            .join(ServiceLineItem, SupplyUsage.service_line_item_id == ServiceLineItem.id)
+            .where(ServiceLineItem.visit_id == can.visit_id)
+            .order_by(SupplyUsage.id)
+        )
+        return list(found)
+
+
+async def _pinned_id(sessions: Sessions, vin: str) -> int:
+    """The one supply pinned to `vin`."""
+    async with sessions() as s:
+        return (await s.scalars(select(Supply.id).where(Supply.vin == vin))).one()
+
+
+async def _imported(sessions: Sessions, kind: ImportKind, vin: str, scope: PolicyScope) -> int:
+    """What an import of `kind` wrote: V's fill-ups, this test's policies or V's pinned supplies."""
+    if kind == "fuel_csv":
+        counted = select(func.count()).select_from(FuelRecord).where(FuelRecord.vin == vin)
+    elif kind == "insurance_csv":
+        counted = select(func.count()).select_from(InsurancePolicy).where(scope.mine())
+    else:
+        counted = select(func.count()).select_from(Supply).where(Supply.vin == vin)
+    async with sessions() as s:
+        found = await s.scalar(counted)
+        assert found is not None
+        return found
+
+
+@pytest.mark.parametrize("kind", IMPORT_KINDS)
+async def test_delete_vs_import_by_owner(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    policies: PolicyScope,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: ImportKind,
+) -> None:
+    # On main the import holds V and waits on its first insert that names X:
+    # the fill-up's driver, or the policy's or the supply's creator. The delete
+    # then wants V, and they deadlock.
+    g = garage
+
+    deleted, imported = await _crossed(
+        crossing,
+        test_sessionmaker,
+        monkeypatch,
+        _delete_user(client, g.a, g.x),
+        lambda: _upload(client, g.x, g.vin, kind, _one_row(kind, g.x)),
+    )
+
+    assert waits_on_users(crossing.waited_on, KS)
+    assert landed(deleted).status_code == 204
+    response = landed(imported)
+    assert (response.status_code, response.json()) == (401, SIGNED_OUT)
+    assert await _gone(test_sessionmaker, g.vin)
+    assert await _imported(test_sessionmaker, kind, g.vin, policies) == 0
+
+
+@pytest.mark.parametrize("kind", ["fuel_csv", "vehicle_json"])
+async def test_delete_vs_import_naming_another_user(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    cans: Cans,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: ImportKind,
+) -> None:
+    # The import shares every user its file names before it locks anything.
+    # On main X's fill-up with Z driving waits on INSERT INTO fuel_records,
+    # then fails Z's FK. A's backup moves X's usage off V first, then its
+    # fill-up waits on X, and X's delete wants that usage row: a deadlock.
+    g = garage
+    setup: dict[str, Callable[[AsyncSession], None]] = {}
+    if kind == "fuel_csv":
+        gone, actor, vin, content = g.z, g.x, g.vin, _fuel_csv(g.z)
+    else:
+        gone, actor = g.x, g.a
+        vin = await _seed_vehicle(test_sessionmaker, g.a, "LOCKIMPA")
+        content = _moving(await cans.seed(g.vin), driver=g.x)
+        # A move before the wait would set the mark, and nothing would be waited on.
+        setup["import"] = lambda s: after_statement(s, "update", "supply_usages", crossing.mark)
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+
+    async with party_sessions(test_sessionmaker, setup):
+        deleted, imported = await crossing.run(
+            _delete_user(client, g.b, gone),
+            lambda: _upload(client, actor, vin, kind, content, party="import"),
+        )
+
+    assert waits_on_users(crossing.waited_on, KS)
+    assert landed(deleted).status_code == 204
+    response = landed(imported)
+    assert response.status_code == 200, response.text
+    async with test_sessionmaker() as s:
+        fuel = (await s.scalars(select(FuelRecord).where(FuelRecord.vin == vin))).one()
+        assert (fuel.driver_user_id, fuel.driver_name_freetext) == (None, gone.username)
+    if kind == "vehicle_json":
+        assert await _gone(test_sessionmaker, g.vin)
+
+
+async def test_import_moves_a_used_elsewhere_usage(
+    client: AsyncClient, garage: Garage, cans: Cans, test_sessionmaker: Sessions
+) -> None:
+    """Control (passes on main by design): the cross-owner seed reaches the move, so
+    the tests that mark there can fire. It fails if the import's pre-pass misses V,
+    since the move then never runs."""
+    g = garage
+    vin_a = await _seed_vehicle(test_sessionmaker, g.a, "LOCKIMPA")
+    can = await cans.seed(g.vin)
+
+    async with party_sessions(test_sessionmaker):
+        response = await _upload(client, g.a, vin_a, "vehicle_json", _moving(can, driver=g.x))
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [])
+    assert await _job_supplies(test_sessionmaker, can) == [
+        await _pinned_id(test_sessionmaker, vin_a)
+    ]
+
+
+async def test_import_places_a_use_on_its_own_vehicle(
+    client: AsyncClient, garage: Garage, cans: Cans, test_sessionmaker: Sessions
+) -> None:
+    """Control (passes on main by design): a backup brought into the vehicle its use
+    names still places it. That vehicle is the import's own, so it's locked already."""
+    g = garage
+    can = await cans.seed(g.vin)
+
+    async with party_sessions(test_sessionmaker):
+        response = await _upload(client, g.x, g.vin, "vehicle_json", _moving(can))
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [])
+    assert await _job_supplies(test_sessionmaker, can) == [
+        await _pinned_id(test_sessionmaker, g.vin)
+    ]
+
+
+@pytest.mark.parametrize("kind", IMPORT_KINDS)
+@pytest.mark.parametrize("change", ["delete", "demote"])
+async def test_actor_change_vs_import(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    policies: PolicyScope,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    kind: ImportKind,
+) -> None:
+    # A reaches X's V only as an admin, so the gate runs again after the waits.
+    # On main the fill-up never waits on A and lands. The policy and the
+    # supply wait on their creator's insert, then fail its FK or land.
+    g = garage
+    first = _delete_user if change == "delete" else _demote
+
+    changed, imported = await _crossed(
+        crossing,
+        test_sessionmaker,
+        monkeypatch,
+        first(client, g.b, g.a),
+        lambda: _upload(client, g.a, g.vin, kind, _one_row(kind, None)),
+    )
+
+    assert waits_on_users(crossing.waited_on, KS)
+    assert landed(changed).status_code == (204 if change == "delete" else 200)
+    response = landed(imported)
+    expected = (401, SIGNED_OUT) if change == "delete" else (403, NOT_YOURS)
+    assert (response.status_code, response.json()) == expected
+    assert await _imported(test_sessionmaker, kind, g.vin, policies) == 0
+
+
+@pytest.mark.parametrize("kind", IMPORT_KINDS)
+@pytest.mark.parametrize("mark", ["after_auth", "at_lock"])
+async def test_sqlite_demotion_vs_import(
+    sqlite_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    policies: PolicyScope,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    mark: str,
+    kind: ImportKind,
+) -> None:
+    # The demotion parks holding the write lock from lock_auth_settings. On
+    # main the import judges A before it waits at its vehicle lock, and lands
+    # once the demotion commits. Marked at the lock, a re-read moved ahead of
+    # it would still see an admin.
+    g = garage
+    take = vehicle_lock.sqlite_begin_immediate
+
+    async def mark_then_lock(db: AsyncSession, contract: str) -> None:
+        await crossing.mark()
+        await take(db, contract)
+
+    async def park_then_watch() -> None:
+        # Installed now, so B's own sign-in check can't set the mark.
+        if mark == "after_auth":
+            wrap_after(monkeypatch, auth_service, "authenticate_session", crossing.mark)
+        else:
+            monkeypatch.setattr(vehicle_lock, "sqlite_begin_immediate", mark_then_lock)
+        await crossing.park()
+
+    wrap_after(monkeypatch, auth_routes, "_locked_target", park_then_watch)
+
+    async with party_sessions(test_sessionmaker):
+        changed, imported = await crossing.run(
+            _demote(client, g.b, g.a),
+            lambda: _upload(client, g.a, g.vin, kind, _one_row(kind, None)),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(changed).status_code == 200
+    response = landed(imported)
+    assert (response.status_code, response.json()) == (403, NOT_YOURS)
+    assert await _imported(test_sessionmaker, kind, g.vin, policies) == 0
+
+
+async def test_demotion_vs_import_moving_a_usage(
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    cans: Cans,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A's backup goes into A's own vehicle but moves a usage off X's V, which A
+    # reaches only as an admin. The move is judged again on A after the waits.
+    # On main A is judged once, before the demotion commits, and the usage moves.
+    g = garage
+    vin_a = await _seed_vehicle(test_sessionmaker, g.a, "LOCKIMPA")
+    can = await cans.seed(g.vin)
+    take = vehicle_lock.sqlite_begin_immediate
+
+    async def mark_then_lock(db: AsyncSession, contract: str) -> None:
+        await crossing.mark()
+        await take(db, contract)
+
+    async def park_then_watch() -> None:
+        if crossing.dialect != "postgresql":
+            # No lock to find on SQLite: mark the import where it takes the write lock.
+            monkeypatch.setattr(vehicle_lock, "sqlite_begin_immediate", mark_then_lock)
+        await crossing.park()
+
+    wrap_after(monkeypatch, auth_routes, "_locked_target", park_then_watch)
+
+    async with party_sessions(test_sessionmaker):
+        demoted, imported = await crossing.run(
+            _demote(client, g.b, g.a),
+            lambda: _upload(client, g.a, vin_a, "vehicle_json", _moving(can)),
+        )
+
+    if crossing.dialect == "postgresql":
+        assert waits_on_users(crossing.waited_on, KS)
+    else:
+        assert crossing.waited_on is None
+    assert landed(demoted).status_code == 200
+    response = landed(imported)
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [_unmatched(can)])
+    assert await _job_supplies(test_sessionmaker, can) == [can.id]
+
+
+async def test_vehicle_delete_vs_import_moving_its_usage(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    cans: Cans,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A's backup moves a usage off X's V, so the import locks V with its own
+    # vehicle before it moves anything. On main it moves the usage holding only
+    # its own vehicle, and V's delete then waits on that usage row.
+    g = garage
+    vin_a = await _seed_vehicle(test_sessionmaker, g.a, "LOCKIMPA")
+    can = await cans.seed(g.vin)
+    wrap_after(monkeypatch, vehicle_service, "lock_vehicle_for_write", crossing.park)
+    setup: dict[str, Callable[[AsyncSession], None]] = {
+        "import": lambda s: after_statement(s, "update", "supply_usages", crossing.mark)
+    }
+
+    async with party_sessions(test_sessionmaker, setup):
+        deleted, imported = await crossing.run(
+            client.delete(f"/api/vehicles/{g.vin}", headers=g.x.headers),
+            lambda: _upload(client, g.a, vin_a, "vehicle_json", _moving(can), party="import"),
+        )
+
+    waited = crossing.waited_on
+    assert waited is not None and waited.startswith("SELECT vehicles.vin") and NKU in waited
+    assert landed(deleted).status_code == 204
+    response = landed(imported)
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [_unmatched(can)])
+    assert await _gone(test_sessionmaker, g.vin)
+
+
+async def test_import_leaves_a_vehicle_it_cannot_edit_alone(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    cans: Cans,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guard (passes on main, which locks no other vehicle): X can't write to Z's
+    vehicle, so the import neither waits on it nor moves anything there."""
+    g = garage
+    vin_z = await _seed_vehicle(test_sessionmaker, g.z, "LOCKIMPZ")
+    can = await cans.seed(vin_z)
+    wrap_after(monkeypatch, vehicle_service, "lock_vehicle_for_write", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        deleted, imported = await crossing.run(
+            client.delete(f"/api/vehicles/{vin_z}", headers=g.a.headers),
+            lambda: _upload(client, g.x, g.vin, "vehicle_json", _moving(can)),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(deleted).status_code == 204
+    response = landed(imported)
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [_unmatched(can)])
+
+
+async def test_import_skips_a_vehicle_it_did_not_lock(
+    client: AsyncClient,
+    garage: Garage,
+    cans: Cans,
+    test_engine: AsyncEngine,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # X gets a write share on Z's vehicle after the import looked, so that
+    # vehicle isn't locked and the use stays where it is. On main X's rights
+    # are read only at the move, which lands.
+    g = garage
+    vin_z = await _seed_vehicle(test_sessionmaker, g.z, "LOCKIMPZ")
+    can = await cans.seed(vin_z)
+
+    async def grant() -> None:
+        async with test_sessionmaker() as s:
+            s.add(
+                VehicleShare(
+                    vehicle_vin=vin_z, user_id=g.x.id, permission="write", shared_by=g.z.id
+                )
+            )
+            await s.commit()
+
+    if test_engine.dialect.name == "postgresql":
+        # Right after the lock, the same spot on main and now.
+        wrap_after(monkeypatch, _DuplicateMatcher, "before_import", grant)
+    else:
+        # SQLite's write lock would hold the grant up, so it lands just before.
+        # Once: the reconcile after the commit takes the lock again.
+        take = vehicle_lock.sqlite_begin_immediate
+
+        async def grant_then_lock(db: AsyncSession, contract: str) -> None:
+            monkeypatch.setattr(vehicle_lock, "sqlite_begin_immediate", take)
+            await grant()
+            await take(db, contract)
+
+        monkeypatch.setattr(vehicle_lock, "sqlite_begin_immediate", grant_then_lock)
+
+    async with party_sessions(test_sessionmaker):
+        response = await _upload(client, g.x, g.vin, "vehicle_json", _moving(can))
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["errors"], response.json()["warnings"]) == ([], [_unmatched(can)])
+    assert await _job_supplies(test_sessionmaker, can) == [can.id]
+
+
+@pytest.mark.parametrize("held", ["own_share", "other_share", "other_owner"])
+async def test_lock_rereads_held_rows_on_every_vehicle(
+    garage: Garage,
+    lock_users: LockUsers,
+    test_engine: AsyncEngine,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    held: str,
+) -> None:
+    # The JSON import locks the vehicles its usages move to along with its own,
+    # then judges each again. A caller that kept one of those vehicles or the
+    # actor's share of it gets it back unchanged from a plain select. A holder
+    # changes it and commits while the helper waits, so only a refresh after
+    # the lock sees it.
+    g = garage
+    vin_b = await _seed_vehicle(test_sessionmaker, g.x, "LOCKOTHR")
+    sharee = await lock_users.make()
+    async with test_sessionmaker() as s:
+        s.add_all(
+            VehicleShare(vehicle_vin=v, user_id=sharee.id, permission="write", shared_by=g.x.id)
+            for v in (g.vin, vin_b)
+        )
+        await s.commit()
+    changed_vin = g.vin if held == "own_share" else vin_b
+    lock = vehicle_lock.lock_vehicle_for_write
+    lock_all = vehicle_lock.lock_vehicles_for_write
+    waiting = asyncio.Event()
+
+    async def mark_then_lock(db: AsyncSession, vins: list[str]) -> None:
+        waiting.set()
+        await lock_all(db, vins)
+
+    # The holder takes the single lock, so only the helper's call marks.
+    monkeypatch.setattr(vehicle_lock, "lock_vehicles_for_write", mark_then_lock)
+    mine = VehicleShare.vehicle_vin == changed_vin, VehicleShare.user_id == sharee.id
+
+    async with test_sessionmaker() as holder, test_sessionmaker() as s:
+        actor = await s.get(User, (g.x if held == "other_owner" else sharee).id)
+        assert actor is not None
+        vehicle = await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
+        other = await auth_service.get_vehicle_or_403(vin_b, actor, s, require_write=True)
+        share: VehicleShare | None = None
+        if held == "other_owner":
+            change = update(Vehicle).where(Vehicle.vin == vin_b).values(user_id=g.z.id)
+        else:
+            share = (await s.execute(select(VehicleShare).where(*mine))).scalar_one()
+            assert share.permission == "write"
+            change = update(VehicleShare).where(*mine).values(permission="read")
+        await lock(holder, changed_vin)
+        await holder.execute(change)
+
+        locked = asyncio.create_task(
+            vehicle_lock.lock_vehicle_after_users(s, vehicle, actor, [], other_vins=[vin_b])
+        )
+        try:
+            await asyncio.wait_for(waiting.wait(), 5)
+            if test_engine.dialect.name == "postgresql":
+                await until_lock_waiters(test_sessionmaker, 1)
+        finally:
+            await holder.commit()
+        await locked
+        with pytest.raises(HTTPException) as refused:
+            await auth_service.get_vehicle_or_403(changed_vin, actor, s, require_write=True)
+        if share is None:
+            assert other.user_id == g.z.id
+        else:
+            assert share.permission == "read"
+
+    expected = NOT_YOURS if held == "other_owner" else WRITE_NEEDED
+    assert (refused.value.status_code, refused.value.detail) == (403, expected["detail"])
+
+
+@pytest.mark.parametrize("kind", ["fuel_csv", "vehicle_json"])
+async def test_a_bad_driver_cell_fails_only_its_row(
+    client: AsyncClient,
+    garage: Garage,
+    test_engine: AsyncEngine,
+    test_sessionmaker: Sessions,
+    kind: ImportKind,
+) -> None:
+    """Guard (passes on main by design): the driver ids an import shares come
+    straight from the file, so a cell nobody can read, or an id no user can
+    have, fails its own row as it does on main, never the whole upload."""
+    g = garage
+    huge = 2**40
+    if kind == "fuel_csv":
+        content = (
+            f"{_FUEL_CSV_HEADER}\n"
+            "2032-03-01,5000,40,True,abc,someone\n"
+            f"2032-03-02,5100,40,True,{huge},someone\n"
+            "2032-03-03,5200,40,True,,\n"
+        )
+    else:
+        fuel = [
+            {"date": "2032-03-01", "odometer_km": 5000, "liters": 40, "driver_user_id": "abc"},
+            "not a fill-up",
+            {"date": "2032-03-02", "odometer_km": 5100, "liters": 40, "driver_user_id": huge},
+            {"date": "2032-03-03", "odometer_km": 5200, "liters": 40},
+        ]
+        content = json.dumps({**V9, "fuel_records": fuel})
+
+    async with party_sessions(test_sessionmaker):
+        response = await _upload(client, g.x, g.vin, kind, content)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    # PostgreSQL can't bind the huge id when the row looks its driver up, so
+    # that row fails; SQLite finds nobody and keeps it without one. As on main.
+    on_pg = test_engine.dialect.name == "postgresql"
+    if kind == "fuel_csv":
+        unreadable = "Row 2: Invalid fuel record data"
+        huge_row = "Row 3: driver not on this instance, kept as text"
+        assert (data["errors"], data["warnings"]) == (
+            ([unreadable, "Row 3: Invalid fuel record data"], [])
+            if on_pg
+            else ([unreadable], [huge_row])
+        )
+    else:
+        unreadable = "Fuel record 0: driver_user_id is not a whole number"
+        not_an_object = "Fuel record 1: could not be imported"
+        huge_row = "Fuel record 2: driver not on this instance, kept as text"
+        assert (data["errors"], data["warnings"]) == (
+            ([unreadable, not_an_object, "Fuel record 2: could not be imported"], [])
+            if on_pg
+            else ([unreadable, not_an_object], [huge_row])
+        )
+    async with test_sessionmaker() as s:
+        stored = await s.scalars(
+            select(FuelRecord.odometer_km)
+            .where(FuelRecord.vin == g.vin, FuelRecord.driver_user_id.is_(None))
+            .order_by(FuelRecord.odometer_km)
+        )
+        expected = [Decimal("5200.00")] if on_pg else [Decimal("5100.00"), Decimal("5200.00")]
+        assert list(stored) == expected

@@ -133,6 +133,7 @@ from app.routes.import_data.json_schedule import (
 )
 from app.routes.import_data.json_supplies import (
     SupplyResolver,
+    editable_used_elsewhere_vins,
     line_item_usage_counts,
     line_item_usages_from_json,
     parse_supplies,
@@ -157,7 +158,7 @@ from app.services.insurance_service import InsuranceService
 from app.services.reminder_service import start_readings
 from app.services.service_visit_service import drop_stray_links
 from app.services.supply_pricing import price_after_import
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import lock_vehicle_after_users
 from app.utils.csv_units import (
     DISTANCE,
     PRICE_PER_VOLUME,
@@ -278,6 +279,25 @@ class _ImportRun:
         return _at_scale(d / UnitConverter.US_GALLONS_TO_LITERS, _COLUMN_SCALE[PRICE_PER_VOLUME])
 
 
+def fuel_driver_ids(sections: Mapping[str, list[Any]]) -> list[int]:
+    """Each fill-up's driver id, read as the fuel loop reads it.
+
+    A row that isn't an object, or a cell `_json_int` refuses, is skipped: the
+    loop reports it as a row error, as it always has.
+    """
+    ids: list[int] = []
+    for row in sections["fuel_records"]:
+        if not isinstance(row, Mapping):
+            continue
+        try:
+            driver_id = _json_int(cast(Mapping[str, Any], row), "driver_user_id")
+        except _RowError:
+            continue
+        if driver_id is not None:
+            ids.append(driver_id)
+    return ids
+
+
 def _plug_in_fuels(vehicle: Vehicle, exported: object) -> tuple[str | None, str | None] | None:
     """The fuels an old file's fill-ups settle against, or None if neither car plugs in.
 
@@ -366,7 +386,13 @@ async def import_vehicle_json(
             sanitize_for_log(vin),
         )
 
-    await lock_vehicle_for_write(db, vin)
+    # The users the file names, then this vehicle and the ones its usages move
+    # to: the order an account delete takes them. Then the gate on the fresh actor.
+    other_vins = await editable_used_elsewhere_vins(db, vin, sections, current_user)
+    await lock_vehicle_after_users(
+        db, vehicle, current_user, fuel_driver_ids(sections), other_vins=other_vins
+    )
+    await get_vehicle_or_403(vin, current_user, db, require_write=True)
     # Taken before the first section writes: only a row at or below these can
     # carry the pre-v3.4.0 factors (see `_converted_value_matches`), and a v3
     # backup is canonical already, so only a legacy one was converted. The same
@@ -410,7 +436,7 @@ async def import_vehicle_json(
         errors,
         warnings,
         parse=lambda: parse_supplies(vin, sections, user_id),
-        write=lambda plan: write_supplies(db, plan, current_user),
+        write=lambda plan: write_supplies(db, plan, current_user, locked_vins=[vin, *other_vins]),
     )
     if supplies.outcome == "written" and supplies.plan is not None:
         warnings.extend(supplies.plan.warnings)

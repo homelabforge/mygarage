@@ -4,10 +4,10 @@ Imports take the same lock for a different reason: on SQLite it opens the one
 transaction every per-row savepoint nests in, so a failed import rolls back
 whole instead of leaving the rows its released savepoints already committed.
 
-A transfer and a fill-up with a driver take it through
-`lock_vehicle_after_users`, which key-shares the users the write names
-first. An account delete holds the user and then wants their vehicles, so
-the users have to come before the vehicle.
+A transfer, a fill-up with a driver and the fuel, insurance and vehicle JSON
+imports take it through `lock_vehicle_after_users`, which key-shares the
+users the write names first. An account delete holds the user and then
+wants their vehicles, so the users have to come before the vehicle.
 
 The rule "one open mount period per corner per vehicle" cannot be a database
 constraint: `tire_mount_periods` carries no `vin`. It is enforced by a
@@ -145,7 +145,12 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
 
 
 async def lock_vehicle_after_users(
-    db: AsyncSession, vehicle: Vehicle, actor: User | None, user_ids: Iterable[int | None]
+    db: AsyncSession,
+    vehicle: Vehicle,
+    actor: User | None,
+    user_ids: Iterable[int | None],
+    *,
+    other_vins: Iterable[str] = (),
 ) -> Vehicle:
     """Key-share the users a vehicle write references, lock the vehicle, then re-read them.
 
@@ -156,10 +161,14 @@ async def lock_vehicle_after_users(
     only wait, so a re-read before it could miss a demotion that commits while
     it waits; on PostgreSQL the share already holds the actor's row.
 
+    `other_vins` are more vehicles the write touches, locked with this one in
+    vin order. Their owners aren't shared: the write names none of them.
+
     `actor` has to be loaded in `db`'s own session, as a route's
     `get_current_user` is: the re-read refreshes that object in place, and the
-    caller re-runs its own permission check on it. The actor's share of the
-    vehicle is refreshed too, for a caller whose session still holds it.
+    caller re-runs its own permission check on it. The other vehicles and the
+    actor's share of every locked vehicle are refreshed too, for a caller
+    whose session still holds them.
 
     Returns:
         The vehicle, re-read after the lock.
@@ -172,8 +181,12 @@ async def lock_vehicle_after_users(
     vin = vehicle.vin
     owner_id = vehicle.user_id
     actor_id = actor.id if actor is not None else None
+    others = list(other_vins)
     await share_user_rows(db, [owner_id, actor_id, *user_ids])
-    await lock_vehicle_for_write(db, vin)
+    if others:
+        await lock_vehicles_for_write(db, [vin, *others])
+    else:
+        await lock_vehicle_for_write(db, vin)
     await reread_actor(db, actor)
     fresh = (
         await db.execute(
@@ -190,12 +203,16 @@ async def lock_vehicle_after_users(
             fresh.user_id,
         )
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+    # A plain select hands back a row the session still holds, unchanged, so
+    # the caller's next gate would judge it as it was before the wait.
+    if others:
+        await db.execute(
+            select(Vehicle).where(Vehicle.vin.in_(others)).execution_options(populate_existing=True)
+        )
     if actor_id is not None:
-        # A plain select hands back a share the session still holds, unchanged,
-        # so the caller's next gate would judge it as it was before the wait.
         await db.execute(
             select(VehicleShare)
-            .where(VehicleShare.vehicle_vin == vin, VehicleShare.user_id == actor_id)
+            .where(VehicleShare.vehicle_vin.in_([vin, *others]), VehicleShare.user_id == actor_id)
             .execution_options(populate_existing=True)
         )
     return fresh
