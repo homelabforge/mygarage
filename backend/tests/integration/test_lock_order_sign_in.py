@@ -8,7 +8,6 @@ locks only exist on PostgreSQL, so those pairs skip on SQLite. There the fence
 before the row lock is the only wait, and the `test_sqlite_*` pairs pin it.
 """
 
-import time
 import uuid
 from collections.abc import Coroutine
 from typing import Any
@@ -34,6 +33,7 @@ from tests._lock_order import (
     party_sessions,
     waits_on_users,
     wrap_after,
+    wrong_code,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -54,14 +54,6 @@ def _challenge_cookie_cleared(response: Response) -> bool:
         header.startswith(f"{LOGIN_CHALLENGE_COOKIE_NAME}=") and "Max-Age=0" in header
         for header in response.headers.get_list("set-cookie")
     )
-
-
-def _wrong_code(secret: str) -> str:
-    """Six digits that no step near now accepts, with room for a step to tick over."""
-    totp = TOTP(secret)
-    now = time.time()
-    near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
-    return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
 
 
 def _two_factor_sign_in(
@@ -401,7 +393,7 @@ async def test_step_up_right_password_vs_sign_in_miss(
                 },
                 headers=target.headers,
             ),
-            lambda: _two_factor_sign_in(client, token, _wrong_code(secret)),
+            lambda: _two_factor_sign_in(client, token, wrong_code(secret)),
         )
 
     assert waits_on_users(crossing.waited_on, NKU)

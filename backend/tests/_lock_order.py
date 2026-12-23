@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import secrets
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
@@ -23,6 +24,7 @@ from typing import Any, Final, Literal
 import pyotp
 import pytest
 from fastapi import Request
+from pyotp.totp import TOTP
 from sqlalchemy import Select, UpdateBase, delete, event, or_, select, text, update
 from sqlalchemy.engine import Result
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -328,6 +330,14 @@ async def party_sessions(
             app.dependency_overrides.pop(get_db, None)
         else:
             app.dependency_overrides[get_db] = previous
+
+
+def wrong_code(secret: str) -> str:
+    """Six digits that no step near now accepts, with room for a step to tick over."""
+    totp = TOTP(secret)
+    now = time.time()
+    near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
+    return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
 
 
 @dataclass(frozen=True)

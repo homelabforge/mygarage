@@ -9,7 +9,6 @@ is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
 import asyncio
-import time
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -41,6 +40,7 @@ from tests._lock_order import (
     party_sessions,
     waits_on_users,
     wrap_after,
+    wrong_code,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -51,14 +51,6 @@ type Outcome = tuple[User | None, str | None] | OIDCLoginRefusedError
 PASSWORD = "testpassword123"
 WRONG_PASSWORD = "not-the-password"
 LINK_EXPIRED = (None, "Link expired, please log in again")
-
-
-def _wrong_code(secret: str) -> str:
-    """Six digits that no step near now accepts, with room for a step to tick over."""
-    totp = TOTP(secret)
-    now = time.time()
-    near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
-    return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
 
 
 async def _link(
@@ -259,7 +251,7 @@ async def test_cleanup_skips_a_link_in_progress(
 
     wrap_after(monkeypatch, linking, "get_two_factor_record", cleanup_later)
 
-    link = await _link(test_sessionmaker, raw, PASSWORD, _wrong_code(secret))
+    link = await _link(test_sessionmaker, raw, PASSWORD, wrong_code(secret))
 
     assert link == (None, "Invalid authentication code. 2 attempt(s) remaining.")
     pending = await _pending(test_sessionmaker, raw)
@@ -347,7 +339,7 @@ async def test_step_up_right_password_vs_sso_link_factor_miss(
     async with party_sessions(test_sessionmaker):
         change, link = await crossing.run(
             client.put("/api/auth/me", json=body, headers=target.headers),
-            lambda: _link(test_sessionmaker, raw, PASSWORD, _wrong_code(secret)),
+            lambda: _link(test_sessionmaker, raw, PASSWORD, wrong_code(secret)),
         )
 
     assert waits_on_users(crossing.waited_on, NKU)

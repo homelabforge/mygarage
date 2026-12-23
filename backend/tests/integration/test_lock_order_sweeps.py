@@ -11,7 +11,6 @@ save's `lock_auth_settings` is the fence, and the `test_sqlite_*` pair pins it.
 """
 
 import json
-import time
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any
@@ -54,6 +53,7 @@ from tests._lock_order import (
     party_sessions,
     waits_on_users,
     wrap_after,
+    wrong_code,
 )
 from tests.integration._secret_helpers import Keep
 
@@ -101,14 +101,6 @@ async def seed(db_session: AsyncSession, keep_rows: Keep) -> Seed:
 
 def _challenge_cookie(token: str) -> dict[str, str]:
     return {"Cookie": f"{LOGIN_CHALLENGE_COOKIE_NAME}={token}"}
-
-
-def _wrong_code(secret: str) -> str:
-    """Six digits that no step near now accepts, with room for a step to tick over."""
-    totp = TOTP(secret)
-    now = time.time()
-    near = {totp.at(now, counter_offset=offset) for offset in range(-2, 3)}
-    return next(code for code in (f"{n:06d}" for n in range(1_000_000)) if code not in near)
 
 
 def _settings_file(tmp_path: Path, values: dict[str, str]) -> tuple[BackupService, str]:
@@ -437,7 +429,7 @@ async def test_revoke_vs_failed_link_attempt(
     def attempt() -> Coroutine[Any, Any, tuple[User | None, str | None]]:
         if secret is None:
             return _link(test_sessionmaker, raw, WRONG_PASSWORD)
-        return _link(test_sessionmaker, raw, PASSWORD, _wrong_code(secret))
+        return _link(test_sessionmaker, raw, PASSWORD, wrong_code(secret))
 
     revoked, link = await crossing.run(revoke(), attempt)
 
