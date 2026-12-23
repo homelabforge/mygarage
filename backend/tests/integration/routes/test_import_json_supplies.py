@@ -18,7 +18,7 @@ from app.models.settings import Setting
 from app.models.supply import Supply, SupplyPurchase, SupplyUsage
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from tests.integration.routes._json_backup import V9, export_json, import_json
+from tests.integration.routes._json_backup import V9, export_json, import_json, post_json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -347,6 +347,40 @@ async def test_a_bad_pinned_supply_refuses_the_family(
     # main: the section is never read.
     assert data["errors"] == [f"{reason}, so the file's pinned supplies weren't imported"]
     assert data["supplies"]["error_count"] == 2
+    assert await _pinned(db_session, vin) == []
+
+
+@pytest.mark.parametrize(
+    ("other_vin", "reason"),
+    [
+        pytest.param("1HGCM82633A00\x004", "vin must be text", id="nul"),
+        pytest.param("1HGCM82633A00\ud8004", "vin must be text", id="lone-surrogate"),
+        pytest.param("1HGCM82633A0043521", "vin must be at most 17 characters", id="too-long"),
+    ],
+)
+async def test_a_bad_used_elsewhere_vin_refuses_only_its_family(
+    other_vin: str,
+    reason: str,
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+):
+    vin = await new_vehicle()
+    use = {"vin": other_vin, "date": "2026-01-01", "description": "Top up", "quantity": "1"}
+    payload = {
+        **V9,
+        "supplies": [{**_SUPPLY, "used_elsewhere": [use]}],
+        "notes": [{"date": "2026-01-02", "title": "Kept", "content": "The rest imports"}],
+    }
+    response = await post_json(client, auth_headers, vin, payload)
+    # b4c17838: the pre-pass bound the VIN outside the family, so a 500.
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["errors"] == [
+        f"Supply 0, used elsewhere 0: {reason}, so the file's pinned supplies weren't imported"
+    ]
+    assert data["notes"]["success_count"] == 1
     assert await _pinned(db_session, vin) == []
 
 

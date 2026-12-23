@@ -219,6 +219,17 @@ def _standalone_usage_from_json(row: Mapping[str, Any]) -> SupplyUsage:
     return usage
 
 
+def _storable(text: str) -> bool:
+    """Whether both backends can bind the text: PostgreSQL refuses a NUL, and neither a lone surrogate."""
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _used_elsewhere_from_json(row: Mapping[str, Any]) -> UsedElsewhere | UnnamedUse:
     """One use on another vehicle's visit, checked like a line item's usage."""
     # The exporter couldn't read that vehicle, so the file only says how much.
@@ -226,9 +237,13 @@ def _used_elsewhere_from_json(row: Mapping[str, Any]) -> UsedElsewhere | Unnamed
         quantity = _required_quantity(row)
         _within_api_bounds(SupplyUsageInput, quantity=quantity)
         return UnnamedUse(quantity)
-    other_vin = _json_text(row, "vin")
+    other_vin = _json_text(row, "vin", max_length=17)
     if other_vin is None:
         raise _RowError("vin is missing")
+    # The import's pre-pass looks this up before any family's error handling,
+    # so text no column can hold would 500 the whole upload instead.
+    if not _storable(other_vin):
+        raise _RowError("vin must be text")
     used_on = _json_row_date(row, "date")
     description = _json_text(row, "description")
     if description is None:
