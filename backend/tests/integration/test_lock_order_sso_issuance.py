@@ -828,6 +828,45 @@ async def test_subject_changed_before_issuance(
         assert user is not None and user.oidc_subject == "sub-other"
 
 
+@pytest.mark.parametrize("route", ["callback", "link"])
+async def test_account_deleted_before_issuance(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    lock_users: LockUsers,
+    links: Links,
+    seed: Seed,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    # On main the route issues to the account it already had, and the session's
+    # FK answers a 500. The re-read under the lock finds nothing and refuses.
+    await seed(auth_mode="oidc", two_factor_policy="off", **USABLE)
+    signer, _sub, claims, raw = await _sign_in(
+        route, lock_users, links, db_session, test_sessionmaker
+    )
+
+    async def drop() -> None:
+        # An admin deleted the account in the gap.
+        async with test_sessionmaker() as s:
+            await s.execute(delete(User).where(User.id == signer.id))
+            await s.commit()
+
+    wrap_after(monkeypatch, oidc_service, GAP[route], drop)
+
+    async with party_sessions(test_sessionmaker):
+        with _idp(claims) if claims is not None else nullcontext():
+            response = await _drive(client, claims, raw)
+
+    if route == "callback":
+        assert_sent_to_login(response, "failed")
+    else:
+        assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
+    async with test_sessionmaker() as s:
+        assert await s.get(User, signer.id) is None
+    assert await _sessions_of(test_sessionmaker, signer.id) == 0
+
+
 async def test_stale_callback_keeps_a_new_relink(
     client: AsyncClient,
     db_session: AsyncSession,
