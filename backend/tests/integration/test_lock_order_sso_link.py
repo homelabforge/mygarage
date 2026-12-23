@@ -23,10 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.exceptions import OIDCLinkTwoFactorRequiredError, OIDCLoginRefusedError
 from app.models.oidc_pending_link import OIDCPendingLink
+from app.models.two_factor import UserTwoFactor
 from app.models.user import User
 from app.routes import auth as auth_routes
 from app.services.hashed_tokens import hash_token
 from app.services.oidc import create_pending_link_token, linking, validate_and_consume_pending_link
+from app.services.two_factor import MAX_FAILED_ATTEMPTS
 from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from tests._lock_order import (
@@ -324,6 +326,67 @@ async def test_asking_for_the_code_lets_go_of_the_account(
 
     pending = await _pending(test_sessionmaker, raw)
     assert pending is not None and pending.attempt_count == 0
+
+
+@pytest.mark.parametrize("with_code", [False, True], ids=["without_code", "with_code"])
+async def test_step_up_right_password_vs_sso_link_factor_miss(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    links: Links,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    with_code: bool,
+) -> None:
+    # The link's fifth factor miss would arm the lock. It takes the account's
+    # row first now, so it can't land while a step-up holds the row through its
+    # password check, and the step-up's second look at the lock never sees a
+    # change. On main the miss arms the lock mid-check and the step-up answers
+    # 429. Without a code that second look is the only lock read the step-up has.
+    target = await lock_users.make()
+    secret = await lock_users.factor(target.id, confirmed=True)
+    async with test_sessionmaker() as s:
+        await s.execute(
+            update(UserTwoFactor)
+            .where(UserTwoFactor.user_id == target.id)
+            .values(failed_attempts=MAX_FAILED_ATTEMPTS - 1)
+        )
+        await s.commit()
+    raw = await links.make(target.username)
+    moved = f"moved_{uuid.uuid4().hex[:12]}@example.com"
+    body = {"email": moved, "current_password": PASSWORD}
+    if with_code:
+        body["two_factor_code"] = TOTP(secret).now()
+    # The step-up's first read of the factor, with the row and S0 held.
+    wrap_after(monkeypatch, auth_routes, "fresh_two_factor_record", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        change, link = await crossing.run(
+            client.put("/api/auth/me", json=body, headers=target.headers),
+            lambda: _link(test_sessionmaker, raw, PASSWORD, _wrong_code(secret)),
+        )
+
+    assert waits_on_users(crossing.waited_on, NKU)
+    response = landed(change)
+    # The miss counts after the step-up, against the factor it left.
+    assert landed(link) == (None, "Invalid authentication code. 2 attempt(s) remaining.")
+    async with test_sessionmaker() as s:
+        factor = await s.get(UserTwoFactor, target.id)
+        user = await s.get(User, target.id)
+    assert factor is not None and user is not None
+    if with_code:
+        assert response.status_code == 200, response.text
+        assert user.email == moved
+        # The step-up's code reset the count, so this miss is the first.
+        assert (factor.failed_attempts, factor.locked_until) == (1, None)
+    else:
+        assert (response.status_code, response.json()) == (
+            400,
+            {"detail": "A current two-factor code is required"},
+        )
+        assert user.email != moved
+        assert factor.locked_until is not None
 
 
 async def _cross_at_the_fence(
