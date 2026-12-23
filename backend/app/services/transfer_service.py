@@ -22,10 +22,20 @@ from app.schemas.family import (
 )
 from app.services.auth import acts_as_admin, sign_in_required
 from app.services.insurance_service import InsuranceService
+from app.services.vehicle_lock import lock_vehicle_after_users
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
+
+
+def _require_admin(user: User | None) -> None:
+    """403 unless the transfer's caller acts as an admin."""
+    if not acts_as_admin(user):
+        raise HTTPException(
+            status_code=403,
+            detail="Only admins can transfer vehicles",
+        )
 
 
 class TransferService:
@@ -67,12 +77,7 @@ class TransferService:
         if current_user is None:
             raise sign_in_required("Transferring a vehicle")
 
-        # Verify admin
-        if not acts_as_admin(current_user):
-            raise HTTPException(
-                status_code=403,
-                detail="Only admins can transfer vehicles",
-            )
+        _require_admin(current_user)
         # Note: vehicles with user_id=None are allowed (initial ownership assignment).
 
         try:
@@ -83,6 +88,16 @@ class TransferService:
             if not vehicle:
                 raise HTTPException(status_code=404, detail="Vehicle not found")
 
+            # Its users, then the vehicle, then its policies in release_vehicle:
+            # the order an account delete takes them. Only reads come before, so
+            # on SQLite the vehicle lock's BEGIN IMMEDIATE opens the transaction.
+            vehicle = await lock_vehicle_after_users(
+                self.db, vehicle, current_user, [transfer_request.to_user_id]
+            )
+            # Refreshed after the lock, so a demotion that landed while this
+            # waited refuses here instead of transferring.
+            _require_admin(current_user)
+
             # Current owner may be None (ownerless / pre-multi-user vehicle).
             # Admins may assign ownership in that case; audit stores from_user_id=NULL.
             from_user_id = vehicle.user_id
@@ -91,9 +106,12 @@ class TransferService:
                 result = await self.db.execute(select(User).where(User.id == from_user_id))
                 from_user = result.scalar_one_or_none()
 
-            # Get the recipient user
+            # Get the recipient user. The caller's session may already hold them,
+            # so the row is read as stored now, under the lock.
             result = await self.db.execute(
-                select(User).where(User.id == transfer_request.to_user_id)
+                select(User)
+                .where(User.id == transfer_request.to_user_id)
+                .execution_options(populate_existing=True)
             )
             to_user = result.scalar_one_or_none()
 

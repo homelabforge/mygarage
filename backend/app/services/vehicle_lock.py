@@ -31,14 +31,17 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
+from app.services.user_lock import reread_actor, share_user_rows
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
@@ -135,6 +138,51 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from exc
 
 
+async def lock_vehicle_after_users(
+    db: AsyncSession, vehicle: Vehicle, actor: User | None, user_ids: Iterable[int | None]
+) -> Vehicle:
+    """Key-share the users a vehicle write references, lock the vehicle, then re-read both.
+
+    Users before the vehicle: an account delete holds the user's row and then
+    wants their vehicles, so a writer that held the vehicle and then wanted a
+    key share on its owner, actor or `user_ids` would deadlock with it. The
+    actor's re-read comes after the vehicle lock, the last wait on both
+    dialects. On SQLite that lock is the only one, so a re-read before it could
+    miss a demotion that commits while it waits. The caller still re-runs its
+    own permission check on the actor, which is refreshed in place.
+
+    Returns:
+        The vehicle, re-read after the lock.
+
+    Raises:
+        HTTPException: 401 or 403 from `reread_actor`; 404 if the vehicle is
+            gone; 503 `LOCK_BUSY_DETAIL` if it changed owner while this
+            waited, since the share took the old owner's row, not the new one's.
+    """
+    vin = vehicle.vin
+    owner_id = vehicle.user_id
+    actor_id = actor.id if actor is not None else None
+    await share_user_rows(db, [owner_id, actor_id, *user_ids])
+    await lock_vehicle_for_write(db, vin)
+    await reread_actor(db, actor)
+    fresh = (
+        await db.execute(
+            select(Vehicle).where(Vehicle.vin == vin).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if fresh is None:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    if fresh.user_id != owner_id:
+        logger.warning(
+            "Vehicle %s changed owner from user %s to user %s while it waited for its lock",
+            sanitize_for_log(vin),
+            owner_id,
+            fresh.user_id,
+        )
+        raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+    return fresh
+
+
 async def lock_vehicles_for_write(
     db: AsyncSession, vins: Sequence[str], *, write_lock_held: bool = False
 ) -> None:
@@ -151,7 +199,6 @@ async def lock_vehicles_for_write(
     """
     if not vins:
         return
-    from app.models.vehicle import Vehicle
 
     try:
         if on_sqlite(db):
