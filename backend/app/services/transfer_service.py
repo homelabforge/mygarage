@@ -76,7 +76,10 @@ class TransferService:
             HTTPException 404: If vehicle or recipient not found
             HTTPException 400: If recipient is current owner or disabled
             HTTPException 503: LOCK_BUSY_DETAIL if the vehicle changed owner
-                while the transfer waited, or its lock couldn't be taken in time
+                while the transfer waited, or its lock couldn't be taken in time;
+                "Database temporarily unavailable" from this method's own
+                handler, for any other OperationalError in the transfer, such
+                as a disk I/O error
         """
         # The audit row has to say who did it (transferred_by can't be null),
         # and with auth off there's nobody to put there.

@@ -53,9 +53,9 @@ from app.utils.logging_utils import sanitize_for_log
 logger = logging.getLogger(__name__)
 
 LOCK_CONTRACT = (
-    "lock_vehicle_for_write must precede every write of a tire change, an import "
-    "or a transfer: call it once, after the route's authorization check, and before "
-    "any write or any read the write is judged on"
+    "lock_vehicle_for_write must precede every vehicle write that takes it: call it "
+    "once, after the route's authorization check, and before any write or any read "
+    "the write is judged on"
 )
 
 LOCK_BUSY_DETAIL = "Another change to this vehicle is in progress. Try again."
