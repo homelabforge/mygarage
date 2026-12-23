@@ -125,7 +125,7 @@ async def create_pending_link_token(
 
     db.add(pending_link)
     # Flushed before the check. On PG nobody sees this row until the commit, so the
-    # check's share lock is what orders it against a sweep. On SQLite this insert
+    # check is what orders it against a sweep. On SQLite this insert
     # already takes the write lock, and the check's would take it anyway.
     await db.flush()
     if generation is not None and not await revocation_generation_unchanged(db, generation):

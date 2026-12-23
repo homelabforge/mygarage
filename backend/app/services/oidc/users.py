@@ -75,7 +75,7 @@ async def _refuse_if_overtaken(db: AsyncSession, generation: int | None) -> None
 
     Called right before a commit. On PG an existing user's update conflicts with
     the sweep's user lock, so one waits for the other's commit. A new user's row
-    is invisible to the sweep, so the check's share lock orders that one. On
+    is invisible to the sweep, so the check orders that one. On
     SQLite the sign-in's write already holds the database write lock.
     """
     await db.flush()
