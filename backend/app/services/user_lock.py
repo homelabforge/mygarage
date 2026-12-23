@@ -16,7 +16,7 @@ from typing import Final
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.orm import SessionTransaction
 
 from app.models.user import User
 from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
@@ -82,27 +82,14 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     """
     if on_sqlite(db):
         return
-    session = db.sync_session
+    # The innermost transaction the scan ran in. Only the open ones are this
+    # session's current chain, so open means its locks still hold.
     scanned: SessionTransaction | None = db.info.get(_SCANNED_IN)
-    if scanned is not None and scanned.is_active and _in_current_chain(session, scanned):
+    if scanned is not None and scanned.is_active:
         return
     await db.execute(select(User.id).order_by(User.id).with_for_update(key_share=True))
-    db.info[_SCANNED_IN] = _innermost(session)
-
-
-def _innermost(session: Session) -> SessionTransaction | None:
-    """The transaction a statement runs in now: the open savepoint, else the root."""
-    return session.get_nested_transaction() or session.get_transaction()
-
-
-def _in_current_chain(session: Session, transaction: SessionTransaction) -> bool:
-    """Whether `transaction` is the innermost one or encloses it, so its locks still hold."""
-    current = _innermost(session)
-    while current is not None:
-        if current is transaction:
-            return True
-        current = current.parent
-    return False
+    session = db.sync_session
+    db.info[_SCANNED_IN] = session.get_nested_transaction() or session.get_transaction()
 
 
 async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> None:
