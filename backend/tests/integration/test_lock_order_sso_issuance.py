@@ -28,8 +28,11 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.database import get_db
+from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.auth_session import AuthSession
 from app.models.oidc_pending_link import OIDCPendingLink
@@ -46,7 +49,7 @@ from app.services.auth_revocation import (
 from app.services.hashed_tokens import hash_token
 from app.services.oidc import linking
 from app.services.oidc import users as oidc_users
-from app.services.user_lock import lock_user_row
+from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from tests._lock_order import (
     NKU,
@@ -64,6 +67,7 @@ from tests._lock_order import (
     waits_on_users,
     wrap_after,
 )
+from tests._lock_waits import gave_up_waiting
 from tests.integration._oidc_refusals import assert_sent_to_login, sets_auth_cookie
 from tests.integration._secret_helpers import Keep
 
@@ -282,6 +286,39 @@ def _drive(
         return _callback(client)
     assert raw is not None
     return _link_account(client, raw)
+
+
+async def _free(impatient: Sessions, user_id: int) -> bool:
+    """Whether another writer gets SQLite's write lock and the user's row right now."""
+    async with impatient() as s:
+        try:
+            await take_sqlite_write_lock(s)
+            await lock_user_row(s, user_id)
+        except DBAPIError as exc:
+            if gave_up_waiting(exc):
+                return False
+            raise
+        await s.rollback()
+    return True
+
+
+def _free_on_return(
+    monkeypatch: pytest.MonkeyPatch, sessions: Sessions, impatient: Sessions, user_id: int
+) -> list[bool]:
+    """Give each request its own session, and record `_free` once the route returns.
+
+    That's after the route's last statement and before its session closes, so a
+    refusal that kept its locks until the close shows up as False.
+    """
+    free: list[bool] = []
+
+    async def per_request() -> AsyncIterator[AsyncSession]:
+        async with sessions() as session:
+            yield session
+            free.append(await _free(impatient, user_id))
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, per_request)
+    return free
 
 
 def _sweeper(
@@ -795,6 +832,7 @@ async def test_subject_changed_before_issuance(
     links: Links,
     seed: Seed,
     test_sessionmaker: Sessions,
+    impatient: Sessions,
     monkeypatch: pytest.MonkeyPatch,
     route: str,
 ) -> None:
@@ -813,13 +851,15 @@ async def test_subject_changed_before_issuance(
             await s.commit()
 
     wrap_after(monkeypatch, oidc_service, GAP[route], relink)
+    free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
 
-    async with party_sessions(test_sessionmaker):
-        with _idp(claims) if claims is not None else nullcontext():
-            response = await _drive(client, claims, raw)
+    with _idp(claims) if claims is not None else nullcontext():
+        response = await _drive(client, claims, raw)
 
     if route == "callback":
         assert_sent_to_login(response, "failed")
+        # It let the fence and the row go at the refusal, not when its session closed.
+        assert free == [True]
     else:
         assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
     assert await _sessions_of(test_sessionmaker, signer.id) == 0
@@ -836,6 +876,7 @@ async def test_account_deleted_before_issuance(
     links: Links,
     seed: Seed,
     test_sessionmaker: Sessions,
+    impatient: Sessions,
     monkeypatch: pytest.MonkeyPatch,
     route: str,
 ) -> None:
@@ -853,13 +894,15 @@ async def test_account_deleted_before_issuance(
             await s.commit()
 
     wrap_after(monkeypatch, oidc_service, GAP[route], drop)
+    free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
 
-    async with party_sessions(test_sessionmaker):
-        with _idp(claims) if claims is not None else nullcontext():
-            response = await _drive(client, claims, raw)
+    with _idp(claims) if claims is not None else nullcontext():
+        response = await _drive(client, claims, raw)
 
     if route == "callback":
         assert_sent_to_login(response, "failed")
+        # It let the fence go at the refusal, not when its session closed.
+        assert free == [True]
     else:
         assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
     async with test_sessionmaker() as s:

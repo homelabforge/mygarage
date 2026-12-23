@@ -655,9 +655,12 @@ async def oidc_callback(
     await take_sqlite_write_lock(db)
     user = await lock_user_row(db, user_id)
     if user is None:
+        # Deleted in the gap. Let the fence go now, not when the session closes.
+        await db.rollback()
         return _to_login(request, SSOError.FAILED)
     if user.oidc_subject != subject:
         # Relinked to someone else since this sign-in proved who it is.
+        await db.rollback()
         logger.warning(
             "SSO sign-in for user %s refused, the account changed subject mid-login", user_id
         )
