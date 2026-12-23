@@ -1,6 +1,7 @@
 """Authentication routes."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -95,7 +96,12 @@ from app.services.two_factor import (
     verify_second_factor,
 )
 from app.services.user_emails import email_holders
-from app.services.user_lock import lock_user_row, reread_actor, take_sqlite_write_lock
+from app.services.user_lock import (
+    lock_user_row,
+    reread_actor,
+    share_user_rows,
+    take_sqlite_write_lock,
+)
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -570,6 +576,24 @@ async def _reread_admin(db: AsyncSession, actor: User | None) -> User | None:
     if not acts_as_admin(fresh):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_AN_ADMIN_DETAIL)
     return fresh
+
+
+async def _lock_target_and_actor[T](
+    db: AsyncSession, user_id: int, actor: User | None, lock_target: Callable[[], Awaitable[T]]
+) -> T:
+    """Take the target's row lock and key-share the acting admin's, in id order.
+
+    `_reread_admin` needs the actor's row held, so a guard demoting them either
+    landed already or waits for this. On a self-edit the target lock is that
+    hold. SQLite's write lock already covers both, and the share runs nothing there.
+    """
+    other = actor.id if actor is not None and actor.id != user_id else None
+    if other is not None and other < user_id:
+        await share_user_rows(db, [other])
+    target = await lock_target()
+    if other is not None and other > user_id:
+        await share_user_rows(db, [other])
+    return target
 
 
 async def _lock_signed_in_user(db: AsyncSession, request: Request, user: User) -> User:
@@ -1566,7 +1590,9 @@ async def update_user(
         active_admins, password_admins = await _locked_admin_counts(db)
         # On PostgreSQL a target enabled between the two reads isn't in the
         # locked count, so this can 400 it. That fails closed; a retry works.
-        user = await _locked_target(db, user_id)
+        user = await _lock_target_and_actor(
+            db, user_id, current_user, lambda: _locked_target(db, user_id)
+        )
         # Another admin can demote or disable this one while it waits.
         current_user = await _reread_admin(db, current_user)
         if user.is_admin and user.is_active and active_admins <= 1:
@@ -1576,7 +1602,9 @@ async def update_user(
         # The target's row before its sessions, the way its sign-in takes them.
         # Never ahead of lock_auth_settings: the guard above takes that, then the row.
         await take_sqlite_write_lock(db)
-        user = await lock_user_row(db, user_id)
+        user = await _lock_target_and_actor(
+            db, user_id, current_user, lambda: lock_user_row(db, user_id)
+        )
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
         # After the fence, so it holds to the commit on SQLite. On a self-edit the

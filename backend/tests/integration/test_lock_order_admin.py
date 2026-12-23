@@ -4,9 +4,9 @@ A sign-in or self-service change holds its user's row before it writes that
 user's auth rows, so an admin change that writes them takes the row first too.
 The delete revokes the sessions itself, before the user goes, so it takes them
 in housekeeping's order instead of whatever order the cascade picks. After its
-wait an admin change re-reads the acting admin too, so one demoted or disabled
-meanwhile can't finish it. Row locks
-only exist on PostgreSQL, so those pairs skip on SQLite. There the fence before
+wait an admin change re-reads the acting admin too, key-sharing their row in id
+order around the target's, so one demoted or disabled meanwhile can't finish it.
+Row locks only exist on PostgreSQL, so those pairs skip on SQLite. There the fence before
 the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
@@ -28,6 +28,7 @@ from app.routes import auth as auth_routes
 from app.services.auth import verify_password
 from app.services.auth_sessions import purge_expired_auth_state
 from tests._lock_order import (
+    KS,
     NKU,
     Crossing,
     LockUsers,
@@ -394,6 +395,47 @@ async def test_demotion_vs_admin_disabling_another(
     response = landed(disabled)
     assert (response.status_code, response.json()) == (403, NOT_AN_ADMIN)
     assert await _flags(test_sessionmaker, c.id) == (False, True, None)
+
+
+@pytest.mark.parametrize("order", ["actor_first", "target_first"])
+@pytest.mark.parametrize("change", list(_ACTOR_CHANGES))
+async def test_actor_change_vs_admin_editing_another(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    order: str,
+) -> None:
+    # B's guard holds A's row FOR UPDATE. A's rename of U takes no guard lock, so
+    # on f7f94c82 it read A before B committed and landed. A's key share waits,
+    # on whichever side of U's lock its id puts it.
+    if order == "actor_first":
+        a = await lock_users.make(admin=True)
+        u = await lock_users.make(session=False)
+    else:
+        u = await lock_users.make(session=False)
+        a = await lock_users.make(admin=True)
+    assert (a.id < u.id) == (order == "actor_first")
+    b = await lock_users.make(admin=True)
+    body, refusal = _ACTOR_CHANGES[change]
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        changed, renamed = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json=body, headers=b.headers),
+            lambda: client.put(
+                f"/api/auth/users/{u.id}", json={"full_name": "Stale save"}, headers=a.headers
+            ),
+        )
+
+    assert waits_on_users(crossing.waited_on, KS)
+    assert landed(changed).status_code == 200
+    response = landed(renamed)
+    assert (response.status_code, response.json()) == (403, refusal)
+    assert await _flags(test_sessionmaker, u.id) == (False, True, None)
 
 
 @pytest.mark.parametrize(
