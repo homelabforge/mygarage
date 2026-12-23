@@ -507,7 +507,8 @@ async def test_policy_save_vs_restore(
     case: str,
 ) -> None:
     # On main the save takes no advisory lock and writes the policy row at its
-    # commit, so the restore never waits, and the save's late write wins.
+    # commit, so the restore never waits, and the save's late write wins (a
+    # create collides with the restored row instead).
     await seed(auth_mode="local", two_factor_policy=None if case == "create" else "off")
     admin = await lock_users.make(admin=True)
     target = await lock_users.make(session=False)
