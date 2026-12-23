@@ -9,7 +9,7 @@ Provides endpoints for OIDC/OpenID Connect authentication flow:
 
 import json
 import logging
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -814,6 +814,28 @@ async def test_oidc_connection(
     )
 
 
+async def _link_failed(
+    db: AsyncSession, ip_address: str | None, user_agent: str, reason: str | None
+) -> NoReturn:
+    """Commit the `oidc_link_failed` audit row, then raise the link's 401 with `reason`.
+
+    The caller rolls back first anything the refusal shouldn't commit.
+    """
+    db.add(
+        AuditLog(
+            user_id=None,
+            action="oidc_link_failed",
+            details={"reason": reason},
+            ip_address=ip_address,
+            user_agent=user_agent,
+            timestamp=utc_now(),
+        )
+    )
+    await db.commit()
+    logger.warning("OIDC link failed: %s", reason)
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=reason)
+
+
 @router.post("/link-account")
 @limiter.limit(settings.rate_limit_auth)
 async def link_oidc_account(
@@ -911,36 +933,23 @@ async def link_oidc_account(
         ) from exc
 
     if user is None:
-        # Failed - create audit log
-        audit_log = AuditLog(
-            user_id=None,
-            action="oidc_link_failed",
-            details={"reason": error_message},
-            ip_address=ip_address,
-            user_agent=user_agent,
-            timestamp=utc_now(),
-        )
-        db.add(audit_log)
-        await db.commit()
-
-        logger.warning("OIDC link failed: %s", error_message)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=error_message,
-        )
+        await _link_failed(db, ip_address, user_agent, error_message)
 
     user_id = user.id
     # The link committed and let the row go, so take it back before issuing.
     await take_sqlite_write_lock(db)
     user = await lock_user_row(db, user_id)
     if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
+        # Deleted in the gap. Let the fence go before the audit row, as the callback does.
+        await db.rollback()
+        await _link_failed(db, ip_address, user_agent, LINK_EXPIRED)
     if user.oidc_subject != linked_subject:
         # Relinked to someone else since this link went in.
+        await db.rollback()
         logger.warning(
             "SSO sign-in for user %s refused, the account changed subject mid-login", user_id
         )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
+        await _link_failed(db, ip_address, user_agent, LINK_EXPIRED)
 
     # Backstop: the link step refuses a disabled account up front, so this only
     # fires when an admin disables it while the link is being committed. The link
@@ -955,7 +964,7 @@ async def link_oidc_account(
     if not await revocation_generation_unchanged(db, seen):
         await db.rollback()
         logger.warning("SSO sign-in for user %s refused, a sign-in sweep ran mid-login", user_id)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LINK_EXPIRED)
+        await _link_failed(db, ip_address, user_agent, LINK_EXPIRED)
     await db.commit()
     csrf_token_value = issued.csrf_token
 

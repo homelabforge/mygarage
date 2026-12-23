@@ -28,9 +28,10 @@ from urllib.parse import urlsplit
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.util import await_
 
 from app.database import get_db
 from app.main import app
@@ -203,8 +204,15 @@ def _callback(client: AsyncClient) -> Coroutine[Any, Any, Response]:
     )
 
 
-def _link_account(client: AsyncClient, raw: str) -> Coroutine[Any, Any, Response]:
-    return client.post("/api/auth/oidc/link-account", json={"token": raw, "password": PASSWORD})
+def _link_account(
+    client: AsyncClient, raw: str, user_agent: str | None = None
+) -> Coroutine[Any, Any, Response]:
+    headers = {} if user_agent is None else {"User-Agent": user_agent}
+    return client.post(
+        "/api/auth/oidc/link-account",
+        json={"token": raw, "password": PASSWORD},
+        headers=headers,
+    )
 
 
 def _provider_change(
@@ -282,13 +290,40 @@ async def _sign_in(
 
 
 def _drive(
-    client: AsyncClient, claims: dict[str, Any] | None, raw: str | None
+    client: AsyncClient,
+    claims: dict[str, Any] | None,
+    raw: str | None,
+    user_agent: str | None = None,
 ) -> Coroutine[Any, Any, Response]:
-    """The sign-in's request: the callback with `claims`, or the link with `raw`."""
+    """The sign-in's request: the callback with `claims`, or the link with `raw`.
+
+    `user_agent` tags the link's audit rows, so a test can find its own.
+    """
     if claims is not None:
         return _callback(client)
     assert raw is not None
-    return _link_account(client, raw)
+    return _link_account(client, raw, user_agent)
+
+
+@pytest_asyncio.fixture
+async def link_agent(test_sessionmaker: Sessions) -> AsyncIterator[str]:
+    """A user agent only this test's link sends; its audit rows go afterwards."""
+    agent = f"lockorder-link/{uuid.uuid4().hex}"
+    yield agent
+    async with test_sessionmaker() as s:
+        await s.execute(delete(AuditLog).where(AuditLog.user_agent == agent))
+        await s.commit()
+
+
+async def _link_failures(sessions: Sessions, agent: str) -> list[Any]:
+    """The reasons on this test's committed `oidc_link_failed` rows, oldest first."""
+    async with sessions() as s:
+        rows = await s.execute(
+            select(AuditLog)
+            .where(AuditLog.user_agent == agent, AuditLog.action == "oidc_link_failed")
+            .order_by(AuditLog.id)
+        )
+        return [(row.user_id, (row.details or {}).get("reason")) for row in rows.scalars()]
 
 
 async def _free(impatient: Sessions, user_id: int) -> bool:
@@ -346,6 +381,31 @@ def _free_on_return(
     return _on_return(monkeypatch, sessions, lambda: _free(impatient, user_id))
 
 
+def _free_at_link_audit(
+    monkeypatch: pytest.MonkeyPatch, sessions: Sessions, impatient: Sessions, user_id: int
+) -> list[bool]:
+    """Give each request its own session, and record `_free` as it flushes a link failure.
+
+    That's the `oidc_link_failed` row's flush, so a refusal that wrote its row
+    while still holding the fence and the user's row shows up as False.
+    """
+    free: list[bool] = []
+
+    def before_flush(session: Any, _context: Any, _instances: Any) -> None:
+        if any(
+            isinstance(row, AuditLog) and row.action == "oidc_link_failed" for row in session.new
+        ):
+            free.append(await_(_free(impatient, user_id)))
+
+    async def per_request() -> AsyncIterator[AsyncSession]:
+        async with sessions() as session:
+            event.listen(session.sync_session, "before_flush", before_flush)
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, per_request)
+    return free
+
+
 def _sweeper(
     kind: str,
     client: AsyncClient,
@@ -401,6 +461,7 @@ async def test_sweep_in_the_sso_issuance_gap(
     test_sessionmaker: Sessions,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    link_agent: str,
     route: str,
     sweep_kind: str,
 ) -> None:
@@ -420,7 +481,7 @@ async def test_sweep_in_the_sso_issuance_gap(
 
     async with party_sessions(test_sessionmaker):
         with _idp(claims) if claims is not None else nullcontext():
-            response = await _drive(client, claims, raw)
+            response = await _drive(client, claims, raw, link_agent)
 
     results = [landed(outcome) for outcome in swept]
     assert len(results) == (2 if sweep_kind == "provider_round_trip" else 1)
@@ -436,6 +497,10 @@ async def test_sweep_in_the_sso_issuance_gap(
         assert not sets_auth_cookie(response)
     else:
         assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
+        # b4c17838 wrote no row for a refusal at issuance.
+        assert await _link_failures(test_sessionmaker, link_agent) == [
+            (None, LINK_EXPIRED["detail"])
+        ]
     assert await _sessions_of(test_sessionmaker, signer.id) == 0
     if route == "link":
         # The link landed before the sweep; only its session is refused.
@@ -865,6 +930,7 @@ async def test_subject_changed_before_issuance(
     test_sessionmaker: Sessions,
     impatient: Sessions,
     monkeypatch: pytest.MonkeyPatch,
+    link_agent: str,
     route: str,
 ) -> None:
     # On main the route issues the session to an account now linked to another subject.
@@ -882,10 +948,13 @@ async def test_subject_changed_before_issuance(
             await s.commit()
 
     wrap_after(monkeypatch, oidc_service, GAP[route], relink)
-    free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
+    if route == "callback":
+        free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
+    else:
+        free = _free_at_link_audit(monkeypatch, test_sessionmaker, impatient, signer.id)
 
     with _idp(claims) if claims is not None else nullcontext():
-        response = await _drive(client, claims, raw)
+        response = await _drive(client, claims, raw, link_agent)
 
     if route == "callback":
         assert_sent_to_login(response, "failed")
@@ -893,6 +962,12 @@ async def test_subject_changed_before_issuance(
         assert free == [True]
     else:
         assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
+        # b4c17838 wrote no row for a refusal at issuance.
+        assert await _link_failures(test_sessionmaker, link_agent) == [
+            (None, LINK_EXPIRED["detail"])
+        ]
+        # It let the fence and the row go before that row, not at its commit.
+        assert free == [True]
     assert await _sessions_of(test_sessionmaker, signer.id) == 0
     async with test_sessionmaker() as s:
         user = await s.get(User, signer.id)
@@ -909,6 +984,7 @@ async def test_account_deleted_before_issuance(
     test_sessionmaker: Sessions,
     impatient: Sessions,
     monkeypatch: pytest.MonkeyPatch,
+    link_agent: str,
     route: str,
 ) -> None:
     # On main the route issues to the account it already had, and the session's
@@ -925,10 +1001,13 @@ async def test_account_deleted_before_issuance(
             await s.commit()
 
     wrap_after(monkeypatch, oidc_service, GAP[route], drop)
-    free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
+    if route == "callback":
+        free = _free_on_return(monkeypatch, test_sessionmaker, impatient, signer.id)
+    else:
+        free = _free_at_link_audit(monkeypatch, test_sessionmaker, impatient, signer.id)
 
     with _idp(claims) if claims is not None else nullcontext():
-        response = await _drive(client, claims, raw)
+        response = await _drive(client, claims, raw, link_agent)
 
     if route == "callback":
         assert_sent_to_login(response, "failed")
@@ -936,6 +1015,12 @@ async def test_account_deleted_before_issuance(
         assert free == [True]
     else:
         assert (response.status_code, response.json()) == (401, LINK_EXPIRED)
+        # b4c17838 wrote no row for a refusal at issuance.
+        assert await _link_failures(test_sessionmaker, link_agent) == [
+            (None, LINK_EXPIRED["detail"])
+        ]
+        # It let the fence and the row go before that row, not at its commit.
+        assert free == [True]
     async with test_sessionmaker() as s:
         assert await s.get(User, signer.id) is None
     assert await _sessions_of(test_sessionmaker, signer.id) == 0
