@@ -578,12 +578,23 @@ class TestTheTargetIsJudgedUnderTheLock:
             await real_lock(db)
 
         monkeypatch.setattr(auth_routes, "lock_auth_settings", others_commit_first)
+        real_recount = auth_routes._active_admin_count
+        recounts: list[AsyncSession] = []
+
+        async def recount(db: AsyncSession) -> int:
+            recounts.append(db)
+            return await real_recount(db)
+
+        monkeypatch.setattr(auth_routes, "_active_admin_count", recount)
 
         response = await _reduce(client, op, target)
 
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == _REFUSED[op]
         assert landed == [True]
+        # The locked re-read refused it. A stale one gets the same 400 from the
+        # re-count after the write, so this is what tells them apart.
+        assert recounts == []
         assert await _stored(test_sessionmaker, target.id) == _Stored(True, True, _NAME)
         assert await _active_admin_ids(test_sessionmaker) == [target.id]
 
