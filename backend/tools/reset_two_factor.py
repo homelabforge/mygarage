@@ -54,6 +54,9 @@ def reset_two_factor(conn: Connection, username: str) -> bool:
     if user_id is None:
         raise LookupError(f"No user named {username!r}.")
 
+    conn.execute(delete(_RECOVERY).where(_RECOVERY.c.user_id == user_id))
+    # Read the factor after the first delete: on SQLite that's what takes the
+    # write lock, so a confirm or disable can't land between this read and its delete.
     had_factor = (
         conn.execute(
             select(_FACTORS.c.user_id).where(
@@ -63,7 +66,6 @@ def reset_two_factor(conn: Connection, username: str) -> bool:
         ).scalar_one_or_none()
         is not None
     )
-    conn.execute(delete(_RECOVERY).where(_RECOVERY.c.user_id == user_id))
     conn.execute(delete(_FACTORS).where(_FACTORS.c.user_id == user_id))
     # Sessions before their CSRF rows, the order housekeeping's cascade takes them in.
     conn.execute(delete(_SESSIONS).where(_SESSIONS.c.user_id == user_id))
