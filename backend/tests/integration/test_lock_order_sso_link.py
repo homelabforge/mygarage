@@ -302,22 +302,39 @@ async def test_cleanup_skips_a_link_in_progress(
     assert pending is not None and pending.attempt_count == 1
 
 
-async def test_asking_for_the_code_lets_go_of_the_account(
+@pytest.mark.parametrize("case", ["code_prompt", "revoked"])
+async def test_a_link_that_writes_nothing_lets_go_of_the_account(
     lock_users: LockUsers,
     links: Links,
     test_sessionmaker: Sessions,
     impatient: Sessions,
+    case: str,
 ) -> None:
-    # Nothing's written when the link asks for the code, so it ends its
-    # transaction there. Otherwise the account's row, or SQLite's write lock,
-    # stays held until the route's session closes.
+    # Asking for the code, or finding the link revoked once it holds the
+    # account, writes nothing, so the link ends its transaction there.
+    # Otherwise the account's row, or SQLite's write lock, stays held until the
+    # route's session closes. On main a revoked link still links, and its
+    # delete finds no row.
     target = await lock_users.make(session=False)
-    await lock_users.factor(target.id, confirmed=True)
+    if case == "code_prompt":
+        await lock_users.factor(target.id, confirmed=True)
     raw = await links.make(target.username)
 
+    async def revoke() -> None:
+        # Between the link's first read and its lock.
+        async with test_sessionmaker() as other:
+            await other.execute(
+                delete(OIDCPendingLink).where(OIDCPendingLink.token == hash_token(raw))
+            )
+            await other.commit()
+
     async with test_sessionmaker() as session:
-        with pytest.raises(OIDCLinkTwoFactorRequiredError):
-            await validate_and_consume_pending_link(session, raw, PASSWORD)
+        if case == "code_prompt":
+            with pytest.raises(OIDCLinkTwoFactorRequiredError):
+                await validate_and_consume_pending_link(session, raw, PASSWORD)
+        else:
+            after_statement(session, "select", "settings", revoke)
+            assert await validate_and_consume_pending_link(session, raw, PASSWORD) == LINK_EXPIRED
         # The link's session is still open, as a route's is while it answers.
         async with impatient() as other:
             await take_sqlite_write_lock(other)
@@ -325,7 +342,11 @@ async def test_asking_for_the_code_lets_go_of_the_account(
             await other.rollback()
 
     pending = await _pending(test_sessionmaker, raw)
-    assert pending is not None and pending.attempt_count == 0
+    if case == "code_prompt":
+        assert pending is not None and pending.attempt_count == 0
+    else:
+        assert pending is None
+        assert await _subject(test_sessionmaker, target.id) is None
 
 
 @pytest.mark.parametrize("with_code", [False, True], ids=["without_code", "with_code"])
