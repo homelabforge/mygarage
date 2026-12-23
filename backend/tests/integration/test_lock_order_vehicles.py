@@ -20,7 +20,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -1412,12 +1412,30 @@ async def test_import_moves_a_used_elsewhere_usage(
 
 
 async def test_import_places_a_use_on_its_own_vehicle(
-    client: AsyncClient, garage: Garage, cans: Cans, test_sessionmaker: Sessions
+    client: AsyncClient,
+    garage: Garage,
+    cans: Cans,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Control (passes on main by design): a backup brought into the vehicle its use
-    names still places it. That vehicle is the import's own, so it's locked already."""
+    """A backup brought into the vehicle its use names still places it. That vehicle
+    is the import's own, locked already, so the import takes the single lock and
+    no other."""
     g = garage
     can = await cans.seed(g.vin)
+    taken: list[tuple[str, list[str]]] = []
+    one, many = vehicle_lock.lock_vehicle_for_write, vehicle_lock.lock_vehicles_for_write
+
+    async def lock_one(db: AsyncSession, vin: str) -> None:
+        taken.append(("one", [vin]))
+        await one(db, vin)
+
+    async def lock_many(db: AsyncSession, vins: Sequence[str], **kwargs: Any) -> None:
+        taken.append(("many", list(vins)))
+        await many(db, vins, **kwargs)
+
+    monkeypatch.setattr(vehicle_lock, "lock_vehicle_for_write", lock_one)
+    monkeypatch.setattr(vehicle_lock, "lock_vehicles_for_write", lock_many)
 
     async with party_sessions(test_sessionmaker):
         response = await _upload(client, g.x, g.vin, "vehicle_json", _moving(can))
@@ -1427,6 +1445,7 @@ async def test_import_places_a_use_on_its_own_vehicle(
     assert await _job_supplies(test_sessionmaker, can) == [
         await _pinned_id(test_sessionmaker, g.vin)
     ]
+    assert taken == [("one", [g.vin])]
 
 
 @pytest.mark.parametrize("kind", IMPORT_KINDS)
