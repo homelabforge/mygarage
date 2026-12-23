@@ -60,7 +60,7 @@ async def store_oidc_state(
 
     Raises:
         SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
-            Nothing is committed.
+            No state row is committed.
     """
     await _cleanup_expired_states(db)
 
@@ -73,8 +73,9 @@ async def store_oidc_state(
         expires_at=OIDCState.get_expiry_time(minutes=10),
     )
     db.add(oidc_state)
-    # The insert goes first, so a sweep still in flight waits for this commit or
-    # makes the check wait for its own.
+    # Flushed before the check, like the pending link. Nobody sees this row until the
+    # commit, so it's the check's share lock (PG) or its write (SQLite) that orders it
+    # against a sweep.
     await db.flush()
     if generation is not None and not await revocation_generation_unchanged(db, generation):
         await db.rollback()

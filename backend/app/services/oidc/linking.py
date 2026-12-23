@@ -92,7 +92,7 @@ async def create_pending_link_token(
 
     Raises:
         SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
-            Nothing is committed.
+            No pending link is committed.
     """
     # Clean up expired tokens first
     await _cleanup_expired_pending_links(db)
@@ -124,8 +124,8 @@ async def create_pending_link_token(
     )
 
     db.add(pending_link)
-    # The insert goes first, so a sweep still in flight waits for this commit or
-    # makes the check wait for its own.
+    # Flushed before the check, though nobody sees this row until the commit. It's the
+    # check's share lock (PG) or its write (SQLite) that orders it against a sweep.
     await db.flush()
     if generation is not None and not await revocation_generation_unchanged(db, generation):
         await db.rollback()
