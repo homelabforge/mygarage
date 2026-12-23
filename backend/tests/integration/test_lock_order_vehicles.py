@@ -76,6 +76,7 @@ SIGNED_OUT = {"detail": "Could not validate credentials"}
 ADMINS_ONLY = {"detail": "Only admins can transfer vehicles"}
 NO_VEHICLE = {"detail": "Vehicle not found"}
 NO_RECIPIENT = {"detail": "Recipient user not found"}
+ONLY_OWNER = {"detail": "Only the owner or an admin can share this vehicle"}
 NO_DRIVER = {"detail": "driver_user_id: no such user"}
 NOT_YOURS = {"detail": "Not authorized to access this vehicle"}
 WRITE_NEEDED = {"detail": "Write permission required for this action"}
@@ -946,6 +947,106 @@ async def test_delete_vs_share_recipient(
     assert await _share_count(test_sessionmaker, g.vin) == 0
 
 
+@pytest.mark.parametrize("case", ["recipient_deleted", "caller_deleted", "no_vehicle"])
+async def test_no_access_share_is_refused_before_any_lock(
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    # The gate runs on plain reads, ahead of the key shares and the write lock,
+    # so a caller with no way in is refused holding nothing. On b4c17838 the
+    # share took those first and waited out the delete.
+    g = garage
+    nobody = await lock_users.make()
+    gone = nobody if case == "caller_deleted" else g.z
+    if case == "no_vehicle":
+        actor, vin, refusal = g.x, f"LOCKNONE{uuid.uuid4().hex[:9].upper()}", (404, NO_VEHICLE)
+    else:
+        actor, vin, refusal = nobody, g.vin, (403, ONLY_OWNER)
+    locked: list[AsyncSession] = []
+    take_lock = sharing_service.take_sqlite_write_lock
+
+    async def watched(db: AsyncSession) -> None:
+        # Marks too, so on b4c17838 SQLite's wait here fails the test, not the deadline.
+        locked.append(db)
+        await crossing.mark()
+        await take_lock(db)
+
+    monkeypatch.setattr(sharing_service, "take_sqlite_write_lock", watched)
+
+    deleted, share = await _crossed(
+        crossing,
+        test_sessionmaker,
+        monkeypatch,
+        _delete_user(client, g.a, gone),
+        lambda: _share(client, actor, vin, g.z),
+    )
+
+    assert crossing.waited_on is None
+    assert locked == []
+    assert landed(deleted).status_code == 204
+    response = landed(share)
+    assert (response.status_code, response.json()) == refusal
+    assert await _share_count(test_sessionmaker, g.vin) == 0
+
+
+async def test_demotion_vs_share(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    garage: Garage,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A passes the first gate as an admin, then waits on its own key share.
+    # The second gate, after the wait, sees the demotion.
+    g = garage
+
+    demoted, share = await _crossed(
+        crossing,
+        test_sessionmaker,
+        monkeypatch,
+        _demote(client, g.b, g.a),
+        lambda: _share(client, g.a, g.vin, g.z),
+    )
+
+    assert waits_on_users(crossing.waited_on, KS)
+    assert landed(demoted).status_code == 200
+    response = landed(share)
+    assert (response.status_code, response.json()) == (403, ONLY_OWNER)
+    assert await _share_count(test_sessionmaker, g.vin) == 0
+
+
+async def test_owner_change_after_the_share_gate(
+    client: AsyncClient,
+    garage: Garage,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both dialects, no crossing: V goes to B between X's first gate and the
+    # locks. The second gate has to read V again, not the first gate's copy.
+    g = garage
+    share_rows = sharing_service.share_user_rows
+
+    async def transferred_first(db: AsyncSession, user_ids: Iterable[int | None]) -> None:
+        async with test_sessionmaker() as s:
+            await s.execute(update(Vehicle).where(Vehicle.vin == g.vin).values(user_id=g.b.id))
+            await s.commit()
+        await share_rows(db, user_ids)
+
+    monkeypatch.setattr(sharing_service, "share_user_rows", transferred_first)
+
+    response = await _share(client, g.x, g.vin, g.z)
+
+    assert (response.status_code, response.json()) == (403, ONLY_OWNER)
+    assert await _owner(test_sessionmaker, g.vin) == g.b.id
+    assert await _share_count(test_sessionmaker, g.vin) == 0
+
+
 async def test_share_refuses_an_actor_whose_id_was_reused(
     client: AsyncClient,
     garage: Garage,
@@ -1125,6 +1226,7 @@ _SQLITE_WRITES: dict[str, SQLiteWrite] = {
     "fuel_update_demoted": SQLiteWrite("demote_a", "fuel_update", (403, NOT_YOURS)),
     "share": SQLiteWrite("delete_x", "share", (401, SIGNED_OUT)),
     "share_recipient": SQLiteWrite("delete_z", "share", (404, NO_RECIPIENT)),
+    "share_demoted": SQLiteWrite("demote_a", "share", (403, ONLY_OWNER)),
     "supply": SQLiteWrite("delete_x", "supply", (401, SIGNED_OUT)),
     "renew": SQLiteWrite("delete_x", "renew", (401, SIGNED_OUT)),
     "replace": SQLiteWrite("delete_x", "replace", (401, SIGNED_OUT)),
