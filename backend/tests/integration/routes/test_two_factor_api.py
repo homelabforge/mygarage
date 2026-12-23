@@ -865,10 +865,10 @@ def _during_password_check(
 ) -> Callable[[], None]:
     """Send `change` from another connection while the route checks the password.
 
-    It takes the user's row first, as the admin reset and the self-service
-    routes (their step-up misses too) already do, so it waits for the route: on
-    that row on PostgreSQL, on the write lock on SQLite. The sign-in's own miss
-    and the reset CLI don't take it yet.
+    It takes the user's row first, as the admin reset, the self-service routes
+    and the sign-in steps (their misses too) already do, so it waits for the
+    route: on that row on PostgreSQL, on the write lock on SQLite. The SSO
+    link's miss and the reset CLI don't take it yet.
 
     Call what this returns once the response is in. It waits for the change to
     land, and fails if it landed while the route was still checking.

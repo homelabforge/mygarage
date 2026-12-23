@@ -383,7 +383,10 @@ async def _resolve_login_challenge(
     response: Response,
     purpose: str,
 ):
-    """The pending login for this cookie, or a 401 that clears the cookie."""
+    """The pending login for this cookie with its user's row locked, or a refusal.
+
+    A refusal clears the cookie.
+    """
     token = read_login_challenge_cookie(request)
     if not token:
         raise _with_response_headers(_login_error("Sign in again"), response)
@@ -391,8 +394,13 @@ async def _resolve_login_challenge(
     if challenge is None:
         clear_login_challenge_cookie(response, request)
         raise _with_response_headers(_login_error("Sign in again"), response)
-    user = await db.get(User, challenge.user_id)
-    if user is None:
+    # The row before this step writes anything, so it waits for an admin change
+    # instead of crossing it. One that matters revokes the challenge, so read it again.
+    await take_sqlite_write_lock(db)
+    user = await lock_user_row(db, challenge.user_id)
+    if user is not None:
+        challenge = await resolve_auth_challenge(db, token, purpose)
+    if user is None or challenge is None:
         clear_login_challenge_cookie(response, request)
         raise _with_response_headers(_login_error("Sign in again"), response)
     if not user.is_active:
@@ -674,6 +682,20 @@ async def login(
             ),
             response,
         )
+
+    # The row's locked after Argon2, not before, so a stranger typing a username
+    # can't hold an account's row through a hash.
+    verified_hash = user.hashed_password
+    await take_sqlite_write_lock(db)
+    locked = await lock_user_row(db, user.id)
+    # A reset while this waited means the password Argon2 passed isn't the account's now.
+    if locked is None or locked.hashed_password != verified_hash:
+        raise _with_response_headers(_login_error("Incorrect username or password"), response)
+    if not locked.is_active:
+        raise _with_response_headers(
+            _login_error("User account is inactive", status.HTTP_403_FORBIDDEN), response
+        )
+    user = locked
 
     # Opportunistic hygiene: expired rows are rejected on lookup anyway, but a
     # login is a cheap place to keep the table from growing without a cron.
