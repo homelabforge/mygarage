@@ -73,9 +73,9 @@ async def store_oidc_state(
         expires_at=OIDCState.get_expiry_time(minutes=10),
     )
     db.add(oidc_state)
-    # Flushed before the check, like the pending link. Nobody sees this row until the
-    # commit, so it's the check's share lock (PG) or its write (SQLite) that orders it
-    # against a sweep.
+    # Flushed before the check, like the pending link. On PG nobody sees this row until
+    # the commit, so the check's share lock is what orders it against a sweep. On SQLite
+    # this insert already takes the write lock, and the check's would take it anyway.
     await db.flush()
     if generation is not None and not await revocation_generation_unchanged(db, generation):
         await db.rollback()
