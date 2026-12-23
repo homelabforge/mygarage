@@ -11,6 +11,7 @@ generic helpers are plain reads, and `take_sqlite_write_lock` is the one that wa
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Final
 
 from fastapi import HTTPException, status
@@ -132,7 +133,9 @@ async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> N
         )
 
 
-async def reread_actor(db: AsyncSession, actor: User | None) -> User | None:
+async def reread_actor(
+    db: AsyncSession, actor: User | None, *, expected_created_at: datetime | None = None
+) -> User | None:
     """Re-read the acting user after a share lock that includes them.
 
     A plain read: the caller's key share already holds the row against a delete
@@ -141,7 +144,9 @@ async def reread_actor(db: AsyncSession, actor: User | None) -> User | None:
     lock instead. The caller still re-runs its own permission check on the row.
 
     It's matched on `created_at` as well as the id, since SQLite's tables have no
-    AUTOINCREMENT and a new account can take a deleted one's id.
+    AUTOINCREMENT and a new account can take a deleted one's id. A caller that
+    has already locked the actor's own row passes `expected_created_at`, noted
+    before that lock, since the lock's re-read refreshed this same object.
 
     Returns:
         None for None (auth off), else the same object, refreshed.
@@ -153,7 +158,7 @@ async def reread_actor(db: AsyncSession, actor: User | None) -> User | None:
     if actor is None:
         return None
     # The re-read overwrites this same object, so note who it was first.
-    created_at = actor.created_at
+    created_at = actor.created_at if expected_created_at is None else expected_created_at
     result = await db.execute(
         select(User).where(User.id == actor.id).execution_options(populate_existing=True)
     )

@@ -11,13 +11,14 @@ the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
 
 import uuid
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.auth_challenge import AuthChallenge
@@ -498,3 +499,92 @@ async def test_sqlite_actor_change_vs_admin_save(
     demoted = change == "demote"
     assert await _flags(test_sessionmaker, a.id) == (not demoted, demoted, None)
     assert await _flags(test_sessionmaker, c.id) == (False, True, None)
+
+
+# ---- an acting admin whose id went to a new account ---------------------------
+
+SIGNED_OUT = {"detail": "Could not validate credentials"}
+
+
+async def _replace_with_a_new_admin(sessions: Sessions, user_id: int) -> str:
+    """Delete the account and give its id to a new active admin; returns the new username."""
+    async with sessions() as s:
+        created_at = await s.scalar(select(User.created_at).where(User.id == user_id))
+        assert created_at is not None
+        await s.execute(delete(User).where(User.id == user_id))
+        tag = uuid.uuid4().hex[:12]
+        s.add(
+            User(
+                id=user_id,
+                username=f"lockorder_{tag}",
+                email=f"lockorder_{tag}@example.com",
+                is_active=True,
+                is_admin=True,
+                created_at=created_at + timedelta(seconds=1),
+            )
+        )
+        await s.commit()
+    return f"lockorder_{tag}"
+
+
+@dataclass(frozen=True)
+class SelfChange:
+    """An admin change aimed at the caller's own id, and the lock it takes first."""
+
+    send: Change
+    first_lock: str
+
+
+_SELF_CHANGES: dict[str, SelfChange] = {
+    "update": SelfChange(
+        send=lambda client, user_id, headers: client.put(
+            f"/api/auth/users/{user_id}", json=_STALE_SAVE, headers=headers
+        ),
+        first_lock="take_sqlite_write_lock",
+    ),
+    "update_guard": SelfChange(
+        send=lambda client, user_id, headers: client.put(
+            f"/api/auth/users/{user_id}", json={"is_admin": False}, headers=headers
+        ),
+        first_lock="lock_auth_settings",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_SELF_CHANGES))
+async def test_self_change_after_the_actor_id_was_reused(
+    client: AsyncClient,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    # Both dialects, no crossing: A goes and a new admin takes its id just before
+    # A's first lock. On 09874ef9 that lock re-read A's own object first, so the
+    # actor check compared the new account with itself and A's save landed on it.
+    a = await lock_users.make(admin=True)
+    # Another active admin, so the guard has nothing else to refuse.
+    await lock_users.make(admin=True)
+    change = _SELF_CHANGES[case]
+    take_lock: Callable[[AsyncSession], Awaitable[None]] = getattr(auth_routes, change.first_lock)
+    replaced: list[str] = []
+
+    async def replace_a_first(db: AsyncSession) -> None:
+        replaced.append(await _replace_with_a_new_admin(test_sessionmaker, a.id))
+        await take_lock(db)
+
+    monkeypatch.setattr(auth_routes, change.first_lock, replace_a_first)
+
+    response = await change.send(client, a.id, a.headers)
+
+    assert len(replaced) == 1
+    assert (response.status_code, response.json()) == (401, SIGNED_OUT)
+    async with test_sessionmaker() as s:
+        user = await s.get(User, a.id)
+        assert user is not None
+        assert (user.username, user.is_admin, user.is_active, user.full_name) == (
+            replaced[0],
+            True,
+            True,
+            None,
+        )
