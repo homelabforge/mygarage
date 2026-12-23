@@ -16,6 +16,7 @@ from typing import Final
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 
 from app.models.user import User
 from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
@@ -31,7 +32,7 @@ _MAX_USER_ID: Final = 2**31 - 1
 #: Ids per share statement, well under asyncpg's 32767 bind arguments.
 _SHARE_CHUNK: Final = 1000
 
-#: Where `lock_every_user_row` keeps the transaction it scanned in.
+#: Where `lock_every_user_row` keeps the innermost transaction it scanned in.
 _SCANNED_IN: Final = "lock_every_user_row.scanned_in"
 
 
@@ -76,15 +77,32 @@ async def lock_every_user_row(db: AsyncSession) -> None:
     the revocation generation after the first, so a second scan would take a
     user committed since then after the generation row, which cycles with that
     user's SSO sign-in. A commit or rollback starts a new transaction, which
-    scans again.
+    scans again. A scan inside a savepoint counts only while that savepoint is
+    still open, since rolling it back drops the locks it took.
     """
     if on_sqlite(db):
         return
-    scanned = db.info.get(_SCANNED_IN)
-    if scanned is not None and scanned is db.sync_session.get_transaction():
+    session = db.sync_session
+    scanned: SessionTransaction | None = db.info.get(_SCANNED_IN)
+    if scanned is not None and scanned.is_active and _in_current_chain(session, scanned):
         return
     await db.execute(select(User.id).order_by(User.id).with_for_update(key_share=True))
-    db.info[_SCANNED_IN] = db.sync_session.get_transaction()
+    db.info[_SCANNED_IN] = _innermost(session)
+
+
+def _innermost(session: Session) -> SessionTransaction | None:
+    """The transaction a statement runs in now: the open savepoint, else the root."""
+    return session.get_nested_transaction() or session.get_transaction()
+
+
+def _in_current_chain(session: Session, transaction: SessionTransaction) -> bool:
+    """Whether `transaction` is the innermost one or encloses it, so its locks still hold."""
+    current = _innermost(session)
+    while current is not None:
+        if current is transaction:
+            return True
+        current = current.parent
+    return False
 
 
 async def share_user_rows(db: AsyncSession, user_ids: Iterable[int | None]) -> None:

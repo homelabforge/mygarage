@@ -170,6 +170,27 @@ async def test_lock_every_user_row_scans_once_per_transaction(
         await sweep.rollback()
 
 
+async def test_lock_every_user_row_rescans_after_a_rolled_back_savepoint(
+    pg_only: None, test_sessionmaker: Sessions, impatient: Sessions, lock_users: LockUsers
+) -> None:
+    # A savepoint's rollback takes the row locks it took, so a scan made inside
+    # one can't stand in for the enclosing transaction afterwards.
+    user = await lock_users.make(session=False)
+    nku = select(User.id).where(User.id == user.id).with_for_update(key_share=True)
+    async with test_sessionmaker() as sweep:
+        savepoint = await sweep.begin_nested()
+        await lock_every_user_row(sweep)
+        await savepoint.rollback()
+        async with impatient() as s:
+            await s.execute(nku)  # the rollback let it go
+        await lock_every_user_row(sweep)  # so this has to scan again
+        async with impatient() as s:
+            with pytest.raises(DBAPIError) as caught:
+                await s.execute(nku)
+            assert gave_up_waiting(caught.value)
+        await sweep.rollback()
+
+
 async def test_reread_actor_sees_what_changed(
     test_sessionmaker: Sessions, lock_users: LockUsers
 ) -> None:
