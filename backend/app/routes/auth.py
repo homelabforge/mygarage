@@ -281,8 +281,8 @@ async def _check_step_up_password(
     missing password is a plain 400 and isn't counted. A wrong one is counted,
     and a miss that leaves the factor locked signs out the session that made it,
     in the same commit as the count, and answers 401 so the page goes to sign in
-    straight away. A right one reads the lock again. It commits the session on a
-    miss, so call it before the route writes anything.
+    straight away. It commits the session on a miss, so call it before the route
+    writes anything.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
@@ -297,10 +297,8 @@ async def _check_step_up_password(
         # Nothing was guessed, so there's nothing to count.
         raise _wrong_password_error()
     if verify_password(password, user.hashed_password):
-        # The first read and the hash check aren't atomic with anyone else's count,
-        # so look again. A factor reset in the meantime reads as None: no lock.
-        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
-            raise _factor_error(lock)
+        # Every miss that could arm the lock takes this account's row first, and
+        # the route holds it, so the first read still stands.
         return
     await register_step_up_failure(db, record)
     # Read the lock in the count's own transaction, so the count, the lock it may
