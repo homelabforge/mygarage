@@ -219,6 +219,10 @@ def _standalone_usage_from_json(row: Mapping[str, Any]) -> SupplyUsage:
     return usage
 
 
+#: `vehicles.vin` is a String(17).
+_VIN_LENGTH = 17
+
+
 def _storable(text: str) -> bool:
     """Whether both backends can bind the text: PostgreSQL refuses a NUL, and neither a lone surrogate."""
     if "\x00" in text:
@@ -237,11 +241,12 @@ def _used_elsewhere_from_json(row: Mapping[str, Any]) -> UsedElsewhere | Unnamed
         quantity = _required_quantity(row)
         _within_api_bounds(SupplyUsageInput, quantity=quantity)
         return UnnamedUse(quantity)
-    other_vin = _json_text(row, "vin", max_length=17)
+    other_vin = _json_text(row, "vin")
     if other_vin is None:
         raise _RowError("vin is missing")
     # The import's pre-pass looks this up before any family's error handling,
-    # so text no column can hold would 500 the whole upload instead.
+    # so text no column can hold would 500 the whole upload instead. A VIN
+    # that's only too long stays a use nothing here matches, as on main.
     if not _storable(other_vin):
         raise _RowError("vin must be text")
     used_on = _json_row_date(row, "date")
@@ -340,12 +345,14 @@ def used_elsewhere_vins(vin: str, sections: Mapping[str, list[Any]]) -> list[str
     except Exception:
         # What `run_family` catches, so it refuses the family later.
         return []
+    # No vehicle has a VIN past the column's length, so one isn't looked up:
+    # the write warns about it without asking the database either.
     return sorted(
         {
             use.vin
             for pinned in plan.supplies
             for use in pinned.used_elsewhere
-            if isinstance(use, UsedElsewhere) and use.vin != vin
+            if isinstance(use, UsedElsewhere) and use.vin != vin and len(use.vin) <= _VIN_LENGTH
         }
     )
 
