@@ -495,6 +495,45 @@ async def test_sqlite_password_reset_vs_password_sign_in(
     assert await _sessions_of(test_sessionmaker, target.id) == 0
 
 
+async def test_sqlite_disable_vs_password_sign_in(
+    sqlite_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A disable doesn't touch the hash, so the locked row's is_active is all that
+    # refuses a sign-in it lands behind. On main nothing calls the fence, so the
+    # sign-in runs into the parked disable's write lock: a 503.
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make(session=False)
+    # The disable parks holding the write lock it took in lock_auth_settings.
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+    fence = auth_routes.take_sqlite_write_lock
+
+    async def mark_then_fence(db: AsyncSession) -> None:
+        # The disable never calls the fence, so only the sign-in can set the mark.
+        await crossing.mark()
+        await fence(db)
+
+    monkeypatch.setattr(auth_routes, "take_sqlite_write_lock", mark_then_fence)
+
+    async with party_sessions(test_sessionmaker):
+        disable, login = await crossing.run(
+            client.put(
+                f"/api/auth/users/{target.id}", json={"is_active": False}, headers=admin.headers
+            ),
+            lambda: _password_sign_in(client, target),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(disable).status_code == 200
+    response = landed(login)
+    assert (response.status_code, response.json()) == (403, {"detail": "User account is inactive"})
+    assert await _sessions_of(test_sessionmaker, target.id) == 0
+
+
 @pytest.mark.parametrize("guard", ["disable", "delete"])
 async def test_sqlite_guard_vs_two_factor_sign_in(
     sqlite_only: None,
