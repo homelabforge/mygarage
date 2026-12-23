@@ -493,7 +493,7 @@ async def test_restore_vs_sso_link(
         assert await s.get(OIDCPendingLink, hash_token(raw)) is None
 
 
-@pytest.mark.parametrize("case", ["put", "batch"])
+@pytest.mark.parametrize("case", ["put", "batch", "create"])
 async def test_policy_save_vs_restore(
     pg_only: None,
     client: AsyncClient,
@@ -506,7 +506,7 @@ async def test_policy_save_vs_restore(
 ) -> None:
     # On main the save takes no advisory lock and writes the policy row at its
     # commit, so the restore never waits, and the save's late write wins.
-    await seed(auth_mode="local", two_factor_policy="off")
+    await seed(auth_mode="local", two_factor_policy=None if case == "create" else "off")
     admin = await lock_users.make(admin=True)
     target = await lock_users.make(session=False)
     await lock_users.session(target.id)
@@ -519,8 +519,10 @@ async def test_policy_save_vs_restore(
     async with party_sessions(test_sessionmaker, _park_at_session_delete(crossing)):
         save, restored = await crossing.run(_policy_save(client, admin, case), restore)
 
-    assert "pg_advisory_xact_lock" in (crossing.waited_on or "")
-    assert landed(save).status_code == 200
+    waited = crossing.waited_on or ""
+    # The restore waits at its first lock, the sign-in one, so the save took that too.
+    assert "pg_advisory_xact_lock" in waited and "two_factor_policy_lock" not in waited
+    assert landed(save).status_code == (201 if case == "create" else 200)
     landed(restored)
     assert await _policy(test_sessionmaker) == "admins"
     assert await _sessions_of(test_sessionmaker, target.id) == 0
