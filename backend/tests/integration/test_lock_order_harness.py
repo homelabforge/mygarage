@@ -154,14 +154,15 @@ async def test_blocked_statement_takes_a_waiter_once_two_polls_agree(
     test_sessionmaker: Sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Even an active row can pair the statement before with a newer wait, so one
-    # poll's answer only counts once a fresh poll agrees.
-    polls = iter([[(7, "SELECT 1")], [(7, "SELECT 2")], [(7, "SELECT 2")]])
+    # poll's answer only counts once a fresh poll shows the same backend on the
+    # same statement. One backend throughout, so a pid match alone isn't enough.
+    polls = iter([[(7, "SELECT 1")], [(7, "SELECT 2")], [(7, "SELECT 3")], [(7, "SELECT 3")]])
 
     async def scripted(_observer: Sessions) -> list[tuple[int, str]]:
         return next(polls)
 
     monkeypatch.setattr(lock_order, "_lock_waiters", scripted)
-    assert await lock_order.blocked_statement(asyncio.Event(), test_sessionmaker) == "SELECT 2"
+    assert await lock_order.blocked_statement(asyncio.Event(), test_sessionmaker) == "SELECT 3"
 
 
 async def test_wrap_after_runs_the_hook_once_after_the_original(
