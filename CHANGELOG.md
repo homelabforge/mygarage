@@ -46,7 +46,8 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - On PostgreSQL, admin account changes and sign-in settings changes no longer deadlock with sign-ins, security changes, vehicle transfers or imports.
 - An SSO sign-in that overlaps a change to SSO, the sign-in mode or its account's SSO link is now refused instead of keeping its session.
 - A password sign-in that overlaps a 2FA policy change now meets the new policy, or has its session ended by it.
-- A session ended mid-request answers 401 instead of an error, and on SQLite a sign-in, account security change, vehicle transfer, share or import that overlaps an admin's change to its account now sees the change.
+- A session ended mid-request now answers 401 instead of an error.
+- On SQLite, a sign-in, account security change, vehicle transfer, share or import that overlaps an admin's change to its account now sees the change.
 - Saving a reminder pack while your account is being deleted now answers 401 instead of claiming the name is taken.
 - Going over a rate limit, on sign-in or an export, now says to wait and try again instead of "An error occurred."
 - Account email addresses that differ only in the case of the domain are treated as the same address: SSO sign-in finds the account whatever case the provider sends, and stored addresses get a lowercase domain.
