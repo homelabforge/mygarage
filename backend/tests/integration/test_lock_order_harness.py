@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, select, text, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -33,6 +33,7 @@ from app.models.vehicle_transfer import VehicleTransfer
 from app.services import auth as auth_service
 from app.services.auth_sessions import session_is_valid
 from app.services.two_factor import RECOVERY_CODE_COUNT
+from app.services.user_lock import lock_user_row
 from app.utils.datetime_utils import utc_now
 from app.utils.settings_crypto import decrypt
 from tests._lock_order import (
@@ -117,6 +118,47 @@ async def test_park_gives_up_when_the_second_never_lands(
     monkeypatch.setattr(lock_order, "PARK_DEADLINE", 0.2)
     with pytest.raises(AssertionError, match=re.escape("didn't reach its mark in 0.2 s")):
         await crossing.park()
+
+
+async def test_lock_waiters_skip_a_backend_snapshotted_between_statements(
+    pg_only: None, test_sessionmaker: Sessions, lock_users: LockUsers
+) -> None:
+    # pg_stat_activity keeps a transaction's first look at query and state but
+    # reads the wait live. A poll that looked just before the wait began saw this mix.
+    target = await lock_users.make(session=False)
+    async with test_sessionmaker() as holder, test_sessionmaker() as waiter:
+        await lock_user_row(holder, target.id)
+        pid = await waiter.scalar(text("SELECT pg_backend_pid()"))
+        async with test_sessionmaker() as observer:
+            await observer.execute(text("SELECT count(*) FROM pg_stat_activity"))
+            blocked = asyncio.create_task(lock_user_row(waiter, target.id))
+            await lock_order.until_lock_waiters(test_sessionmaker, 1)
+            row = (
+                await observer.execute(
+                    text("SELECT state, wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
+                    {"pid": pid},
+                )
+            ).one()
+            assert (row.state, row.wait_event_type) == ("idle in transaction", "Lock")
+            assert (await observer.execute(text(lock_order._LOCK_WAITERS))).all() == []
+            await observer.rollback()
+        await holder.rollback()
+        await blocked
+        await waiter.rollback()
+
+
+async def test_blocked_statement_takes_a_waiter_once_two_polls_agree(
+    test_sessionmaker: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Even an active row can pair the statement before with a newer wait, so one
+    # poll's answer only counts once a fresh poll agrees.
+    polls = iter([[(7, "SELECT 1")], [(7, "SELECT 2")], [(7, "SELECT 2")]])
+
+    async def scripted(_observer: Sessions) -> list[tuple[int, str]]:
+        return next(polls)
+
+    monkeypatch.setattr(lock_order, "_lock_waiters", scripted)
+    assert await lock_order.blocked_statement(asyncio.Event(), test_sessionmaker) == "SELECT 2"
 
 
 async def test_wrap_after_runs_the_hook_once_after_the_original(

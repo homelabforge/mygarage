@@ -69,10 +69,12 @@ PARK_DEADLINE: Final = 10.0
 _POLL_SECONDS: Final = 0.02
 
 # No LIMIT: two waiters must fail the test, not let a stray one pass for the second party.
+# The query and state come from the transaction's snapshot but the wait is read live, so
+# a backend snapshotted between statements shows its last one as idle. Active rows only.
 _LOCK_WAITERS: Final = (
     "SELECT pid, query FROM pg_stat_activity WHERE datname = current_database() "
     "AND pid <> pg_backend_pid() AND backend_type = 'client backend' "
-    "AND wait_event_type = 'Lock' ORDER BY pid"
+    "AND wait_event_type = 'Lock' AND state = 'active' ORDER BY pid"
 )
 
 type Hook = Callable[[], Coroutine[Any, Any, None]]
@@ -107,7 +109,8 @@ async def blocked_statement(
 ) -> str | None:
     """The SQL the one client backend waiting on a lock runs, or None once `reached` is set.
 
-    Polls every 20 ms. A poll that finds `reached` set afterwards answers None:
+    Polls every 20 ms and answers once two polls in a row show the same backend
+    on the same statement. A poll that finds `reached` set afterwards answers None:
     the second party got past its mark, so whatever it waits on now came later.
 
     Raises:
@@ -116,17 +119,21 @@ async def blocked_statement(
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
+    seen: tuple[int, str] | None = None
     while not reached.is_set():
         waiters = await _lock_waiters(observer)
         if reached.is_set():
             break
-        if len(waiters) == 1:
-            return waiters[0][1]
-        if waiters:
+        if len(waiters) > 1:
             raise AssertionError(
                 f"{len(waiters)} client backends wait on a lock, expected one: "
                 + _describe(waiters)
             )
+        # One poll can still pair an older active statement with a newer wait, so
+        # take the statement only when the next poll, a fresh snapshot, agrees.
+        if waiters and waiters[0] == seen:
+            return waiters[0][1]
+        seen = waiters[0] if waiters else None
         if loop.time() >= deadline:
             raise AssertionError(f"Nobody waited on a lock or reached the mark in {timeout:g} s")
         await asyncio.sleep(_POLL_SECONDS)
