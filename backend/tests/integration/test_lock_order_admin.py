@@ -18,8 +18,10 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import ORMExecuteState
+from sqlalchemy.sql import ClauseElement
 
 from app.models.auth_challenge import AuthChallenge
 from app.models.auth_session import AuthSession
@@ -31,6 +33,7 @@ from app.services.auth_sessions import purge_expired_auth_state
 from tests._lock_order import (
     KS,
     NKU,
+    PARTY_HEADER,
     Crossing,
     LockUsers,
     after_statement,
@@ -715,3 +718,60 @@ async def test_sqlite_demotion_vs_admin_change_to_another(
     response = landed(sent)
     assert (response.status_code, response.json()) == (403, NOT_AN_ADMIN)
     await _left_alone(test_sessionmaker, case, c.id)
+
+
+type UserLock = tuple[str, tuple[int, ...]]
+
+
+def _user_locks(locks: list[UserLock]) -> Callable[[AsyncSession], None]:
+    """Record each user-row lock the session takes, in order: its mode and its ids."""
+
+    def setup(session: AsyncSession) -> None:
+        def listener(state: ORMExecuteState) -> None:
+            statement = state.statement
+            assert isinstance(statement, ClauseElement)
+            compiled = statement.compile(dialect=state.session.get_bind().dialect)
+            sql = str(compiled)
+            if "FROM users" not in sql or " FOR " not in sql:
+                return
+            mode = KS if KS in sql else NKU if NKU in sql else "FOR UPDATE"
+            params = compiled.params
+            assert params is not None
+            ids: list[int] = []
+            for value in params.values():
+                ids.extend(value if isinstance(value, list) else [value])
+            locks.append((mode, tuple(ids)))
+
+        event.listen(session.sync_session, "do_orm_execute", listener)
+
+    return setup
+
+
+@pytest.mark.parametrize("order", ["actor_first", "target_first"])
+@pytest.mark.parametrize("case", ["reset_password", "reset_two_factor"])
+async def test_reset_locks_the_actor_and_the_target_in_id_order(
+    pg_only: None,
+    client: AsyncClient,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    case: str,
+    order: str,
+) -> None:
+    # The key share on A and C's row lock go lowest id first, like every other
+    # pair of user rows, so two writers holding one each can't wait on each other.
+    # The crossing tests above wait on A either way, so only this sees the order.
+    if order == "actor_first":
+        a = await lock_users.make(admin=True)
+        c = await lock_users.make(session=False)
+    else:
+        c = await lock_users.make(session=False)
+        a = await lock_users.make(admin=True)
+    assert (a.id < c.id) == (order == "actor_first")
+    locks: list[UserLock] = []
+
+    async with party_sessions(test_sessionmaker, {"reset": _user_locks(locks)}):
+        response = await _CHANGES[case].send(client, c.id, {**a.headers, PARTY_HEADER: "reset"})
+
+    assert response.status_code == 204, response.text
+    share, row = (KS, (a.id,)), (NKU, (c.id,))
+    assert locks == ([share, row] if order == "actor_first" else [row, share])
