@@ -20,6 +20,7 @@ from app.schemas.family import (
     VehicleShareUpdate,
 )
 from app.services.auth import acts_as_admin, restricted_user, sign_in_required
+from app.services.user_lock import reread_actor, share_user_rows, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -53,6 +54,7 @@ class SharingService:
 
         Raises:
             HTTPException 400: requires_sign_in if auth_mode='none'
+            HTTPException 401/403: The sharer was deleted or disabled while this waited
             HTTPException 403: If user is not owner or admin
             HTTPException 404: If vehicle or recipient not found
             HTTPException 400: If sharing with self, owner, or disabled user
@@ -64,6 +66,15 @@ class SharingService:
             raise sign_in_required("Sharing a vehicle")
 
         try:
+            # The share's FKs key-share the actor and the recipient at the commit,
+            # and an account delete holds its user and then wants the vehicle, so
+            # take them first. Everything below runs under SQLite's write lock too.
+            await share_user_rows(self.db, [current_user.id, share_request.user_id])
+            await take_sqlite_write_lock(self.db)
+            fresh = await reread_actor(self.db, current_user)
+            assert fresh is not None, "reread_actor keeps a signed-in actor"
+            current_user = fresh
+
             # Get the vehicle
             result = await self.db.execute(select(Vehicle).where(Vehicle.vin == vin))
             vehicle = result.scalar_one_or_none()

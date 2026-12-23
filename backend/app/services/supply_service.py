@@ -29,6 +29,7 @@ from app.schemas.supply import (
     SupplyUsageResponse,
 )
 from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
+from app.services.user_lock import reread_actor, share_user_rows, take_sqlite_write_lock
 from app.utils.household_time import household_datetime, household_zone
 from app.utils.logging_utils import sanitize_for_log
 from app.utils.money_fits import ensure_fits
@@ -386,6 +387,13 @@ class SupplyService:
         return self._to_supply_response(supply, on_hand, avg)
 
     async def create_supply(self, data: SupplyCreate, current_user: User | None) -> SupplyResponse:
+        if data.vin:
+            # A pinned supply key-shares its vehicle and its creator at the
+            # commit, and an account delete holds the user and then wants the
+            # vehicle. So the creator goes first, re-read under SQLite's write lock.
+            await share_user_rows(self.db, [current_user.id if current_user else None])
+            await take_sqlite_write_lock(self.db)
+            current_user = await reread_actor(self.db, current_user)
         supply = Supply(
             name=data.name,
             part_number=data.part_number,

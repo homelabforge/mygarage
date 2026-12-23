@@ -57,6 +57,7 @@ from app.schemas.insurance import (
     PolicyVehicleUpsert,
 )
 from app.services.auth import get_vehicle_or_403, restricted_user
+from app.services.user_lock import reread_actor, share_user_rows
 from app.services.vehicle_lock import LOCK_BUSY_DETAIL, is_lock_contention
 from app.utils.household_time import household_today
 from app.utils.insurance_coverages import COVERAGE_BY_KEY, COVERAGE_ORDER
@@ -884,11 +885,26 @@ class InsuranceService:
 
     # ---------------------------------------------------------- renew / replace
 
+    async def _lock_after_actor(self, policy_id: int, current_user: User | None) -> User | None:
+        """Key-share the actor, lock the old policy, then re-read the actor.
+
+        The new policy's creator is a key share on the actor at the commit, and
+        an account delete holds the user and then wants their policies, so the
+        actor goes before `_lock`. The re-read comes after it, the last wait,
+        and the caller resolves access on what this returns.
+
+        Raises:
+            HTTPException: 401 or 403 from `reread_actor`.
+        """
+        await share_user_rows(self.db, [getattr(current_user, "id", None)])
+        await self._lock(policy_id)
+        return await reread_actor(self.db, current_user)
+
     async def renew(
         self, policy_id: int, data: InsurancePolicyRenew, current_user: User | None
     ) -> InsurancePolicyResponse:
         """Create the next term. The old term is never modified."""
-        await self._lock(policy_id)
+        current_user = await self._lock_after_actor(policy_id, current_user)
         access = await self._resolve_access(current_user)
         old = await self._load_writable(policy_id, access)
         if await self._has_successor(old.id):
@@ -987,7 +1003,7 @@ class InsuranceService:
         on and stays renewable, the moved vehicles simply leave it on the switch
         date, and the new policy starts a chain of its own.
         """
-        await self._lock(policy_id)
+        current_user = await self._lock_after_actor(policy_id, current_user)
         access = await self._resolve_access(current_user)
         old = await self._load_writable(policy_id, access)
         if await self._has_successor(old.id):
