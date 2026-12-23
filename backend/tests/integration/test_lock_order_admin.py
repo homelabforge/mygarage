@@ -3,7 +3,9 @@
 A sign-in or self-service change holds its user's row before it writes that
 user's auth rows, so an admin change that writes them takes the row first too.
 The delete revokes the sessions itself, before the user goes, so it takes them
-in housekeeping's order instead of whatever order the cascade picks. Row locks
+in housekeeping's order instead of whatever order the cascade picks. After its
+wait an admin change re-reads the acting admin too, so one demoted or disabled
+meanwhile can't finish it. Row locks
 only exist on PostgreSQL, so those pairs skip on SQLite. There the fence before
 the row lock is the only wait, and the `test_sqlite_*` pair pins it.
 """
@@ -308,3 +310,148 @@ async def test_sqlite_delete_vs_admin_change(
     assert response.json() == {"detail": "User not found"}
     async with test_sessionmaker() as s:
         assert await s.get(User, target.id) is None
+
+
+# ---- the acting admin, re-read after the wait ---------------------------------
+
+NOT_AN_ADMIN = {"detail": "User does not have admin privileges"}
+INACTIVE = {"detail": "User account is inactive"}
+
+#: What B does to A, and what A's stale save then answers.
+_ACTOR_CHANGES: dict[str, tuple[dict[str, bool], dict[str, str]]] = {
+    "demote": ({"is_admin": False}, NOT_AN_ADMIN),
+    "disable": ({"is_active": False}, INACTIVE),
+}
+
+#: The Edit User dialog's untouched save sends both flags back true.
+_STALE_SAVE = {"full_name": "Stale save", "is_admin": True, "is_active": True}
+
+
+async def _flags(sessions: Sessions, user_id: int) -> tuple[bool, bool, str | None]:
+    async with sessions() as s:
+        user = await s.get(User, user_id)
+        assert user is not None
+        return user.is_admin, user.is_active, user.full_name
+
+
+@pytest.mark.parametrize("change", list(_ACTOR_CHANGES))
+async def test_actor_change_vs_admin_self_save(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    # On b4c17838 A's save waited on its own row, re-read it, and wrote the
+    # dialog's true flags back over B's change.
+    a = await lock_users.make(admin=True)
+    b = await lock_users.make(admin=True)
+    body, refusal = _ACTOR_CHANGES[change]
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        changed, saved = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json=body, headers=b.headers),
+            lambda: client.put(f"/api/auth/users/{a.id}", json=_STALE_SAVE, headers=a.headers),
+        )
+
+    assert waits_on_users(crossing.waited_on, NKU)
+    assert landed(changed).status_code == 200
+    response = landed(saved)
+    assert (response.status_code, response.json()) == (403, refusal)
+    demoted = change == "demote"
+    assert await _flags(test_sessionmaker, a.id) == (not demoted, demoted, None)
+
+
+async def test_demotion_vs_admin_disabling_another(
+    pg_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A's own guard waits on B's sign-in settings lock. On b4c17838 it then
+    # disabled C, though A was no longer an admin.
+    a = await lock_users.make(admin=True)
+    b = await lock_users.make(admin=True)
+    c = await lock_users.make(session=False)
+    wrap_after(monkeypatch, auth_routes, "_locked_target", crossing.park)
+
+    async with party_sessions(test_sessionmaker):
+        demoted, disabled = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json={"is_admin": False}, headers=b.headers),
+            lambda: client.put(
+                f"/api/auth/users/{c.id}", json={"is_active": False}, headers=a.headers
+            ),
+        )
+
+    waited = crossing.waited_on
+    assert waited is not None and "pg_advisory_xact_lock" in waited
+    assert landed(demoted).status_code == 200
+    response = landed(disabled)
+    assert (response.status_code, response.json()) == (403, NOT_AN_ADMIN)
+    assert await _flags(test_sessionmaker, c.id) == (False, True, None)
+
+
+@pytest.mark.parametrize(
+    ("change", "target"),
+    [
+        ("demote", "self"),
+        ("disable", "self"),
+        ("demote", "another"),
+        ("demote", "guard"),
+    ],
+)
+async def test_sqlite_actor_change_vs_admin_save(
+    sqlite_only: None,
+    client: AsyncClient,
+    crossing: Crossing,
+    lock_users: LockUsers,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    target: str,
+) -> None:
+    # Marked where A's save waits on B's write lock: the fence, or the guard's
+    # own lock. On b4c17838 A's save never looked at A again, so it landed.
+    a = await lock_users.make(admin=True)
+    b = await lock_users.make(admin=True)
+    c = await lock_users.make(session=False)
+    body, refusal = _ACTOR_CHANGES[change]
+    if target == "self":
+        save_id, save = a.id, _STALE_SAVE
+    elif target == "another":
+        save_id, save = c.id, {"full_name": "Stale save"}
+    else:
+        save_id, save = c.id, {"is_active": False}
+    name = "lock_auth_settings" if target == "guard" else "take_sqlite_write_lock"
+    take_lock = getattr(auth_routes, name)
+
+    async def mark_then_lock(db: AsyncSession) -> None:
+        await crossing.mark()
+        await take_lock(db)
+
+    async def park_then_watch() -> None:
+        # Installed now, so B's own lock_auth_settings can't set the mark.
+        monkeypatch.setattr(auth_routes, name, mark_then_lock)
+        await crossing.park()
+
+    # B parks holding the write lock its lock_auth_settings took.
+    wrap_after(monkeypatch, auth_routes, "_locked_target", park_then_watch)
+
+    async with party_sessions(test_sessionmaker):
+        changed, saved = await crossing.run(
+            client.put(f"/api/auth/users/{a.id}", json=body, headers=b.headers),
+            lambda: client.put(f"/api/auth/users/{save_id}", json=save, headers=a.headers),
+        )
+
+    assert crossing.waited_on is None
+    assert landed(changed).status_code == 200
+    response = landed(saved)
+    assert (response.status_code, response.json()) == (403, refusal)
+    demoted = change == "demote"
+    assert await _flags(test_sessionmaker, a.id) == (not demoted, demoted, None)
+    assert await _flags(test_sessionmaker, c.id) == (False, True, None)

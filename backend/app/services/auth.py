@@ -28,6 +28,9 @@ ph = PasswordHasher(time_cost=2, memory_cost=102400, parallelism=8)
 # against this instead, so it costs the same as a wrong password. Same ph, same params.
 _DUMMY_HASH = ph.hash(secrets.token_urlsafe(16))
 
+#: The 403 an admin-only route gives a caller who isn't an admin.
+NOT_AN_ADMIN_DETAIL = "User does not have admin privileges"
+
 
 def _verify_dummy(password: str) -> None:
     """One full-cost Argon2 verify that can't match, so every miss costs the same."""
@@ -213,7 +216,7 @@ async def get_current_admin_user(
     if not acts_as_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User does not have admin privileges",
+            detail=NOT_AN_ADMIN_DETAIL,
         )
     return current_user
 

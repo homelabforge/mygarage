@@ -43,6 +43,8 @@ from app.schemas.user import (
 )
 from app.services.audit_logger import AuditLogger
 from app.services.auth import (
+    NOT_AN_ADMIN_DETAIL,
+    acts_as_admin,
     authenticate_user,
     get_current_admin_user,
     get_current_user,
@@ -93,7 +95,7 @@ from app.services.two_factor import (
     verify_second_factor,
 )
 from app.services.user_emails import email_holders
-from app.services.user_lock import lock_user_row, take_sqlite_write_lock
+from app.services.user_lock import lock_user_row, reread_actor, take_sqlite_write_lock
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -553,6 +555,21 @@ async def _locked_target(db: AsyncSession, user_id: int) -> User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
+
+
+async def _reread_admin(db: AsyncSession, actor: User | None) -> User | None:
+    """The acting admin, re-read after the route's last wait, and still an active admin.
+
+    The dependency checked them before the wait, and another admin can demote or
+    disable them while it lasts. With auth off there's nobody to check.
+
+    Raises:
+        HTTPException: 401 if they're gone, 403 if they're disabled or no longer an admin.
+    """
+    fresh = await reread_actor(db, actor)
+    if not acts_as_admin(fresh):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_AN_ADMIN_DETAIL)
+    return fresh
 
 
 async def _lock_signed_in_user(db: AsyncSession, request: Request, user: User) -> User:
@@ -1550,6 +1567,8 @@ async def update_user(
         # On PostgreSQL a target enabled between the two reads isn't in the
         # locked count, so this can 400 it. That fails closed; a retry works.
         user = await _locked_target(db, user_id)
+        # Another admin can demote or disable this one while it waits.
+        current_user = await _reread_admin(db, current_user)
         if user.is_admin and user.is_active and active_admins <= 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
         await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
@@ -1560,6 +1579,10 @@ async def update_user(
         user = await lock_user_row(db, user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        # After the fence, so it holds to the commit on SQLite. On a self-edit the
+        # dialog's untouched true flags would otherwise undo a demotion that
+        # landed while this waited.
+        current_user = await _reread_admin(db, current_user)
 
     # The email's judged on the locked row: after a wait the stored one may
     # have moved, and the first read would revoke sessions for nothing.
