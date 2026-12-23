@@ -13,12 +13,15 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.maintenance_rule import MaintenanceRule
 from app.models.reminder_pack import ReminderPack
+from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.services import reminder_pack_service
+from tests._lock_order import LockUsers, wrap_after
 
 PACKS = "/api/reminder-packs"
 SOURCE_VIN = "PACKSRC0000000001"
@@ -152,6 +155,40 @@ class TestSavingAPack:
 
         refused = await _save(client, auth_headers, SOURCE_VIN, [oil["id"]])
         assert refused.status_code == 422, refused.text
+
+    async def test_a_creator_deleted_mid_save_answers_401_not_409(
+        self,
+        client: AsyncClient,
+        lock_users: LockUsers,
+        test_sessionmaker: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """The pack's only FK is its creator, and on main the 409 blames the name (F7)."""
+        owner = await lock_users.make()
+        writer = await lock_users.make()
+        await _vehicle(client, owner.headers, SOURCE_VIN)
+        rule = await _rule(client, owner.headers, SOURCE_VIN)
+        shared = await client.post(
+            f"/api/family/vehicles/{SOURCE_VIN}/shares",
+            json={"user_id": writer.id, "permission": "write"},
+            headers=owner.headers,
+        )
+        assert shared.status_code == 201, shared.text
+
+        async def gone() -> None:
+            # After the write gate passed: the account goes before the pack's commit.
+            async with test_sessionmaker() as s:
+                await s.execute(delete(User).where(User.id == writer.id))
+                await s.commit()
+
+        wrap_after(monkeypatch, reminder_pack_service, "savable_rules", gone)
+        response = await _save(client, writer.headers, SOURCE_VIN, [rule["id"]])
+        assert (response.status_code, response.json()) == (
+            401,
+            {"detail": "Could not validate credentials"},
+        )
+        async with test_sessionmaker() as s:
+            assert await s.scalar(select(func.count()).select_from(ReminderPack)) == 0
 
 
 @pytest.mark.integration

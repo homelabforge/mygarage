@@ -520,13 +520,15 @@ async def save_pack_from_vehicle(
     # if a caller bypassed the request schema.
     assert pack_id, "a validated name always yields a pack id"
 
+    # From the authenticated context, never from the request body. Read now:
+    # a rollback expires `current_user`, and a lazy load can't run here.
+    creator_id = current_user.id if current_user else None
     row = ReminderPack(
         pack_id=pack_id,
         name=data.name,
         description=data.description,
         vehicle_types=list(data.vehicle_types),
-        # From the authenticated context, never from the request body.
-        created_by_user_id=current_user.id if current_user else None,
+        created_by_user_id=creator_id,
     )
     row.items = _items_from_rules(rules)
     db.add(row)
@@ -536,6 +538,12 @@ async def save_pack_from_vehicle(
         # The UNIQUE on `pack_id` is the only check: a pre-SELECT would be a
         # round trip on every save and would still lose a two-caller race.
         await db.rollback()
+        # The creator is the pack's only FK, so a missing one means the account went mid-save.
+        if (
+            creator_id is not None
+            and await db.scalar(select(User.id).where(User.id == creator_id)) is None
+        ):
+            raise HTTPException(status_code=401, detail="Could not validate credentials") from exc
         raise HTTPException(
             status_code=409,
             detail=f"A pack named '{data.name}' already exists; overwrite it or choose another name",
