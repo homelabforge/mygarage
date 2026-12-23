@@ -38,7 +38,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.sqlite_lock import sqlite_begin_immediate
+from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
@@ -120,9 +120,8 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
     a dropped connection propagates as itself, because telling the user to try
     again would send them into the same failure.
     """
-    dialect = db.get_bind().dialect.name
     try:
-        if dialect == "sqlite":
+        if on_sqlite(db):
             await sqlite_begin_immediate(db, LOCK_CONTRACT)
         else:
             await db.execute(
@@ -155,7 +154,7 @@ async def lock_vehicles_for_write(
     from app.models.vehicle import Vehicle
 
     try:
-        if db.get_bind().dialect.name == "sqlite":
+        if on_sqlite(db):
             if write_lock_held:
                 await _require_sqlite_transaction(db)
             else:

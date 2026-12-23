@@ -29,7 +29,7 @@ from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth_sessions import revoke_sso_auth_state
 from app.services.settings_service import SettingsService, parse_bool
-from app.services.sqlite_lock import sqlite_begin_immediate
+from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
 from app.services.vehicle_lock import is_lock_contention
 from app.utils.datetime_utils import utc_now
 
@@ -106,9 +106,8 @@ async def lock_auth_settings(db: AsyncSession) -> None:
         HTTPException: 503 when another writer holds the lock past the wait.
         RuntimeError: SQLite only, the driver is already inside a transaction.
     """
-    dialect = db.get_bind().dialect.name
     try:
-        if dialect == "sqlite":
+        if on_sqlite(db):
             await sqlite_begin_immediate(db, AUTH_LOCK_CONTRACT)
         else:
             await db.execute(
@@ -134,7 +133,7 @@ async def lock_two_factor_policy(db: AsyncSession, *, shared: bool = False) -> N
     nothing; `lock_auth_settings`' `BEGIN IMMEDIATE` and the sign-in's fence
     already order the two there.
     """
-    if db.get_bind().dialect.name == "sqlite":
+    if on_sqlite(db):
         return
     await db.execute(
         _POLICY_LOCK_SHARED if shared else _POLICY_LOCK, {"key": TWO_FACTOR_POLICY_LOCK_KEY}
