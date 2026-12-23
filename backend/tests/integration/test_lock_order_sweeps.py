@@ -19,8 +19,10 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
 from pyotp.totp import TOTP
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction
 
 from app.models.audit_log import AuditLog
 from app.models.auth_challenge import AuthChallenge
@@ -78,6 +80,10 @@ SIGN_IN_KEYS = (
     "oidc_client_id",
 )
 
+# What a settings route sends for its own row, and each sweep's first delete.
+_SETTINGS_WRITES = ("INSERT INTO settings", "UPDATE settings", "DELETE FROM settings")
+_SWEEP_DELETES = ("DELETE FROM auth_sessions", "DELETE FROM oidc_states")
+
 _SWEEPS: dict[str, Callable[[AsyncSession], Awaitable[int]]] = {
     "revoke_all": revoke_all_auth_sessions,
     "revoke_sso": revoke_sso_auth_state,
@@ -134,6 +140,19 @@ def _policy_save(
     return client.post(
         "/api/settings", json={"key": "two_factor_policy", "value": value}, headers=headers
     )
+
+
+def _record_sql(sent: list[str]) -> Callable[[AsyncSession], None]:
+    """A party setup that keeps every statement its session sends, flushes included."""
+
+    def record(_conn: Connection, _cursor: object, statement: str, *_rest: object) -> None:
+        sent.append(statement)
+
+    def on_begin(_session: Session, _transaction: SessionTransaction, conn: Connection) -> None:
+        if not event.contains(conn, "before_cursor_execute", record):
+            event.listen(conn, "before_cursor_execute", record)
+
+    return lambda session: event.listen(session.sync_session, "after_begin", on_begin)
 
 
 def _park_at_session_delete(crossing: Crossing) -> dict[str, Callable[[AsyncSession], None]]:
@@ -706,3 +725,38 @@ async def test_sqlite_policy_save_vs_restore(
         assert await _policy(test_sessionmaker) == "admins"
         # It replaced the restored policy, not the one it would have read before the lock.
         assert changes == [{"old": "all", "new": "admins"}]
+
+
+@pytest.mark.parametrize("route", ["create", "put", "batch", "delete"])
+async def test_settings_routes_write_settings_before_users(
+    client: AsyncClient,
+    lock_users: LockUsers,
+    seed: Seed,
+    test_sessionmaker: Sessions,
+    route: str,
+) -> None:
+    # Sessions don't autoflush, so without the routes' flush the settings row
+    # goes out at the commit, after the sweep took every user's row (L3 before L2).
+    await seed(auth_mode="local", two_factor_policy=None if route == "create" else "off", **USABLE)
+    admin = await lock_users.make(admin=True)
+    target = await lock_users.make(session=False)
+    await lock_users.session(target.id)
+    sent: list[str] = []
+
+    async with party_sessions(test_sessionmaker, {"admin": _record_sql(sent)}):
+        if route == "delete":
+            # An SSO key, so the delete sweeps the SSO sessions.
+            response = await client.delete(
+                "/api/settings/oidc_issuer_url", headers={**admin.headers, PARTY_HEADER: "admin"}
+            )
+        else:
+            response = await _policy_save(client, admin, route)
+
+    assert response.status_code == {"create": 201, "delete": 204}.get(route, 200), response.text
+    writes = [at for at, sql in enumerate(sent) if sql.startswith(_SETTINGS_WRITES)]
+    sweep = [
+        at
+        for at, sql in enumerate(sent)
+        if waits_on_users(sql, NKU) or sql.startswith(_SWEEP_DELETES)
+    ]
+    assert writes and sweep and writes[0] < sweep[0], sent
