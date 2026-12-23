@@ -917,7 +917,7 @@ async def create_setting(
     new_sso = dict(old_sso)
     if setting.key in SSO_CONFIG_SETTING_KEYS:
         new_sso[setting.key] = value
-    # Settings before users, as the restore writes them.
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
     await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode.lower())
     if auth_key:
@@ -1009,7 +1009,7 @@ async def update_setting(
     new_sso = dict(old_sso)
     if key in SSO_CONFIG_SETTING_KEYS:
         new_sso[key] = setting.value
-    # Settings before users, as the restore writes them.
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
     await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if key in AUTH_KEYS:
@@ -1126,7 +1126,7 @@ async def batch_update_settings(
     for key, resolved, _setting in resolved_writes:
         if key in SSO_CONFIG_SETTING_KEYS:
             new_sso[key] = resolved
-    # Settings before users, as the restore writes them.
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
     await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if auth_batch:
@@ -1195,7 +1195,7 @@ async def delete_setting(
     new_sso = dict(old_sso)
     if key in SSO_CONFIG_SETTING_KEYS:
         new_sso.pop(key, None)
-    # Settings before users, as the restore writes them.
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
     await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, "local")
     if key in AUTH_KEYS:
