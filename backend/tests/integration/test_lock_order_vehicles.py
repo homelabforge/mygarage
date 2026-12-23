@@ -835,7 +835,13 @@ async def _settle(locked: asyncio.Task[Any]) -> None:
     """
     await asyncio.wait([locked], timeout=10)
     if locked.done() and not locked.cancelled() and (error := locked.exception()) is not None:
-        raise error
+        # Raised from the test's finally, it would take on whatever that finally is
+        # unwinding as its context, so the helper's own goes back on after.
+        context = error.__context__
+        try:
+            raise error
+        finally:
+            error.__context__ = context
 
 
 async def test_lock_rereads_a_held_share(
