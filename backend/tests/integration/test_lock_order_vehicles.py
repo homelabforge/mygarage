@@ -14,6 +14,7 @@ write lock is the only wait, and the `test_sqlite_*` pairs pin the re-reads
 after it.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
@@ -27,7 +28,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.fuel import FuelRecord
 from app.models.insurance import InsurancePolicy, InsurancePolicyVehicle
@@ -52,6 +53,7 @@ from tests._lock_order import (
     LockUsers,
     landed,
     party_sessions,
+    until_lock_waiters,
     waits_on_users,
     wrap_after,
 )
@@ -744,9 +746,9 @@ async def test_no_access_fill_up_is_refused_before_any_lock(
     test_sessionmaker: Sessions,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The gate comes before the users and V, so a caller with no way into V is
-    # refused holding nothing. On main it key-shares X and waits out the delete
-    # (on SQLite, runs into the write lock), then answers for the vehicle.
+    # Guard (passes on main, which gates first too): the gate stays ahead of
+    # the users and V, so a caller with no way into V is refused holding
+    # nothing. A share-first order would key-share X and wait out the delete.
     g = garage
     nobody = await lock_users.make()
 
@@ -777,8 +779,8 @@ async def test_transfer_vs_fuel_with_a_driver(
     kind: WriteKind,
 ) -> None:
     # X's fill-up passed its gate before A's transfer moved V to Z. The helper
-    # re-reads V after its lock and refuses, where a second gate alone would
-    # get back the V the first one loaded and land. On main the one gate says 403.
+    # re-reads V after its lock and refuses. A second gate alone would get back
+    # the V the first one loaded and land; one gate after the lock would say 403.
     g = garage
     send = await _writer(client, g, kind)
     lock = vehicle_lock.lock_vehicle_for_write
@@ -814,11 +816,15 @@ async def test_transfer_vs_fuel_with_a_driver(
 
 
 async def test_lock_rereads_a_held_share(
-    garage: Garage, lock_users: LockUsers, test_sessionmaker: Sessions
+    garage: Garage,
+    lock_users: LockUsers,
+    test_engine: AsyncEngine,
+    test_sessionmaker: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A caller's session can still hold the actor's share for V from its first
-    # gate, and a plain select hands that object back unchanged. The gate after
-    # the lock has to judge the stored permission.
+    # A caller that keeps the actor's share for V after its first gate gets it
+    # back unchanged from a plain select. A holder lowers it to read and commits
+    # while the helper waits on V, so only a refresh after the lock sees it.
     g = garage
     sharee = await lock_users.make()
     async with test_sessionmaker() as s:
@@ -826,18 +832,36 @@ async def test_lock_rereads_a_held_share(
             VehicleShare(vehicle_vin=g.vin, user_id=sharee.id, permission="write", shared_by=g.x.id)
         )
         await s.commit()
+    lock = vehicle_lock.lock_vehicle_for_write
+    waiting = asyncio.Event()
 
-    async with test_sessionmaker() as s:
+    async def mark_then_lock(db: AsyncSession, vin: str) -> None:
+        waiting.set()
+        await lock(db, vin)
+
+    # The holder calls the real lock, so only the helper's call marks.
+    monkeypatch.setattr(vehicle_lock, "lock_vehicle_for_write", mark_then_lock)
+    mine = VehicleShare.vehicle_vin == g.vin, VehicleShare.user_id == sharee.id
+
+    async with test_sessionmaker() as holder, test_sessionmaker() as s:
         actor = await s.get(User, sharee.id)
         assert actor is not None
         vehicle = await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
-        mine = VehicleShare.vehicle_vin == g.vin, VehicleShare.user_id == sharee.id
         held = (await s.execute(select(VehicleShare).where(*mine))).scalar_one()
         assert held.permission == "write"
-        async with test_sessionmaker() as other:
-            await other.execute(update(VehicleShare).where(*mine).values(permission="read"))
-            await other.commit()
-        vehicle = await vehicle_lock.lock_vehicle_after_users(s, vehicle, actor, [g.x.id])
+        await lock(holder, g.vin)
+        await holder.execute(update(VehicleShare).where(*mine).values(permission="read"))
+
+        locked = asyncio.create_task(
+            vehicle_lock.lock_vehicle_after_users(s, vehicle, actor, [g.x.id])
+        )
+        try:
+            await asyncio.wait_for(waiting.wait(), 5)
+            if test_engine.dialect.name == "postgresql":
+                await until_lock_waiters(test_sessionmaker, 1)
+        finally:
+            await holder.commit()
+        vehicle = await locked
         with pytest.raises(HTTPException) as refused:
             await auth_service.get_vehicle_or_403(g.vin, actor, s, require_write=True)
         assert held.permission == "read"
