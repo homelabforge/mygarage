@@ -837,25 +837,42 @@ async def auto_schedule_enabled(db: AsyncSession, vehicle: Vehicle) -> bool:
     return await SettingsService.get_bool(db, INSPECTION_AUTO_SCHEDULE_SETTING, default=True)
 
 
-async def regular_cycle(db: AsyncSession, vin: str, on: date) -> tuple[int, InspectionRules] | None:
+async def _schedule_or_gap(
+    db: AsyncSession, vehicle: Vehicle
+) -> tuple[CountryProfile, InspectionSchedule] | str:
+    """The profile and schedule the engine plans the vehicle on, else the data
+    it lacks, named as `plan_for` names it (`no_profile`, `no_schedule`,
+    `no_first_registration_date`, in that order)."""
+    profile = await profile_for_vehicle(db, vehicle)
+    if profile is None or profile.inspection is None:
+        return "no_profile"
+    schedule = schedule_for(
+        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
+    )
+    if schedule is None:
+        return "no_schedule"
+    if vehicle.first_registration_date is None:
+        return "no_first_registration_date"
+    return profile, schedule
+
+
+async def regular_cycle(db: AsyncSession, vin: str, on: date) -> tuple[int, InspectionRules] | str:
     """The vehicle's ordinary cycle after a test on `on`, in months, and the
     profile's rules for its window: 24 for a French car of three or eleven.
-    None without a profile, a schedule or a first registration date.
+    Without a profile, a schedule or a first registration date, the data gap
+    reason instead, as `plan_for` names it.
 
     A takeover hands the owner this instead of the engine's current interval
     (a first test's four years, a re-test's weeks), which they never chose.
     """
     vehicle = await db.get(Vehicle, vin)
-    if vehicle is None or vehicle.first_registration_date is None:
-        return None
-    profile = await profile_for_vehicle(db, vehicle)
-    if profile is None or profile.inspection is None:
-        return None
-    schedule = schedule_for(
-        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
-    )
-    if schedule is None:
-        return None
+    assert vehicle is not None  # the caller holds the vehicle's rule
+    found = await _schedule_or_gap(db, vehicle)
+    if isinstance(found, str):
+        return found
+    profile, schedule = found
+    assert profile.inspection is not None  # _schedule_or_gap checked it
+    assert vehicle.first_registration_date is not None  # same
     _due, months = _count_from(schedule, vehicle.first_registration_date, on)
     return months, profile.inspection
 
@@ -1042,16 +1059,11 @@ async def plan_for(
         return EnginePlan("archived")
     if not await auto_schedule_enabled(db, vehicle):
         return EnginePlan("disabled")
-    profile = await profile_for_vehicle(db, vehicle)
-    if profile is None or profile.inspection is None:
-        return EnginePlan("no_profile")
-    schedule = schedule_for(
-        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
-    )
-    if schedule is None:
-        return EnginePlan("no_schedule")
-    if vehicle.first_registration_date is None:
-        return EnginePlan("no_first_registration_date")
+    found = await _schedule_or_gap(db, vehicle)
+    if isinstance(found, str):
+        return EnginePlan(found)
+    profile, schedule = found
+    assert vehicle.first_registration_date is not None  # _schedule_or_gap checked it
 
     rules = await maintenance_service.rules_of_type(db, vin, INSPECTION_TYPE)
     if len(rules) >= 2:

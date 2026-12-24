@@ -95,6 +95,10 @@ START_OUT_OF_ORDER = (
 )
 START_OTHER_TYPE = "That service is recorded as another type of work"
 START_OWNED_ELSEWHERE = "That service already belongs to another repeating reminder"
+#: The 422 for a pack naming one service for two of its items (R1-H5).
+PACK_SHARED_SERVICE = (
+    "One service can count for only one of the pack's reminders. Pick it for one of them"
+)
 #: The 409 for a one-off made repeating beside the engine's stopped rule (OQ7).
 ENGINE_ALREADY_TRACKS = (
     "The automatic inspection reminder already tracks this type. Switch its repeat back on, "
@@ -229,16 +233,17 @@ def _rename_engine_pending(rule: MaintenanceRule, pending: Reminder | None, titl
 
 async def _regular_cycle_of(
     db: AsyncSession, vin: str, on: date, *, after_test: bool
-) -> tuple[int, int | None] | None:
+) -> tuple[int, int | None] | str:
     """The car's regular inspection cycle at its age on `on`, in months, and
-    that cycle's lead days. `after_test`: `on` is a test, so the window is the
-    one before the due date after it; otherwise `on` is that due date."""
+    that cycle's lead days, else the data gap reason (`regular_cycle`).
+    `after_test`: `on` is a test, so the window is the one before the due
+    date after it; otherwise `on` is that due date."""
     # Lazy: inspection_schedule_service imports this module.
     from app.services.inspection_schedule_service import lead_days_for, regular_cycle
 
     found = await regular_cycle(db, vin, on)
-    if found is None:
-        return None
+    if isinstance(found, str):
+        return found
     months, rules = found
     due = add_interval(on, months, None) if after_test else on
     return months, lead_days_for(rules, due)
@@ -251,13 +256,22 @@ def _takeover_on(keep_due: date | None, pending: Reminder | None) -> date | None
 
 
 async def _takeover_cycle(
-    db: AsyncSession, vin: str, keep_due: date | None, pending: Reminder | None
-) -> tuple[int, int | None] | None:
-    """The regular cycle a takeover hands over, in months, with its lead days.
+    db: AsyncSession,
+    vin: str,
+    keep_due: date | None,
+    pending: Reminder | None,
+    *,
+    start: date | None = None,
+) -> tuple[int, int | None] | str:
+    """The regular cycle a takeover hands over, in months, with its lead days,
+    else the data gap reason.
 
-    One answer for `_take_over` and the pack's preview. With no date at all
-    (a mileage-only one-off, a dismissed rule) it's the age today, as a test.
+    One answer for `_take_over` and the pack's preview. A `start` the caller
+    records is a test, so the age is the one on it (R1-H3). With no date at
+    all (a mileage-only one-off, a dismissed rule) it's the age today, as a test.
     """
+    if start is not None:
+        return await _regular_cycle_of(db, vin, start, after_test=True)
     on = _takeover_on(keep_due, pending)
     return await _regular_cycle_of(db, vin, on or household_today(), after_test=on is None)
 
@@ -271,6 +285,7 @@ async def _take_over(
     keep_due: date | None,
     one_off: bool = False,
     regular: bool = False,
+    start: date | None = None,
 ) -> None:
     """A person changed what the engine's rule counts: from now on it is theirs (B7, F-1).
 
@@ -290,21 +305,31 @@ async def _take_over(
 
     `regular`: the rule still has the engine's intervals, which were its
     cycle's (a first test's four years, a re-test's weeks), not the person's.
-    It gets the car's regular cycle instead, at the age on the date it keeps,
-    else on the pending reminder's due date, with that cycle's window.
+    It gets the car's regular cycle instead, at the age on `start` (a test
+    the caller records, which leaves no date to keep), else on the date it
+    keeps, else on the pending reminder's due date, with that cycle's window.
+    Without the data for one, a switch-on is `EngineDataGap`, raised before
+    anything is written (R1-H1); a one-off keeps the intervals it had.
     """
     if not engine or source == ENGINE_RULE_SOURCE:
         return
+    if start is not None:
+        keep_due = None
+    pending = await _pending_reminder(db, rule.id)
+    cycle = None
+    if regular:
+        cycle = await _takeover_cycle(db, rule.vin, keep_due, pending, start=start)
+        if isinstance(cycle, str):
+            if not one_off:
+                raise _gap_error(cycle)
+            cycle = None
     rule.source = source
     rule.inspection_pause_reason = None
-    pending = await _pending_reminder(db, rule.id)
     anchor = anchor_of(pending) if pending is not None else None
-    if regular:
-        cycle = await _takeover_cycle(db, rule.vin, keep_due, pending)
-        if cycle is not None:
-            rule.interval_months, rule.lead_days = cycle
-            # PT and LU count a re-test in days, and add_interval adds both.
-            rule.interval_days = None
+    if cycle is not None:
+        rule.interval_months, rule.lead_days = cycle
+        # PT and LU count a re-test in days, and add_interval adds both.
+        rule.interval_days = None
     if keep_due is not None and anchor is not None and has_time_interval(rule):
         plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
         write_pair(rule, (keep_due - plain).days, anchor.date)
@@ -482,12 +507,15 @@ async def _ensure_engine_rule(
     source: str,
     source_pack_id: str | None,
     source_pack_key: str | None,
+    start: date | None,
 ) -> RuleResolution:
     """ER: a person's caller on the engine's rule.
 
     Their own intervals (the rule's STORED ones, before any sync): reused
     untouched while it's on (N-2); stopped, sync first and then OT. Other
-    intervals make it theirs, counted plainly, with no sync (I4).
+    intervals make it theirs, counted plainly, with no sync (I4). `start` is
+    a test the caller records: OT's regular cycle is the one at its age, and
+    the kept reminder's date goes, as the new cycle counts from it (R1-H4).
     """
     was_active = rule.is_active
     if _intervals_of(intervals) != _intervals_of(rule):
@@ -509,14 +537,14 @@ async def _ensure_engine_rule(
         return RuleResolution(rule, "reuse")
     if outcome == "gap":
         raise _data_gap(result)
-    rule.is_active = True
-    rule.inspection_pause_reason = None
     if outcome == "takeover":
         # The engine is off here, so the person's switch-on is theirs, on the
-        # regular cycle, keeping the date a kept reminder showed (D9a).
+        # regular cycle, keeping the date a kept reminder showed (D9a). First,
+        # as it refuses without the data for that cycle and a line item's
+        # follow-up goes on without it (R1-H1).
         pending = await _pending_reminder(db, rule.id)
         keep = pending.due_date if pending is not None else None
-        await _take_over(db, rule, source, engine=True, keep_due=keep, regular=True)
+        await _take_over(db, rule, source, engine=True, keep_due=keep, regular=True, start=start)
         if source_pack_id is not None:
             rule.source_pack_id = source_pack_id
             rule.source_pack_key = source_pack_key
@@ -524,6 +552,8 @@ async def _ensure_engine_rule(
         # The sync failed: on as the engine's, and the next sync tidies it.
         # Nobody holds the cycle a kept date was for.
         _clear_pair(rule)
+    rule.is_active = True
+    rule.inspection_pause_reason = None
     return RuleResolution(rule, "reactivate")
 
 
@@ -538,6 +568,7 @@ async def ensure_rule(
     source_pack_id: str | None = None,
     source_pack_key: str | None = None,
     notes: str | None = None,
+    start: date | None = None,
 ) -> RuleResolution:
     """The vehicle's rule for a type, reusing or reactivating before creating.
 
@@ -557,7 +588,9 @@ async def ensure_rule(
     a line item's follow-up) goes through `_ensure_engine_rule` (ER), which
     runs the engine's sync first on a switch-on and raises `EngineDataGap`
     when the engine lacks data. `rows` are what the caller holds that a
-    rolled-back sync would expire. The sync's own call skips it.
+    rolled-back sync would expire. `start` is a test the caller records (a
+    create's last done date, a pack's done today or service), which an
+    off-engine takeover counts from. The sync's own call skips it.
     """
     if maintenance_type is not None:
         existing = await rules_of_type(db, vin, maintenance_type)
@@ -574,6 +607,7 @@ async def ensure_rule(
                     source=source,
                     source_pack_id=source_pack_id,
                     source_pack_key=source_pack_key,
+                    start=start,
                 )
             if rule.is_active:
                 # New intervals drop a kept date. Its own ones change nothing.
@@ -846,17 +880,10 @@ async def owned_by_another_rule(
     `maintenance_type`, the type a pack's or a create's choice gives it: a
     reference whose type disagrees with that goes stale once it's typed.
     """
-    others: list[ColumnElement[bool]] = [Reminder.rule_id.isnot(None)]
-    if rule_id is not None:
-        others.append(Reminder.rule_id != rule_id)
     hit = await db.scalar(
         select(Reminder.id)
         .where(
-            *others,
-            or_(
-                Reminder.maintenance_type.is_(None),
-                Reminder.maintenance_type == maintenance_type,
-            ),
+            *_held_elsewhere(maintenance_type, rule_id),
             or_(
                 Reminder.line_item_id == line_item_id,
                 Reminder.completed_line_item_id == line_item_id,
@@ -867,22 +894,47 @@ async def owned_by_another_rule(
     return hit is not None
 
 
+def _held_elsewhere(maintenance_type: str, rule_id: int | None) -> list[ColumnElement[bool]]:
+    """EL's reminders: another rule's, of no type or of `maintenance_type`."""
+    terms: list[ColumnElement[bool]] = [
+        Reminder.rule_id.isnot(None),
+        or_(Reminder.maintenance_type.is_(None), Reminder.maintenance_type == maintenance_type),
+    ]
+    if rule_id is not None:
+        terms.append(Reminder.rule_id != rule_id)
+    return terms
+
+
 async def untyped_candidates(
-    db: AsyncSession, vin: str, maintenance_type: str, *, limit: int = 5
+    db: AsyncSession, vin: str, maintenance_type: str, *, rule_id: int | None, limit: int = 5
 ) -> list[AnchorCandidate]:
     """Recent untyped line items the type's own patterns match.
 
     These are the descriptions the classifier declined because two types
     claimed them ("Oil change and air filter"). The preview offers them so
-    the owner can say which one this is; choosing one stamps its type.
+    the owner can say which one this is; choosing one stamps its type. One
+    another rule's reminder holds (EL) is left out in the query, before the
+    limit, so held ones can't crowd out a free one (R1-F2).
     """
     compiled = get_compiled(maintenance_type)
     if compiled is None:
         return []
     patterns = compiled.include
+    held = (
+        select(Reminder.line_item_id)
+        .where(*_held_elsewhere(maintenance_type, rule_id), Reminder.line_item_id.isnot(None))
+        .union(
+            select(Reminder.completed_line_item_id).where(
+                *_held_elsewhere(maintenance_type, rule_id),
+                Reminder.completed_line_item_id.isnot(None),
+            )
+        )
+    )
     rows = (
         await db.execute(
-            _history_query(vin).where(ServiceLineItem.maintenance_type.is_(None)).limit(200)
+            _history_query(vin)
+            .where(ServiceLineItem.maintenance_type.is_(None), ServiceLineItem.id.not_in(held))
+            .limit(200)
         )
     ).all()
     out: list[AnchorCandidate] = []
@@ -1455,21 +1507,6 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
     # Before the rule lookup: two racing creates would otherwise both read no
     # rule of the type and create one each.
     await lock_vehicle_for_write(db, vin)
-    resolution = await ensure_rule(
-        db,
-        vin,
-        maintenance_type=resolve_type(data.maintenance_type, data.title),
-        title=data.title,
-        intervals=data.recurrence,
-        source="manual",
-        notes=data.notes,
-    )
-    rule = resolution.rule
-    if resolution.action == "reuse":
-        rule.title = data.title
-        if data.notes is not None:
-            rule.notes = data.notes
-
     explicit: Anchor | None = None
     line_item: ServiceLineItem | None = None
     if data.line_item_id is not None:
@@ -1487,6 +1524,21 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
             data.anchor.odometer_km,
             data.anchor.hours,
         )
+    resolution = await ensure_rule(
+        db,
+        vin,
+        maintenance_type=resolve_type(data.maintenance_type, data.title),
+        title=data.title,
+        intervals=data.recurrence,
+        source="manual",
+        notes=data.notes,
+        start=explicit.date if explicit is not None else None,
+    )
+    rule = resolution.rule
+    if resolution.action == "reuse":
+        rule.title = data.title
+        if data.notes is not None:
+            rule.notes = data.notes
 
     reminder = await _pending_reminder(db, rule.id)
     if explicit is not None and is_engine_rule(rule):
@@ -1537,7 +1589,8 @@ async def _engine_start(
 
     The engine plans first (PL): missing data is `EngineDataGap`, and with
     the engine off (`disabled`, `archived`) the rule becomes the person's on
-    the regular cycle and the start counts as theirs (False, Fable F-15).
+    the regular cycle at the start's age, and the start counts as theirs
+    (False, Fable F-15, R1-H3).
     Otherwise the start is history: a chosen service is typed and read as it
     is, a date is a pass recorded on that day (RP), and the sync plans from
     it (True). A date has to come after the newest inspection on record of
@@ -1554,7 +1607,9 @@ async def _engine_start(
         assert found.reason is not None  # in the set
         raise _gap_error(found.reason)
     if found.reason is not None:
-        await _take_over(db, rule, "manual", engine=True, keep_due=None, regular=True)
+        await _take_over(
+            db, rule, "manual", engine=True, keep_due=None, regular=True, start=explicit.date
+        )
         return False
     assert rule.maintenance_type is not None  # the engine's rule has its type
     if line_item is not None:
@@ -1720,10 +1775,15 @@ async def update_reminder_recurrence(
     names_rule = switch_on or (
         reminder.status == ACTIVE_STATUS and (before is None or reminder is before)
     )
-    # A stopped rule's pending row, saved with no repeat: the form sends no
-    # recurrence for it, and the API can send an explicit null (F11, F19).
+    # The engine's stopped rule's pending row, saved with no repeat: the form
+    # sends no recurrence for it, and the API can send an explicit null (F11,
+    # F19). A person's stopped rule keeps its type, as before (F-4).
     stopped_row = (
-        rule is not None and not rule.is_active and recurrence is None and reminder is before
+        engine
+        and rule is not None
+        and not rule.is_active
+        and recurrence is None
+        and reminder is before
     )
     stops = "recurrence" in fields and data.recurrence is None
     # A changed interval or type on the inspection engine's rule makes it the
@@ -1793,6 +1853,11 @@ async def update_reminder_recurrence(
     retarget = False
     if rule is None:
         retarget = True
+        # Whether the type's rule was on before the sync first could rebuild
+        # its reminder: X1's reminder is real, X2's goes with the rollback.
+        was_on = reminder.maintenance_type is not None and any(
+            r.is_active for r in await rules_of_type(db, reminder.vin, reminder.maintenance_type)
+        )
         resolution = await ensure_rule(
             db,
             reminder.vin,
@@ -1806,9 +1871,9 @@ async def update_reminder_recurrence(
         rule = resolution.rule
         other = await _pending_reminder(db, rule.id)
         if other is not None and other.id != reminder.id:
-            if is_engine_rule(rule):
+            if is_engine_rule(rule) and not was_on:
                 # The sync first rebuilt the engine's own reminder, an id the
-                # rollback removes again (OQ7, R1-F5).
+                # rollback removes again (OQ7, R1-F5). On, it's a real one (F-8).
                 raise HTTPException(status_code=409, detail=ENGINE_ALREADY_TRACKS)
             raise HTTPException(
                 status_code=409,
@@ -2070,11 +2135,23 @@ async def _record_pass(
 
     A mark-only completion of the engine's pending reminder at the readings
     given, else the ones nearest that day, so `inspection_history` reads it as
-    a pass (its re-test flag kept, D-F), then the reconcile and the engine's
-    sync, which plans the next one from it. The sync runs in a savepoint: a
-    failure is logged and the reconcile's successor stands. Returns what is
-    pending afterwards.
+    a pass (D-F), then the reconcile and the engine's sync, which plans the
+    next one from it. The sync runs in a savepoint: a failure is logged and
+    the reconcile's successor stands. Returns what is pending afterwards.
+
+    Whether the pass was a re-test is the engine's plan right now, which the
+    pack's preview reads too, not the pending row's flag: a done re-test
+    retyped away since leaves that flag stale (R1-H2).
     """
+    # Lazy: inspection_schedule_service imports this module.
+    from app.models.vehicle import Vehicle
+    from app.services.inspection_schedule_service import plan_for
+
+    vehicle = await db.get(Vehicle, rule.vin)
+    assert vehicle is not None  # the rule's vehicle
+    found = await plan_for(db, vehicle, force_reactivate=True)
+    if found.plan is not None and pending.retest != found.plan.retest:
+        pending.retest = found.plan.retest
     odometer, hours = await _fill_readings(
         db, rule.vin, on, odometer, hours, need_odometer=True, need_hours=True
     )
@@ -2092,10 +2169,16 @@ async def _record_pass(
 async def mark_done_without_completion(db: AsyncSession, vin: str, reminder_id: int) -> Reminder:
     """`/done` and the webhook on a reminder that isn't pending (K3).
 
-    A dismissed row of the engine's rule records a pass today, the way a
-    pending one would (neither route carries a date), so the engine reads it
-    and its next switch-on plans from it. Any other row just reads done, its
-    completion fields as they were. Locks, writes and commits.
+    The stopped engine rule's own dismissed reminder records a pass today,
+    the way a pending one would (neither route carries a date), so the engine
+    reads it and its next switch-on plans from it. Only that: a row retyped
+    away isn't an inspection the engine reads, and a stale one beside a live
+    reminder isn't the cycle the engine is in (R1-M2, F-3). Any other row
+    just reads done, its completion fields as they were. Locks, writes and
+    commits.
+
+    The reconcile after the pass is the engine's sync, which wakes a rule it
+    paused for a cause that's gone since (F-7).
     """
     await lock_vehicle_for_write(db, vin)
     reminder = (
@@ -2108,7 +2191,13 @@ async def mark_done_without_completion(db: AsyncSession, vin: str, reminder_id: 
     if reminder is None:
         raise HTTPException(status_code=404, detail="Reminder not found")
     rule = reminder.rule
-    if reminder.status == "dismissed" and rule is not None and is_engine_rule(rule):
+    if (
+        reminder.status == "dismissed"
+        and reminder.maintenance_type == ENGINE_RULE_TYPE
+        and rule is not None
+        and is_engine_rule(rule)
+        and not rule.is_active
+    ):
         today = household_today()
         odometer, hours = await _fill_readings(
             db, vin, today, None, None, need_odometer=True, need_hours=True
@@ -2218,9 +2307,17 @@ async def _validate_anchor_choices(
     pack: ReminderPackDetail,
     anchors: dict[str, AnchorChoice | None] | None,
 ) -> dict[str, _Choice]:
-    """Every line item is the vehicle's own; `_by_pack_key` vets the keys."""
+    """Every line item is the vehicle's own; `_by_pack_key` vets the keys.
+
+    One line item for two items is a 422 before anything is read or written:
+    the second would retype the service the first just scheduled from (R1-H5).
+    """
+    choices = _by_pack_key(pack, anchors)
+    named = [c.line_item_id for c in choices.values() if c.line_item_id is not None]
+    if len(named) != len(set(named)):
+        raise HTTPException(status_code=422, detail=PACK_SHARED_SERVICE)
     chosen: dict[str, _Choice] = {}
-    for key, choice in _by_pack_key(pack, anchors).items():
+    for key, choice in choices.items():
         anchor: Anchor | None = None
         line_item: ServiceLineItem | None = None
         if choice.line_item_id is not None:
@@ -2301,6 +2398,9 @@ class _ItemApply:
     #: first, on the regular cycle, keeping `keep_due` (OT, Fable F-15).
     take_over: bool = False
     keep_due: date | None = None
+    #: A start the pack records (done today, a newer or same-day service): the
+    #: takeover's cycle is the one at its age, and no date is kept (R1-H4).
+    start: date | None = None
 
 
 async def _engine_pack_plan(
@@ -2413,6 +2513,9 @@ async def _plan_item(
     pending = await _pending_reminder(db, rule.id) if rule is not None else None
     how = _ItemApply(intervals)
     engine_plan: CyclePlan | None = None
+    # The engine is off here (OT): the pack's now, on the car's regular cycle,
+    # keeping the date its reminder shows (D9a) unless the pack records a start.
+    off = False
     held: date | None = None
     if (
         rule is not None
@@ -2420,31 +2523,28 @@ async def _plan_item(
         and _intervals_of(rule) == _intervals_of(intervals)
     ):
         found = await _engine_pack_plan(db, vin, choice, today)
-        if found.reason in _DATA_GAP_REASONS:
-            assert found.reason is not None  # in the set
-            plan.rule_action = "skip"
-            plan.skip_reason = DATA_GAP_DETAILS[found.reason]
-            plan.skip_code = cast(DataGapReason, found.reason)
-            return plan, how
+        gap = found.reason if found.reason in _DATA_GAP_REASONS else None
         if found.plan is not None:
             engine_plan = found.plan
             plan.interval_months = engine_plan.interval_months
             plan.interval_days = engine_plan.interval_days
             how = _ItemApply(_StoredIntervals.of(rule), engine=True)
-        else:
-            # The engine is off here (OT): the pack's now, on the car's regular
-            # cycle, keeping the date its reminder shows (D9a).
+        elif gap is None:
+            off = True
             held = pending.due_date if pending is not None else None
             cycle = await _takeover_cycle(db, vin, held, pending)
-            if cycle is not None:
+            if isinstance(cycle, str):
+                # The regular cycle needs that data too (R1-H1).
+                gap = cycle
+            else:
                 plan.interval_months = cycle[0]
                 plan.interval_days = None
                 intervals = plan
-            if rule.is_active:
-                how = _ItemApply(intervals, take_over=True, keep_due=held)
-            else:
-                # `ensure_rule` switches it on and takes it over itself (ER).
-                how = _ItemApply(_StoredIntervals.of(rule))
+        if gap is not None:
+            plan.rule_action = "skip"
+            plan.skip_reason = DATA_GAP_DETAILS[gap]
+            plan.skip_code = cast(DataGapReason, gap)
+            return plan, how
     if pending is None:
         loose = await _loose_candidates(db, vin, maintenance_type)
         if loose:
@@ -2465,16 +2565,15 @@ async def _plan_item(
     )
     if for_preview:
         plan.typed_history = history
-        plan.untyped_candidates = [
-            candidate
-            for candidate in await untyped_candidates(db, vin, maintenance_type)
-            if not await owned_by_another_rule(
-                db, candidate.line_item_id, maintenance_type, rule_id=rule.id if rule else None
-            )
-        ]
+        plan.untyped_candidates = await untyped_candidates(
+            db, vin, maintenance_type, rule_id=rule.id if rule else None
+        )
 
-    # The anchor the reminder would count from after applying.
-    current = anchor_of(pending) if pending is not None else None
+    # The anchor the reminder would count from after applying. A keeper the
+    # engine's rule adopts counts from the rule's newest event instead (KR),
+    # so nothing completes it on the way (R1-M1).
+    kept_by_engine = engine_plan is not None and plan.adopted
+    current = anchor_of(pending) if pending is not None and not kept_by_engine else None
     newest = history[0] if history else None
     if choice is not None and choice.anchor is not None and choice.line_item is not None:
         # A chosen line item counts as typed history for this plan.
@@ -2538,6 +2637,16 @@ async def _plan_item(
     elif newest_anchor is not None:
         proposal = newest_anchor
         origin = "history"
+    elif engine_plan is not None:
+        # What the engine's sync anchors on (R1-M1): a pass ticked off with no
+        # service, else the law's date off the first registration.
+        if engine_plan.anchor_kind == "baseline":
+            proposal = Anchor("baseline", engine_plan.anchor_date, None, None)
+            origin = "registration"
+            note = "nothing on record; the law's schedule from the first registration date"
+        else:
+            proposal = Anchor("completion", engine_plan.anchor_date, None, None)
+            origin = "history"
     elif pending is not None:
         proposal = None
         origin = "reminder"
@@ -2548,6 +2657,26 @@ async def _plan_item(
         note = "no matching service on record; counting from today"
 
     effective = plan.newer_service and newest_anchor or proposal
+    # A start the pack records ends the date the reminder showed: the new
+    # cycle counts from it, at the car's age on it (R1-H4).
+    start: date | None = None
+    if off:
+        assert rule is not None  # off is the engine's rule
+        if choice is not None and choice.done_today:
+            start = today
+        elif new_start and effective is not None:
+            start = effective.date
+        if start is not None:
+            cycle = await _takeover_cycle(db, vin, None, None, start=start)
+            assert not isinstance(cycle, str)  # the data was there for the held date
+            plan.interval_months = cycle[0]
+            plan.interval_days = None
+            intervals = plan
+        if rule.is_active:
+            how = _ItemApply(intervals, take_over=True, keep_due=held, start=start)
+        else:
+            # `ensure_rule` switches it on and takes it over itself (ER).
+            how = _ItemApply(_StoredIntervals.of(rule), start=start)
     if effective is not None:
         resolved = await resolve_readings(db, vin, effective, intervals)
         if resolved.odometer_km != effective.odometer_km or resolved.hours != effective.hours:
@@ -2562,18 +2691,24 @@ async def _plan_item(
             note=note,
         )
         offset = 0
-        if (
+        if off:
+            if (
+                start is None
+                and held is not None
+                and current is not None
+                and resolved.date == current.date
+            ):
+                # OT's takeover pair, bound to the pending reminder's anchor. Its
+                # due date is `held`, a real one, so `write_pair` keeps it.
+                offset = (
+                    held - add_interval(resolved.date, plan.interval_months, plan.interval_days)
+                ).days
+        elif (
             rule is not None
             and _pack_keeps_pair(rule, intervals, choice)
             and not (new_start and not is_engine_rule(rule))
         ):
             offset = _due_offset_of(rule, resolved)
-        elif held is not None and current is not None and resolved.date == current.date:
-            # OT's takeover pair, bound to the pending reminder's anchor. Its
-            # due date is `held`, a real one, so `write_pair` keeps it.
-            offset = (
-                held - add_interval(resolved.date, plan.interval_months, plan.interval_days)
-            ).days
         thresholds = next_thresholds(intervals, resolved, offset_days=offset)
         if thresholds is not None:
             plan.due_date = thresholds.due_date
@@ -2698,7 +2833,15 @@ async def apply_pack(
             _clear_pair(before)
         if how.take_over:
             assert before is not None  # a takeover needs the engine's rule
-            await _take_over(db, before, "pack", engine=True, keep_due=how.keep_due, regular=True)
+            await _take_over(
+                db,
+                before,
+                "pack",
+                engine=True,
+                keep_due=how.keep_due,
+                regular=True,
+                start=how.start,
+            )
         held: tuple[Base, ...] = ()
         if how.engine and before is not None and plan.adopted:
             # 3, early: the keeper is the rule's before its sync, so the sync
@@ -2719,6 +2862,7 @@ async def apply_pack(
             # stored ones). Deciding twice is how an override used to preview
             # correctly and never persist.
             intervals=how.intervals,
+            start=how.start,
         )
         rule = resolution.rule
         engine = how.engine and is_engine_rule(rule)

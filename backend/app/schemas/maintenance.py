@@ -216,8 +216,10 @@ class AnchorProposal(BaseModel):
     hours: Decimal | None
     line_item_id: int | None = None
     #: 'reminder' = the rule's pending reminder already carries this anchor;
-    #: 'history' = the newest typed service; 'baseline' = nothing on record.
-    origin: Literal["reminder", "history", "baseline"]
+    #: 'history' = the newest typed service; 'baseline' = nothing on record;
+    #: 'registration' = nothing on record, and the automatic inspection
+    #: reminder counts from the law's date off the first registration.
+    origin: Literal["reminder", "history", "baseline", "registration"]
     note: str | None = None
 
 

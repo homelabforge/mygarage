@@ -1197,7 +1197,8 @@
             "enum": [
               "reminder",
               "history",
-              "baseline"
+              "baseline",
+              "registration"
             ],
             "title": "Origin",
             "type": "string"

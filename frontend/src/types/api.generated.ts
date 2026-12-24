@@ -9007,7 +9007,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "reminder" | "history" | "baseline";
+            origin: "reminder" | "history" | "baseline" | "registration";
         };
         /**
          * AnchorSpec
