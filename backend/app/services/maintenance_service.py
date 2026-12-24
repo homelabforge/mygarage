@@ -1445,8 +1445,12 @@ async def update_reminder_recurrence(
                 rule.inspection_pause_reason = None
             if owns_date:
                 # With a date of their own the one-off is theirs, or a forced
-                # reactivation would wake the engine's rule over it (R2-H1).
-                await _take_over(db, rule, "manual", keep_due=None, one_off=True, regular=True)
+                # reactivation would wake the engine's rule over it (R2-H1). A
+                # retype in the same save keeps its intervals: it's not an
+                # inspection anymore (F-3).
+                await _take_over(
+                    db, rule, "manual", keep_due=None, one_off=True, regular=not edited
+                )
         return
     # Only starting the repeat or new intervals move an unanchored reminder's
     # target: the form re-sends unchanged intervals on every save, and an adopted

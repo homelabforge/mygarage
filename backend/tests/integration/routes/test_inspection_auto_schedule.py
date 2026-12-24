@@ -2534,6 +2534,29 @@ class TestOwnership:
         assert (rule.source, rule.interval_months, rule.interval_days) == ("manual", 24, None)
         assert rule.lead_days == _lead_days("FR", mine)
 
+    async def test_a_retype_with_a_stop_and_a_date_keeps_the_intervals(
+        self, client, auth_headers, db_session
+    ):
+        # F-3: retyped to an oil change in the same save, it's not an inspection
+        # anymore, so no inspection cycle lands on it. It keeps what it had.
+        first = _today() - relativedelta(years=3, months=8)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        engine = await _rule_row(db_session, rule_id)
+        had = (engine.interval_months, engine.interval_days, engine.lead_days)
+        assert had[0] == 48
+        mine = (_today() + relativedelta(months=9)).isoformat()
+        form = self._stop_form(pending, mine) | {"maintenance_type": "oil_change"}
+        await _put(client, auth_headers, f"/api/vehicles/{vin}/reminders/{pending['id']}", form)
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.maintenance_type, rule.is_active) == (
+            "manual",
+            "oil_change",
+            False,
+        )
+        assert (rule.interval_months, rule.interval_days, rule.lead_days) == had
+
     @pytest.mark.parametrize("retest", [False, True])
     async def test_a_pack_switching_a_stopped_engine_rule_on_keeps_its_date(
         self, client, auth_headers, db_session, retest
