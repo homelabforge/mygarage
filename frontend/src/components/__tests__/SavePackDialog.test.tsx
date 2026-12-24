@@ -176,6 +176,35 @@ describe('what a pack cannot hold', () => {
     expect(saveButton()).toBeDisabled()
   })
 
+  it('says why a typeless rule is greyed out before anyone tries to tick it', () => {
+    // A disabled box can't be ticked, so a reason shown only once ticked was
+    // never shown at all.
+    renderDialog([rule(1, null, 'Wiper Fluid'), rule(2, 'tire_rotation', 'Tires')])
+    expect(screen.getByLabelText('Wiper Fluid')).toBeDisabled()
+    expect(screen.getByText(/savePack\.cannotInclude/)).toBeInTheDocument()
+  })
+
+  it('warns about a repeated type only on the ticked rows', () => {
+    renderDialog([
+      rule(1, 'engine_oil_filter', 'Oil & Filter'),
+      rule(2, 'engine_oil_filter', 'Oil & Filter (winter)'),
+      rule(3, 'engine_oil_filter', 'Oil & Filter (track)'),
+    ])
+    fireEvent.click(screen.getByLabelText('Oil & Filter (winter)'))
+    // 1 and 2 are ticked and clash; 3 isn't ticked, so it isn't in the way.
+    expect(screen.getAllByText(/savePack\.cannotInclude/)).toHaveLength(2)
+  })
+
+  it('only asks to tick a reminder when one can be ticked', () => {
+    const { unmount } = renderDialog([rule(1, null, 'Wiper Fluid')])
+    expect(screen.queryByText('savePack.nothingChecked')).not.toBeInTheDocument()
+    unmount()
+
+    renderDialog([rule(2, 'tire_rotation', 'Tires')])
+    fireEvent.click(screen.getByLabelText('Tires'))
+    expect(screen.getByText('savePack.nothingChecked')).toBeInTheDocument()
+  })
+
   it('clears the conflict when the other duplicate is unticked', () => {
     renderDialog([
       rule(1, 'engine_oil_filter', 'Oil & Filter'),

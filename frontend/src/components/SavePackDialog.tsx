@@ -137,7 +137,9 @@ export default function SavePackDialog({
           onChange={() => toggle(rule.id)}
         />
         {recurrence && <p className="text-xs text-text-mute pl-6">{recurrence}</p>}
-        {reason && isChecked && (
+        {/* A typeless row is disabled while unticked, so waiting for a tick
+            would hide its reason for good. */}
+        {reason && (isChecked || reason === 'typeless') && (
           <p className="text-xs text-warning pl-6">
             {t('savePack.cannotInclude', {
               reason:
@@ -226,7 +228,7 @@ export default function SavePackDialog({
           ) : (
             <ul className="space-y-1">{active.map(renderRule)}</ul>
           )}
-          {active.length > 0 && selection.size === 0 && (
+          {selection.size === 0 && active.some((r) => unsavableReason(r, conflicts) !== 'typeless') && (
             <p className="text-xs text-warning mt-1">{t('savePack.nothingChecked')}</p>
           )}
         </fieldset>
