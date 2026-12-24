@@ -2011,14 +2011,17 @@ class TestOwnership:
         assert oil["due_date"] == expected.isoformat()
         assert await _pair(db_session, rule_id) == after
 
-    @pytest.mark.parametrize("typed_first", [False, True])
+    @pytest.mark.parametrize("start", ["baseline", "service", "completion"])
     async def test_a_pack_picking_a_same_day_service_previews_what_it_applies(
-        self, client, auth_headers, db_session, typed_first
+        self, client, auth_headers, db_session, start
     ):
         # R1-M1 residual. Retyped onto an oil change, the kept date sits on a
         # baseline today (no typed one) or on today's typed one. The pack picks
         # another untyped service from today: apply types it, and a new event
-        # ends the kept date. The preview has to say so too.
+        # ends the kept date. The preview has to say so too. A bare completion
+        # (a restored anchor has no line item) is that service found again, so
+        # the date stays.
+        typed_first = start == "service"
         first = _today() - relativedelta(years=11, months=1)
         vin = await _vehicle(client, auth_headers, first_registration=first)
         (engine,) = await _pending(client, auth_headers, vin)
@@ -2043,6 +2046,11 @@ class TestOwnership:
         (mine,) = await _reminders(client, auth_headers, vin, "pending")
         kind = "service" if typed_first else "baseline"
         assert (mine["anchor_kind"], mine["due_date"]) == (kind, kept.isoformat())
+        if start == "completion":
+            row = await db_session.get(Reminder, mine["id"])
+            assert row is not None
+            row.anchor_kind = "completion"
+            await db_session.commit()
 
         r = await client.post(
             f"/api/vehicles/{vin}/service-visits",
@@ -2070,9 +2078,12 @@ class TestOwnership:
             for x in await _reminders(client, auth_headers, vin, "pending")
             if x["rule_id"] == rule_id
         ]
-        assert (oil["line_item_id"], oil["due_date"]) == (untyped["id"], plain.isoformat())
+        ends = start != "completion"
+        expected = plain if ends else kept
+        assert (oil["line_item_id"], oil["due_date"]) == (untyped["id"], expected.isoformat())
         assert item["due_date"] == oil["due_date"]
-        assert await _pair(db_session, rule_id) == (None, None)
+        pair = (None, None) if ends else ((kept - plain).days, _today())
+        assert await _pair(db_session, rule_id) == pair
 
     @pytest.mark.parametrize("car", ["fr_first_cycle", "nl_kept_expiry", "nl_same_day_pick"])
     async def test_a_pack_of_the_engines_own_rule_leaves_it_the_engines(

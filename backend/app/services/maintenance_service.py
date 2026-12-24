@@ -209,7 +209,8 @@ async def _take_over(
 
     An interval or a type, or another caller switching the rule back on, or
     reusing it with new intervals or its own start. A title isn't one: a
-    renamed rule stays the engine's, which leaves a name it didn't issue alone. Switching the rule off isn't either: the caller doesn't call
+    renamed rule stays the engine's, which leaves a name it didn't issue
+    alone. Switching the rule off isn't either: the caller doesn't call
     this for it. The rule takes the caller's source, and its pending reminder
     loses the engine's mark, so the inspection engine leaves both alone and
     never rewrites the intervals the person chose.
@@ -1920,10 +1921,8 @@ async def _plan_item(
             # Two events on one day: the later one is the anchor.
             proposal = newest_anchor
             origin = "history"
-            new_start = current.line_item_id is not None and newest_anchor.line_item_id not in (
-                None,
-                current.line_item_id,
-            )
+            other_service = newest_anchor.line_item_id not in (None, current.line_item_id)
+            new_start = current.line_item_id is not None and other_service
             if new_start:
                 note = "a later service on the same day replaces this one"
     elif newest_anchor is not None:
