@@ -10,6 +10,8 @@
     "name": "APK",
     "lead_window_months": 2,
     "retest_window_months": null,
+    "cycle_start": "carry_over",
+    "first_test_carries_over": true,
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],

@@ -11,10 +11,10 @@ counts from it (`maintenance_service.reconcile_rule`).
 
 Two parts:
 
-- the pure part (`schedule_for`, `theoretical_due_dates`, `plan_cycle`)
-  computes the cycle a vehicle is in from its first registration date, its
-  last recorded inspection, the deadline its registration certificate prints
-  (field X.1) and today, with no database;
+- the pure part (`schedule_for`, `grid_dates`, `plan_cycle`) computes the
+  cycle a vehicle is in from its first registration date, its inspection
+  history (one `InspectionEvent` per day), the deadline its registration
+  certificate prints (field X.1) and today, with no database;
 - the database part (`sync_vehicle`, `pause_vehicle`, `sync_all`) applies
   that plan under the vehicle lock the caller holds, writing only what
   differs, so every hook that calls it twice changes nothing the second time.
@@ -40,6 +40,7 @@ owner can edit the rule's interval like any other.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -87,17 +88,26 @@ SyncAction = Literal["scheduled", "paused", "skipped", "kept"]
 
 
 @dataclass(frozen=True)
+class InspectionEvent:
+    """One inspection day on record: when, and whether the test failed."""
+
+    on: date
+    failed: bool = False
+
+
+@dataclass(frozen=True)
 class CyclePlan:
     """The cycle the vehicle is in: what the reminder counts from and when it is due."""
 
-    #: What the next due date counts from: the last inspection, else the last
-    #: theoretical due date (or the first registration on the first cycle).
+    #: What the next due date counts from: the newest inspection day, else the
+    #: last grid date (or the first registration on the first cycle).
     anchor_date: date
     #: 'service' when counted from a recorded inspection, 'baseline' when
     #: computed from the first registration date alone.
     anchor_kind: AnchorKind
-    #: The rule's interval: months from the anchor to the due date.
-    interval_months: int
+    #: The rule's interval in months. The anchor plus the interval can fall
+    #: short of `due_date` or overshoot it; `offset_from` gives the difference.
+    interval_months: int | None
     due_date: date
     #: No inspection is due yet: the vehicle has never reached its first one.
     first_cycle: bool
@@ -106,6 +116,20 @@ class CyclePlan:
     #: Days before `due_date` from which the inspection may be done, or None
     #: (no lead window, or a re-test with its own window).
     lead_days: int | None
+    #: The rule's interval in days, for a re-test window the law counts in days.
+    interval_days: int | None = None
+
+    def offset_from(self, anchor_date: date) -> int:
+        """The days to add to `anchor_date` plus the interval to land on
+        `due_date`: an NL test on 2026-05-20 carried over to 2027-06-15 is
+        12 months and 26 days."""
+        counted = add_interval(anchor_date, self.interval_months, self.interval_days)
+        return (self.due_date - counted).days
+
+    @property
+    def due_offset_days(self) -> int:
+        """`offset_from` the plan's own anchor."""
+        return self.offset_from(self.anchor_date)
 
 
 def schedule_for(
@@ -176,6 +200,26 @@ def theoretical_due_dates(
     Luxembourg, 2020-01-15, until 2026-10-07: [2024-01-15, 2026-01-15,
     2027-01-15] (4 years, then 2 until age 5, then yearly).
     """
+    return _walk(schedule, first_registration, lambda due: due > until, anniversaries=False)
+
+
+def _first_due(schedule: InspectionSchedule, first_registration: date) -> date:
+    """The first grid date: `first_after_years` after the first registration."""
+    first = schedule.steps[0].first_after_years
+    assert first is not None
+    return first_registration + relativedelta(years=first)
+
+
+def _walk(
+    schedule: InspectionSchedule,
+    first_registration: date,
+    done: Callable[[date], bool],
+    *,
+    anniversaries: bool,
+) -> list[date]:
+    """The cadence from the first registration, up to and including the first
+    date `done` says yes to. Chained (each date from the one before) or
+    counted from the registration (`anniversaries`)."""
     first = schedule.steps[0].first_after_years
     assert first is not None
     # Count the age along the walk instead of reading it off the date: a
@@ -183,12 +227,15 @@ def theoretical_due_dates(
     # A test recorded on that day reads a year younger, but that's only ever
     # a multiple of 4 and no shipped `until_age_years` is one.
     age = first
-    due = first_registration + relativedelta(years=first)
+    due = _first_due(schedule, first_registration)
     dates = [due]
-    while due <= until and len(dates) < _MAX_CYCLES:
+    while not done(due) and len(dates) < _MAX_CYCLES:
         step = every_years_at(schedule, age)
         age += step
-        due = due + relativedelta(years=step)
+        if anniversaries:
+            due = first_registration + relativedelta(years=age)
+        else:
+            due = due + relativedelta(years=step)
         dates.append(due)
     return dates
 
@@ -234,6 +281,49 @@ def lead_days_for(rules: InspectionRules, due: date) -> int | None:
     return (due - start).days if start is not None else None
 
 
+def _opens_after(rules: InspectionRules, due: date, until: date) -> bool:
+    """Whether the test for `due` can't be done yet on `until`: its window
+    opens after it, or with no window the date itself is after it."""
+    start = window_start(rules, due)
+    return (start if start is not None else due) > until
+
+
+def anniversary_dates(
+    schedule: InspectionSchedule, first_registration: date, until: date, rules: InspectionRules
+) -> list[date]:
+    """The due dates counted from the first registration's day and month (PT),
+    up to and including the first one whose window opens after `until`.
+
+    A 29 February car keeps the 29th in leap years: 2020-02-29, 2022-02-28,
+    2024-02-29. The chained walk would drift to 2024-02-28.
+    """
+    return _walk(
+        schedule,
+        first_registration,
+        lambda due: _opens_after(rules, due, until),
+        anniversaries=True,
+    )
+
+
+def grid_dates(
+    rules: InspectionRules, schedule: InspectionSchedule, first_registration: date, until: date
+) -> list[date]:
+    """The registration grid: anniversaries where the law keeps them, else the
+    chained cadence (validity counts from the issue day in NL, ES and LU).
+
+    Either way it walks up to and including the first date whose window opens
+    after `until`, so a test inside a window still finds the date after it.
+    The grid is the baseline's, and Portugal's for every test; it never stands
+    in for an expiry the app doesn't know (F-2).
+    """
+    return _walk(
+        schedule,
+        first_registration,
+        lambda due: _opens_after(rules, due, until),
+        anniversaries=rules.cycle_start == "anniversary",
+    )
+
+
 def _months_between(start: date, end: date) -> int:
     """Whole calendar months from `start` to `end`, as `add_interval` counts
     them: 2024-02-29 to 2027-02-28 is 36, because 2024-02-29 plus 36 months
@@ -245,60 +335,184 @@ def _months_between(start: date, end: date) -> int:
     return max(months, 1)
 
 
+def earliest_due(
+    rules: InspectionRules, schedule: InspectionSchedule, first_registration: date, on: date
+) -> tuple[date, int]:
+    """The earliest expiry the law gives a pass on `on` that answered nothing
+    the app knows, and the months that count it from `on`.
+
+    That's the test date plus the cycle at its age: carrying over to any
+    expiry after it only lands later. With `age_on: cycle_start` (ES) the
+    cycle is read at the expiry, so a birthday inside the window where the
+    cycle drops comes out earlier: ES, registered 2016-06-01, a pass on
+    2026-05-15 gives (2027-06-01, 12), not 2028-05-15.
+    """
+    age = age_in_years(first_registration, on)
+    months = every_years_at(schedule, age) * 12
+    due = add_interval(on, months, None)
+    if rules.age_on == "cycle_start":
+        end = window_end(rules, on)
+        assert end is not None  # cycle_start comes with carry_over, which has a window
+        # The next birthday is always after `on`; it counts if the window reaches it.
+        birthday = first_registration + relativedelta(years=age + 1)
+        if birthday <= end:
+            cut_months = every_years_at(schedule, age + 1) * 12
+            cut = add_interval(birthday, cut_months, None)
+            if cut < due:
+                return cut, cut_months
+    return due, months
+
+
+def known_expiry(
+    rules: InspectionRules,
+    schedule: InspectionSchedule,
+    first_registration: date,
+    on: date,
+    deadline: date | None,
+) -> date | None:
+    """The expiry the first logged test, on `on`, answered, when the app
+    knows it; None when it doesn't.
+
+    1. The X.1 `deadline`, when it's before the earliest date this test could
+       give and less than a cycle behind the test. That's the certificate this
+       test renewed, early or late. One on or after that earliest date may be
+       this test's own result, and one a cycle old is a cycle the owner is
+       assumed to have passed.
+    2. The first grid date, when the first test carries over to it (NL, L1
+       15(2)) and the test came before it.
+    3. Otherwise nothing. The registration grid isn't a known expiry: a car
+       whose real dates drifted off it would inherit the drift late (F-2).
+    """
+    if deadline is not None:
+        earliest, _months = earliest_due(rules, schedule, first_registration, on)
+        cycle = every_years_at(schedule, age_in_years(first_registration, deadline)) * 12
+        if deadline < earliest and on < add_interval(deadline, cycle, None):
+            return deadline
+    if rules.first_test_carries_over:
+        first_date = _first_due(schedule, first_registration)
+        if on < first_date:
+            return first_date
+    return None
+
+
+def _next_anniversary(
+    rules: InspectionRules, schedule: InspectionSchedule, first_registration: date, on: date
+) -> tuple[date, int]:
+    """Portugal: a pass on `on` is due again on the first anniversary whose
+    window hasn't opened yet, early or late, and the months from the one
+    before it (or from the registration)."""
+    grid = grid_dates(rules, schedule, first_registration, on)
+    before = grid[-2] if len(grid) > 1 else first_registration
+    return grid[-1], _months_between(before, grid[-1])
+
+
+def _carry_over(
+    rules: InspectionRules,
+    schedule: InspectionSchedule,
+    first_registration: date,
+    on: date,
+    expiry: date,
+) -> tuple[date, int]:
+    """The expiry a pass on `on` sets when the one before it is known, and its
+    months: carried over from `expiry` inside its window, else counted from
+    the test (late, early before the window, or a test-date country)."""
+    if rules.cycle_start == "carry_over":
+        start = window_start(rules, expiry)
+        assert start is not None  # carry_over needs a lead window
+        if start <= on < expiry:
+            aged = expiry if rules.age_on == "cycle_start" else on
+            months = every_years_at(schedule, age_in_years(first_registration, aged)) * 12
+            return add_interval(expiry, months, None), months
+    months = every_years_at(schedule, age_in_years(first_registration, on)) * 12
+    return add_interval(on, months, None), months
+
+
+def _fold(
+    rules: InspectionRules,
+    schedule: InspectionSchedule,
+    first_registration: date,
+    history: Sequence[InspectionEvent],
+    deadline: date | None,
+) -> tuple[date, int]:
+    """The expiry the history ends on, and the months its newest day counts.
+
+    The first day reads what it answered from `known_expiry`; when that's
+    nothing it counts from itself (`earliest_due`), so it's never later than
+    the law. Every later pass knows the expiry before it. A failed day reads
+    as a pass for now.
+    """
+    expiry = known_expiry(rules, schedule, first_registration, history[0].on, deadline)
+    months = 0
+    for event in history:
+        if rules.cycle_start == "anniversary":
+            expiry, months = _next_anniversary(rules, schedule, first_registration, event.on)
+        elif expiry is not None:
+            expiry, months = _carry_over(rules, schedule, first_registration, event.on, expiry)
+        else:
+            expiry, months = earliest_due(rules, schedule, first_registration, event.on)
+    assert expiry is not None  # history is never empty here
+    return expiry, months
+
+
 def plan_cycle(
     profile: CountryProfile,
     schedule: InspectionSchedule,
     first_registration: date,
     today: date,
     *,
-    last_inspection: date | None = None,
-    last_failed: bool = False,
+    history: Sequence[InspectionEvent] = (),
     deadline: date | None = None,
 ) -> CyclePlan:
     """The cycle the vehicle is in.
 
-    1. The last inspection failed and the profile has a retest window: the
-       re-test is due that many months after it, with no lead window.
-    2. An inspection is on record: the next one is due the cycle length (at
-       the vehicle's age at that inspection) after it. We count from the test
-       date, but NL, ES and LU carry an early test over to the old due date
-       and PT keeps fixed anniversaries, so there the reminder can come early,
-       and each early test pulls it a bit further forward.
-    3. Nothing on record: the theoretical cadence from the first registration.
-       The reminder counts from the last theoretical due date (the owner is
-       assumed to have passed it) and is due on the next one; before the first
-       one it counts from the first registration itself.
+    `history` is one event per inspection day on record, oldest first. The
+    newest day anchors the plan.
+
+    1. The newest day failed and the profile has a retest window in months:
+       the re-test is due that many months after it, with no lead window.
+       A failure with no window reads as a pass.
+    2. Something on record: the passed days fold, oldest first (`_fold`), and
+       the plan is due on the expiry they end on. Where the law carries an
+       early test over (NL, ES, LU) or keeps the anniversary (PT), that's not
+       the anchor plus the interval, and `due_offset_days` is the difference.
+    3. Nothing on record: the registration grid (`grid_dates`). The reminder
+       counts from the last grid date (the owner is assumed to have passed
+       it) and is due on the next one; before the first one it counts from
+       the first registration itself.
     4. Nothing on record but a `deadline` (field X.1 of the registration
        certificate, the date the next test is due by) inside the current
-       theoretical cycle, after its anchor and before the next date: the
-       reminder is due on the deadline, past or not, and counts from one cycle
-       before it. A later deadline changes nothing. So does one on or before
-       the anchor: X.1 is printed when the certificate is issued and isn't
-       reprinted after each test, so an old one is a cycle the owner is
-       assumed to have passed, like the anchor itself. A recorded inspection
-       outranks it (case 2): the sticker may predate the test. Counted back and forth by whole months, a deadline on 29
-       February comes out a day early, never late.
+       grid cycle, after its anchor and before the next date: the reminder is
+       due on the deadline, past or not, and counts from one cycle before it.
+       A later deadline changes nothing. So does one on or before the anchor:
+       X.1 is printed when the certificate is issued and isn't reprinted after
+       each test, so an old one is a cycle the owner is assumed to have
+       passed, like the anchor itself. With a test on record, X.1 only tells
+       the first one what it answered (`known_expiry`). Counted back and forth
+       by whole months, a deadline on 29 February comes out a day early,
+       never late.
+
+    Every plan's `lead_days` counts back from its own `due_date`.
     """
     rules = profile.inspection
     assert rules is not None
 
-    if last_inspection is not None:
-        if last_failed and rules.retest_window_months:
+    if history:
+        newest = history[-1]
+        if newest.failed and rules.retest_window_months:
             months = rules.retest_window_months
             # A six-month lead before a two-month re-test is just noise.
             return CyclePlan(
-                anchor_date=last_inspection,
+                anchor_date=newest.on,
                 anchor_kind="service",
                 interval_months=months,
-                due_date=add_interval(last_inspection, months, None),
+                due_date=add_interval(newest.on, months, None),
                 first_cycle=False,
                 retest=True,
                 lead_days=None,
             )
-        months = every_years_at(schedule, age_in_years(first_registration, last_inspection)) * 12
-        due = add_interval(last_inspection, months, None)
+        due, months = _fold(rules, schedule, first_registration, history, deadline)
         return CyclePlan(
-            anchor_date=last_inspection,
+            anchor_date=newest.on,
             anchor_kind="service",
             interval_months=months,
             due_date=due,
@@ -307,7 +521,7 @@ def plan_cycle(
             lead_days=lead_days_for(rules, due),
         )
 
-    dues = theoretical_due_dates(schedule, first_registration, today)
+    dues = grid_dates(rules, schedule, first_registration, today)
     past = [d for d in dues if d <= today]
     due = next(d for d in dues if d > today)
     anchor = past[-1] if past else first_registration
@@ -471,13 +685,15 @@ async def sync_vehicle(
         return SyncResult("kept", rule_id=rule.id, reason="inactive")
 
     last = await _newest_inspection(db, vin, rule)
+    # Only the newest day goes in for now, so there's no chain of passes to
+    # carry over yet.
+    history = [InspectionEvent(last.date, await _failed(db, last))] if last is not None else ()
     plan = plan_cycle(
         profile,
         schedule,
         vehicle.first_registration_date,
         today,
-        last_inspection=last.date if last is not None else None,
-        last_failed=await _failed(db, last),
+        history=history,
         deadline=vehicle.inspection_due_date,
     )
 
@@ -486,7 +702,9 @@ async def sync_vehicle(
         vin,
         maintenance_type=INSPECTION_TYPE,
         title=profile.inspection.name,
-        intervals=RecurrenceSpec(interval_months=plan.interval_months),
+        intervals=RecurrenceSpec(
+            interval_months=plan.interval_months, interval_days=plan.interval_days
+        ),
         source=INSPECTION_SOURCE,
     )
     rule = resolution.rule

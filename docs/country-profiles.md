@@ -74,15 +74,35 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 - the next due date is the previous one plus `every_years` of the first step
   whose `until_age_years` is null or above the vehicle's age at the previous
   due date;
-- after a recorded test, the cycle's length comes from the vehicle's age on
-  the test date, and the next test is due that long after it.
+- after a recorded test, `cycle_start` says where the next cycle starts:
+  - `test_date` (the default): on the test date, with the cycle for the
+    vehicle's age that day;
+  - `carry_over` (NL, ES, LU): a test inside the lead window before the
+    expiry it answers counts on from that expiry; a late test, or one before
+    the window, counts from its own date;
+  - `anniversary` (PT): on the next anniversary of the first registration
+    whose window hasn't opened yet, early test or late. A 29 February car
+    keeps the 29th in leap years;
+- `age_on: cycle_start` (only with `carry_over`) reads the age that picks the
+  cycle at the expiry the test carries over to, not on the test date;
+- `first_test_carries_over` (only with `carry_over`) carries a first test done
+  in the window before the first due date over to that date (NL);
+- carrying over needs the expiry the test answered. The app knows it from the
+  test logged before, from X.1 when that's before the earliest date the test
+  could give and less than a cycle behind it, or from the first due date with
+  `first_test_carries_over`;
+- with none of those, the first logged test counts from its own date, so it's
+  never later than the law. In Spain a birthday inside the window where the
+  cycle drops can make it earlier.
 
 Write `until_age_years` as the age on the day of the test. The Netherlands'
 "fewer than seven years at the test" is `7`. A law that switches at the test
 on the Nth anniversary, which may be done a little early, is `N-1`:
 Luxembourg's second test is `5`, and Portugal's yearly tests from the eighth
-anniversary are `7`. Don't do that on a guess: Spain stays `10`
-because its decree doesn't say which day counts.
+anniversary are `7`. Don't do that on a guess. Spain's decree doesn't say
+which day counts, so it stays `10` and reads the age at the expiry instead
+(`age_on: cycle_start`): an ITV in the 30 days before the 10th birthday
+carries over to it and goes yearly, as owners are told.
 
 Examples:
 
@@ -93,10 +113,10 @@ Examples:
 | Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
-A recorded test starts the next cycle on the test date. Where the law carries
-an early test over to the old due date (NL, ES, LU) or keeps fixed
-anniversaries (PT), the reminder can come early, and each early test pulls it
-a bit further forward.
+Every logged test after the first knows the expiry before it, so from there
+the reminder keeps the law's dates. The first one can come early when nothing
+says what it answered: by up to the lead window, if the real expiry sat in
+the window ahead of it.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

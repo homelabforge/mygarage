@@ -10,6 +10,7 @@
     "name": "Inspeção periódica",
     "lead_window_months": 3,
     "retest_window_months": 1,
+    "cycle_start": "anniversary",
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Electric", "Hybrid", "RV"],

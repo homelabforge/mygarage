@@ -103,6 +103,7 @@ def test_pt_profile_facts():
     assert pt.inspection.name == "Inspeção periódica"
     assert pt.inspection.lead_window_months == 3
     assert pt.inspection.retest_window_months == 1
+    assert pt.inspection.cycle_start == "anniversary"
     cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
     assert cars.steps[1].until_age_years == 7
@@ -143,6 +144,8 @@ def test_nl_schedules_are_fuel_dependent():
     assert petrol.steps[1].until_age_years == 7
     assert [s.until_age_years for s in petrol.steps[1:]] == [7, 30, None]
     assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
+    # L1 15(2): a first APK in the two months before the duty starts runs from it.
+    assert nl.inspection.first_test_carries_over is True
 
 
 def test_profile_id_resolution():

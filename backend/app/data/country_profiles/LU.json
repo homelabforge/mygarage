@@ -10,6 +10,7 @@
     "name": "Contrôle technique (SNCT)",
     "lead_window_days": 56,
     "retest_window_months": null,
+    "cycle_start": "carry_over",
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
