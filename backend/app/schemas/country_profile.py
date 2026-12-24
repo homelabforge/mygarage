@@ -145,8 +145,10 @@ class InspectionRules(_Strict):
     def sane_windows(self) -> InspectionRules:
         if not 0 <= self.lead_window_months <= 12:
             raise ValueError("lead_window_months must be between 0 and 12")
-        if self.retest_window_months is not None and not 1 <= self.retest_window_months <= 12:
-            raise ValueError("retest_window_months must be between 1 and 12")
+        # The reminder hint reads 3 months or less as a re-test window, so keep it there.
+        # Longer windows go in retest_window_days.
+        if self.retest_window_months is not None and not 1 <= self.retest_window_months <= 3:
+            raise ValueError("retest_window_months must be between 1 and 3")
         for name, days in (
             ("lead_window_days", self.lead_window_days),
             ("retest_window_days", self.retest_window_days),

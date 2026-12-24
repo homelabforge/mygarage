@@ -314,6 +314,9 @@ _ANNIVERSARY = {"cycle_start": "anniversary", "lead_window_months": 3}
         pytest.param({"lead_window_days": 121}, "between 1 and 120", id="lead-days-121"),
         pytest.param({"retest_window_days": 0}, "between 1 and 120", id="retest-days-0"),
         pytest.param({"retest_window_days": 121}, "between 1 and 120", id="retest-days-121"),
+        pytest.param({"retest_window_months": 0}, "between 1 and 3", id="retest-months-0"),
+        # The reminder hint takes 3 months or less as a re-test window.
+        pytest.param({"retest_window_months": 4}, "between 1 and 3", id="retest-months-4"),
     ],
 )
 def test_schema_refuses_bad_inspection_windows(overrides: dict[str, object], match: str):
@@ -349,6 +352,8 @@ def _inspection_profile(overrides: Mapping[str, object]) -> CountryProfile:
         {"lead_window_days": 120},
         {"retest_window_days": 1},
         {"retest_window_days": 120},
+        {"retest_window_months": 1},
+        {"retest_window_months": 3},
         {"retest_window_days": 28, "retest_from": "first_failure"},
         {"cycle_start": "anniversary", "lead_window_months": 3, "retest_window_days": 30},
         {
