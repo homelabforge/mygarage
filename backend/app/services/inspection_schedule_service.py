@@ -491,8 +491,8 @@ def _fold(
     first_fail: date | None = None
     for event in history:
         if event.failed:
-            # The first failure after a pass opens a run. In Spain one past the
-            # deadline is a full ITV, so it opens a new run too (L13 11.4).
+            # The first failure after a pass opens a run. With first_failure one
+            # past the deadline opens a new run too (Spain's full ITV, L13 11.4).
             if first_fail is None or (
                 rules.retest_from == "first_failure" and event.on > _retest_due(rules, first_fail)
             ):

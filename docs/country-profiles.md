@@ -87,17 +87,18 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   cycle at the expiry the test carries over to, not on the test date;
 - `first_test_carries_over` (only with `carry_over`) carries a first test done
   in the window before the first due date over to that date (NL);
-- carrying over needs the expiry the test answered. The app knows it from the
-  test logged before, from X.1 when that's before the earliest date the test
-  could give and less than a cycle behind it, or from the first due date with
-  `first_test_carries_over`;
-- with none of those, the first logged test counts from its own date, so it's
-  never later than the law. In Spain a birthday inside the window where the
-  cycle drops can make it earlier;
+- carrying over needs the expiry the test answered. The app knows it from a
+  passed test logged before, from X.1 when that's before the earliest date the
+  test could give and less than a cycle behind it, or from the first due date
+  with `first_test_carries_over`. A failed test logged before says nothing
+  about it;
+- with none of those, a passed test counts from its own date, so it's never
+  later than the law. In Spain a birthday inside the window where the cycle
+  drops can make it earlier;
 - a failed test never moves the expiry. With a retest window the re-test is
   due that long after the newest failure, or with `retest_from:
   first_failure` after the first one since the last pass, until a failure
-  past that deadline starts over (ES). Without a window it stays due on the
+  past that deadline starts a new run. Without a window it stays due on the
   expiry, or the first failed day when nothing says what that was.
 
 Write `until_age_years` as the age on the day of the test. The Netherlands'
@@ -118,10 +119,10 @@ Examples:
 | Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
-Every logged test after the first knows the expiry before it, so from there
-the reminder keeps the law's dates. The first one can come early when nothing
-says what it answered: by up to the lead window, if the real expiry sat in
-the window ahead of it.
+Every test logged after a pass knows the expiry before it, so from there the
+reminder keeps the law's dates. The first logged pass can come early when
+nothing says what it answered: by up to the lead window, if the real expiry
+sat in the window ahead of it.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

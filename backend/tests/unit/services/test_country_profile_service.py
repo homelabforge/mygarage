@@ -161,6 +161,7 @@ def test_nl_schedules_are_fuel_dependent():
         ("IT", 1, None, "first_failure"),
         # D2, L7: four weeks from each failed control.
         ("LU", None, 28, "newest_failure"),
+        # L9: 30 days from each failed inspection.
         ("PT", None, 30, "newest_failure"),
     ],
 )

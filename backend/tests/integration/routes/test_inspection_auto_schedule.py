@@ -234,21 +234,30 @@ async def _assert_day_counted_retest(
     client: AsyncClient, headers: dict, country: str, days: int
 ) -> None:
     """A failed visit five days ago, on a car of nine: the re-test is due `days`
-    after it. F-8: the day interval has to make it through the sync's
-    RecurrenceSpec, or the sync fails and the reminder keeps the old cycle."""
+    after it, then a pass two days ago puts the rule back on the yearly cycle.
+    F-8: the day interval has to make it through the sync's RecurrenceSpec, or
+    the sync fails and the reminder keeps the old cycle."""
     first = _today() - relativedelta(years=9)
     vin = await _vehicle(client, headers, country=country, first_registration=first)
 
     failed_on = _today() - relativedelta(days=5)
     await _inspection_visit(client, headers, vin, on=failed_on, result="failed")
     [mine] = await _pending(client, headers, vin)
-    # A re-test has no offset, so Task 7's pair keeps this same date.
+    # Counted from its own failure, so it's due exactly the window after it.
     assert mine["due_date"] == (failed_on + timedelta(days=days)).isoformat()
     assert mine["anchor_kind"] == "service"
     assert mine["anchor_date"] == failed_on.isoformat()
     assert mine["rule"]["interval_months"] is None
     assert mine["rule"]["interval_days"] == days
     assert mine["rule"]["lead_days"] is None
+
+    # The pass has to clear the days, or every cycle after it stays a re-test.
+    passed_on = _today() - relativedelta(days=2)
+    await _inspection_visit(client, headers, vin, on=passed_on)
+    [mine] = await _pending(client, headers, vin)
+    assert mine["anchor_date"] == passed_on.isoformat()
+    assert mine["rule"]["interval_days"] is None
+    assert mine["rule"]["interval_months"] == 12
 
 
 class TestScheduling:

@@ -418,10 +418,6 @@ class TestSeeds:
         )
 
 
-def _passed(*days: date) -> list[InspectionEvent]:
-    return [InspectionEvent(day) for day in days]
-
-
 def _p(day: date) -> InspectionEvent:
     """A passed day."""
     return InspectionEvent(day)
@@ -464,28 +460,6 @@ def _assert_plan(
     assert plan.anchor_date == anchor
     assert plan.anchor_kind == "service"
     assert plan.first_cycle is False
-
-
-def _pass_plan(
-    country: str,
-    first: date,
-    *days: date,
-    fuel: str | None = None,
-    deadline: date | None = None,
-) -> CyclePlan:
-    profile, schedule = _schedule(country, "Car", fuel)
-    return plan_cycle(profile, schedule, first, TODAY, history=_passed(*days), deadline=deadline)
-
-
-def _assert_counts(plan: CyclePlan, *, anchor: date, due: date, months: int, offset: int) -> None:
-    """What every passed-history plan has to say: the date, how it's counted,
-    and that it anchors on the newest day."""
-    assert plan.due_date == due
-    assert plan.interval_months == months
-    assert plan.due_offset_days == offset
-    assert plan.anchor_date == anchor
-    assert plan.anchor_kind == "service"
-    assert plan.retest is False
 
 
 @pytest.mark.unit
@@ -540,13 +514,21 @@ class TestPlanCycle:
         assert later.anchor_kind == "baseline"
 
     def test_a_recorded_inspection_starts_the_next_cycle_from_the_test_date(self):
-        plan = _pass_plan("FR", date(2015, 5, 1), date(2026, 2, 10))
-        _assert_counts(plan, anchor=date(2026, 2, 10), due=date(2028, 2, 10), months=24, offset=0)
+        plan = _history_plan("FR", date(2015, 5, 1), _p(date(2026, 2, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 10),
+            due=date(2028, 2, 10),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=184,
+        )
 
     def test_the_lead_counts_back_from_the_due_date(self):
         # Six months before 2028-05-10 holds 29 February: 182 days. Counted
         # back from the test day it'd be 181, from today 183.
-        plan = _pass_plan("FR", date(2015, 5, 1), date(2026, 5, 10))
+        plan = _history_plan("FR", date(2015, 5, 1), _p(date(2026, 5, 10)))
         assert plan.due_date == date(2028, 5, 10)
         assert plan.lead_days == 182
 
@@ -595,7 +577,9 @@ class TestPlanCycle:
     def test_a_recorded_inspection_outranks_the_x1_deadline(self):
         """A test on record is better evidence than a printed sticker, which
         may predate it."""
-        plan = _pass_plan("FR", date(2015, 5, 1), date(2026, 1, 20), deadline=date(2026, 2, 10))
+        plan = _history_plan(
+            "FR", date(2015, 5, 1), _p(date(2026, 1, 20)), deadline=date(2026, 2, 10)
+        )
         assert plan.anchor_kind == "service"
         assert plan.due_date == date(2028, 1, 20)
 
@@ -712,194 +696,476 @@ class TestTheFold:
     def test_netherlands_an_early_test_before_eight_is_yearly(self):
         # The #339 example: due 2026-05-01, done a month early at 7. Nothing
         # on record says that was the expiry, so it counts from the test.
-        plan = _pass_plan("NL", NL_CAR, date(2026, 4, 1), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 4, 1), due=date(2027, 4, 1), months=12, offset=0)
+        plan = _history_plan("NL", NL_CAR, _p(date(2026, 4, 1)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 1),
+            due=date(2027, 4, 1),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=59,
+        )
 
     def test_a_first_logged_test_without_a_known_expiry_never_comes_late(self):
         # F-2: seeding from the grid gave 2027-05-01, 52 days late when the
         # real expiry was 2026-03-10.
-        plan = _pass_plan("NL", NL_CAR, date(2026, 3, 5), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 3, 5), due=date(2027, 3, 5), months=12, offset=0)
+        plan = _history_plan("NL", NL_CAR, _p(date(2026, 3, 5)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2026, 3, 5),
+            due=date(2027, 3, 5),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=59,
+        )
 
     def test_netherlands_the_window_opens_two_calendar_months_before(self):
-        inside = _pass_plan("NL", NL_CAR, date(2024, 5, 1), date(2026, 3, 1), fuel="gasoline")
-        _assert_counts(inside, anchor=date(2026, 3, 1), due=date(2027, 5, 1), months=12, offset=61)
+        inside = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 5, 1)), _p(date(2026, 3, 1)), fuel="gasoline"
+        )
         # The lead counts back from the due date: 2027-05-01's window opens
         # 2027-03-01. From the test day plus 12 months it'd be 59.
-        assert inside.lead_days == 61
-        before = _pass_plan("NL", NL_CAR, date(2024, 5, 1), date(2026, 2, 28), fuel="gasoline")
-        _assert_counts(before, anchor=date(2026, 2, 28), due=date(2027, 2, 28), months=12, offset=0)
+        _assert_plan(
+            inside,
+            anchor=date(2026, 3, 1),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=61,
+            retest=False,
+            lead=61,
+        )
+        before = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 5, 1)), _p(date(2026, 2, 28)), fuel="gasoline"
+        )
+        _assert_plan(
+            before,
+            anchor=date(2026, 2, 28),
+            due=date(2027, 2, 28),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=62,
+        )
 
     def test_netherlands_two_years_stop_at_seven_on_the_test_date(self):
-        plan = _pass_plan("NL", NL_CAR, date(2026, 2, 15), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 2, 15), due=date(2027, 2, 15), months=12, offset=0)
+        plan = _history_plan("NL", NL_CAR, _p(date(2026, 2, 15)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 15),
+            due=date(2027, 2, 15),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=62,
+        )
 
     def test_a_late_test_counts_its_own_age(self):
-        plan = _pass_plan("NL", NL_CAR, date(2024, 6, 15), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2024, 6, 15), due=date(2026, 6, 15), months=24, offset=0)
+        plan = _history_plan("NL", NL_CAR, _p(date(2024, 6, 15)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2024, 6, 15),
+            due=date(2026, 6, 15),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=61,
+        )
 
     def test_a_first_logged_late_pass_counts_from_itself(self):
-        plan = _pass_plan("NL", NL_CAR, date(2026, 6, 10), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 6, 10), due=date(2027, 6, 10), months=12, offset=0)
+        plan = _history_plan("NL", NL_CAR, _p(date(2026, 6, 10)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2026, 6, 10),
+            due=date(2027, 6, 10),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=61,
+        )
 
     def test_netherlands_a_chain_carries_over_from_the_last_expiry(self):
         # The late 2024 test set 2026-06-15; 2026-05-20 is inside its window.
-        plan = _pass_plan("NL", NL_CAR, date(2024, 6, 15), date(2026, 5, 20), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 5, 20), due=date(2027, 6, 15), months=12, offset=26)
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 6, 15)), _p(date(2026, 5, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 20),
+            due=date(2027, 6, 15),
+            months=12,
+            offset=26,
+            retest=False,
+            lead=61,
+        )
 
     def test_netherlands_an_on_time_chain_stays_on_the_grid(self):
-        plan = _pass_plan("NL", NL_CAR, date(2024, 5, 1), date(2026, 4, 1), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2026, 4, 1), due=date(2027, 5, 1), months=12, offset=30)
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 5, 1)), _p(date(2026, 4, 1)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 1),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=30,
+            retest=False,
+            lead=61,
+        )
 
     def test_netherlands_an_early_first_apk_carries_over_to_the_first_date(self):
         # L1 15(2): G1 2022-05-01's window opens 2022-03-01.
-        inside = _pass_plan("NL", NL_CAR, date(2022, 3, 15), fuel="gasoline")
-        _assert_counts(inside, anchor=date(2022, 3, 15), due=date(2024, 5, 1), months=24, offset=47)
-        before = _pass_plan("NL", NL_CAR, date(2022, 2, 28), fuel="gasoline")
-        _assert_counts(before, anchor=date(2022, 2, 28), due=date(2024, 2, 28), months=24, offset=0)
+        inside = _history_plan("NL", NL_CAR, _p(date(2022, 3, 15)), fuel="gasoline")
+        _assert_plan(
+            inside,
+            anchor=date(2022, 3, 15),
+            due=date(2024, 5, 1),
+            months=24,
+            offset=47,
+            retest=False,
+            lead=61,
+        )
+        before = _history_plan("NL", NL_CAR, _p(date(2022, 2, 28)), fuel="gasoline")
+        _assert_plan(
+            before,
+            anchor=date(2022, 2, 28),
+            due=date(2024, 2, 28),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=62,
+        )
 
     def test_netherlands_the_first_apk_carry_over_holds_through_the_chain(self):
         # 2022-03-15 carried over to 2024-05-01, and 2024-03-20 sits in that
         # window. Without the first carry-over it'd read as late: 2026-03-20.
-        plan = _pass_plan("NL", NL_CAR, date(2022, 3, 15), date(2024, 3, 20), fuel="gasoline")
-        _assert_counts(plan, anchor=date(2024, 3, 20), due=date(2026, 5, 1), months=24, offset=42)
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2022, 3, 15)), _p(date(2024, 3, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2024, 3, 20),
+            due=date(2026, 5, 1),
+            months=24,
+            offset=42,
+            retest=False,
+            lead=61,
+        )
 
     def test_netherlands_reads_the_age_on_the_test_day_when_it_carries_over(self):
         # L2 16(3) counts 30 on the day of issue: still 29 on 2026-05-01, so
         # yearly from the 2026-06-01 expiry, not two years.
-        plan = _pass_plan(
-            "NL", date(1996, 6, 1), date(2025, 6, 1), date(2026, 5, 1), fuel="gasoline"
+        plan = _history_plan(
+            "NL", date(1996, 6, 1), _p(date(2025, 6, 1)), _p(date(2026, 5, 1)), fuel="gasoline"
         )
-        _assert_counts(plan, anchor=date(2026, 5, 1), due=date(2027, 6, 1), months=12, offset=31)
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 1),
+            due=date(2027, 6, 1),
+            months=12,
+            offset=31,
+            retest=False,
+            lead=61,
+        )
 
     @pytest.mark.parametrize("fuel", ["gasoline", "diesel"])
     def test_netherlands_two_years_again_from_thirty(self, fuel):
-        day_before = _pass_plan("NL", date(1996, 6, 1), date(2026, 5, 31), fuel=fuel)
-        _assert_counts(
+        day_before = _history_plan("NL", date(1996, 6, 1), _p(date(2026, 5, 31)), fuel=fuel)
+        _assert_plan(
             day_before,
             anchor=date(2026, 5, 31),
             due=date(2027, 5, 31),
             months=12,
             offset=0,
+            retest=False,
+            lead=61,
         )
-        birthday = _pass_plan("NL", date(1996, 6, 1), date(2026, 6, 1), fuel=fuel)
-        _assert_counts(birthday, anchor=date(2026, 6, 1), due=date(2028, 6, 1), months=24, offset=0)
+        birthday = _history_plan("NL", date(1996, 6, 1), _p(date(2026, 6, 1)), fuel=fuel)
+        _assert_plan(
+            birthday,
+            anchor=date(2026, 6, 1),
+            due=date(2028, 6, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=61,
+        )
 
     def test_an_x1_date_is_the_old_due_date_for_the_first_logged_test(self):
-        plan = _pass_plan(
-            "NL", NL_CAR, date(2026, 3, 5), fuel="gasoline", deadline=date(2026, 4, 10)
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2026, 3, 5)), fuel="gasoline", deadline=date(2026, 4, 10)
         )
-        _assert_counts(plan, anchor=date(2026, 3, 5), due=date(2027, 4, 10), months=12, offset=36)
+        _assert_plan(
+            plan,
+            anchor=date(2026, 3, 5),
+            due=date(2027, 4, 10),
+            months=12,
+            offset=36,
+            retest=False,
+            lead=59,
+        )
 
     def test_spain_an_x1_on_the_tests_own_result_is_not_a_prior_expiry(self):
         # Read as a prior expiry it would give 2028-05-15, a year late.
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2026, 5, 15), deadline=date(2027, 6, 1))
-        _assert_counts(plan, anchor=date(2026, 5, 15), due=date(2027, 6, 1), months=12, offset=17)
+        plan = _history_plan(
+            "ES", date(2016, 6, 1), _p(date(2026, 5, 15)), deadline=date(2027, 6, 1)
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 15),
+            due=date(2027, 6, 1),
+            months=12,
+            offset=17,
+            retest=False,
+            lead=30,
+        )
 
     def test_spain_an_early_ten_year_itv_goes_yearly(self):
         # D1: the 10th birthday 2026-06-01 is the expiry these tests answer,
         # and the age is read there.
         first = date(2016, 6, 1)
-        alone = _pass_plan("ES", first, date(2026, 5, 15))
-        _assert_counts(alone, anchor=date(2026, 5, 15), due=date(2027, 6, 1), months=12, offset=17)
+        alone = _history_plan("ES", first, _p(date(2026, 5, 15)))
+        _assert_plan(
+            alone,
+            anchor=date(2026, 5, 15),
+            due=date(2027, 6, 1),
+            months=12,
+            offset=17,
+            retest=False,
+            lead=30,
+        )
         # The first day of the 30: window_end reaches the birthday exactly.
-        edge = _pass_plan("ES", first, date(2026, 5, 2))
-        _assert_counts(edge, anchor=date(2026, 5, 2), due=date(2027, 6, 1), months=12, offset=30)
-        chained = _pass_plan("ES", first, date(2024, 6, 1), date(2026, 5, 15))
-        _assert_counts(
+        edge = _history_plan("ES", first, _p(date(2026, 5, 2)))
+        _assert_plan(
+            edge,
+            anchor=date(2026, 5, 2),
+            due=date(2027, 6, 1),
+            months=12,
+            offset=30,
+            retest=False,
+            lead=30,
+        )
+        chained = _history_plan("ES", first, _p(date(2024, 6, 1)), _p(date(2026, 5, 15)))
+        _assert_plan(
             chained,
             anchor=date(2026, 5, 15),
             due=date(2027, 6, 1),
             months=12,
             offset=17,
+            retest=False,
+            lead=30,
         )
 
     def test_spain_the_day_before_the_window_counts_from_the_test(self):
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2026, 5, 1))
-        _assert_counts(plan, anchor=date(2026, 5, 1), due=date(2028, 5, 1), months=24, offset=0)
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2026, 5, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 1),
+            due=date(2028, 5, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
 
     def test_spain_a_test_at_nine_stays_two_yearly(self):
         # Months before the 30 days ahead of the 10th birthday: biennial.
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2025, 8, 10))
-        _assert_counts(plan, anchor=date(2025, 8, 10), due=date(2027, 8, 10), months=24, offset=0)
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2025, 8, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2025, 8, 10),
+            due=date(2027, 8, 10),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
 
     def test_spain_an_early_eight_year_itv_carries_over(self):
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2022, 6, 1), date(2024, 5, 20))
-        _assert_counts(plan, anchor=date(2024, 5, 20), due=date(2026, 6, 1), months=24, offset=12)
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2022, 6, 1)), _p(date(2024, 5, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2024, 5, 20),
+            due=date(2026, 6, 1),
+            months=24,
+            offset=12,
+            retest=False,
+            lead=30,
+        )
 
     def test_spain_an_early_itv_without_a_known_expiry_counts_from_itself(self):
         # The 8th birthday is in its window, but the cadence doesn't drop there.
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2024, 5, 20))
-        _assert_counts(plan, anchor=date(2024, 5, 20), due=date(2026, 5, 20), months=24, offset=0)
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2024, 5, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2024, 5, 20),
+            due=date(2026, 5, 20),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
 
     def test_spain_an_early_first_itv_counts_from_itself(self):
         # D8a. Carried over like the Dutch first APK (D8b) it'd be 2022-06-01.
-        plan = _pass_plan("ES", date(2016, 6, 1), date(2020, 5, 15))
-        _assert_counts(plan, anchor=date(2020, 5, 15), due=date(2022, 5, 15), months=24, offset=0)
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2020, 5, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2020, 5, 15),
+            due=date(2022, 5, 15),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
 
     def test_luxembourg_an_early_second_test_is_yearly(self):
-        plan = _pass_plan("LU", date(2018, 5, 1), date(2024, 3, 15))
-        _assert_counts(plan, anchor=date(2024, 3, 15), due=date(2025, 3, 15), months=12, offset=0)
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2024, 3, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2024, 3, 15),
+            due=date(2025, 3, 15),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
 
     def test_luxembourg_the_window_is_eight_weeks(self):
         first = date(2018, 5, 1)
-        inside = _pass_plan("LU", first, date(2022, 5, 1), date(2024, 3, 6))
-        _assert_counts(inside, anchor=date(2024, 3, 6), due=date(2025, 5, 1), months=12, offset=56)
-        before = _pass_plan("LU", first, date(2022, 5, 1), date(2024, 3, 5))
-        _assert_counts(before, anchor=date(2024, 3, 5), due=date(2025, 3, 5), months=12, offset=0)
+        inside = _history_plan("LU", first, _p(date(2022, 5, 1)), _p(date(2024, 3, 6)))
+        _assert_plan(
+            inside,
+            anchor=date(2024, 3, 6),
+            due=date(2025, 5, 1),
+            months=12,
+            offset=56,
+            retest=False,
+            lead=56,
+        )
+        before = _history_plan("LU", first, _p(date(2022, 5, 1)), _p(date(2024, 3, 5)))
+        _assert_plan(
+            before,
+            anchor=date(2024, 3, 5),
+            due=date(2025, 3, 5),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
 
     def test_luxembourg_an_early_first_test_counts_from_itself(self):
         # D8a. Carried over (D8b) it'd be 2024-05-01.
-        plan = _pass_plan("LU", date(2018, 5, 1), date(2022, 3, 20))
-        _assert_counts(plan, anchor=date(2022, 3, 20), due=date(2024, 3, 20), months=24, offset=0)
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 3, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 3, 20),
+            due=date(2024, 3, 20),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
 
     def test_luxembourg_the_first_test_gets_two_years(self):
-        plan = _pass_plan("LU", date(2018, 5, 1), date(2022, 5, 1))
-        _assert_counts(plan, anchor=date(2022, 5, 1), due=date(2024, 5, 1), months=24, offset=0)
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 5, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 5, 1),
+            due=date(2024, 5, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
 
     def test_portugal_an_early_eight_year_test_is_yearly(self):
-        plan = _pass_plan("PT", date(2018, 5, 1), date(2026, 3, 15))
-        _assert_counts(plan, anchor=date(2026, 3, 15), due=date(2027, 5, 1), months=12, offset=47)
+        plan = _history_plan("PT", date(2018, 5, 1), _p(date(2026, 3, 15)))
         # Three calendar months before 2027-05-01, not before 2027-03-15 (90).
-        assert plan.lead_days == 89
+        _assert_plan(
+            plan,
+            anchor=date(2026, 3, 15),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=47,
+            retest=False,
+            lead=89,
+        )
 
     def test_portugal_a_late_test_keeps_the_anniversary(self):
-        plan = _pass_plan("PT", date(2018, 5, 1), date(2026, 6, 20))
-        _assert_counts(plan, anchor=date(2026, 6, 20), due=date(2027, 5, 1), months=12, offset=-50)
+        plan = _history_plan("PT", date(2018, 5, 1), _p(date(2026, 6, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 6, 20),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=-50,
+            retest=False,
+            lead=89,
+        )
 
     def test_portugal_a_test_before_the_window_changes_nothing(self):
-        plan = _pass_plan("PT", date(2018, 5, 1), date(2026, 1, 15))
-        _assert_counts(plan, anchor=date(2026, 1, 15), due=date(2026, 5, 1), months=24, offset=-624)
+        plan = _history_plan("PT", date(2018, 5, 1), _p(date(2026, 1, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 1, 15),
+            due=date(2026, 5, 1),
+            months=24,
+            offset=-624,
+            retest=False,
+            lead=89,
+        )
 
     def test_portugal_a_test_before_the_first_window_keeps_the_first_anniversary(self):
         # A voluntary test at 3 changes nothing: still due on the 4th
         # anniversary, counted from the registration.
-        plan = _pass_plan("PT", date(2018, 5, 1), date(2021, 6, 1))
-        _assert_counts(plan, anchor=date(2021, 6, 1), due=date(2022, 5, 1), months=48, offset=-1127)
+        plan = _history_plan("PT", date(2018, 5, 1), _p(date(2021, 6, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2021, 6, 1),
+            due=date(2022, 5, 1),
+            months=48,
+            offset=-1127,
+            retest=False,
+            lead=89,
+        )
 
     def test_portugal_a_test_inside_the_window_answers_that_anniversary(self):
-        plan = _pass_plan("PT", date(2018, 5, 1), date(2024, 2, 10))
-        _assert_counts(plan, anchor=date(2024, 2, 10), due=date(2026, 5, 1), months=24, offset=80)
+        plan = _history_plan("PT", date(2018, 5, 1), _p(date(2024, 2, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2024, 2, 10),
+            due=date(2026, 5, 1),
+            months=24,
+            offset=80,
+            retest=False,
+            lead=89,
+        )
 
     def test_portugal_a_leap_day_registration_keeps_the_29th(self):
         # R1-H3: the 8th anniversary is 2024-02-29 and its window opens
         # 2023-11-29. The chained walk would put both a day early.
         first = date(2016, 2, 29)
-        inside = _pass_plan("PT", first, date(2023, 11, 29))
-        _assert_counts(
+        inside = _history_plan("PT", first, _p(date(2023, 11, 29)))
+        _assert_plan(
             inside,
             anchor=date(2023, 11, 29),
             due=date(2025, 2, 28),
             months=12,
             offset=91,
+            retest=False,
+            lead=92,
         )
-        before = _pass_plan("PT", first, date(2023, 11, 28))
-        _assert_counts(
+        before = _history_plan("PT", first, _p(date(2023, 11, 28)))
+        _assert_plan(
             before,
             anchor=date(2023, 11, 28),
             due=date(2024, 2, 29),
             months=24,
             offset=-638,
+            retest=False,
+            lead=92,
         )
 
 
