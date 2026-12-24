@@ -43,9 +43,10 @@ done date given with it is logged as a passed inspection the engine counts
 from: it must come after the newest inspection on record and can't be in
 the future. A service picked instead is read as the inspection it records,
 passed or failed, and is refused if it's another type's work or another
-reminder's. Marking the stopped reminder done logs an inspection that day;
-an older dismissed or retyped one just reads done. A pack can't count one
-service for two of its items. Only a `state_inspection` rule with
+reminder's. Marking a dismissed inspection reminder done while the automatic
+one is stopped logs an inspection that day; while it runs, an older dismissed
+one just reads done, and so does one retyped to another type at any time. A
+pack can't count one service for two of its items. Only a `state_inspection` rule with
 `source='inspection'` is the engine's; a rule of another type keeps neither
 the automatic label nor an inspection window.
 

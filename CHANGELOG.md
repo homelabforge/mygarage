@@ -78,6 +78,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A reminder pack that skips the inspection reminder for missing vehicle data says what is missing.
 - A reminder pack can't count one service for two of its items, and its preview says why.
 - A reminder pack's preview shows where the automatic inspection reminder will count from, and no longer hides an unlabelled service behind ones other reminders use.
+- A reminder pack's preview counts from a reminder marked done after the newest service, as applying the pack does.
 - Marking the stopped automatic inspection reminder done logs the inspection that day, and deleting a done one updates the next date straight away.
 - The automatic inspection label shows only while the inspection rule is still automatic.
 - A vehicle transfer applies the new owner's inspection settings straight away.
