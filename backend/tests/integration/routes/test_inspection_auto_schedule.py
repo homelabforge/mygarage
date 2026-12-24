@@ -2009,6 +2009,69 @@ class TestOwnership:
         assert oil["due_date"] == expected.isoformat()
         assert await _pair(db_session, rule_id) == after
 
+    @pytest.mark.parametrize("typed_first", [False, True])
+    async def test_a_pack_picking_a_same_day_service_previews_what_it_applies(
+        self, client, auth_headers, db_session, typed_first
+    ):
+        # R1-M1 residual. Retyped onto an oil change, the kept date sits on a
+        # baseline today (no typed one) or on today's typed one. The pack picks
+        # another untyped service from today: apply types it, and a new event
+        # ends the kept date. The preview has to say so too.
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (engine,) = await _pending(client, auth_headers, vin)
+        kept = first + relativedelta(years=12)
+        rule_id = engine["rule"]["id"]
+        if typed_first:
+            r = await client.post(
+                f"/api/vehicles/{vin}/service-visits",
+                headers=auth_headers,
+                json={
+                    "date": _today().isoformat(),
+                    "line_items": [
+                        {"description": "Oil change", "maintenance_type": "engine_oil_filter"}
+                    ],
+                },
+            )
+            assert r.status_code == 201, r.text
+        url = f"/api/vehicles/{vin}/maintenance-rules/{rule_id}"
+        await _put(client, auth_headers, url, {"maintenance_type": "engine_oil_filter"})
+        plain = _today() + relativedelta(months=24)
+        assert await _pair(db_session, rule_id) == ((kept - plain).days, _today())
+        (mine,) = await _reminders(client, auth_headers, vin, "pending")
+        kind = "service" if typed_first else "baseline"
+        assert (mine["anchor_kind"], mine["due_date"]) == (kind, kept.isoformat())
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/service-visits",
+            headers=auth_headers,
+            json={"date": _today().isoformat(), "line_items": [{"description": "Shop work"}]},
+        )
+        assert r.status_code == 201, r.text
+        (untyped,) = r.json()["line_items"]
+        assert untyped["maintenance_type"] is None
+        body = {
+            "pack_id": "oil_and_filter",
+            "anchors": {"oil_filter": {"line_item_id": untyped["id"]}},
+        }
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/apply-pack/preview", headers=auth_headers, json=body
+        )
+        assert r.status_code == 200, r.text
+        (item,) = [i for i in r.json()["items"] if i["key"] == "oil_filter"]
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/apply-pack", headers=auth_headers, json=body
+        )
+        assert r.status_code == 201, r.text
+        (oil,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["rule_id"] == rule_id
+        ]
+        assert (oil["line_item_id"], oil["due_date"]) == (untyped["id"], plain.isoformat())
+        assert item["due_date"] == oil["due_date"]
+        assert await _pair(db_session, rule_id) == (None, None)
+
     @pytest.mark.parametrize("recurrence", [{"interval_km": 10000}, {"interval_hours": 100}])
     async def test_a_create_with_nothing_to_count_from_leaves_a_dismissed_rule(
         self, client, auth_headers, db_session, recurrence

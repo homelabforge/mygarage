@@ -1863,6 +1863,9 @@ async def _plan_item(
     proposal: Anchor | None
     origin: str
     note: str | None = None
+    # A new event the apply's reconcile counts from, which ends a person's kept
+    # date there (R1-M1): the same three cases as `reconcile_rule`.
+    new_start = False
     if choice is not None and choice.done_today:
         proposal = Anchor("completion", today, readings.km, readings.hours)
         origin = "reminder"
@@ -1880,14 +1883,30 @@ async def _plan_item(
         ):
             plan.newer_service = newest
             note = "a newer service completes this reminder and starts the next cycle"
+            new_start = True
         elif (
             current.kind == "baseline"
             and newest_anchor is not None
-            and newest_anchor.date < current.date
+            and newest_anchor.date <= current.date
         ):
             proposal = newest_anchor
             origin = "history"
             note = "an older service replaces the placeholder baseline"
+            new_start = True
+        elif (
+            newest_anchor is not None
+            and newest_anchor.date == current.date
+            and not _newer(current, newest_anchor)
+        ):
+            # Two events on one day: the later one is the anchor.
+            proposal = newest_anchor
+            origin = "history"
+            new_start = current.line_item_id is not None and newest_anchor.line_item_id not in (
+                None,
+                current.line_item_id,
+            )
+            if new_start:
+                note = "a later service on the same day replaces this one"
     elif newest_anchor is not None:
         proposal = newest_anchor
         origin = "history"
@@ -1915,7 +1934,11 @@ async def _plan_item(
             note=note,
         )
         offset = 0
-        if rule is not None and _pack_keeps_pair(rule, intervals, choice):
+        if (
+            rule is not None
+            and _pack_keeps_pair(rule, intervals, choice)
+            and not (new_start and rule.source != ENGINE_RULE_SOURCE)
+        ):
             offset = _due_offset_of(rule, resolved)
         thresholds = next_thresholds(intervals, resolved, offset_days=offset)
         if thresholds is not None:
