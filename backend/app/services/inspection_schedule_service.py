@@ -495,10 +495,14 @@ def _next_anniversary(
 ) -> tuple[date, int]:
     """Portugal: a pass on `on` is due again on the first anniversary whose
     window hasn't opened yet, early or late, and the months from the one
-    before it (or from the registration)."""
+    before it. Before the first window that's the first anniversary, with
+    the cycle after it: the offset carries the date, and a plain count from
+    the first real test needs the regular cycle, not the four years (F-2)."""
     grid = grid_dates(rules, schedule, first_registration, on)
-    before = grid[-2] if len(grid) > 1 else first_registration
-    return grid[-1], _months_between(before, grid[-1])
+    if len(grid) > 1:
+        return grid[-1], _months_between(grid[-2], grid[-1])
+    first, after = grid_dates(rules, schedule, first_registration, grid[0])[:2]
+    return first, _months_between(first, after)
 
 
 def _carry_over(
@@ -545,7 +549,15 @@ def _passed(
        date's before the second date with `first_cycle_on_grid` (only the
        first test gets two years, L6), else the one for the age on `on`.
     4. Otherwise the carry-over from a known expiry, or with nothing known
-       `earliest_due`.
+       `earliest_due`. That's an estimate, the earliest of the expiries the
+       test could have set, so it stays unknown (R1-H1): read as known, an
+       underestimate opens its carry-over window early and a test in the gap
+       carries over late. Luxembourg's first test before the first date is
+       exact (nothing before it holds a full-term certificate, L6, L7), so
+       that one is known.
+
+    So the chain only gets exact from a known start: an X.1, the first Dutch
+    APK date, Luxembourg's first cycle, Portugal's anniversaries.
 
     Known limits (D3): with nothing logged before it, a test in row 2's band
     reads as a late first test, even if an on-time one went unlogged. An X.1
@@ -557,12 +569,16 @@ def _passed(
         due, months = _next_anniversary(rules, schedule, first_registration, on)
         return due, months, True
     g2: date | None = None
+    exact = False
     if rules.first_cycle_on_grid:
         g1, g2 = _first_two_dates(schedule, first_registration)
         if on < _window_opens(rules, g1):
             # Only good until the first date, so it doesn't count as a known
-            # expiry for the next test (L6, L7).
-            return g1, _months_between(first_registration, g1), known
+            # expiry for the next test (L6, L7). The months are the next
+            # cycle's: the offset carries the date, and a plain count from the
+            # first compulsory test needs the two years (F-2).
+            return g1, _months_between(g1, g2), known
+        exact = on < g1
         if not known and g1 <= on < _window_opens(rules, g2):
             counted, months = _count_from(schedule, first_registration, on, aged=g2)
             if counted >= g2:
@@ -580,7 +596,7 @@ def _passed(
         due, months = _carry_over(rules, schedule, first_registration, on, expiry)
         return due, months, True
     due, months = earliest_due(rules, schedule, first_registration, on)
-    return due, months, True
+    return due, months, exact
 
 
 def _has_retest_window(rules: InspectionRules) -> bool:
@@ -619,11 +635,13 @@ def _fold(
 
     The first day reads what it answered from `known_expiry`. A pass with
     nothing known counts from itself (`earliest_due`), so it's never later
-    than the law; every pass after a pass knows the expiry before it, apart
-    from Luxembourg's test before the first window (`_passed`). A failed
-    day never moves a known expiry (D-E). With none it stands in for one, so
-    a run of failures stays due on its first day, but it isn't known: the
-    pass after it still counts like a first one.
+    than the law. What it sets is only the earliest expiry it could have set,
+    so the pass after it counts from itself too: the chain gets exact only
+    from a known start (an X.1, the first Dutch APK date, Luxembourg's first
+    cycle, Portugal's anniversaries; `_passed`, R1-H1). A failed day never
+    moves a known expiry (D-E). With none it stands in for one, so a run of
+    failures stays due on its first day, but it isn't known: the pass after
+    it still counts like a first one.
     """
     expiry = known_expiry(rules, schedule, first_registration, history[0].on, deadline)
     known = expiry is not None

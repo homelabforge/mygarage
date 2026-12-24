@@ -322,11 +322,17 @@ async def _edit_vehicle(client: AsyncClient, headers: dict, vin: str, **fields) 
     await _put(client, headers, f"/api/vehicles/{vin}", fields)
 
 
-async def _nl_car(client: AsyncClient, headers: dict) -> str:
-    """The Dutch car of `_nl_grid` with its six-year APK passed and logged."""
+async def _nl_car(client: AsyncClient, headers: dict, *, x1: bool = True) -> str:
+    """The Dutch car of `_nl_grid` with its six-year APK passed and logged.
+
+    Its X.1 still says the six-year date, so the app knows that pass renewed
+    it and grid8 is a known expiry. Without one the pass is only an estimate
+    and the next APK counts from itself (R1-H1).
+    """
     first, grid6, _grid8 = _nl_grid()
+    extra = {"inspection_due_date": grid6.isoformat()} if x1 else {}
     vin = await _vehicle(
-        client, headers, country="NL", first_registration=first, fuel_type="gasoline"
+        client, headers, country="NL", first_registration=first, fuel_type="gasoline", **extra
     )
     await _inspection_visit(client, headers, vin, on=grid6)
     return vin
@@ -2428,6 +2434,22 @@ class TestTheWholeHistory:
         assert mine["rule"]["due_offset_anchor_date"] == _today().isoformat()
         # The window opens two calendar months before the date it lands on.
         assert mine["rule"]["lead_days"] == (due - (due - relativedelta(months=2))).days
+
+    async def test_an_early_apk_after_an_estimated_one_counts_from_itself(
+        self, client, auth_headers
+    ):
+        # R1-H1: no X.1, so the six-year pass only estimates grid8. A test
+        # before it can't carry over to a date the app doesn't know.
+        vin = await _nl_car(client, auth_headers, x1=False)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+        assert (mine["anchor_kind"], mine["anchor_date"]) == ("service", _today().isoformat())
+        assert (mine["rule"]["due_offset_days"], mine["rule"]["due_offset_anchor_date"]) == (
+            None,
+            None,
+        )
 
     async def test_a_second_sync_writes_nothing(
         self, client, auth_headers, db_session, test_engine
