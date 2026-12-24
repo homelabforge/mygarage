@@ -207,9 +207,9 @@ async def _take_over(
 ) -> None:
     """A person changed what the engine's rule counts: from now on it is theirs (B7, F-1).
 
-    An interval or a type, or another caller reusing the rule. A title isn't
-    one: a renamed rule stays the engine's, which leaves a name it didn't
-    issue alone. Switching the rule off isn't either: the caller doesn't call
+    An interval or a type, or another caller switching the rule back on, or
+    reusing it with new intervals or its own start. A title isn't one: a
+    renamed rule stays the engine's, which leaves a name it didn't issue alone. Switching the rule off isn't either: the caller doesn't call
     this for it. The rule takes the caller's source, and its pending reminder
     loses the engine's mark, so the inspection engine leaves both alone and
     never rewrites the intervals the person chose.
@@ -343,8 +343,11 @@ async def ensure_rule(
     override. `apply_intervals` compares before assigning, so handing back a
     rule's existing values writes nothing and does not touch `updated_at`.
 
-    A rule the inspection engine made, reused by any other caller (the
-    reminder form, a pack, a line item's follow-up), becomes that caller's.
+    A rule the inspection engine made, switched back on by any other caller
+    (the reminder form, a pack, a line item's follow-up) or reused with new
+    intervals, becomes that caller's. Reused active on its own intervals it
+    stays the engine's (N-2): only a changed interval, type or due date takes
+    it over, and the engine's intervals are its cycle's, which no caller owns.
 
     `engine_first` (the reminder form's new recurring reminder) runs the
     engine's sync before switching its inactive rule back on, so the rule is
@@ -359,10 +362,11 @@ async def ensure_rule(
             if engine_first:
                 await _engine_switch_on(db, rule)
             if rule.is_active:
-                # New intervals drop a kept date whoever's rule it is.
+                # New intervals drop a kept date whoever's rule it is, and make
+                # the engine's rule the caller's. Its own ones change nothing.
                 if apply_intervals(rule, intervals):
                     _clear_pair(rule)
-                await _take_over(db, rule, source, keep_due=None)
+                    await _take_over(db, rule, source, keep_due=None)
                 return RuleResolution(rule, "reuse")
             rule.is_active = True
             # Another caller switching it back on starts a new cycle, so a
@@ -1203,6 +1207,9 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
     reminder = await _pending_reminder(db, rule.id)
     if reminder is not None:
         if explicit is not None:
+            # The owner's own start on the engine's reminder moves its date, so
+            # the rule is theirs, or the next sync would put the law's back.
+            await _take_over(db, rule, "manual", keep_due=None)
             await _reanchor(db, reminder, rule, explicit)
         else:
             # Newer history may complete this reminder and create its
@@ -1661,15 +1668,15 @@ def _pack_keeps_pair(
 ) -> bool:
     """Whether applying a pack item leaves the rule's kept due offset in place.
 
-    One answer for the preview and the apply (R1-M1). Only a person's active
-    rule on the same intervals keeps it; `ensure_rule` drops it otherwise. An
-    explicit "done today" is a completion, which ends the pair like any other,
-    even on the day it's bound to (R1-H5).
+    One answer for the preview and the apply (R1-M1). Only an active rule on
+    the same intervals keeps it; `ensure_rule` drops it otherwise. The engine's
+    own rule stays the engine's then, pair and all (N-2). An explicit "done
+    today" is a completion, which ends the pair like any other, even on the
+    day it's bound to (R1-H5).
     """
     return (
         rule is not None
         and rule.is_active
-        and rule.source != ENGINE_RULE_SOURCE
         and _intervals_of(rule) == _intervals_of(intervals)
         and not (choice is not None and choice.done_today)
     )
@@ -2061,8 +2068,10 @@ async def apply_pack(
                     superseded.superseded_by_id = keeper.id
             await db.flush()
             pending = keeper
-        # 4. An explicit "done today" is a completion anchor on the pending reminder.
+        # 4. An explicit "done today" is a completion anchor on the pending
+        #    reminder, and the owner's own date, so the engine's rule is theirs.
         if choice is not None and choice.done_today:
+            await _take_over(db, rule, "pack", keep_due=None)
             completion = Anchor("completion", today, None, None)
             if pending is None:
                 pending = await create_reminder_for_rule(db, rule, completion)

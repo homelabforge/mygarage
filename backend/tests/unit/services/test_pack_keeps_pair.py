@@ -1,6 +1,6 @@
 """Pins for `_pack_keeps_pair`, the one answer a pack's preview and apply share (R1-M1, R1-H5).
 
-A rule's kept due offset survives a pack only on a person's active rule whose
+A rule's kept due offset survives a pack only on an active rule whose
 intervals the pack leaves alone, and never past an explicit "done today".
 """
 
@@ -35,8 +35,9 @@ PICKED = _Choice(False, Anchor("service", date(2026, 6, 1), None, None, 3), None
     [
         (_rule(), _rule(), None, True),
         (_rule(source="pack"), _rule(), PICKED, True),
-        # The engine's rule goes to the pack, which drops the pair (`_take_over`).
-        (_rule(source="inspection"), _rule(), None, False),
+        # On its own intervals the engine's rule stays the engine's, pair too (N-2).
+        (_rule(source="inspection"), _rule(), None, True),
+        (_rule(source="inspection"), _rule(interval_months=12), None, False),
         # Switched back on: a new cycle, nothing to hold on to.
         (_rule(is_active=False), _rule(), None, False),
         # New intervals drop a kept date whoever's rule it is.
