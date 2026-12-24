@@ -2645,7 +2645,8 @@ async def _plan_item(
             and newest_anchor.date <= current.date
         ):
             proposal = newest_anchor
-            origin = "history"
+            # A pass marked done has no service to name either (F-3).
+            origin = "history" if newest is not None else "completion"
             note = f"an older {_event(newest)} replaces the placeholder baseline"
             new_start = True
         elif (

@@ -5292,7 +5292,59 @@ class TestOwnership:
                 "a newer completion completes this reminder and starts the next cycle",
             )
             if keeper == "service"
-            else (None, "history", "an older completion replaces the placeholder baseline")
+            else (None, "completion", "an older completion replaces the placeholder baseline")
+        )
+
+    async def test_a_pack_preview_names_an_older_service_over_a_placeholder_baseline(
+        self, client, auth_headers, db_session
+    ):
+        # Round 4 F-3's other half: an older service replacing the placeholder
+        # baseline is history, the matching service the dialog names.
+        vin = await _vehicle(client, auth_headers)
+        serviced = _today() - timedelta(days=60)
+        r = await client.post(
+            f"/api/vehicles/{vin}/service-visits",
+            headers=auth_headers,
+            json={
+                "date": serviced.isoformat(),
+                "line_items": [
+                    {
+                        "description": "Oil change",
+                        "maintenance_type": "oil_change",
+                        "reminder": {"title": "Oil change", "recurrence": {"interval_months": 6}},
+                    }
+                ],
+            },
+        )
+        assert r.status_code == 201, r.text
+        (pending,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["maintenance_type"] == "oil_change"
+        ]
+        pack_id, _key = await self._save_pack(client, auth_headers, vin, pending["rule"]["id"])
+        await db_session.execute(
+            update(Reminder)
+            .where(Reminder.id == pending["id"])
+            .values(anchor_kind="baseline", anchor_date=_today(), line_item_id=None)
+        )
+        await db_session.commit()
+        try:
+            item = await self._preview(client, auth_headers, vin, {"pack_id": pack_id})
+        finally:
+            await self._drop_pack(db_session, pack_id)
+        assert item["keep_reminder_id"] == pending["id"]
+        anchor = item["anchor"] or {}
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            anchor.get("origin"),
+            anchor.get("note"),
+        ) == (
+            "service",
+            serviced.isoformat(),
+            "history",
+            "an older service replaces the placeholder baseline",
         )
 
     async def test_an_off_engine_pack_counts_a_chosen_service_at_its_own_age(

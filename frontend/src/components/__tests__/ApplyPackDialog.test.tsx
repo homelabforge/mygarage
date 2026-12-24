@@ -30,6 +30,7 @@ vi.mock('../../hooks/useUnitPreference', async () => {
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import ApplyPackDialog from '../ApplyPackDialog'
+import vehiclesEn from '../../locales/en/vehicles.json'
 
 const preview: ApplyPackPreview = {
   pack_id: 'oil_and_filter',
@@ -168,6 +169,14 @@ describe('ApplyPackDialog', () => {
     previewMock.mockReturnValue({ data: { ...preview, items: [adopted] }, isLoading: false, error: null })
     renderDialog()
     expect(screen.getByText('applyPack.notes.completion')).toBeInTheDocument()
+  })
+
+  it('has en copy for every anchor origin it can name', () => {
+    // The t mock echoes keys, so a missing en note would pass the tests above.
+    type Origin = NonNullable<ApplyPackPreview['items'][number]['anchor']>['origin']
+    const origins: Origin[] = ['reminder', 'history', 'baseline', 'registration', 'completion']
+    const notes: Record<string, unknown> = vehiclesEn.applyPack.notes
+    for (const origin of origins) expect(notes[origin], origin).toEqual(expect.stringMatching(/\S/))
   })
 
   it('applies with NO anchors when the proposal is kept', async () => {
