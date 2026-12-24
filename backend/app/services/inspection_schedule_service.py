@@ -836,6 +836,29 @@ async def auto_schedule_enabled(db: AsyncSession, vehicle: Vehicle) -> bool:
     return await SettingsService.get_bool(db, INSPECTION_AUTO_SCHEDULE_SETTING, default=True)
 
 
+async def regular_cycle(db: AsyncSession, vin: str, on: date) -> tuple[int, InspectionRules] | None:
+    """The vehicle's ordinary cycle after a test on `on`, in months, and the
+    profile's rules for its window: 24 for a French car of three or eleven.
+    None without a profile, a schedule or a first registration date.
+
+    A takeover hands the owner this instead of the engine's current interval
+    (a first test's four years, a re-test's weeks), which they never chose.
+    """
+    vehicle = await db.get(Vehicle, vin)
+    if vehicle is None or vehicle.first_registration_date is None:
+        return None
+    profile = await profile_for_vehicle(db, vehicle)
+    if profile is None or profile.inspection is None:
+        return None
+    schedule = schedule_for(
+        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
+    )
+    if schedule is None:
+        return None
+    _due, months = _count_from(schedule, vehicle.first_registration_date, on)
+    return months, profile.inspection
+
+
 async def engine_rule(db: AsyncSession, vin: str) -> MaintenanceRule | None:
     """The engine's own rule on the vehicle, if any."""
     rules = await maintenance_service.rules_of_type(db, vin, INSPECTION_TYPE)

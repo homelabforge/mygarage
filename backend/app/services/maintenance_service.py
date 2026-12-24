@@ -20,7 +20,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, func, or_, select
@@ -197,6 +197,48 @@ def _rename_engine_pending(rule: MaintenanceRule, pending: Reminder | None, titl
         pending.title = title
 
 
+async def _regular_cycle_of(
+    db: AsyncSession, vin: str, on: date, *, after_test: bool
+) -> tuple[int, int | None] | None:
+    """The car's regular inspection cycle at its age on `on`, in months, and
+    that cycle's lead days. `after_test`: `on` is a test, so the window is the
+    one before the due date after it; otherwise `on` is that due date."""
+    # Lazy: inspection_schedule_service imports this module.
+    from app.services.inspection_schedule_service import lead_days_for, regular_cycle
+
+    found = await regular_cycle(db, vin, on)
+    if found is None:
+        return None
+    months, rules = found
+    due = add_interval(on, months, None) if after_test else on
+    return months, lead_days_for(rules, due)
+
+
+def _engine_date(rule: MaintenanceRule, pending: Reminder | None) -> date | None:
+    """The due date the rule's own intervals give `pending`, if it has an anchor."""
+    anchor = anchor_of(pending) if pending is not None else None
+    if anchor is None or not has_time_interval(rule):
+        return None
+    return add_interval(anchor.date, rule.interval_months, rule.interval_days)
+
+
+async def _regular_cycle_for(
+    db: AsyncSession,
+    rule: MaintenanceRule,
+    pending: Reminder | None,
+    *,
+    start: date | None,
+    hold: date | None,
+    today: date,
+) -> tuple[int, int | None] | None:
+    """The regular cycle a takeover hands over: aged on the owner's own test
+    day, else on the date it keeps, else on the pending reminder's due date."""
+    on = start or hold or (pending.due_date if pending is not None else None)
+    return await _regular_cycle_of(
+        db, rule.vin, on or today, after_test=start is not None or on is None
+    )
+
+
 async def _take_over(
     db: AsyncSession,
     rule: MaintenanceRule,
@@ -204,6 +246,8 @@ async def _take_over(
     *,
     keep_due: date | None,
     one_off: bool = False,
+    regular: bool = False,
+    start: date | None = None,
 ) -> None:
     """A person changed what the engine's rule counts: from now on it is theirs (B7, F-1).
 
@@ -221,6 +265,12 @@ async def _take_over(
     keeps the intervals it had (no inspection cycle lands on an oil change),
     and the pending reminder loses its re-test flag either way. `one_off`, a
     stopped repeat with the owner's own due values, keeps those as they are.
+
+    `regular`: the rule still has the engine's intervals, which were its
+    cycle's (a first test's four years, a re-test's weeks), not the person's.
+    It gets the car's regular cycle instead, at the age on `start` (the
+    owner's own test day), else on the due date it keeps, with that cycle's
+    window. A takeover never keeps an interval nobody chose (Follow-up 4).
     """
     if rule.source != ENGINE_RULE_SOURCE or source == ENGINE_RULE_SOURCE:
         return
@@ -228,9 +278,22 @@ async def _take_over(
     rule.inspection_pause_reason = None
     pending = await _pending_reminder(db, rule.id)
     anchor = anchor_of(pending) if pending is not None else None
-    if keep_due is not None and anchor is not None and has_time_interval(rule):
+    hold = keep_due
+    if regular:
+        if hold is None and start is None and not one_off:
+            # Nothing new to count from: the date it showed stays, and only
+            # the cycles after it change.
+            hold = _engine_date(rule, pending)
+        cycle = await _regular_cycle_for(
+            db, rule, pending, start=start, hold=hold, today=household_today()
+        )
+        if cycle is not None:
+            rule.interval_months, rule.lead_days = cycle
+            # PT and LU count a re-test in days, and add_interval adds both.
+            rule.interval_days = None
+    if hold is not None and anchor is not None and has_time_interval(rule):
         plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
-        write_pair(rule, (keep_due - plain).days, anchor.date)
+        write_pair(rule, (hold - plain).days, anchor.date)
     else:
         _clear_pair(rule)
     if pending is None:
@@ -372,9 +435,10 @@ async def ensure_rule(
             rule.is_active = True
             # Another caller switching it back on starts a new cycle, so a
             # kept date has nothing to hold on to.
-            if apply_intervals(rule, intervals) or source != ENGINE_RULE_SOURCE:
+            changed = apply_intervals(rule, intervals)
+            if changed or source != ENGINE_RULE_SOURCE:
                 _clear_pair(rule)
-            await _take_over(db, rule, source, keep_due=None)
+            await _take_over(db, rule, source, keep_due=None, regular=not changed)
             if source_pack_id is not None:
                 rule.source_pack_id = source_pack_id
                 rule.source_pack_key = source_pack_key
@@ -1210,7 +1274,7 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
         if explicit is not None:
             # The owner's own start on the engine's reminder moves its date, so
             # the rule is theirs, or the next sync would put the law's back.
-            await _take_over(db, rule, "manual", keep_due=None)
+            await _take_over(db, rule, "manual", keep_due=None, regular=True, start=explicit.date)
             await _reanchor(db, reminder, rule, explicit)
         else:
             # Newer history may complete this reminder and create its
@@ -1369,7 +1433,7 @@ async def update_reminder_recurrence(
                 await _take_over(db, rule, "manual", keep_due=kept)
         elif rule is not None and owns_date:
             # A stopped repeat's own date, typed later: the owner's too.
-            await _take_over(db, rule, "manual", keep_due=None, one_off=True)
+            await _take_over(db, rule, "manual", keep_due=None, one_off=True, regular=True)
         return
     if data.recurrence is None:
         if rule is not None:
@@ -1382,7 +1446,7 @@ async def update_reminder_recurrence(
             if owns_date:
                 # With a date of their own the one-off is theirs, or a forced
                 # reactivation would wake the engine's rule over it (R2-H1).
-                await _take_over(db, rule, "manual", keep_due=None, one_off=True)
+                await _take_over(db, rule, "manual", keep_due=None, one_off=True, regular=True)
         return
     # Only starting the repeat or new intervals move an unanchored reminder's
     # target: the form re-sends unchanged intervals on every save, and an adopted
@@ -1777,6 +1841,10 @@ def _overridden(item: ReminderPackItem, override: IntervalOverride) -> ReminderP
     )
 
 
+#: How applying a pack item takes the engine's rule over (`_plan_item`).
+_Takeover = Literal["start", "hold"] | None
+
+
 async def _plan_item(
     db: AsyncSession,
     vin: str,
@@ -1787,8 +1855,13 @@ async def _plan_item(
     *,
     for_preview: bool,
     override: IntervalOverride | None = None,
-) -> PackItemPlan:
+) -> tuple[PackItemPlan, _Takeover]:
     """What applying `item` would do. Reads only.
+
+    The second value says how applying takes the engine's rule over on the
+    car's regular cycle, which the plan already shows: "start" from today for
+    a "done today", "hold" keeping the date it shows for a stopped rule
+    switched back on, None when it doesn't.
 
     `readings` are the vehicle's current ones, read once for the whole pack.
     `for_preview` adds the lists only the dialog shows (the typed history and
@@ -1820,7 +1893,7 @@ async def _plan_item(
     if len(rules) >= 2:
         plan.rule_action = "skip"
         plan.skip_reason = "two rules of this type exist on the vehicle"
-        return plan
+        return plan, None
     rule = rules[0] if rules else None
     if rule is not None:
         plan.rule_id = rule.id
@@ -1841,6 +1914,29 @@ async def _plan_item(
             intervals = plan
 
     pending = await _pending_reminder(db, rule.id) if rule is not None else None
+    # A pack taking the engine's rule over on the engine's own intervals hands
+    # over the regular cycle instead (`_take_over`): from today when it's done
+    # today, holding the date it shows when it switches a stopped rule back on.
+    takeover: _Takeover = None
+    held: date | None = None
+    cycle: tuple[int, int | None] | None = None
+    if (
+        rule is not None
+        and rule.source == ENGINE_RULE_SOURCE
+        and _intervals_of(rule) == _intervals_of(intervals)
+    ):
+        if choice is not None and choice.done_today:
+            takeover = "start"
+        elif not rule.is_active:
+            takeover = "hold"
+            held = _engine_date(rule, pending)
+        if takeover is not None:
+            start = today if takeover == "start" else None
+            cycle = await _regular_cycle_for(db, rule, pending, start=start, hold=held, today=today)
+        if cycle is not None:
+            plan.interval_months = cycle[0]
+            plan.interval_days = None
+            intervals = plan
     if pending is None:
         loose = await _loose_candidates(db, vin, maintenance_type)
         if loose:
@@ -1958,6 +2054,12 @@ async def _plan_item(
             and not (new_start and rule.source != ENGINE_RULE_SOURCE)
         ):
             offset = _due_offset_of(rule, resolved)
+        elif held is not None and current is not None and resolved.date == current.date:
+            # The takeover's pair, bound to the pending reminder's anchor. Its
+            # due date is `held`, a real one, so `write_pair` keeps it.
+            offset = (
+                held - add_interval(resolved.date, plan.interval_months, plan.interval_days)
+            ).days
         thresholds = next_thresholds(intervals, resolved, offset_days=offset)
         if thresholds is not None:
             plan.due_date = thresholds.due_date
@@ -1970,7 +2072,7 @@ async def _plan_item(
         plan.due_hours = pending.due_hours
         plan.reminder_type = pending.reminder_type
         plan.note = note
-    return plan
+    return plan, takeover
 
 
 async def plan_pack(
@@ -1989,16 +2091,18 @@ async def plan_pack(
     typed = _by_pack_key(pack, overrides)
     readings = await current_readings(db, vin)
     items = [
-        await _plan_item(
-            db,
-            vin,
-            item,
-            chosen.get(item.key or ""),
-            today,
-            readings,
-            for_preview=True,
-            override=typed.get(item.key or ""),
-        )
+        (
+            await _plan_item(
+                db,
+                vin,
+                item,
+                chosen.get(item.key or ""),
+                today,
+                readings,
+                for_preview=True,
+                override=typed.get(item.key or ""),
+            )
+        )[0]
         for item in pack.reminders
     ]
     return ApplyPackPreview(pack_id=pack.id, pack_name=pack.name, items=items)
@@ -2030,7 +2134,7 @@ async def apply_pack(
         assert item.key is not None
         choice = chosen.get(item.key)
         override = typed.get(item.key)
-        plan = await _plan_item(
+        plan, takeover = await _plan_item(
             db, vin, item, choice, today, readings, for_preview=False, override=override
         )
         if plan.rule_action == "skip":
@@ -2042,7 +2146,20 @@ async def apply_pack(
                 await db.flush()
         # 2. The rule, and whether its kept date survives: the preview's answer.
         before = await db.get(MaintenanceRule, plan.rule_id) if plan.rule_id is not None else None
-        keeps_pair = _pack_keeps_pair(before, plan, choice)
+        if before is not None and not _pack_keeps_pair(before, plan, choice):
+            # Before `ensure_rule`: a takeover there may hold the date it showed.
+            _clear_pair(before)
+        intervals: HasIntervals = plan
+        if takeover == "start":
+            assert before is not None  # a takeover needs the engine's rule
+            # Done today on the engine's rule: the pack's now, on the regular
+            # cycle the plan shows, so `ensure_rule` below finds it unchanged.
+            await _take_over(db, before, "pack", keep_due=None, regular=True, start=today)
+        elif takeover == "hold":
+            assert before is not None
+            # The rule's own intervals, so switching it back on takes it over
+            # on the regular cycle the plan shows and holds the date it showed.
+            intervals = before
         resolution = await ensure_rule(
             db,
             vin,
@@ -2057,11 +2174,9 @@ async def apply_pack(
             # an active rule's own. Re-deriving that here from `item` plus a flag
             # was the same decision made twice, and the half that got it wrong is
             # how an override used to preview correctly and never persist.
-            intervals=plan,
+            intervals=intervals,
         )
         rule = resolution.rule
-        if not keeps_pair:
-            _clear_pair(rule)
         # 3. Adopt loose reminders of the type when the rule has none.
         pending = await _pending_reminder(db, rule.id)
         if pending is None and plan.keep_reminder_id is not None:
@@ -2079,10 +2194,8 @@ async def apply_pack(
                     superseded.superseded_by_id = keeper.id
             await db.flush()
             pending = keeper
-        # 4. An explicit "done today" is a completion anchor on the pending
-        #    reminder, and the owner's own date, so the engine's rule is theirs.
+        # 4. An explicit "done today" is a completion anchor on the pending reminder.
         if choice is not None and choice.done_today:
-            await _take_over(db, rule, "pack", keep_due=None)
             completion = Anchor("completion", today, None, None)
             if pending is None:
                 pending = await create_reminder_for_rule(db, rule, completion)

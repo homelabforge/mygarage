@@ -32,11 +32,13 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.country_profile import CountryProfile, InspectionSchedule
 from app.services import inspection_schedule_service, maintenance_service
+from app.services.country_profile_service import load_profile
 from app.services.inspection_schedule_service import (
     INSPECTION_AUTO_SCHEDULE_SETTING,
     INSPECTION_SOURCE,
     INSPECTION_TYPE,
     RecordedTest,
+    lead_days_for,
     sync_all,
     sync_vehicle,
 )
@@ -66,6 +68,13 @@ def _vin() -> str:
 
 def _today() -> date:
     return household_today()
+
+
+def _lead_days(country: str, due: date) -> int | None:
+    """The profile's window for `due`, in days."""
+    profile = load_profile(country)
+    assert profile is not None and profile.inspection is not None
+    return lead_days_for(profile.inspection, due)
 
 
 def _first_cycle_registration() -> date:
@@ -2189,16 +2198,123 @@ class TestOwnership:
         if source == INSPECTION_SOURCE:
             assert r.json()["due_date"] == engine["due_date"]
 
+    @pytest.mark.parametrize(("months", "kept"), [(48, 24), (12, 12)])
     async def test_a_create_with_its_own_start_on_the_engines_rule_takes_it_over(
-        self, client, auth_headers, db_session
+        self, client, auth_headers, db_session, months, kept
     ):
         # The owner's "last done" is their own date, which the engine's next
-        # sync would otherwise put back to the law's.
+        # sync would otherwise put back to the law's. Follow-up 4: the engine's
+        # 48 months were its first cycle's, so the owner gets the regular two
+        # years from that day. Twelve they typed stay twelve.
         first = _today() - relativedelta(years=3, months=8)
         vin = await _vehicle(client, auth_headers, first_registration=first)
         (engine,) = await _pending(client, auth_headers, vin)
         rule_id = engine["rule"]["id"]
-        done = _today() - timedelta(days=20)
+        assert (await _rule_row(db_session, rule_id)).interval_months == 48
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": engine["title"],
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": {"interval_months": months},
+                "anchor": {"date": _today().isoformat()},
+            },
+        )
+        assert r.status_code == 201, r.text
+        mine = _today() + relativedelta(months=kept)
+        assert r.json()["due_date"] == mine.isoformat()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("manual", kept, None)
+        if months == 48:
+            assert rule.lead_days == _lead_days("FR", mine)
+        await _reconcile(client, auth_headers, vin)
+        (still,) = await _reminders(client, auth_headers, vin, "pending")
+        assert still["due_date"] == mine.isoformat()
+
+    async def test_the_regular_cycle_is_read_at_the_age_on_the_start(
+        self, client, auth_headers, db_session
+    ):
+        # A Dutch petrol car of seven goes yearly, but the owner's last APK was
+        # at six, which runs two years: the age on that day, not today's.
+        first = _today() - relativedelta(years=7, months=2)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        (engine,) = await _pending(client, auth_headers, vin)
+        rule = await _rule_row(db_session, engine["rule"]["id"])
+        done = _today() - relativedelta(months=3)
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": engine["title"],
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": {"interval_months": rule.interval_months},
+                "anchor": {"date": done.isoformat()},
+            },
+        )
+        assert r.status_code == 201, r.text
+        mine = done + relativedelta(months=24)
+        assert r.json()["due_date"] == mine.isoformat()
+        rule = await _rule_row(db_session, engine["rule"]["id"])
+        assert (rule.source, rule.interval_months, rule.lead_days) == (
+            "manual",
+            24,
+            _lead_days("NL", mine),
+        )
+
+    async def test_the_window_is_the_one_before_the_new_due_date(
+        self, client, auth_headers, db_session
+    ):
+        # Last done 2026-03-01 is due 2028-03-01, and that date's six months
+        # hold a leap February (182 days) the start's don't (181).
+        vin = await _vehicle(client, auth_headers, first_registration=date(2018, 1, 1))
+        (engine,) = await _pending(client, auth_headers, vin)
+        rule = await _rule_row(db_session, engine["rule"]["id"])
+        done, mine = date(2026, 3, 1), date(2028, 3, 1)
+        assert _lead_days("FR", mine) != _lead_days("FR", done)
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": engine["title"],
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": {"interval_months": rule.interval_months},
+                "anchor": {"date": done.isoformat()},
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["due_date"] == mine.isoformat()
+        rule = await _rule_row(db_session, engine["rule"]["id"])
+        assert (rule.source, rule.interval_months, rule.lead_days) == (
+            "manual",
+            24,
+            _lead_days("FR", mine),
+        )
+
+    @pytest.mark.parametrize(
+        ("column", "value"),
+        [
+            ("first_registration_date", None),
+            ("registration_country", "US"),
+            ("vehicle_type", "Trailer"),
+        ],
+    )
+    async def test_a_takeover_with_no_regular_cycle_keeps_the_intervals(
+        self, client, auth_headers, db_session, column, value
+    ):
+        # No age, no profile or no schedule for the car, so no regular cycle
+        # to hand over: the takeover still happens and the intervals stay.
+        # Written behind the API's back, so no sync tidies the rule first.
+        first = _today() - relativedelta(years=3, months=8)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (engine,) = await _pending(client, auth_headers, vin)
+        rule_id = engine["rule"]["id"]
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        setattr(vehicle, column, value)
+        await db_session.commit()
         r = await client.post(
             f"/api/vehicles/{vin}/reminders",
             headers=auth_headers,
@@ -2206,20 +2322,18 @@ class TestOwnership:
                 "title": engine["title"],
                 "maintenance_type": INSPECTION_TYPE,
                 "recurrence": {"interval_months": 48},
-                "anchor": {"date": done.isoformat()},
+                "anchor": {"date": _today().isoformat()},
             },
         )
         assert r.status_code == 201, r.text
-        mine = done + relativedelta(months=48)
-        assert r.json()["due_date"] == mine.isoformat()
-        assert (await _rule_row(db_session, rule_id)).source == "manual"
-        await _reconcile(client, auth_headers, vin)
-        (kept,) = await _reminders(client, auth_headers, vin, "pending")
-        assert kept["due_date"] == mine.isoformat()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months) == ("manual", 48)
 
     async def test_a_pack_done_today_on_the_engines_rule_takes_it_over(
         self, client, auth_headers, db_session
     ):
+        # Follow-up 4: the pack's rule now, on the regular two years from today
+        # rather than the first cycle's four, and the preview says so too.
         first = _today() - relativedelta(years=3, months=8)
         vin = await _vehicle(client, auth_headers, first_registration=first)
         (engine,) = await _pending(client, auth_headers, vin)
@@ -2232,7 +2346,8 @@ class TestOwnership:
         assert r.status_code == 201, r.text
         pack_id = r.json()["id"]
         (key,) = [i["key"] for i in r.json()["reminders"]]
-        mine = (_today() + relativedelta(months=48)).isoformat()
+        assert r.json()["reminders"][0]["interval_months"] == 48
+        mine = _today() + relativedelta(months=24)
         try:
             body = {"pack_id": pack_id, "anchors": {key: {"done_today": True}}}
             r = await client.post(
@@ -2242,7 +2357,11 @@ class TestOwnership:
             )
             assert r.status_code == 200, r.text
             (item,) = r.json()["items"]
-            assert item["due_date"] == mine
+            assert (item["interval_months"], item["interval_days"], item["due_date"]) == (
+                24,
+                None,
+                mine.isoformat(),
+            )
             r = await client.post(
                 f"/api/vehicles/{vin}/reminders/apply-pack", headers=auth_headers, json=body
             )
@@ -2250,10 +2369,233 @@ class TestOwnership:
         finally:
             await db_session.execute(delete(ReminderPack).where(ReminderPack.pack_id == pack_id))
             await db_session.commit()
-        assert (await _rule_row(db_session, rule_id)).source == "pack"
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("pack", 24, None)
+        assert rule.lead_days == _lead_days("FR", mine)
         await _reconcile(client, auth_headers, vin)
         (kept,) = await _reminders(client, auth_headers, vin, "pending")
-        assert kept["due_date"] == mine
+        assert kept["due_date"] == mine.isoformat()
+
+    async def test_a_pack_done_today_counts_the_age_today(self, client, auth_headers, db_session):
+        # A Dutch petrol car of six goes two-yearly, and yearly from seven,
+        # which its pending APK is past: done today counts the age today.
+        first = _today() - relativedelta(years=6, months=10)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        (engine,) = await _pending(client, auth_headers, vin)
+        assert date.fromisoformat(engine["due_date"]) >= first + relativedelta(years=7)
+        rule_id = engine["rule"]["id"]
+        r = await client.post(
+            "/api/reminder-packs",
+            headers=auth_headers,
+            json={"vin": vin, "name": f"APK {vin[-6:]}", "rule_ids": [rule_id]},
+        )
+        assert r.status_code == 201, r.text
+        pack_id = r.json()["id"]
+        (key,) = [i["key"] for i in r.json()["reminders"]]
+        mine = _today() + relativedelta(months=24)
+        try:
+            body = {"pack_id": pack_id, "anchors": {key: {"done_today": True}}}
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack/preview",
+                headers=auth_headers,
+                json=body,
+            )
+            assert r.status_code == 200, r.text
+            (item,) = r.json()["items"]
+            assert (item["interval_months"], item["due_date"]) == (24, mine.isoformat())
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack", headers=auth_headers, json=body
+            )
+            assert r.status_code == 201, r.text
+        finally:
+            await db_session.execute(delete(ReminderPack).where(ReminderPack.pack_id == pack_id))
+            await db_session.commit()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.lead_days) == (
+            "pack",
+            24,
+            _lead_days("NL", mine),
+        )
+
+    async def test_a_pack_done_today_with_a_typed_interval_keeps_it(
+        self, client, auth_headers, db_session
+    ):
+        # The control: twelve months typed in the dialog are the person's own.
+        first = _today() - relativedelta(years=3, months=8)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (engine,) = await _pending(client, auth_headers, vin)
+        rule_id = engine["rule"]["id"]
+        r = await client.post(
+            "/api/reminder-packs",
+            headers=auth_headers,
+            json={"vin": vin, "name": f"Inspection {vin[-6:]}", "rule_ids": [rule_id]},
+        )
+        assert r.status_code == 201, r.text
+        pack_id = r.json()["id"]
+        (key,) = [i["key"] for i in r.json()["reminders"]]
+        mine = _today() + relativedelta(months=12)
+        try:
+            body = {
+                "pack_id": pack_id,
+                "anchors": {key: {"done_today": True}},
+                "overrides": {key: {"interval_months": 12}},
+            }
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack/preview",
+                headers=auth_headers,
+                json=body,
+            )
+            assert r.status_code == 200, r.text
+            (item,) = r.json()["items"]
+            assert (item["interval_months"], item["due_date"]) == (12, mine.isoformat())
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack", headers=auth_headers, json=body
+            )
+            assert r.status_code == 201, r.text
+        finally:
+            await db_session.execute(delete(ReminderPack).where(ReminderPack.pack_id == pack_id))
+            await db_session.commit()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("pack", 12, None)
+        (kept,) = await _reminders(client, auth_headers, vin, "pending")
+        assert kept["due_date"] == mine.isoformat()
+
+    @pytest.mark.parametrize("country", ["FR", "PT", "LU"])
+    async def test_a_retest_taken_over_by_a_start_gets_the_regular_cycle(
+        self, client, auth_headers, db_session, country
+    ):
+        # Follow-up 4: the re-test's two months, 30 days or four weeks were the
+        # engine's window, not the owner's. All three cars are past the age
+        # their regular cycle settles: two years in France, yearly otherwise.
+        failed = _today() - timedelta(days=5)
+        if country == "FR":
+            vin, retest = await _french_retest(client, auth_headers, on=failed)
+            regular = 24
+        else:
+            first = _today() - relativedelta(years=9)
+            vin = await _vehicle(client, auth_headers, country=country, first_registration=first)
+            await _inspection_visit(client, auth_headers, vin, on=failed, result="failed")
+            (retest,) = await _pending(client, auth_headers, vin)
+            regular = 12
+        assert retest["retest"] is True
+        rule_id = retest["rule"]["id"]
+        engine = await _rule_row(db_session, rule_id)
+        window = {"interval_months": engine.interval_months, "interval_days": engine.interval_days}
+        assert (
+            window
+            == {
+                "FR": {"interval_months": 2, "interval_days": None},
+                "PT": {"interval_months": None, "interval_days": 30},
+                "LU": {"interval_months": None, "interval_days": 28},
+            }[country]
+        )
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": retest["title"],
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": {k: v for k, v in window.items() if v is not None},
+                "anchor": {"date": _today().isoformat()},
+            },
+        )
+        assert r.status_code == 201, r.text
+        mine = _today() + relativedelta(months=regular)
+        assert (r.json()["due_date"], r.json()["retest"]) == (mine.isoformat(), False)
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == (
+            "manual",
+            regular,
+            None,
+        )
+        assert rule.lead_days == _lead_days(country, mine)
+
+    async def test_a_stopped_retest_with_the_owners_date_gets_the_regular_cycle(
+        self, client, auth_headers, db_session
+    ):
+        # R2-H1's one-off takeover keeps the owner's date, and the re-test's two
+        # months don't come along: the cycle at the car's age on that date.
+        vin, retest = await _french_retest(client, auth_headers, on=_today() - timedelta(days=5))
+        rule_id = retest["rule"]["id"]
+        # Fixed so its six months hold a leap February the date two years on
+        # doesn't (182 days, not 181): the window is this date's.
+        mine = date(2028, 3, 1)
+        assert _lead_days("FR", mine) != _lead_days("FR", mine + relativedelta(years=2))
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            self._stop_form(retest, mine.isoformat()),
+        )
+        assert (body["due_date"], body["rule"]["is_active"]) == (mine.isoformat(), False)
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("manual", 24, None)
+        assert rule.lead_days == _lead_days("FR", mine)
+
+    @pytest.mark.parametrize("retest", [False, True])
+    async def test_a_pack_switching_a_stopped_engine_rule_on_keeps_its_date(
+        self, client, auth_headers, db_session, retest
+    ):
+        # A pack reactivating the engine's stopped rule on its own intervals
+        # takes it over. The regular cycle replaces the first cycle's four
+        # years or the re-test's two months, and the date it showed stays, so
+        # neither lands a cycle early nor a re-test two years late.
+        if retest:
+            vin, pending = await _french_retest(
+                client, auth_headers, on=_today() - timedelta(days=5)
+            )
+        else:
+            first = _today() - relativedelta(years=3, months=8)
+            vin = await _vehicle(client, auth_headers, first_registration=first)
+            (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        # Saved while it's on (a stopped rule can't be), then stopped.
+        r = await client.post(
+            "/api/reminder-packs",
+            headers=auth_headers,
+            json={"vin": vin, "name": f"Inspection {vin[-6:]}", "rule_ids": [rule_id]},
+        )
+        assert r.status_code == 201, r.text
+        pack_id = r.json()["id"]
+        try:
+            url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+            await _put(client, auth_headers, url, self._stop_form(pending, pending["due_date"]))
+            assert (await _rule_row(db_session, rule_id)).source == INSPECTION_SOURCE
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack/preview",
+                headers=auth_headers,
+                json={"pack_id": pack_id},
+            )
+            assert r.status_code == 200, r.text
+            # The preview shows what the apply does (R1-M1).
+            (item,) = r.json()["items"]
+            assert (item["rule_action"], item["interval_months"], item["interval_days"]) == (
+                "reactivate",
+                24,
+                None,
+            )
+            assert item["due_date"] == pending["due_date"]
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack",
+                headers=auth_headers,
+                json={"pack_id": pack_id},
+            )
+            assert r.status_code == 201, r.text
+        finally:
+            await db_session.execute(delete(ReminderPack).where(ReminderPack.pack_id == pack_id))
+            await db_session.commit()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active, rule.interval_months, rule.interval_days) == (
+            "pack",
+            True,
+            24,
+            None,
+        )
+        (mine,) = await _reminders(client, auth_headers, vin, "pending")
+        assert (mine["id"], mine["due_date"]) == (pending["id"], pending["due_date"])
+        assert rule.lead_days == _lead_days("FR", date.fromisoformat(pending["due_date"]))
 
     @pytest.mark.parametrize("recurrence", [{"interval_km": 10000}, {"interval_hours": 100}])
     async def test_a_create_with_nothing_to_count_from_leaves_a_dismissed_rule(
@@ -2751,7 +3093,9 @@ class TestOwnership:
         mine = (_today() + relativedelta(months=9)).isoformat()
         form = {k: v for k, v in self._stop_form(pending, mine).items() if k != "recurrence"}
         await _put(client, auth_headers, url, form)
-        assert (await _rule_row(db_session, rule_id)).source == "manual"
+        rule = await _rule_row(db_session, rule_id)
+        # Two years at its age on that date, not the first cycle's 48 (Follow-up 4).
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("manual", 24, None)
 
         await self._force_reactivation(client, auth_headers, vin, "x1")
         (kept,) = await _reminders(client, auth_headers, vin, "pending")
