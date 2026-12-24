@@ -37,6 +37,7 @@ from app.services import maintenance_service
 from app.services.reminder_pack_service import builtin_pack
 from app.utils.household_time import household_today
 from tests.integration.routes._category_breakdown import category_breakdown
+from tests.integration.routes.test_inspection_auto_schedule import _pair
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -2720,17 +2721,6 @@ class TestWAnchorBoundOffset:
         await db_session.commit()
 
     @staticmethod
-    async def _pair(db_session, rule_id: int) -> tuple:
-        row = (
-            await db_session.execute(
-                select(
-                    MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
-                ).where(MaintenanceRule.id == rule_id)
-            )
-        ).one()
-        return tuple(row)
-
-    @staticmethod
     async def _reconciled(client: AsyncClient, headers: dict, vin: str) -> dict:
         r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=headers)
         assert r.status_code == 200, r.text
@@ -2765,7 +2755,7 @@ class TestWAnchorBoundOffset:
         assert r.status_code == 200, r.text
         assert r.json()["next_reminder"]["due_date"] == "2027-07-23"
         # The rule is the person's, so the completion ends the pair with its cycle.
-        assert await self._pair(db_session, rule_id) == (None, None)
+        assert await _pair(db_session, rule_id) == (None, None)
 
     async def test_a_new_reminder_on_the_bound_day_gets_the_offset(
         self, client, auth_headers, db_session
@@ -2802,7 +2792,7 @@ class TestWAnchorBoundOffset:
         assert oil["id"] != created["id"]
         assert (oil["anchor_kind"], oil["anchor_date"]) == ("service", self.D)
         assert oil["due_date"] == "2027-06-13"
-        assert await self._pair(db_session, rule_id) == (None, None)
+        assert await _pair(db_session, rule_id) == (None, None)
 
     async def test_another_service_of_the_day_ends_the_offset(
         self, client, auth_headers, db_session
@@ -2819,7 +2809,7 @@ class TestWAnchorBoundOffset:
         assert oil["id"] == created["id"]
         assert (oil["anchor_date"], oil["line_item_id"]) == (self.D, second_item)
         assert oil["due_date"] == "2027-06-13"
-        assert await self._pair(db_session, rule_id) == (None, None)
+        assert await _pair(db_session, rule_id) == (None, None)
 
     async def test_a_later_service_ends_the_offset_for_good(self, client, auth_headers, db_session):
         vin, first_item, created = await self._visited(client, auth_headers)
@@ -2837,7 +2827,7 @@ class TestWAnchorBoundOffset:
         )
         (oil,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
         assert (oil["anchor_date"], oil["due_date"]) == ("2026-08-01", "2027-08-01")
-        assert await self._pair(db_session, rule_id) == (None, None)
+        assert await _pair(db_session, rule_id) == (None, None)
 
         # The later visit was really on D too: the successor moves onto that
         # second service of the day, which counts plainly.
@@ -2873,4 +2863,4 @@ class TestWAnchorBoundOffset:
             line_item_id,
         )
         assert oil["due_date"] == "2027-06-03"
-        assert await self._pair(db_session, rule_id) == (-10, date(2026, 6, 13))
+        assert await _pair(db_session, rule_id) == (-10, date(2026, 6, 13))

@@ -163,8 +163,9 @@ def _clear_pair(rule: MaintenanceRule) -> None:
 def _due_offset_of(rule: HasIntervals, anchor: Anchor) -> int:
     """The rule's kept due offset for `anchor`: 0 unless the pair is bound to its date.
 
-    Any source counts (a takeover keeps the date it showed, D9a). Read with
-    getattr, because a request schema stands in for a rule in the pack preview.
+    Any source counts (a takeover keeps the date it showed, D9a). It's getattr
+    because HasIntervals is also IntervalsShape, which has no such columns, and
+    pyright flags them on that half.
     """
     if getattr(rule, "due_offset_anchor_date", None) != anchor.date:
         return 0
