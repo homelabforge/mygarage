@@ -203,11 +203,16 @@ def theoretical_due_dates(
     return _walk(schedule, first_registration, lambda due: due > until, anniversaries=False)
 
 
-def _first_due(schedule: InspectionSchedule, first_registration: date) -> date:
-    """The first grid date: `first_after_years` after the first registration."""
+def _first_years(schedule: InspectionSchedule) -> int:
+    """`first_after_years` of the first step, which the profile schema requires."""
     first = schedule.steps[0].first_after_years
     assert first is not None
-    return first_registration + relativedelta(years=first)
+    return first
+
+
+def _first_due(schedule: InspectionSchedule, first_registration: date) -> date:
+    """The first grid date: `first_after_years` after the first registration."""
+    return first_registration + relativedelta(years=_first_years(schedule))
 
 
 def _walk(
@@ -220,13 +225,11 @@ def _walk(
     """The cadence from the first registration, up to and including the first
     date `done` says yes to. Chained (each date from the one before) or
     counted from the registration (`anniversaries`)."""
-    first = schedule.steps[0].first_after_years
-    assert first is not None
     # Count the age along the walk instead of reading it off the date: a
     # chained 28 February due in a leap year is still the car's birthday.
     # A test recorded on that day reads a year younger, but that's only ever
     # a multiple of 4 and no shipped `until_age_years` is one.
-    age = first
+    age = _first_years(schedule)
     due = _first_due(schedule, first_registration)
     dates = [due]
     while not done(due) and len(dates) < _MAX_CYCLES:
@@ -316,11 +319,13 @@ def grid_dates(
     The grid is the baseline's, and Portugal's for every test; it never stands
     in for an expiry the app doesn't know (F-2).
     """
+    if rules.cycle_start == "anniversary":
+        return anniversary_dates(schedule, first_registration, until, rules)
     return _walk(
         schedule,
         first_registration,
         lambda due: _opens_after(rules, due, until),
-        anniversaries=rules.cycle_start == "anniversary",
+        anniversaries=False,
     )
 
 
@@ -335,6 +340,20 @@ def _months_between(start: date, end: date) -> int:
     return max(months, 1)
 
 
+def _count_from(
+    schedule: InspectionSchedule,
+    first_registration: date,
+    day: date,
+    *,
+    aged: date | None = None,
+) -> tuple[date, int]:
+    """`day` plus the cycle for the vehicle's age on `aged` (`day` itself by
+    default), and that cycle in months."""
+    age_day = aged if aged is not None else day
+    months = every_years_at(schedule, age_in_years(first_registration, age_day)) * 12
+    return add_interval(day, months, None), months
+
+
 def earliest_due(
     rules: InspectionRules, schedule: InspectionSchedule, first_registration: date, on: date
 ) -> tuple[date, int]:
@@ -347,17 +366,15 @@ def earliest_due(
     cycle drops comes out earlier: ES, registered 2016-06-01, a pass on
     2026-05-15 gives (2027-06-01, 12), not 2028-05-15.
     """
-    age = age_in_years(first_registration, on)
-    months = every_years_at(schedule, age) * 12
-    due = add_interval(on, months, None)
+    due, months = _count_from(schedule, first_registration, on)
     if rules.age_on == "cycle_start":
         end = window_end(rules, on)
         assert end is not None  # cycle_start comes with carry_over, which has a window
         # The next birthday is always after `on`; it counts if the window reaches it.
+        age = age_in_years(first_registration, on)
         birthday = first_registration + relativedelta(years=age + 1)
         if birthday <= end:
-            cut_months = every_years_at(schedule, age + 1) * 12
-            cut = add_interval(birthday, cut_months, None)
+            cut, cut_months = _count_from(schedule, first_registration, birthday)
             if cut < due:
                 return cut, cut_months
     return due, months
@@ -385,8 +402,8 @@ def known_expiry(
     """
     if deadline is not None:
         earliest, _months = earliest_due(rules, schedule, first_registration, on)
-        cycle = every_years_at(schedule, age_in_years(first_registration, deadline)) * 12
-        if deadline < earliest and on < add_interval(deadline, cycle, None):
+        cycle_end, _cycle = _count_from(schedule, first_registration, deadline)
+        if deadline < earliest and on < cycle_end:
             return deadline
     if rules.first_test_carries_over:
         first_date = _first_due(schedule, first_registration)
@@ -421,10 +438,8 @@ def _carry_over(
         assert start is not None  # carry_over needs a lead window
         if start <= on < expiry:
             aged = expiry if rules.age_on == "cycle_start" else on
-            months = every_years_at(schedule, age_in_years(first_registration, aged)) * 12
-            return add_interval(expiry, months, None), months
-    months = every_years_at(schedule, age_in_years(first_registration, on)) * 12
-    return add_interval(on, months, None), months
+            return _count_from(schedule, first_registration, expiry, aged=aged)
+    return _count_from(schedule, first_registration, on)
 
 
 def _fold(

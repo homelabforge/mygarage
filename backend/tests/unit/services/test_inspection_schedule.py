@@ -560,11 +560,7 @@ class TestPlanCycle:
         on from there is the 28th again: a day early, never a day late."""
         profile, schedule = _schedule("FR")
         plan = plan_cycle(
-            profile,
-            schedule,
-            date(2015, 5, 1),
-            date(2027, 6, 1),
-            deadline=date(2028, 2, 29),
+            profile, schedule, date(2015, 5, 1), date(2027, 6, 1), deadline=date(2028, 2, 29)
         )
         assert plan.anchor_date == date(2026, 2, 28)
         assert plan.due_date == date(2028, 2, 28)
@@ -635,9 +631,7 @@ class TestPlanCycle:
         assert plan.due_date == date(2027, 1, 15)
         assert plan.lead_days == 56
 
-    def test_netherlands_diesel_is_overdue_when_the_theoretical_date_passed_this_year(
-        self,
-    ):
+    def test_netherlands_diesel_is_overdue_when_the_theoretical_date_passed_this_year(self):
         profile, schedule = _schedule("NL", "Car", "diesel")
         plan = plan_cycle(profile, schedule, date(2022, 6, 1), date(2026, 7, 1))
         # Dues 2025-06-01 and 2026-06-01 are past: the reminder counts from
