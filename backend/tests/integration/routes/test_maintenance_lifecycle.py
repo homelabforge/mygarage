@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -2666,19 +2666,15 @@ class TestVPackReadsCurrentReadingsOnce:
 
 
 class TestWAnchorBoundOffset:
-    async def test_an_offset_applies_only_to_its_own_anchor(self, client, auth_headers, db_session):
-        vin = await _vehicle(client, auth_headers)
-        await _visit(
-            client,
-            auth_headers,
-            vin,
-            on="2026-06-13",
-            odometer_km=None,
-            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
-        )
+    """The rule's kept due offset counts only on the anchor date it's bound to (#211)."""
+
+    D = "2026-06-13"
+
+    @staticmethod
+    async def _oil_reminder(client: AsyncClient, headers: dict, vin: str) -> dict:
         r = await client.post(
             f"/api/vehicles/{vin}/reminders",
-            headers=auth_headers,
+            headers=headers,
             json={
                 "title": "Oil change",
                 "maintenance_type": "engine_oil_filter",
@@ -2686,30 +2682,67 @@ class TestWAnchorBoundOffset:
             },
         )
         assert r.status_code == 201, r.text
-        created = r.json()
-        assert (created["anchor_kind"], created["anchor_date"]) == ("service", "2026-06-13")
+        return r.json()
+
+    @staticmethod
+    async def _oil_visit(client: AsyncClient, headers: dict, vin: str, on: str) -> int:
+        """A visit with one oil line item on `on`; returns the line item id."""
+        visit = await _visit(
+            client,
+            headers,
+            vin,
+            on=on,
+            odometer_km=None,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        (item,) = visit["line_items"]
+        return item["id"]
+
+    @classmethod
+    async def _visited(cls, client: AsyncClient, headers: dict) -> tuple[str, int, dict]:
+        """A 12-month oil reminder anchored on a visit on D, due a year later."""
+        vin = await _vehicle(client, headers)
+        line_item_id = await cls._oil_visit(client, headers, vin, cls.D)
+        created = await cls._oil_reminder(client, headers, vin)
+        assert (created["anchor_kind"], created["anchor_date"]) == ("service", cls.D)
+        assert created["line_item_id"] == line_item_id
         assert created["due_date"] == "2027-06-13"
+        return vin, line_item_id, created
+
+    @staticmethod
+    async def _bind(db_session, rule_id: int, anchor_date: date, offset: int = -10) -> None:
+        db_session.expire_all()
+        rule = (
+            await db_session.execute(select(MaintenanceRule).where(MaintenanceRule.id == rule_id))
+        ).scalar_one()
+        rule.due_offset_days = offset
+        rule.due_offset_anchor_date = anchor_date
+        await db_session.commit()
+
+    @staticmethod
+    async def _pair(db_session, rule_id: int) -> tuple:
+        row = (
+            await db_session.execute(
+                select(
+                    MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
+                ).where(MaintenanceRule.id == rule_id)
+            )
+        ).one()
+        return tuple(row)
+
+    @staticmethod
+    async def _reconciled(client: AsyncClient, headers: dict, vin: str) -> dict:
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=headers)
+        assert r.status_code == 200, r.text
+        (oil,) = _of_type(r.json(), "engine_oil_filter")
+        return oil
+
+    async def test_an_offset_applies_only_to_its_own_anchor(self, client, auth_headers, db_session):
+        vin, _line_item_id, created = await self._visited(client, auth_headers)
         rule_id = created["rule_id"]
 
-        async def bind(anchor_date: date) -> None:
-            db_session.expire_all()
-            rule = (
-                await db_session.execute(
-                    select(MaintenanceRule).where(MaintenanceRule.id == rule_id)
-                )
-            ).scalar_one()
-            rule.due_offset_days = -10
-            rule.due_offset_anchor_date = anchor_date
-            await db_session.commit()
-
-        async def reconciled() -> dict:
-            r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
-            assert r.status_code == 200, r.text
-            (oil,) = _of_type(r.json(), "engine_oil_filter")
-            return oil
-
-        await bind(date(2026, 6, 13))
-        oil = await reconciled()
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        oil = await self._reconciled(client, auth_headers, vin)
         assert oil["due_date"] == "2027-06-03"
         assert (oil["rule"]["due_offset_days"], oil["rule"]["due_offset_anchor_date"]) == (
             -10,
@@ -2717,11 +2750,11 @@ class TestWAnchorBoundOffset:
         )
 
         # Bound to another day: the anchor counts plainly.
-        await bind(date(2026, 6, 12))
-        assert (await reconciled())["due_date"] == "2027-06-13"
+        await self._bind(db_session, rule_id, date(2026, 6, 12))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-13"
 
-        await bind(date(2026, 6, 13))
-        assert (await reconciled())["due_date"] == "2027-06-03"
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
         r = await _complete(
             client,
             auth_headers,
@@ -2732,11 +2765,112 @@ class TestWAnchorBoundOffset:
         assert r.status_code == 200, r.text
         assert r.json()["next_reminder"]["due_date"] == "2027-07-23"
         # The rule is the person's, so the completion ends the pair with its cycle.
-        pair = (
-            await db_session.execute(
-                select(
-                    MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
-                ).where(MaintenanceRule.id == rule_id)
-            )
-        ).one()
-        assert tuple(pair) == (None, None)
+        assert await self._pair(db_session, rule_id) == (None, None)
+
+    async def test_a_new_reminder_on_the_bound_day_gets_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, _line_item_id, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        # No pending reminder left, so the reconcile writes a fresh one on the visit.
+        await db_session.execute(delete(Reminder).where(Reminder.id == created["id"]))
+        await db_session.commit()
+        # SQLite can hand the freed id out again, so the ids prove nothing here.
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert (oil["anchor_kind"], oil["anchor_date"]) == ("service", self.D)
+        assert oil["due_date"] == "2027-06-03"
+
+    async def test_a_legacy_reminder_completed_by_a_service_ends_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin = await _vehicle(client, auth_headers)
+        created = await self._oil_reminder(client, auth_headers, vin)
+        rule_id = created["rule_id"]
+        # A reminder from before anchors existed, made in January.
+        db_session.expire_all()
+        legacy = await db_session.get(Reminder, created["id"])
+        assert legacy is not None
+        legacy.anchor_kind = None
+        legacy.anchor_date = None
+        legacy.created_at = datetime(2026, 1, 5, 9, 0)
+        await db_session.commit()
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+
+        await self._oil_visit(client, auth_headers, vin, self.D)
+        (oil,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        assert oil["id"] != created["id"]
+        assert (oil["anchor_kind"], oil["anchor_date"]) == ("service", self.D)
+        assert oil["due_date"] == "2027-06-13"
+        assert await self._pair(db_session, rule_id) == (None, None)
+
+    async def test_another_service_of_the_day_ends_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, first_item, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
+
+        # A second oil service the same day is a new event, not the kept one.
+        second_item = await self._oil_visit(client, auth_headers, vin, self.D)
+        assert second_item > first_item
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert oil["id"] == created["id"]
+        assert (oil["anchor_date"], oil["line_item_id"]) == (self.D, second_item)
+        assert oil["due_date"] == "2027-06-13"
+        assert await self._pair(db_session, rule_id) == (None, None)
+
+    async def test_a_later_service_ends_the_offset_for_good(self, client, auth_headers, db_session):
+        vin, first_item, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
+
+        later = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on="2026-08-01",
+            odometer_km=None,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        (oil,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        assert (oil["anchor_date"], oil["due_date"]) == ("2026-08-01", "2027-08-01")
+        assert await self._pair(db_session, rule_id) == (None, None)
+
+        # The later visit was really on D too: the successor moves onto that
+        # second service of the day, which counts plainly.
+        r = await client.put(
+            f"/api/vehicles/{vin}/service-visits/{later['id']}",
+            headers=auth_headers,
+            json={"date": self.D},
+        )
+        assert r.status_code == 200, r.text
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert oil["line_item_id"] != first_item
+        assert (oil["anchor_date"], oil["due_date"]) == (self.D, "2027-06-13")
+
+    async def test_a_restored_anchor_found_again_keeps_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, line_item_id, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        # What a restore leaves: the line item doesn't travel, and the service
+        # anchor comes back as a completion on its day.
+        db_session.expire_all()
+        restored = await db_session.get(Reminder, created["id"])
+        assert restored is not None
+        restored.anchor_kind = "completion"
+        restored.line_item_id = None
+        await db_session.commit()
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert (oil["anchor_kind"], oil["anchor_date"], oil["line_item_id"]) == (
+            "service",
+            self.D,
+            line_item_id,
+        )
+        assert oil["due_date"] == "2027-06-03"
+        assert await self._pair(db_session, rule_id) == (-10, date(2026, 6, 13))
