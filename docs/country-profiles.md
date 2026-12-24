@@ -98,7 +98,9 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 - carrying over needs the expiry the test answered. The app knows it from a
   passed test logged before, from X.1 when that's before the earliest date the
   test could give and less than a cycle behind it, or from the first due date
-  with `first_test_carries_over`. A failed test logged before says nothing
+  with `first_test_carries_over`. Without that flag an X.1 on or before the
+  first due date is no certificate to carry over to (LU, ES), though it still
+  sets the baseline's due date. A failed test logged before says nothing
   about it;
 - with none of those, a passed test counts from its own date, so it's never
   later than the law. In Spain a birthday inside the window where the cycle

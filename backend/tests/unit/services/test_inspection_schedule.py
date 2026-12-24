@@ -937,6 +937,101 @@ class TestTheFold:
             lead=30,
         )
 
+    def test_luxembourg_an_x1_on_the_first_date_is_nothing_to_carry_over_to(self):
+        # D8a: a new car's X.1 is just G1, not a full-term certificate. Read
+        # as one it'd carry over to 2024-05-01, offset 42.
+        plan = _history_plan(
+            "LU", date(2018, 5, 1), _p(date(2022, 3, 20)), deadline=date(2022, 5, 1)
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2022, 3, 20),
+            due=date(2024, 3, 20),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_spain_an_x1_on_the_first_date_is_nothing_to_carry_over_to(self):
+        # D8a, same as LU. Read as a prior ITV it'd be 2022-06-01, offset 17.
+        plan = _history_plan(
+            "ES", date(2016, 6, 1), _p(date(2020, 5, 15)), deadline=date(2020, 6, 1)
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2020, 5, 15),
+            due=date(2022, 5, 15),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
+
+    def test_luxembourg_an_x1_on_the_first_date_does_not_carry_the_next_test(self):
+        # The 2021 test only covers to G1 and the X.1 adds nothing, so the
+        # 2022 one is a first test. With the X.1 known it'd be 2024-05-01.
+        plan = _history_plan(
+            "LU",
+            date(2018, 5, 1),
+            _p(date(2021, 6, 1)),
+            _p(date(2022, 4, 1)),
+            deadline=date(2022, 5, 1),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2022, 4, 1),
+            due=date(2024, 4, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_netherlands_an_x1_on_or_before_the_first_date_still_carries_over(self):
+        # L1 15(2) carries the first APK over, so NL keeps reading the X.1.
+        on_g1 = _history_plan(
+            "NL", NL_CAR, _p(date(2022, 3, 15)), fuel="gasoline", deadline=date(2022, 5, 1)
+        )
+        _assert_plan(
+            on_g1,
+            anchor=date(2022, 3, 15),
+            due=date(2024, 5, 1),
+            months=24,
+            offset=47,
+            retest=False,
+            lead=61,
+        )
+        # An X.1 before G1 is believed over the grid too.
+        before = _history_plan(
+            "NL", NL_CAR, _p(date(2022, 3, 15)), fuel="gasoline", deadline=date(2022, 4, 10)
+        )
+        _assert_plan(
+            before,
+            anchor=date(2022, 3, 15),
+            due=date(2024, 4, 10),
+            months=24,
+            offset=26,
+            retest=False,
+            lead=60,
+        )
+
+    def test_luxembourg_a_later_x1_is_still_the_expiry_the_test_answers(self):
+        # X.1 on G2 is a real certificate's expiry, so 2024-04-01 carries over.
+        # Without it the test counts from itself: 2025-04-01.
+        plan = _history_plan(
+            "LU", date(2018, 5, 1), _p(date(2024, 4, 1)), deadline=date(2024, 5, 1)
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2024, 4, 1),
+            due=date(2025, 5, 1),
+            months=12,
+            offset=30,
+            retest=False,
+            lead=56,
+        )
+
     def test_spain_an_early_ten_year_itv_goes_yearly(self):
         # D1: the 10th birthday 2026-06-01 is the expiry these tests answer,
         # and the age is read there.
@@ -1583,6 +1678,22 @@ class TestFailedDays:
             offset=0,
             retest=False,
             lead=59,
+        )
+
+    def test_belgium_an_x1_on_the_first_date_holds_a_failed_first_test(self):
+        # No carry-over in BE, so the X.1 only works as the deadline here, and
+        # a failure keeps it. Dropped, it'd be due on the failed day, 2026-04-20.
+        plan = _history_plan(
+            "BE", date(2022, 5, 1), _f(date(2026, 4, 20)), deadline=date(2026, 5, 1)
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=-354,
+            retest=True,
+            lead=61,
         )
 
     def test_belgium_a_failure_keeps_the_old_due_date(self):

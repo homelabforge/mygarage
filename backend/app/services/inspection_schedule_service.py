@@ -411,21 +411,31 @@ def known_expiry(
        give and less than a cycle behind the test. That's the certificate this
        test renewed, early or late. One on or after that earliest date may be
        this test's own result, and one a cycle old is a cycle the owner is
-       assumed to have passed.
+       assumed to have passed. In a carry-over country whose first test
+       doesn't carry over (LU, ES), one on or before the first grid date is
+       no full-term certificate (D8a), so it's no expiry either. It still
+       holds the baseline (`plan_cycle`).
     2. The first grid date, when the first test carries over to it (NL, L1
        15(2)) and the test came before it.
     3. Otherwise nothing. The registration grid isn't a known expiry: a car
        whose real dates drifted off it would inherit the drift late (F-2).
     """
-    if deadline is not None:
+    first_date = _first_due(schedule, first_registration)
+    # A new car's X.1 is just its first date: nothing to carry over to (D8a).
+    # A test-date country carries nothing anyway, there it just holds a failure.
+    no_certificate = (
+        deadline is not None
+        and deadline <= first_date
+        and rules.cycle_start == "carry_over"
+        and not rules.first_test_carries_over
+    )
+    if deadline is not None and not no_certificate:
         earliest, _months = earliest_due(rules, schedule, first_registration, on)
         cycle_end, _cycle = _count_from(schedule, first_registration, deadline)
         if deadline < earliest and on < cycle_end:
             return deadline
-    if rules.first_test_carries_over:
-        first_date = _first_due(schedule, first_registration)
-        if on < first_date:
-            return first_date
+    if rules.first_test_carries_over and on < first_date:
+        return first_date
     return None
 
 
