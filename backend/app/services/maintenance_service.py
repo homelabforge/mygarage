@@ -75,6 +75,9 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_STATUS = "pending"
 
+#: The 422 for a recurrence whose intervals have no reading to count from.
+NO_DUE_TARGET = "The recurrence produces no due target from the available readings"
+
 
 # ============================================================================
 #  Rules
@@ -997,7 +1000,7 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
     if reminder is None:
         raise HTTPException(
             status_code=422,
-            detail="The recurrence produces no due target from the available readings",
+            detail=NO_DUE_TARGET,
         )
     reminder.title = data.title
     if data.notes is not None:
@@ -1066,7 +1069,11 @@ async def update_reminder_recurrence(
     `recurrence: null` deactivates the rule; the reminder keeps its current
     thresholds as a one-off. A recurrence on a reminder without a rule gives
     it one (reusing the vehicle's rule of the type) and recomputes its
-    thresholds from its own anchor when it has one.
+    thresholds from its own anchor. A hand-made one-off has none, so it counts
+    from the rule's newest event, else from today, the same fallback a retype
+    uses. Changed intervals, or switching the repeat back on, do the same, and
+    a 422 refuses one that yields no due target. A done reminder keeps its
+    history; the rule's pending reminder is reconciled instead.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1093,7 +1100,12 @@ async def update_reminder_recurrence(
         if rule is not None and rule.is_active:
             rule.is_active = False
         return
+    # Only starting the repeat or new intervals move an unanchored reminder's
+    # target: the form re-sends unchanged intervals on every save, and an adopted
+    # loose reminder keeps the target it was typed with until then.
+    retarget = False
     if rule is None:
+        retarget = True
         resolution = await ensure_rule(
             db,
             reminder.vin,
@@ -1113,7 +1125,9 @@ async def update_reminder_recurrence(
         reminder.rule_id = rule.id
         reminder.rule = rule
     else:
-        edited |= apply_intervals(rule, data.recurrence)
+        changed = apply_intervals(rule, data.recurrence)
+        edited |= changed
+        retarget = changed or not rule.is_active
         rule.is_active = True
     if data.title is not None:
         edited |= rule.title != data.title
@@ -1123,9 +1137,33 @@ async def update_reminder_recurrence(
         await _retype(db, rule, data.maintenance_type)
     if edited:
         await _take_over(db, rule, "manual")
+    if reminder.status != ACTIVE_STATUS:
+        # A done reminder is history: the change goes to the rule's pending
+        # reminder instead, the way a rule edit does (`update_rule`).
+        await db.flush()
+        if retarget:
+            pending = await reconcile_rule(db, rule)
+            # reconcile keeps a successor it can't recompute, so check the rule
+            # can count from where that successor starts.
+            start = anchor_of(pending) if pending is not None else None
+            if pending is None or (start is not None and next_thresholds(rule, start) is None):
+                raise HTTPException(status_code=422, detail=NO_DUE_TARGET)
+        return
     current = anchor_of(reminder)
+    if current is None and retarget:
+        current = await best_anchor(db, rule) or await baseline_anchor(
+            db, reminder.vin, household_today()
+        )
     if current is not None:
-        await _reanchor(db, reminder, rule, current)
+        resolved = await _reanchor(db, reminder, rule, current)
+        # Same refusal as a new recurring reminder: an anchor with no reading for
+        # the interval's dimension yields no target, and keeping the old one
+        # would leave an anchored reminder counting from somewhere else.
+        if retarget and next_thresholds(rule, resolved) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=NO_DUE_TARGET,
+            )
     await db.flush()
 
 

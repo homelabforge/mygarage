@@ -33,6 +33,18 @@ vi.mock('../../hooks/useUnitPreference', async () => {
   }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// The global t mock drops its options, so a reason swap would still read
+// "savePack.cannotInclude". This one keeps the reason; stable, like the real one.
+const { mockT, mockI18n } = vi.hoisted(() => ({
+  mockT: (key: string, opts?: { reason?: string }) =>
+    opts?.reason ? `${key} (${opts.reason})` : key,
+  mockI18n: { language: 'en', changeLanguage: () => Promise.resolve() },
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: mockT, i18n: mockI18n }),
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 
 import SavePackDialog from '../SavePackDialog'
 
@@ -174,6 +186,41 @@ describe('what a pack cannot hold', () => {
     // The reason is on screen, not just a disabled button with no explanation.
     expect(screen.getByText(/savePack\.cannotInclude/)).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
+  })
+
+  it('says why a typeless rule is greyed out before anyone tries to tick it', () => {
+    // A disabled box can't be ticked, so a reason shown only once ticked was
+    // never shown at all.
+    renderDialog([rule(1, null, 'Wiper Fluid'), rule(2, 'tire_rotation', 'Tires')])
+    const box = screen.getByLabelText('Wiper Fluid')
+    expect(box).toBeDisabled()
+    const reason = screen.getByText('savePack.cannotInclude (savePack.reasonTypeless)')
+    // A screen reader reads the reason with the box it belongs to.
+    expect(box).toHaveAttribute('aria-describedby', reason.id)
+  })
+
+  it('warns about a repeated type only on the ticked rows', () => {
+    renderDialog([
+      rule(1, 'engine_oil_filter', 'Oil & Filter'),
+      rule(2, 'engine_oil_filter', 'Oil & Filter (winter)'),
+      rule(3, 'engine_oil_filter', 'Oil & Filter (track)'),
+    ])
+    fireEvent.click(screen.getByLabelText('Oil & Filter (winter)'))
+    // 1 and 2 are ticked and clash; 3 isn't ticked, so it isn't in the way.
+    expect(
+      screen.getAllByText('savePack.cannotInclude (savePack.reasonRepeatedType)')
+    ).toHaveLength(2)
+    expect(screen.getByLabelText('Oil & Filter (track)')).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('only asks to tick a reminder when one can be ticked', () => {
+    const { unmount } = renderDialog([rule(1, null, 'Wiper Fluid')])
+    expect(screen.queryByText('savePack.nothingChecked')).not.toBeInTheDocument()
+    unmount()
+
+    renderDialog([rule(2, 'tire_rotation', 'Tires')])
+    fireEvent.click(screen.getByLabelText('Tires'))
+    expect(screen.getByText('savePack.nothingChecked')).toBeInTheDocument()
   })
 
   it('clears the conflict when the other duplicate is unticked', () => {

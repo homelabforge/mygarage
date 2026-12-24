@@ -127,6 +127,10 @@ export default function SavePackDialog({
     // other one clears it, which is why the reason is recomputed every render.
     const disabled = pending || (reason === 'typeless' && !isChecked)
     const recurrence = describeRecurrence(rule, (km) => u.distance.format(km), t)
+    // A typeless row is disabled while unticked, so waiting for a tick would
+    // hide its reason for good.
+    const showReason = reason !== null && (isChecked || reason === 'typeless')
+    const reasonId = `save-pack-rule-${rule.id}-reason`
     return (
       <li key={rule.id} className="rounded-lg border border-border bg-surface-2 px-3 py-2">
         <Checkbox
@@ -134,11 +138,12 @@ export default function SavePackDialog({
           label={rule.title}
           checked={isChecked}
           disabled={disabled}
+          aria-describedby={showReason ? reasonId : undefined}
           onChange={() => toggle(rule.id)}
         />
         {recurrence && <p className="text-xs text-text-mute pl-6">{recurrence}</p>}
-        {reason && isChecked && (
-          <p className="text-xs text-warning pl-6">
+        {showReason && (
+          <p id={reasonId} className="text-xs text-warning pl-6">
             {t('savePack.cannotInclude', {
               reason:
                 reason === 'typeless'
@@ -226,7 +231,8 @@ export default function SavePackDialog({
           ) : (
             <ul className="space-y-1">{active.map(renderRule)}</ul>
           )}
-          {active.length > 0 && selection.size === 0 && (
+          {selection.size === 0 &&
+            active.some((r) => unsavableReason(r, conflicts) !== 'typeless') && (
             <p className="text-xs text-warning mt-1">{t('savePack.nothingChecked')}</p>
           )}
         </fieldset>
