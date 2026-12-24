@@ -14542,6 +14542,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Due Offset Anchor Date */
+            due_offset_anchor_date?: string | null;
+            /** Due Offset Days */
+            due_offset_days?: number | null;
             /** Id */
             id: number;
             /** Interval Days */
@@ -14578,6 +14582,10 @@ export interface components {
          * @description The rule a reminder is derived from, embedded in the reminder response.
          */
         MaintenanceRuleSummary: {
+            /** Due Offset Anchor Date */
+            due_offset_anchor_date?: string | null;
+            /** Due Offset Days */
+            due_offset_days?: number | null;
             /** Id */
             id: number;
             /** Interval Days */

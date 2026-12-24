@@ -114,17 +114,25 @@ def reminder_type_for(
     return None
 
 
-def next_thresholds(rule: HasIntervals, anchor: Anchor) -> Thresholds | None:
+def next_thresholds(
+    rule: HasIntervals, anchor: Anchor, *, offset_days: int = 0
+) -> Thresholds | None:
     """The thresholds `rule` produces from `anchor`, or `None` if it produces none.
 
     A usage interval whose anchor lacks that reading is dropped, not guessed:
     a rule of 8,000 km anchored on a visit with no odometer yields only its
     date threshold. When nothing remains (a mileage-only rule on such a visit)
     there is no reminder to write, and the caller reports why.
+
+    `offset_days` moves the date threshold only, and only when the rule has a
+    time interval: it's the inspection engine's kept date (#211), which the
+    caller passes only for the anchor it belongs to.
     """
     due_date: date | None = None
     if has_time_interval(rule):
         due_date = add_interval(anchor.date, rule.interval_months, rule.interval_days)
+        if offset_days:
+            due_date += timedelta(days=offset_days)
 
     due_mileage_km: Decimal | None = None
     if rule.interval_km is not None and anchor.odometer_km is not None:

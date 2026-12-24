@@ -2658,3 +2658,85 @@ class TestVPackReadsCurrentReadingsOnce:
         }
         km = sum(1 for s in statements if _CURRENT_KM_SQL.match(s))
         assert (km, len(statements) - km) == (1, 1), statements
+
+
+# ============================================================================
+#  W. The inspection engine's kept due offset (#211, F-1)
+# ============================================================================
+
+
+class TestWAnchorBoundOffset:
+    async def test_an_offset_applies_only_to_its_own_anchor(self, client, auth_headers, db_session):
+        vin = await _vehicle(client, auth_headers)
+        await _visit(
+            client,
+            auth_headers,
+            vin,
+            on="2026-06-13",
+            odometer_km=None,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Oil change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": 12},
+            },
+        )
+        assert r.status_code == 201, r.text
+        created = r.json()
+        assert (created["anchor_kind"], created["anchor_date"]) == ("service", "2026-06-13")
+        assert created["due_date"] == "2027-06-13"
+        rule_id = created["rule_id"]
+
+        async def bind(anchor_date: date) -> None:
+            db_session.expire_all()
+            rule = (
+                await db_session.execute(
+                    select(MaintenanceRule).where(MaintenanceRule.id == rule_id)
+                )
+            ).scalar_one()
+            rule.due_offset_days = -10
+            rule.due_offset_anchor_date = anchor_date
+            await db_session.commit()
+
+        async def reconciled() -> dict:
+            r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
+            assert r.status_code == 200, r.text
+            (oil,) = _of_type(r.json(), "engine_oil_filter")
+            return oil
+
+        await bind(date(2026, 6, 13))
+        oil = await reconciled()
+        assert oil["due_date"] == "2027-06-03"
+        assert (oil["rule"]["due_offset_days"], oil["rule"]["due_offset_anchor_date"]) == (
+            -10,
+            "2026-06-13",
+        )
+
+        # Bound to another day: the anchor counts plainly.
+        await bind(date(2026, 6, 12))
+        assert (await reconciled())["due_date"] == "2027-06-13"
+
+        await bind(date(2026, 6, 13))
+        assert (await reconciled())["due_date"] == "2027-06-03"
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            oil["id"],
+            {"completed_date": "2026-07-23", "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["next_reminder"]["due_date"] == "2027-07-23"
+        # The rule is the person's, so the completion ends the pair with its cycle.
+        pair = (
+            await db_session.execute(
+                select(
+                    MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
+                ).where(MaintenanceRule.id == rule_id)
+            )
+        ).one()
+        assert tuple(pair) == (None, None)

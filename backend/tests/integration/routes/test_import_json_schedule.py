@@ -495,6 +495,9 @@ _RULE_COLUMNS = (
     "source_pack_key",
     "notes",
     "is_active",
+    "due_offset_days",
+    "due_offset_anchor_date",
+    "inspection_pause_reason",
 )
 
 
@@ -528,17 +531,22 @@ async def test_every_rule_and_reminder_column_comes_back(
     source = await new_vehicle()
     target = await new_vehicle()
     # Inactive, so neither reconcile touches it and every column reads back as written.
+    # The engine's source, so the pause reason travels too; its type isn't
+    # state_inspection, so the engine never looks at it.
     rule = MaintenanceRule(
         vin=source,
         maintenance_type="generator_service",
         title="Generator",
         interval_months=12,
         interval_hours=Decimal("150.0"),
-        source="pack",
+        source="inspection",
         source_pack_id="builtin:rv",
         source_pack_key="generator",
         notes="Onan",
         is_active=False,
+        due_offset_days=-20,
+        due_offset_anchor_date=date(2026, 4, 1),
+        inspection_pause_reason="no_schedule",
     )
     db_session.add(rule)
     await db_session.flush()
@@ -708,6 +716,128 @@ async def test_a_reminder_type_that_isnt_a_code_is_dropped_with_a_warning(
         .all()
     )
     assert types == [None]
+
+
+# -- The inspection engine's columns (#211) -------------------------------------
+
+
+async def _rule_values(db_session: AsyncSession, vin: str, *columns: Any) -> tuple[Any, ...]:
+    """The vehicle's one rule's `columns`, read from the table."""
+    return tuple(
+        (await db_session.execute(select(*columns).where(MaintenanceRule.vin == vin))).one()
+    )
+
+
+async def test_a_restored_offset_keeps_its_date(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle()
+    rule = _rule(
+        source="manual",
+        interval_months=12,
+        due_offset_days=-20,
+        due_offset_anchor_date="2026-03-01",
+    )
+    rule["reminders"][0]["anchor_date"] = "2026-03-01"
+    data = await import_json(client, auth_headers, vin, {**V9, "maintenance_rules": [rule]})
+    assert data["errors"] == []
+    assert await _rule_values(
+        db_session, vin, MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
+    ) == (-20, date(2026, 3, 1))
+    # The file says 2026-12-01; the import's reconcile counts from the anchor.
+    due = (
+        await db_session.execute(
+            select(Reminder.due_date).where(Reminder.vin == vin, Reminder.status == "pending")
+        )
+    ).scalar_one()
+    assert due == date(2027, 2, 9)
+
+
+async def test_an_offset_without_its_date_is_dropped(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle()
+    data = await import_json(
+        client, auth_headers, vin, {**V9, "maintenance_rules": [_rule(due_offset_days=-20)]}
+    )
+    assert data["errors"] == []
+    assert await _rule_values(
+        db_session, vin, MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
+    ) == (None, None)
+
+
+async def _refused_and_still_working(
+    client: AsyncClient,
+    headers,
+    db_session: AsyncSession,
+    vin: str,
+    rule: dict[str, Any],
+    reason: str,
+) -> None:
+    """The family refused with `reason`, and the vehicle still takes a visit and a reconcile."""
+    data = await import_json(client, headers, vin, {**V9, "maintenance_rules": [rule]})
+    assert data["errors"] == [
+        f"Maintenance rule 0: {reason}, so the file's rules and their reminders weren't imported"
+    ]
+    assert await _rules(db_session, vin) == []
+    await _post(
+        client,
+        headers,
+        f"/api/vehicles/{vin}/service-visits",
+        {
+            "date": "2026-06-01",
+            "line_items": [{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        },
+    )
+    await _reconcile(client, headers, vin)
+
+
+async def test_an_offset_out_of_range_refuses_the_family(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle()
+    # Bound to the reminder's own anchor, so a stored one would overflow every reconcile.
+    rule = _rule(due_offset_days=99999999, due_offset_anchor_date="2026-06-01")
+    await _refused_and_still_working(
+        client,
+        auth_headers,
+        db_session,
+        vin,
+        rule,
+        "due_offset_days must be between -3660 and 3660",
+    )
+
+
+async def test_a_lead_window_out_of_range_refuses_the_family(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    vin = await new_vehicle()
+    await _refused_and_still_working(
+        client,
+        auth_headers,
+        db_session,
+        vin,
+        _rule(lead_days=99999999),
+        "lead_days must be between 1 and 366",
+    )
+
+
+@pytest.mark.parametrize(("source", "reason"), [("manual", None), ("inspection", "no_schedule")])
+async def test_a_pause_reason_comes_back_only_on_the_engines_rule(
+    source: str,
+    reason: str | None,
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+):
+    vin = await new_vehicle()
+    # _rule()'s own type, not state_inspection: the engine finds its rule by
+    # type, and the import's sync would write the reason of a state_inspection one.
+    rule = _rule(source=source, inspection_pause_reason="no_schedule")
+    data = await import_json(client, auth_headers, vin, {**V9, "maintenance_rules": [rule]})
+    assert data["errors"] == []
+    assert await _rule_values(db_session, vin, MaintenanceRule.inspection_pause_reason) == (reason,)
 
 
 _PENDING = _rule()["reminders"][0]

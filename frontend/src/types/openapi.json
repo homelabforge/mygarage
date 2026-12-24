@@ -14517,6 +14517,29 @@
             "title": "Created At",
             "type": "string"
           },
+          "due_offset_anchor_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Anchor Date"
+          },
+          "due_offset_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Days"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -14672,6 +14695,29 @@
       "MaintenanceRuleSummary": {
         "description": "The rule a reminder is derived from, embedded in the reminder response.",
         "properties": {
+          "due_offset_anchor_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Anchor Date"
+          },
+          "due_offset_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Days"
+          },
           "id": {
             "title": "Id",
             "type": "integer"

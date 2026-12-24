@@ -114,6 +114,26 @@ class TestNextThresholds:
         assert got is not None
         assert got.due_mileage_km == Decimal("10.01")
 
+    def test_an_offset_moves_only_the_date(self):
+        got = next_thresholds(
+            Rule(interval_months=12, interval_km=Decimal("10000")),
+            Anchor("service", date(2026, 4, 1), Decimal("1000"), None),
+            offset_days=30,
+        )
+        assert got is not None
+        assert got.due_date == date(2027, 5, 1)
+        assert got.due_mileage_km == Decimal("11000.00")
+
+    def test_a_distance_only_rule_ignores_the_offset(self):
+        got = next_thresholds(
+            Rule(interval_km=Decimal("10000")),
+            Anchor("service", date(2026, 4, 1), Decimal("1000"), None),
+            offset_days=30,
+        )
+        assert got is not None
+        assert got.due_date is None
+        assert got.due_mileage_km == Decimal("11000.00")
+
 
 @pytest.mark.unit
 class TestReminderTypeFor:

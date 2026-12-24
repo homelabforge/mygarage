@@ -227,6 +227,8 @@ async def init_db():
     await require_reading_owners()
     # Nor without the trailer brake widen: unstamped, every trailer brake write is a 500.
     await require_trailer_brake_axles()
+    # Nor without the inspection engine's columns: every reminder read embeds its rule.
+    await require_inspection_columns()
 
 
 async def require_timestamp_repair() -> None:
@@ -361,3 +363,47 @@ async def require_trailer_brake_axles() -> None:
             "stops at the first failed migration: fix the migration error logged above "
             "and restart."
         )
+
+
+#: Every column the inspection engine reads (#211): (table, column, the migration that adds it).
+_INSPECTION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("vehicle_maintenance_rules", "due_offset_days", "176_add_rule_inspection_state"),
+    ("vehicle_maintenance_rules", "due_offset_anchor_date", "176_add_rule_inspection_state"),
+    ("vehicle_maintenance_rules", "inspection_pause_reason", "176_add_rule_inspection_state"),
+)
+
+
+async def require_inspection_columns() -> None:
+    """Refuse to start unless every inspection engine column exists (#211).
+
+    The model maps them and every reminder read embeds its rule, so a missing
+    one turns every reminder request into a 500. Their migrations are FATAL,
+    but the runner stops at the first failed migration and only a FATAL
+    failure stops startup: a non-FATAL failure before them (174, 175) would
+    leave them unrun. Checked on both dialects, in table order, so a database
+    missing several names the earliest migration.
+
+    Raises:
+        RuntimeError: a column is missing, or its table can't be read.
+    """
+    tables = list(dict.fromkeys(table for table, _column, _stem in _INSPECTION_COLUMNS))
+
+    def columns(sync_conn: Connection) -> dict[str, set[str]]:
+        found = inspect(sync_conn)
+        return {table: {c["name"] for c in found.get_columns(table)} for table in tables}
+
+    try:
+        async with engine.connect() as conn:
+            found = await conn.run_sync(columns)
+    except Exception as e:
+        raise RuntimeError(
+            f"Couldn't check {', '.join(tables)} for the inspection engine's columns, "
+            f"so startup stops: {e}"
+        ) from e
+    for table, column, stem in _INSPECTION_COLUMNS:
+        if column not in found[table]:
+            raise RuntimeError(
+                f"{table}.{column} is missing, so startup stops. Migration {stem} adds it, "
+                "and the runner stops at the first failure: a migration before it failed. "
+                "Fix the migration error logged above and restart."
+            )

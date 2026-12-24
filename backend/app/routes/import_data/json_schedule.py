@@ -197,6 +197,21 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         raise _RowError("recurrence needs at least one interval")
     if interval_km is not None and interval_hours is not None:
         raise _RowError("recurrence may use a distance or an hours interval, not both")
+    # Both get added to or taken from a date later, where a wild one overflows.
+    lead_days = _json_int(row, "lead_days")
+    if lead_days is not None and not 1 <= lead_days <= 366:
+        raise _RowError("lead_days must be between 1 and 366")
+    due_offset_days = _json_int(row, "due_offset_days")
+    if due_offset_days is not None and not -3660 <= due_offset_days <= 3660:
+        raise _RowError("due_offset_days must be between -3660 and 3660")
+    due_offset_anchor_date = _json_optional_date(row, "due_offset_anchor_date")
+    # A pair or nothing: an offset means nothing without the anchor it's bound to.
+    if not due_offset_days or due_offset_anchor_date is None:
+        due_offset_days, due_offset_anchor_date = None, None
+    source = required_word(row, "source", _RULE_SOURCES)
+    # Only the engine's rule keeps a pause reason, any word of it: one from a
+    # newer version still says the engine paused the rule.
+    pause_reason = _json_text(row, "inspection_pause_reason", max_length=32)
     return MaintenanceRule(
         vin=vin,
         maintenance_type=maintenance_type,
@@ -205,8 +220,11 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         interval_months=interval_months,
         interval_days=interval_days,
         interval_hours=interval_hours,
-        lead_days=_json_int(row, "lead_days"),
-        source=required_word(row, "source", _RULE_SOURCES),
+        lead_days=lead_days,
+        due_offset_days=due_offset_days,
+        due_offset_anchor_date=due_offset_anchor_date,
+        inspection_pause_reason=pause_reason if source == "inspection" else None,
+        source=source,
         # A soft link: the pack may not exist here, and the rule is the vehicle's own copy (N-8).
         source_pack_id=_json_text(row, "source_pack_id"),
         source_pack_key=_json_text(row, "source_pack_key"),

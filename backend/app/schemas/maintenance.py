@@ -119,6 +119,10 @@ class MaintenanceRuleSummary(BaseModel):
     #: Days before the due date from which the work may be done (#211); the
     #: inspection engine sets it from the country profile. Null: no window.
     lead_days: int | None = None
+    #: Read-only, the inspection engine's: signed days added to the due date,
+    #: applied only when the reminder's anchor is on `due_offset_anchor_date`.
+    due_offset_days: int | None = None
+    due_offset_anchor_date: date_type | None = None
     source: str
     source_pack_id: str | None
     is_active: bool

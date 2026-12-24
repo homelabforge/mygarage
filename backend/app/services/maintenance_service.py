@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import Base, refresh_if_expired
 from app.models.maintenance_rule import MaintenanceRule
 from app.models.reminder import Reminder
 from app.models.service_line_item import ServiceLineItem
@@ -50,6 +51,8 @@ from app.services.maintenance_recurrence import (
     Anchor,
     HasIntervals,
     Thresholds,
+    add_interval,
+    has_time_interval,
     next_thresholds,
 )
 from app.services.odometer_service import nearest_odometer
@@ -115,10 +118,18 @@ async def get_rule_or_404(db: AsyncSession, vin: str, rule_id: int) -> Maintenan
     return rule
 
 
+_INTERVAL_NAMES = ("interval_km", "interval_months", "interval_days", "interval_hours")
+
+
+def _intervals_of(spec: HasIntervals) -> tuple[Any, ...]:
+    """The four intervals of a rule or a request, in one comparable tuple."""
+    return tuple(getattr(spec, name) for name in _INTERVAL_NAMES)
+
+
 def apply_intervals(rule: MaintenanceRule, spec: HasIntervals) -> bool:
     """Copy the intervals of `spec` onto `rule`; True when something changed."""
     changed = False
-    for name in ("interval_km", "interval_months", "interval_days", "interval_hours"):
+    for name in _INTERVAL_NAMES:
         value = getattr(spec, name)
         if getattr(rule, name) != value:
             setattr(rule, name, value)
@@ -130,20 +141,123 @@ def apply_intervals(rule: MaintenanceRule, spec: HasIntervals) -> bool:
 ENGINE_RULE_SOURCE = "inspection"
 
 
-async def _take_over(db: AsyncSession, rule: MaintenanceRule, source: str) -> None:
+def _write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
+    """Store the rule's kept due offset and the anchor date it's bound to.
+
+    An offset of 0 or None stores NULL for both. Only a column that changes is
+    written, so a second pass with the same pair issues no UPDATE.
+    """
+    if not offset:
+        offset, anchor_date = None, None
+    if rule.due_offset_days != offset:
+        rule.due_offset_days = offset
+    if rule.due_offset_anchor_date != anchor_date:
+        rule.due_offset_anchor_date = anchor_date
+
+
+def _clear_pair(rule: MaintenanceRule) -> None:
+    """Drop the rule's kept due offset: the reminder counts plainly from its anchor."""
+    _write_pair(rule, None, None)
+
+
+def _due_offset_of(rule: HasIntervals, anchor: Anchor) -> int:
+    """The rule's kept due offset for `anchor`: 0 unless the pair is bound to its date.
+
+    Any source counts (a takeover keeps the date it showed, D9a). Read with
+    getattr, because a request schema stands in for a rule in the pack preview.
+    """
+    if getattr(rule, "due_offset_anchor_date", None) != anchor.date:
+        return 0
+    return getattr(rule, "due_offset_days", None) or 0
+
+
+async def _take_over(
+    db: AsyncSession, rule: MaintenanceRule, source: str, *, keep_due: date | None
+) -> None:
     """A person changed the engine's rule: from now on it is theirs (B7, F-1).
 
     The rule takes the caller's source, and its pending reminder loses the
     engine's mark, so the inspection engine leaves both alone and never
     rewrites the intervals or the title the person chose. Switching the rule
     off is not a change of this kind: the caller does not call this for it.
+
+    `keep_due` is the pending reminder's due date from before the edit (D9a):
+    the kept pair makes the reminder land on it again from its anchor. None,
+    for an interval change, counts plainly from the anchor instead.
     """
     if rule.source != ENGINE_RULE_SOURCE or source == ENGINE_RULE_SOURCE:
         return
     rule.source = source
+    rule.inspection_pause_reason = None
     pending = await _pending_reminder(db, rule.id)
-    if pending is not None and pending.source == ENGINE_RULE_SOURCE:
+    anchor = anchor_of(pending) if pending is not None else None
+    if keep_due is not None and anchor is not None and has_time_interval(rule):
+        plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
+        _write_pair(rule, (keep_due - plain).days, anchor.date)
+    else:
+        _clear_pair(rule)
+    if pending is None:
+        return
+    if pending.source == ENGINE_RULE_SOURCE:
         pending.source = None
+    if anchor is not None:
+        await _reanchor(db, pending, rule, anchor)
+
+
+class _SwitchOnNotScheduledError(Exception):
+    """The switch-on's sync didn't schedule the rule, so its savepoint rolls back."""
+
+
+async def _engine_switch_on(db: AsyncSession, rule: MaintenanceRule, *rows: Base) -> bool:
+    """Sync first: the engine's own reminder before an owner's switch-on applies.
+
+    For the engine's inactive rule only. Runs the inspection sync with
+    `force_reactivate` in a savepoint, so the edit that follows holds the
+    engine's fresh pending reminder (with its date and pair) instead of
+    guessing which cycle a dismissed reminder belonged to. True when the sync
+    scheduled this rule; anything else (a pause, a skip, an error) rolls the
+    savepoint back and returns False, and the caller falls back to counting
+    plainly. `rule` and `rows` are reloaded if the rollback expired them.
+    """
+    if rule.source != ENGINE_RULE_SOURCE or rule.is_active:
+        return False
+    # Lazy: inspection_schedule_service imports this module.
+    from app.services.inspection_schedule_service import sync_vehicle_by_vin
+
+    vin = rule.vin
+    rule_id = rule.id
+    try:
+        # begin_nested flushes first, so what the request wrote before this stays.
+        async with db.begin_nested():
+            result = await sync_vehicle_by_vin(db, vin, force_reactivate=True)
+            if (
+                result is None
+                or result.action != "scheduled"
+                or result.rule_id != rule_id
+                or result.reminder_id is None
+            ):
+                raise _SwitchOnNotScheduledError(
+                    result.action if result is not None else "no vehicle"
+                )
+        return True
+    except _SwitchOnNotScheduledError as outcome:
+        logger.info(
+            "Inspection rule %s on %s switched on without a sync: %s",
+            rule_id,
+            sanitize_for_log(vin),
+            outcome,
+        )
+    except Exception as exc:  # noqa: BLE001 - the edit goes on without the engine's reminder
+        logger.error(
+            "Inspection schedule sync failed for %s: %s",
+            sanitize_for_log(vin),
+            sanitize_for_log(exc),
+        )
+    # The rollback expired what the sync touched, and reading that in async
+    # raises MissingGreenlet.
+    for row in (rule, *rows):
+        await refresh_if_expired(db, row)
+    return False
 
 
 @dataclass(frozen=True)
@@ -175,6 +289,7 @@ async def ensure_rule(
     source_pack_id: str | None = None,
     source_pack_key: str | None = None,
     notes: str | None = None,
+    engine_first: bool = False,
 ) -> RuleResolution:
     """The vehicle's rule for a type, reusing or reactivating before creating.
 
@@ -192,6 +307,10 @@ async def ensure_rule(
 
     A rule the inspection engine made, reused by any other caller (the
     reminder form, a pack, a line item's follow-up), becomes that caller's.
+
+    `engine_first` (the reminder form's new recurring reminder) runs the
+    engine's sync before switching its inactive rule back on, so the rule is
+    reused holding the engine's own reminder (`_engine_switch_on`).
     """
     if maintenance_type is not None:
         existing = await rules_of_type(db, vin, maintenance_type)
@@ -199,13 +318,20 @@ async def ensure_rule(
             raise _rule_conflict(maintenance_type)
         if existing:
             rule = existing[0]
+            if engine_first:
+                await _engine_switch_on(db, rule)
             if rule.is_active:
-                apply_intervals(rule, intervals)
-                await _take_over(db, rule, source)
+                # New intervals drop a kept date whoever's rule it is.
+                if apply_intervals(rule, intervals):
+                    _clear_pair(rule)
+                await _take_over(db, rule, source, keep_due=None)
                 return RuleResolution(rule, "reuse")
             rule.is_active = True
-            apply_intervals(rule, intervals)
-            await _take_over(db, rule, source)
+            # Another caller switching it back on starts a new cycle, so a
+            # kept date has nothing to hold on to.
+            if apply_intervals(rule, intervals) or source != ENGINE_RULE_SOURCE:
+                _clear_pair(rule)
+            await _take_over(db, rule, source, keep_due=None)
             if source_pack_id is not None:
                 rule.source_pack_id = source_pack_id
                 rule.source_pack_key = source_pack_key
@@ -247,11 +373,13 @@ async def _retype(db: AsyncSession, rule: MaintenanceRule, maintenance_type: str
 
     The pending reminder's anchor was an event of the OLD type, so it is not
     kept forward-only: the reminder re-anchors on this rule's newest event of
-    the new type (`best_anchor`), else on a baseline.
+    the new type (`best_anchor`), else on a baseline. A kept due date goes too:
+    its anchor was an event of the old type.
     """
     if rule.maintenance_type == maintenance_type:
         return
     rule.maintenance_type = maintenance_type
+    _clear_pair(rule)
     await db.flush()
     pending = await _pending_reminder(db, rule.id)
     if pending is None:
@@ -268,9 +396,19 @@ async def update_rule(db: AsyncSession, rule: MaintenanceRule, data: Maintenance
 
     A changed interval, title or type on the inspection engine's rule makes
     it the person's (F-11); switching it on or off, or its notes, does not.
+    A takeover keeps the pending reminder's due date unless the intervals
+    changed (D9a). Switching the engine's rule back on runs its sync first.
     """
     fields = data.model_fields_set
+    if "is_active" in fields and data.is_active and not rule.is_active:
+        if not await _engine_switch_on(db, rule) and await _pending_reminder(db, rule.id) is None:
+            # Nobody holds the cycle the kept date was for.
+            _clear_pair(rule)
+    # Before the retype, which moves the pending reminder.
+    before = await _pending_reminder(db, rule.id)
+    kept = before.due_date if before is not None else None
     edited = False
+    intervals_changed = False
     if "title" in fields and data.title is not None:
         edited |= rule.title != data.title
         rule.title = data.title
@@ -280,11 +418,15 @@ async def update_rule(db: AsyncSession, rule: MaintenanceRule, data: Maintenance
     if "notes" in fields:
         rule.notes = data.notes
     if "recurrence" in fields and data.recurrence is not None:
-        edited |= apply_intervals(rule, data.recurrence)
+        intervals_changed = apply_intervals(rule, data.recurrence)
+        if intervals_changed:
+            _clear_pair(rule)
+        edited |= intervals_changed
     if "is_active" in fields and data.is_active is not None:
         rule.is_active = data.is_active
+        rule.inspection_pause_reason = None
     if edited:
-        await _take_over(db, rule, "manual")
+        await _take_over(db, rule, "manual", keep_due=None if intervals_changed else kept)
     await db.flush()
     if rule.is_active:
         await reconcile_rule(db, rule)
@@ -299,6 +441,7 @@ async def delete_rule(db: AsyncSession, rule: MaintenanceRule) -> str:
     referenced = await db.scalar(select(func.count(Reminder.id)).where(Reminder.rule_id == rule.id))
     if referenced:
         rule.is_active = False
+        rule.inspection_pause_reason = None
         await db.flush()
         return "deactivated"
     await db.delete(rule)
@@ -637,7 +780,7 @@ async def _reanchor(
     """
     resolved = await resolve_readings(db, reminder.vin, anchor, rule)
     _set_anchor(reminder, resolved)
-    thresholds = next_thresholds(rule, resolved)
+    thresholds = next_thresholds(rule, resolved, offset_days=_due_offset_of(rule, resolved))
     if thresholds is not None:
         _set_thresholds(reminder, thresholds)
     return resolved
@@ -721,7 +864,7 @@ async def create_reminder_for_rule(
     """A pending reminder for `rule` counting from `anchor`, or None if the
     rule produces no threshold from it."""
     anchor = await resolve_readings(db, rule.vin, anchor, rule)
-    thresholds = next_thresholds(rule, anchor)
+    thresholds = next_thresholds(rule, anchor, offset_days=_due_offset_of(rule, anchor))
     if thresholds is None:
         logger.warning(
             "Rule %s on %s produces no threshold from its anchor; no reminder written",
@@ -832,6 +975,9 @@ async def reconcile_rule(
         created_on = pending.created_at.date() if pending.created_at else None
         if created_on is not None and best.date > created_on:
             _complete(pending, best)
+            if rule.source != ENGINE_RULE_SOURCE:
+                # A kept date ends with its cycle. The engine's own rule is left to its sync.
+                _clear_pair(rule)
             return await create_reminder_for_rule(db, rule, best)
         await _reanchor(db, pending, rule, best)
         return pending
@@ -841,10 +987,15 @@ async def reconcile_rule(
         and current.line_item_id is not None
         and best.line_item_id == current.line_item_id
     )
-    if same_line_item or (current.kind == "baseline" and best.date <= current.date):
+    replaces_baseline = current.kind == "baseline" and best.date <= current.date
+    if same_line_item or replaces_baseline:
         # The same service seen again (its visit may have been edited), or a
         # placeholder that a real event on or before its date replaces:
         # re-anchor, no completion.
+        if replaces_baseline and rule.source != ENGINE_RULE_SOURCE:
+            # A real event is a new start: a date kept on the placeholder
+            # doesn't carry over to it. The engine's own rule is left to its sync.
+            _clear_pair(rule)
         await _reanchor(db, pending, rule, best)
         return pending
 
@@ -854,11 +1005,26 @@ async def reconcile_rule(
         # is the anchor, so an explicit "done today" at a higher reading keeps
         # precedence over an earlier same-day service, and a service logged at
         # the same reading as a mark-only completion takes over from it.
-        await _reanchor(db, pending, rule, current if _newer(current, best) else best)
+        picked = current if _newer(current, best) else best
+        if (
+            rule.source != ENGINE_RULE_SOURCE
+            and current.line_item_id is not None
+            and picked.line_item_id is not None
+            and picked.line_item_id != current.line_item_id
+        ):
+            # Another service of the day took over, a new event, so a kept date
+            # ends here. A restored anchor has no line item: that's the same
+            # service found again, and the date stays.
+            _clear_pair(rule)
+        await _reanchor(db, pending, rule, picked)
         return pending
 
     if best.date > current.date:
         _complete(pending, best)
+        if rule.source != ENGINE_RULE_SOURCE:
+            # A kept date ends with its cycle. The engine's own rule is left
+            # to its sync.
+            _clear_pair(rule)
         await db.flush()
         return await create_reminder_for_rule(db, rule, best)
 
@@ -961,6 +1127,7 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
         intervals=data.recurrence,
         source="manual",
         notes=data.notes,
+        engine_first=True,
     )
     rule = resolution.rule
     if resolution.action == "reuse":
@@ -1074,12 +1241,40 @@ async def update_reminder_recurrence(
     uses. Changed intervals, or switching the repeat back on, do the same, and
     a 422 refuses one that yields no due target. A done reminder keeps its
     history; the rule's pending reminder is reconciled instead.
+
+    Switching the engine's rule back on runs its sync first, so the edit
+    lands on the engine's own pending reminder (`_engine_switch_on`). A
+    takeover keeps that reminder's due date unless the intervals changed (D9a).
     """
     fields = data.model_fields_set
     rule = reminder.rule
+    scheduled = False
+    # What the form re-sends after a scheduled switch-on is no edit: it loaded
+    # the inactive rule's title and intervals, from before the sync rebuilt them.
+    same_title = same_intervals = False
+    if (
+        rule is not None
+        and not rule.is_active
+        and "recurrence" in fields
+        and data.recurrence is not None
+    ):
+        loaded_title, loaded_intervals = rule.title, _intervals_of(rule)
+        scheduled = await _engine_switch_on(db, rule, reminder)
+        if scheduled:
+            same_title = data.title == loaded_title
+            same_intervals = _intervals_of(data.recurrence) == loaded_intervals
+        elif await _pending_reminder(db, rule.id) is None:
+            # Nobody holds the cycle the kept date was for. A stopped repeat
+            # still holds its reminder, and the date is that reminder's.
+            _clear_pair(rule)
+    # After the switch-on, which can complete this very reminder, and before a
+    # retype, which moves the pending one.
+    before = await _pending_reminder(db, rule.id) if rule is not None else None
+    kept = before.due_date if before is not None else None
     # A changed interval, title or type on the inspection engine's rule
     # makes it the person's (F-1); stopping the repeat does not.
     edited = False
+    intervals_changed = False
     if "maintenance_type" in fields:
         if rule is not None and rule.is_active and reminder.status == ACTIVE_STATUS:
             edited |= rule.maintenance_type != data.maintenance_type
@@ -1087,18 +1282,19 @@ async def update_reminder_recurrence(
             await _retype(db, rule, data.maintenance_type)
         reminder.maintenance_type = data.maintenance_type
     if "recurrence" not in fields:
-        if rule is not None and rule.is_active and ("title" in fields or "notes" in fields):
+        if rule is not None and rule.is_active:
             if data.title is not None:
                 edited |= rule.title != data.title
                 rule.title = data.title
             if "notes" in fields:
                 rule.notes = data.notes
             if edited:
-                await _take_over(db, rule, "manual")
+                await _take_over(db, rule, "manual", keep_due=kept)
         return
     if data.recurrence is None:
         if rule is not None and rule.is_active:
             rule.is_active = False
+            rule.inspection_pause_reason = None
         return
     # Only starting the repeat or new intervals move an unanchored reminder's
     # target: the form re-sends unchanged intervals on every save, and an adopted
@@ -1125,18 +1321,26 @@ async def update_reminder_recurrence(
         reminder.rule_id = rule.id
         reminder.rule = rule
     else:
-        changed = apply_intervals(rule, data.recurrence)
-        edited |= changed
-        retarget = changed or not rule.is_active
+        if not same_intervals:
+            intervals_changed = apply_intervals(rule, data.recurrence)
+            if intervals_changed:
+                # New intervals drop a kept date, on a rule taken over before too.
+                _clear_pair(rule)
+        edited |= intervals_changed
+        retarget = intervals_changed or not rule.is_active
         rule.is_active = True
-    if data.title is not None:
+        rule.inspection_pause_reason = None
+    if data.title is not None and not same_title:
         edited |= rule.title != data.title
         rule.title = data.title
+        if scheduled and before is not None:
+            # The sync named its reminder after the engine's rule.
+            before.title = data.title
     if "maintenance_type" in fields:
         edited |= rule.maintenance_type != data.maintenance_type
         await _retype(db, rule, data.maintenance_type)
     if edited:
-        await _take_over(db, rule, "manual")
+        await _take_over(db, rule, "manual", keep_due=None if intervals_changed else kept)
     if reminder.status != ACTIVE_STATUS:
         # A done reminder is history: the change goes to the rule's pending
         # reminder instead, the way a rule edit does (`update_rule`).
@@ -1320,10 +1524,14 @@ async def complete_reminder(
     else:
         anchor = Anchor("completion", completed_on, odometer, hours)
     _complete(reminder, anchor)
+    rule = reminder.rule
+    if rule is not None:
+        # The owner closed the cycle, so a kept date ends with it, the engine's
+        # too: two cycles on one day share the date.
+        _clear_pair(rule)
     await db.flush()
 
     successor: Reminder | None = None
-    rule = reminder.rule
     if rule is not None and rule.is_active:
         successor = await reconcile_rule(db, rule)
     engine_rule = rule is not None and rule.is_active and rule.source == ENGINE_RULE_SOURCE
@@ -1363,6 +1571,8 @@ async def stop_repeating(db: AsyncSession, reminder: Reminder) -> None:
     rule = reminder.rule
     if reminder.status == ACTIVE_STATUS and rule is not None and rule.is_active:
         rule.is_active = False
+        # The owner stopped it, so it's not the engine's pause.
+        rule.inspection_pause_reason = None
         await db.flush()
 
 
@@ -1833,10 +2043,15 @@ async def reconcile_duplicates(
         await db.flush()
         keeper.rule_id = rule.id
         keeper.rule = rule
+        if not rule.is_active:
+            # Its own reminder lost, so a kept date belongs to no cycle now.
+            _clear_pair(rule)
         rule.is_active = True
+        rule.inspection_pause_reason = None
     else:
         for rule in loser_rules:
             rule.is_active = False
+            rule.inspection_pause_reason = None
     for loser in losers:
         loser.status = "dismissed"
         loser.superseded_by_id = keeper.id
