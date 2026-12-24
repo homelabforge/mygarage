@@ -34,13 +34,18 @@ back on its own once that's no longer so.
 Switching it back on yourself (the reminder, the rule, a new reminder, a
 pack, a service's follow-up or a merge, with its own interval) lets the
 engine schedule it first. With the preference off or the vehicle archived
-it becomes yours on the country's regular cycle; without a first
-registration date, a country with a profile or a schedule for the vehicle's
-type it is refused with what to add (a pack skips it and says why, a
-follow-up adds no reminder). A last done date or a service given with it is
-logged as an inspection the engine counts from: it needs a date, after the
-newest inspection on record and not in the future. Marking a dismissed one
-done logs an inspection that day. Only a `state_inspection` rule with
+it becomes yours on the country's regular cycle, counted from a date or
+service you give with it. Without a first registration date, a country with
+a profile or a schedule for the vehicle's type there's no cycle to count,
+so it is refused with what to add, preference off or not (a pack skips it
+and says why, a follow-up adds no reminder). With the engine on, a last
+done date given with it is logged as a passed inspection the engine counts
+from: it must come after the newest inspection on record and can't be in
+the future. A service picked instead is read as the inspection it records,
+passed or failed, and is refused if it's another type's work or another
+reminder's. Marking the stopped reminder done logs an inspection that day;
+an older dismissed or retyped one just reads done. A pack can't count one
+service for two of its items. Only a `state_inspection` rule with
 `source='inspection'` is the engine's; a rule of another type keeps neither
 the automatic label nor an inspection window.
 

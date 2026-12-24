@@ -73,10 +73,13 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Retyping the automatic inspection reminder makes it yours and keeps its due date, also with repeat turned off.
 - Turning off repeat on the automatic inspection reminder with a due date of your own makes it yours, so nothing moves that date back.
 - A reminder pack, a new reminder, a service follow-up or a merge with the automatic inspection reminder's own interval leaves it automatic, and a last done date or service given with it counts as an inspection.
-- Switching the automatic inspection reminder back on while the vehicle lacks a first registration date, a country with inspection rules or a schedule for its type now says what to add.
-- Switching the automatic inspection reminder back on with automatic scheduling off, or on an archived vehicle, makes it yours on the regular cycle.
+- Switching the automatic inspection reminder back on while the vehicle lacks a first registration date, a country with inspection rules or a schedule for its type now says what to add, also with automatic scheduling off or the vehicle archived.
+- Switching the automatic inspection reminder back on with automatic scheduling off, or on an archived vehicle, makes it yours on the regular cycle, counted from a date or service you give with it.
 - A reminder pack that skips the inspection reminder for missing vehicle data says what is missing.
-- Marking a dismissed automatic inspection reminder done logs the inspection that day, and deleting a done one updates the next date straight away.
+- A reminder pack can't count one service for two of its items, and its preview says why.
+- A reminder pack's preview shows where the automatic inspection reminder will count from, and no longer hides an unlabelled service behind ones other reminders use.
+- Marking the stopped automatic inspection reminder done logs the inspection that day, and deleting a done one updates the next date straight away.
+- The automatic inspection label shows only while the inspection rule is still automatic.
 - A vehicle transfer applies the new owner's inspection settings straight away.
 - A reminder retyped away from inspection no longer shows an inspection window or sends a window notification.
 - An inspection reminder the app pauses from this release on comes back once the vehicle has a schedule again; one you dismissed stays dismissed until an edit of yours turns it back on (the reminder itself, the vehicle's country, dates or X.1, the auto-schedule preference) or you unarchive the vehicle.
