@@ -35,6 +35,7 @@ from app.models.vehicle import Vehicle
 from app.schemas.maintenance import AnchorChoice, ReminderCompleteRequest
 from app.services import maintenance_service
 from app.services.reminder_pack_service import builtin_pack
+from app.utils.household_time import household_today
 from tests.integration.routes._category_breakdown import category_breakdown
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -1368,7 +1369,32 @@ class TestQEdges:
         )
         assert r.status_code == 200, r.text
         assert r.json()["anchor_kind"] == "baseline"
+        assert r.json()["anchor_date"] == household_today().isoformat()
         assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 8046.72)
+
+    async def test_a_one_off_made_repeating_with_no_reading_is_refused(self, client, auth_headers):
+        # A mileage interval on a vehicle with no reading has nothing to count from.
+        # The refusal rolls back, so the one-off keeps its date and gets no rule.
+        vin = await _vehicle(client, auth_headers)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={"title": "Wiper Fluid", "reminder_type": "date", "due_date": "2027-01-23"},
+            )
+        ).json()
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": "Wiper Fluid", "recurrence": {"interval_km": 8046.72}},
+        )
+        assert r.status_code == 422, r.text
+        (kept,) = [x for x in await _pending(client, auth_headers, vin) if x["id"] == loose["id"]]
+        assert kept["rule_id"] is None
+        assert kept["anchor_kind"] is None
+        assert kept["due_date"] == "2027-01-23"
+        rules = await client.get(f"/api/vehicles/{vin}/maintenance-rules", headers=auth_headers)
+        assert rules.json() == []
 
     async def test_a_one_off_made_repeating_counts_from_its_last_service(
         self, client, auth_headers
@@ -1449,6 +1475,70 @@ class TestQEdges:
         assert r.status_code == 200, r.text
         assert r.json()["anchor_kind"] == "baseline"
         assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 8046.72)
+
+    async def test_a_done_one_off_keeps_its_history_when_made_repeating(self, client, auth_headers):
+        # Edit is offered on done reminders too; a done one is history, not a target.
+        vin = await _vehicle(client, auth_headers)
+        await _odometer(client, auth_headers, vin, SERVICE_DATE, SERVICE_KM)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={
+                    "title": "Wiper Fluid",
+                    "reminder_type": "mileage",
+                    "due_mileage_km": SERVICE_KM + 16093.44,
+                },
+            )
+        ).json()
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            loose["id"],
+            {"completed_date": date.today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": "Wiper Fluid", "recurrence": {"interval_km": 8046.72}},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "done"
+        assert r.json()["anchor_kind"] is None
+        assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 16093.44)
+
+    async def test_switching_the_repeat_back_on_counts_from_today(self, client, auth_headers):
+        # Same intervals, but the repeat was off: turning it on is a fresh start.
+        vin = await _vehicle(client, auth_headers)
+        await _odometer(client, auth_headers, vin, SERVICE_DATE, SERVICE_KM)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={
+                    "title": "Tire Rotation",
+                    "reminder_type": "mileage",
+                    "due_mileage_km": 154484.94,
+                },
+            )
+        ).json()
+        await _apply(client, auth_headers, vin, "tire_rotation")
+        (adopted,) = [
+            x for x in await _pending(client, auth_headers, vin) if x["id"] == loose["id"]
+        ]
+        same = {k: adopted["rule"][k] for k in ("interval_km", "interval_months", "interval_days")}
+        url = f"/api/vehicles/{vin}/reminders/{loose['id']}"
+        r = await client.put(url, headers=auth_headers, json={"recurrence": None})
+        assert r.status_code == 200, r.text
+        assert _km(r.json()["due_mileage_km"]) == 154484.94
+        r = await client.put(
+            url, headers=auth_headers, json={"title": "Tire Rotation", "recurrence": same}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["anchor_kind"] == "baseline"
+        assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + float(same["interval_km"]))
 
     async def test_legacy_done_and_webhook_still_advance(self, client, auth_headers, db_session):
         from app.models.settings import Setting

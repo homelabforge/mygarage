@@ -1068,7 +1068,8 @@ async def update_reminder_recurrence(
     it one (reusing the vehicle's rule of the type) and recomputes its
     thresholds from its own anchor. A hand-made one-off has none, so it counts
     from the rule's newest event, else from today, the same fallback a retype
-    uses. Changed intervals on an unanchored rule reminder do the same.
+    uses. Changed intervals, or switching the repeat back on, do the same, and
+    a 422 refuses one that yields no due target.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1095,9 +1096,9 @@ async def update_reminder_recurrence(
         if rule is not None and rule.is_active:
             rule.is_active = False
         return
-    # Only a new rule or new intervals move an unanchored reminder's target: the
-    # form re-sends unchanged intervals on every save, and an adopted loose
-    # reminder keeps the target it was typed with until then.
+    # Only starting the repeat or new intervals move an unanchored reminder's
+    # target: the form re-sends unchanged intervals on every save, and an adopted
+    # loose reminder keeps the target it was typed with until then.
     retarget = False
     if rule is None:
         retarget = True
@@ -1120,8 +1121,9 @@ async def update_reminder_recurrence(
         reminder.rule_id = rule.id
         reminder.rule = rule
     else:
-        retarget = apply_intervals(rule, data.recurrence)
-        edited |= retarget
+        changed = apply_intervals(rule, data.recurrence)
+        edited |= changed
+        retarget = changed or not rule.is_active
         rule.is_active = True
     if data.title is not None:
         edited |= rule.title != data.title
@@ -1131,13 +1133,23 @@ async def update_reminder_recurrence(
         await _retype(db, rule, data.maintenance_type)
     if edited:
         await _take_over(db, rule, "manual")
+    # A done reminder is history: editing its rule moves only the next one.
+    retarget = retarget and reminder.status == ACTIVE_STATUS
     current = anchor_of(reminder)
     if current is None and retarget:
         current = await best_anchor(db, rule) or await baseline_anchor(
             db, reminder.vin, household_today()
         )
     if current is not None:
-        await _reanchor(db, reminder, rule, current)
+        resolved = await _reanchor(db, reminder, rule, current)
+        # Same refusal as a new recurring reminder: an anchor with no reading for
+        # the interval's dimension yields no target, and keeping the old one
+        # would leave an anchored reminder counting from somewhere else.
+        if retarget and next_thresholds(rule, resolved) is None:
+            raise HTTPException(
+                status_code=422,
+                detail="The recurrence produces no due target from the available readings",
+            )
     await db.flush()
 
 
