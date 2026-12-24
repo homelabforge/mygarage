@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from dateutil.relativedelta import relativedelta
@@ -53,7 +53,7 @@ from app.models.maintenance_rule import MaintenanceRule
 from app.models.service_line_item import ServiceLineItem
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.schemas.country_profile import CountryProfile, InspectionSchedule
+from app.schemas.country_profile import CountryProfile, InspectionRules, InspectionSchedule
 from app.schemas.maintenance import AnchorKind, RecurrenceSpec
 from app.services import maintenance_service
 from app.services.country_profile_service import profile_for_vehicle
@@ -71,8 +71,6 @@ INSPECTION_TYPE = "state_inspection"
 INSPECTION_SOURCE = maintenance_service.ENGINE_RULE_SOURCE
 #: The instance fallback for a vehicle whose owner has no preference.
 INSPECTION_AUTO_SCHEDULE_SETTING = "inspection_auto_schedule"
-#: Days per month of lead window; the window is coarse by nature.
-_DAYS_PER_MONTH = 30
 #: Safety net on the theoretical cadence walk (a vehicle older than this
 #: many cycles is not a car anyone schedules).
 _MAX_CYCLES = 400
@@ -105,7 +103,8 @@ class CyclePlan:
     first_cycle: bool
     #: The last inspection failed and a re-test is due within the retest window.
     retest: bool
-    #: Days before `due_date` from which the inspection may be done, or None.
+    #: Days before `due_date` from which the inspection may be done, or None
+    #: (no lead window, or a re-test with its own window).
     lead_days: int | None
 
 
@@ -194,6 +193,41 @@ def theoretical_due_dates(
     return dates
 
 
+def window_start(rules: InspectionRules, due: date) -> date | None:
+    """The first day the test for `due` may be done, inclusive; None when the
+    country has no lead window.
+
+    Calendar-exact: two months before 2026-04-30 is 2026-02-28, and a window
+    in days counts days (ES: 30 days before 2026-06-01 is 2026-05-02).
+    """
+    if rules.lead_window_days is not None:
+        return due - timedelta(days=rules.lead_window_days)
+    if rules.lead_window_months:
+        return due - relativedelta(months=rules.lead_window_months)
+    return None
+
+
+def window_end(rules: InspectionRules, on: date) -> date | None:
+    """The latest expiry whose window holds `on`; None with no lead window.
+
+    ES, 30 days: a test on 2026-05-02 can answer an expiry up to 2026-06-01.
+    """
+    if rules.lead_window_days is not None:
+        return on + timedelta(days=rules.lead_window_days)
+    if rules.lead_window_months:
+        return add_interval(on, rules.lead_window_months, None)
+    return None
+
+
+def lead_days_for(rules: InspectionRules, due: date) -> int | None:
+    """How many days before `due` its window opens, or None with no window.
+
+    Six calendar months before 2027-03-12 is 181 days, not 180.
+    """
+    start = window_start(rules, due)
+    return (due - start).days if start is not None else None
+
+
 def _months_between(start: date, end: date) -> int:
     """Whole calendar months from `start` to `end`, as `add_interval` counts
     them: 2024-02-29 to 2027-02-28 is 36, because 2024-02-29 plus 36 months
@@ -218,7 +252,7 @@ def plan_cycle(
     """The cycle the vehicle is in.
 
     1. The last inspection failed and the profile has a retest window: the
-       re-test is due that many months after it.
+       re-test is due that many months after it, with no lead window.
     2. An inspection is on record: the next one is due the cycle length (at
        the vehicle's age at that inspection) after it. We count from the test
        date, but NL, ES and LU carry an early test over to the old due date
@@ -241,11 +275,11 @@ def plan_cycle(
     """
     rules = profile.inspection
     assert rules is not None
-    lead_days = rules.lead_window_months * _DAYS_PER_MONTH or None
 
     if last_inspection is not None:
         if last_failed and rules.retest_window_months:
             months = rules.retest_window_months
+            # A six-month lead before a two-month re-test is just noise.
             return CyclePlan(
                 anchor_date=last_inspection,
                 anchor_kind="service",
@@ -253,17 +287,18 @@ def plan_cycle(
                 due_date=add_interval(last_inspection, months, None),
                 first_cycle=False,
                 retest=True,
-                lead_days=lead_days,
+                lead_days=None,
             )
         months = every_years_at(schedule, age_in_years(first_registration, last_inspection)) * 12
+        due = add_interval(last_inspection, months, None)
         return CyclePlan(
             anchor_date=last_inspection,
             anchor_kind="service",
             interval_months=months,
-            due_date=add_interval(last_inspection, months, None),
+            due_date=due,
             first_cycle=False,
             retest=False,
-            lead_days=lead_days,
+            lead_days=lead_days_for(rules, due),
         )
 
     dues = theoretical_due_dates(schedule, first_registration, today)
@@ -273,14 +308,15 @@ def plan_cycle(
     months = _months_between(anchor, due)
     if deadline is not None and anchor < deadline < due:
         start = deadline - relativedelta(months=months)
+        held = add_interval(start, months, None)
         return CyclePlan(
             anchor_date=start,
             anchor_kind="baseline",
             interval_months=months,
-            due_date=add_interval(start, months, None),
+            due_date=held,
             first_cycle=not past,
             retest=False,
-            lead_days=lead_days,
+            lead_days=lead_days_for(rules, held),
         )
     return CyclePlan(
         anchor_date=anchor,
@@ -289,7 +325,7 @@ def plan_cycle(
         due_date=due,
         first_cycle=not past,
         retest=False,
-        lead_days=lead_days,
+        lead_days=lead_days_for(rules, due),
     )
 
 

@@ -9,7 +9,7 @@
   "currency": "EUR",
   "inspection": {
     "name": "ITV",
-    "lead_window_months": 1,
+    "lead_window_days": 30,
     "retest_window_months": 2,
     "schedules": [
       {

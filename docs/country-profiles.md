@@ -48,7 +48,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 |---|---|
 | `names` | Proper names shown as-is in every UI language: `inspection`, `registration_certificate`, `lez`… |
 | `currency` | ISO 4217 code |
-| `inspection` | `name`, `lead_window_months` (how early the test may be done), `retest_window_months` (after a failed test), and `schedules` |
+| `inspection` | `name`, `lead_window_months` or `lead_window_days` (how early the test may be done, counted in calendar months or days), `retest_window_months` or `retest_window_days` (after a failed test), `retest_from` (`newest_failure` or `first_failure`, which failure the re-test counts from), `cycle_start` (`test_date`, `carry_over` or `anniversary`; the last two need a lead window), `age_on` (`test_date`, or `cycle_start` with `carry_over`), the `carry_over` flags `first_test_carries_over`, `first_cycle_on_grid` and `early_test_keeps_expiry`, and `schedules` |
 | `fuel` | `octane_scale` (`RON` or `AKI`), `diesel_dyed_distinction` (US clear vs dyed diesel), `grades` (pump names mapped to EN 16942 labels, see below) |
 | `taxes` | `types` in the order the form offers them, `names` for the national proper names |
 | `lez` | low-emission-zone `scheme` (`critair`, `umweltplakette`, `lez_registration`, `ztl`, `dgt_label`), `name`, `url` |

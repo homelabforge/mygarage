@@ -11401,7 +11401,53 @@
       },
       "InspectionRules": {
         "additionalProperties": false,
+        "description": "How a country's periodic inspection is timed: the windows around the\ndue date, what a failed test leaves, and where the next cycle starts.",
         "properties": {
+          "age_on": {
+            "default": "test_date",
+            "enum": [
+              "test_date",
+              "cycle_start"
+            ],
+            "title": "Age On",
+            "type": "string"
+          },
+          "cycle_start": {
+            "default": "test_date",
+            "enum": [
+              "test_date",
+              "carry_over",
+              "anniversary"
+            ],
+            "title": "Cycle Start",
+            "type": "string"
+          },
+          "early_test_keeps_expiry": {
+            "default": false,
+            "title": "Early Test Keeps Expiry",
+            "type": "boolean"
+          },
+          "first_cycle_on_grid": {
+            "default": false,
+            "title": "First Cycle On Grid",
+            "type": "boolean"
+          },
+          "first_test_carries_over": {
+            "default": false,
+            "title": "First Test Carries Over",
+            "type": "boolean"
+          },
+          "lead_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Window Days"
+          },
           "lead_window_months": {
             "default": 0,
             "title": "Lead Window Months",
@@ -11410,6 +11456,26 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "retest_from": {
+            "default": "newest_failure",
+            "enum": [
+              "newest_failure",
+              "first_failure"
+            ],
+            "title": "Retest From",
+            "type": "string"
+          },
+          "retest_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retest Window Days"
           },
           "retest_window_months": {
             "anyOf": [

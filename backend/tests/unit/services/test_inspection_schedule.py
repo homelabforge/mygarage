@@ -13,14 +13,17 @@ from datetime import date
 
 import pytest
 
-from app.schemas.country_profile import InspectionSchedule, InspectionStep
+from app.schemas.country_profile import InspectionRules, InspectionSchedule, InspectionStep
 from app.services.country_profile_service import load_profile
 from app.services.inspection_schedule_service import (
     age_in_years,
     every_years_at,
+    lead_days_for,
     plan_cycle,
     schedule_for,
     theoretical_due_dates,
+    window_end,
+    window_start,
 )
 
 TODAY = date(2026, 10, 7)
@@ -30,6 +33,12 @@ def _profile(country: str):
     profile = load_profile(country)
     assert profile is not None and profile.inspection is not None, country
     return profile
+
+
+def _inspection(country: str) -> InspectionRules:
+    rules = _profile(country).inspection
+    assert rules is not None, country
+    return rules
 
 
 def _schedule(country: str, vehicle_type: str = "Car", fuel: str | None = None):
@@ -264,6 +273,32 @@ class TestTheoreticalDueDates:
 
 
 @pytest.mark.unit
+class TestWindows:
+    def test_window_start_is_calendar_exact(self):
+        nl, de, pt = (_inspection(c) for c in ("NL", "DE", "PT"))
+        assert window_start(nl, date(2026, 5, 1)) == date(2026, 3, 1)
+        assert window_start(nl, date(2026, 4, 30)) == date(2026, 2, 28)
+        assert window_start(pt, date(2026, 5, 1)) == date(2026, 2, 1)
+        assert window_start(pt, date(2024, 2, 29)) == date(2023, 11, 29)
+        assert window_start(de, date(2026, 5, 1)) is None
+        # No window means no lead at all, never a zero the import would refuse.
+        assert lead_days_for(de, date(2026, 5, 1)) is None
+
+    def test_day_windows_count_days(self):
+        es, lu = _inspection("ES"), _inspection("LU")
+        assert window_start(es, date(2026, 6, 1)) == date(2026, 5, 2)
+        assert window_start(lu, date(2024, 5, 1)) == date(2024, 3, 6)
+        assert lead_days_for(es, date(2026, 6, 1)) == 30
+        assert lead_days_for(lu, date(2024, 5, 1)) == 56
+
+    def test_window_end_is_the_last_expiry_a_test_can_answer(self):
+        es, nl = _inspection("ES"), _inspection("NL")
+        assert window_end(es, date(2026, 5, 2)) == date(2026, 6, 1)
+        assert window_end(nl, date(2026, 3, 1)) == date(2026, 5, 1)
+        assert window_end(_inspection("DE"), date(2026, 3, 1)) is None
+
+
+@pytest.mark.unit
 class TestPlanCycle:
     def test_a_leap_day_registration_goes_yearly_on_time(self):
         profile, schedule = _schedule("NL", "Car", "gasoline")
@@ -285,7 +320,8 @@ class TestPlanCycle:
         assert plan.due_date == date(2027, 3, 12)
         assert plan.first_cycle is True
         assert plan.retest is False
-        assert plan.lead_days == 180
+        # Six calendar months: the window opens 2026-09-12.
+        assert plan.lead_days == 181
 
     def test_france_later_cycle_counts_from_the_last_theoretical_due_date(self):
         profile, schedule = _schedule("FR")
@@ -307,6 +343,16 @@ class TestPlanCycle:
         assert plan.due_date == date(2028, 2, 10)
         assert plan.retest is False
 
+    def test_the_lead_counts_back_from_the_due_date(self):
+        # Six months before 2028-05-10 holds 29 February: 182 days. Counted
+        # back from the test day it'd be 181, from today 183.
+        profile, schedule = _schedule("FR")
+        plan = plan_cycle(
+            profile, schedule, date(2015, 5, 1), TODAY, last_inspection=date(2026, 5, 10)
+        )
+        assert plan.due_date == date(2028, 5, 10)
+        assert plan.lead_days == 182
+
     def test_an_earlier_x1_deadline_holds_the_reminder_to_it(self):
         """X.1 is the deadline for the NEXT test. Earlier than the theoretical
         2027-05-01 (and here already past), the reminder is due on it: overdue,
@@ -318,6 +364,8 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2024, 2, 10)
         assert plan.interval_months == 24
         assert plan.first_cycle is False
+        # The window opens six months before the held date, not the grid's 2027-05-01.
+        assert plan.lead_days == 184
 
     def test_a_later_x1_deadline_changes_nothing(self):
         profile, schedule = _schedule("FR")
@@ -385,6 +433,7 @@ class TestPlanCycle:
         assert plan.interval_months == 2
         assert plan.due_date == date(2026, 4, 10)
         assert plan.retest is True
+        assert plan.lead_days is None
 
     def test_a_failure_without_a_retest_window_is_an_ordinary_cycle(self):
         profile, schedule = _schedule("LU")
@@ -399,6 +448,8 @@ class TestPlanCycle:
         assert plan.retest is False
         assert plan.interval_months == 12
         assert plan.due_date == date(2027, 1, 20)
+        # No statutory re-test window, so it keeps the country's lead.
+        assert plan.lead_days == 56
 
     def test_luxembourg_goes_yearly_from_age_six(self):
         profile, schedule = _schedule("LU")
@@ -406,7 +457,7 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2026, 1, 15)
         assert plan.interval_months == 12
         assert plan.due_date == date(2027, 1, 15)
-        assert plan.lead_days == 30
+        assert plan.lead_days == 56
 
     def test_netherlands_diesel_is_overdue_when_the_theoretical_date_passed_this_year(self):
         profile, schedule = _schedule("NL", "Car", "diesel")
@@ -417,7 +468,8 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2026, 6, 1)
         assert plan.due_date == date(2027, 6, 1)
         assert plan.interval_months == 12
-        assert plan.lead_days == 60
+        # Two calendar months: the window opens 2027-04-01.
+        assert plan.lead_days == 61
 
     def test_spain_yearly_after_ten(self):
         profile, schedule = _schedule("ES")
@@ -433,11 +485,15 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2025, 6, 1)
         assert plan.due_date == date(2028, 6, 1)
         assert plan.interval_months == 36
+        # The lead counts back from each due date: 183 days with 29 February
+        # 2028 inside the window, 182 without.
+        assert plan.lead_days == 183
         early = plan_cycle(profile, schedule, date(2024, 6, 1), TODAY)
         assert early.anchor_date == date(2024, 6, 1)
         assert early.due_date == date(2029, 6, 1)
         assert early.interval_months == 60
         assert early.first_cycle is True
+        assert early.lead_days == 182
 
     def test_netherlands_two_years_stop_at_seven_on_the_test_date(self):
         profile, schedule = _schedule("NL", "Car", "gasoline")

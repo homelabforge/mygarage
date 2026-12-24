@@ -617,6 +617,15 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         _COUNTRY_PROFILE_LOADER,
         "shipped data, validated on load",
     ),
+    ("InspectionRules", "cycle_start"): (
+        _COUNTRY_PROFILE_LOADER,
+        "shipped data, validated on load",
+    ),
+    ("InspectionRules", "age_on"): (_COUNTRY_PROFILE_LOADER, "shipped data, validated on load"),
+    ("InspectionRules", "retest_from"): (
+        _COUNTRY_PROFILE_LOADER,
+        "shipped data, validated on load",
+    ),
     ("AnomalyAlert", "severity"): (
         "app.routes.analytics.build_anomalies_from_monthly_df",
         "a ternary of two constants",

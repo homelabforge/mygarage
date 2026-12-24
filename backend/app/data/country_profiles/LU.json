@@ -8,7 +8,7 @@
   "currency": "EUR",
   "inspection": {
     "name": "Contrôle technique (SNCT)",
-    "lead_window_months": 1,
+    "lead_window_days": 56,
     "retest_window_months": null,
     "schedules": [
       {

@@ -244,11 +244,13 @@ class TestScheduling:
         assert reminder["maintenance_type"] == INSPECTION_TYPE
         assert reminder["anchor_kind"] == "baseline"
         assert reminder["anchor_date"] == first.isoformat()
-        assert reminder["due_date"] == (first + relativedelta(years=4)).isoformat()
+        due = first + relativedelta(years=4)
+        assert reminder["due_date"] == due.isoformat()
         assert reminder["reminder_type"] == "date"
         assert reminder["rule"]["source"] == INSPECTION_SOURCE
         assert reminder["rule"]["interval_months"] == 48
-        assert reminder["rule"]["lead_days"] == 180
+        # Six calendar months before the due date, not 180 days.
+        assert reminder["rule"]["lead_days"] == (due - (due - relativedelta(months=6))).days
         assert reminder["rule"]["is_active"] is True
         # Six months of lead window does not make it "due soon" today.
         assert reminder["due_status"] == "on_track"
@@ -502,7 +504,7 @@ class TestPreferenceAndCountry:
         assert lu["title"] == "Contrôle technique (SNCT)"
         assert lu["due_date"] == (first + relativedelta(years=7)).isoformat()
         assert lu["rule"]["interval_months"] == 12
-        assert lu["rule"]["lead_days"] == 30
+        assert lu["rule"]["lead_days"] == 56
 
         # The United States: no profile, the engine stands down.
         r = await client.put(
@@ -1810,8 +1812,12 @@ class TestWindowNotification:
     ):
         from app.services import reminder_service
 
-        # The vehicle only has to exist with a pending inspection reminder.
-        await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        # Due in 200 days, so the window (six calendar months, 184 days at
+        # most) is still ahead. Three and a half years back lands on the
+        # window's first day now that it counts calendar months.
+        first = _today() + relativedelta(days=200) - relativedelta(years=4)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        assert len(await _pending(client, auth_headers, vin)) == 1
         sent: list[str] = []
 
         class _Dispatcher:

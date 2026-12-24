@@ -124,12 +124,11 @@ class TestCompliance:
         inspection = body["inspection"]
         assert inspection["name"] == "Contrôle technique"
         assert inspection["automatic"] is True
-        assert inspection["next_due_date"] == (first + relativedelta(years=4)).isoformat()
-        assert inspection["lead_days"] == 180
-        assert (
-            inspection["window_opens_on"]
-            == (first + relativedelta(years=4) - relativedelta(days=180)).isoformat()
-        )
+        due = first + relativedelta(years=4)
+        assert inspection["next_due_date"] == due.isoformat()
+        # Six calendar months, so the window opens on the same day of the month.
+        assert inspection["lead_days"] == (due - (due - relativedelta(months=6))).days
+        assert inspection["window_opens_on"] == (due - relativedelta(months=6)).isoformat()
         assert inspection["from_registration"] is True
         assert inspection["reminder_id"] and inspection["rule_id"]
         assert body["sources"]

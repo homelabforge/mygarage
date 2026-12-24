@@ -13187,8 +13187,41 @@ export interface components {
              */
             unread_count: number;
         };
-        /** InspectionRules */
+        /**
+         * InspectionRules
+         * @description How a country's periodic inspection is timed: the windows around the
+         *     due date, what a failed test leaves, and where the next cycle starts.
+         */
         InspectionRules: {
+            /**
+             * Age On
+             * @default test_date
+             * @enum {string}
+             */
+            age_on: "test_date" | "cycle_start";
+            /**
+             * Cycle Start
+             * @default test_date
+             * @enum {string}
+             */
+            cycle_start: "test_date" | "carry_over" | "anniversary";
+            /**
+             * Early Test Keeps Expiry
+             * @default false
+             */
+            early_test_keeps_expiry: boolean;
+            /**
+             * First Cycle On Grid
+             * @default false
+             */
+            first_cycle_on_grid: boolean;
+            /**
+             * First Test Carries Over
+             * @default false
+             */
+            first_test_carries_over: boolean;
+            /** Lead Window Days */
+            lead_window_days?: number | null;
             /**
              * Lead Window Months
              * @default 0
@@ -13196,6 +13229,14 @@ export interface components {
             lead_window_months: number;
             /** Name */
             name: string;
+            /**
+             * Retest From
+             * @default newest_failure
+             * @enum {string}
+             */
+            retest_from: "newest_failure" | "first_failure";
+            /** Retest Window Days */
+            retest_window_days?: number | null;
             /** Retest Window Months */
             retest_window_months?: number | null;
             /** Schedules */
