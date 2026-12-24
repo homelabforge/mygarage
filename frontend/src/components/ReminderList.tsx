@@ -212,7 +212,10 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
   const isAutomaticInspection = (reminder: Reminder): boolean =>
     reminder.source === 'inspection' || reminder.rule?.source === 'inspection'
 
-  const automaticInspectionHint = (reminder: Reminder): string => {
+  // Only the pending row: the rule says how the current cycle counts, and a
+  // done re-test's rule is back on the regular cycle by then (R1-M3).
+  const automaticInspectionHint = (reminder: Reminder): string | undefined => {
+    if (reminder.status !== 'pending') return undefined
     const rule = reminder.rule
     if (reminder.anchor_kind === 'baseline') return t('reminderList.inspectionFromRegistration')
     if (reminder.retest) {
@@ -234,7 +237,9 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
 
   const windowOpensOn = (reminder: Reminder): string | null => {
     const leadDays = reminder.rule?.lead_days
-    if (!leadDays || !reminder.due_date || reminder.status !== 'pending') return null
+    // A re-test has no window, and a failure with none is due on the day it
+    // failed, so one counted back from it would open before the test (F-6).
+    if (!leadDays || !reminder.due_date || reminder.status !== 'pending' || reminder.retest) return null
     const opens = new Date(`${reminder.due_date}T00:00:00`)
     opens.setDate(opens.getDate() - leadDays)
     const iso = `${opens.getFullYear()}-${String(opens.getMonth() + 1).padStart(2, '0')}-${String(opens.getDate()).padStart(2, '0')}`

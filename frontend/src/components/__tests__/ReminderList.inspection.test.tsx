@@ -157,6 +157,40 @@ describe('ReminderList — automatic inspection (#211)', () => {
     expect(screen.getByText('reminderList.inspectionWindowOpen|Sep 13, 2026')).toBeInTheDocument()
   })
 
+  it('gives the hint to the pending reminder only, not a done re-test beside it', () => {
+    // R1-M3: a re-test marked done keeps its flag, and its rule is back on the
+    // regular cycle, so a hint read off the rule would claim the old date stands.
+    useRemindersMock.mockReturnValue({
+      data: [
+        {
+          ...base, id: 7, title: 'CT (re-test)', status: 'done', retest: true,
+          anchor_kind: 'service', anchor_date: '2026-10-01', due_date: '2026-12-01',
+          completed_date: '2026-11-20', rule: { ...base.rule!, interval_months: 24 },
+        },
+        {
+          ...base, id: 8, retest: false, anchor_kind: 'completion', anchor_date: '2026-11-20',
+          due_date: '2028-11-20', rule: { ...base.rule!, interval_months: 24 },
+        },
+      ],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    const [done, pending] = screen.getAllByText('reminderList.automaticInspection')
+    expect(done.closest('span[title]')).toBeNull()
+    expect(pending.closest('span[title]')?.getAttribute('title')).toBe('reminderList.inspectionFromLast')
+  })
+
+  it('shows no window on a re-test', () => {
+    // F-6: a failure with no window is due on the failed day, and a window
+    // counted back from it would open before the test even failed.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule!, interval_months: 12 } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
+  })
+
   it('a reminder a person made has neither the chip nor a window', () => {
     useRemindersMock.mockReturnValue({
       data: [{ ...base, source: null, rule: { ...base.rule, source: 'manual', lead_days: null } }],
