@@ -1148,6 +1148,8 @@
     "inspectionFromRegistration": "Scheduled from the first registration date, by the country's cadence. Log an inspection to count from the real date.",
     "inspectionFromLast": "Counted from the last inspection you logged, by the country's cadence.",
     "inspectionRetest": "The last inspection failed: a re-test is due within the country's retest window.",
+    "inspectionKeptDate": "Kept on the date the country's rules set, not counted from the day of the last inspection.",
+    "inspectionFailedKeptDate": "The last inspection failed: the earlier due date still stands until a test is passed.",
     "inspectionWindowOpen": "Can be done from {{date}}",
     "inspectionNeedsDate": "Add the vehicle's first registration date to schedule its {{name}} automatically."
   },

@@ -213,9 +213,21 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
     reminder.source === 'inspection' || reminder.rule?.source === 'inspection'
 
   const automaticInspectionHint = (reminder: Reminder): string => {
-    const months = reminder.rule?.interval_months ?? null
+    const rule = reminder.rule
     if (reminder.anchor_kind === 'baseline') return t('reminderList.inspectionFromRegistration')
-    if (months != null && months <= 3) return t('reminderList.inspectionRetest')
+    if (reminder.retest) {
+      // A re-test window comes as days (PT, LU) or a few months (FR). No window
+      // means the failure left the old due date standing.
+      const months = rule?.interval_months ?? null
+      if (rule?.interval_days != null || (months != null && months <= 3)) {
+        return t('reminderList.inspectionRetest')
+      }
+      return t('reminderList.inspectionFailedKeptDate')
+    }
+    // The engine only kept the date if its offset belongs to this very inspection.
+    if (rule?.due_offset_days && rule.due_offset_anchor_date === reminder.anchor_date) {
+      return t('reminderList.inspectionKeptDate')
+    }
     return t('reminderList.inspectionFromLast')
   }
 

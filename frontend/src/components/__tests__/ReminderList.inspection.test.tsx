@@ -82,12 +82,62 @@ describe('ReminderList — automatic inspection (#211)', () => {
     unmount()
 
     useRemindersMock.mockReturnValue({
-      data: [{ ...base, anchor_kind: 'service', rule: { ...base.rule, interval_months: 2 } }],
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule, interval_months: 2 } }],
       isLoading: false,
     })
     render(<ReminderList vehicle={makeVehicle()} />)
     expect(screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title'))
       .toBe('reminderList.inspectionRetest')
+  })
+
+  // The hint off the reminder's chip, for a reminder anchored on a logged inspection.
+  const hintFor = (over: Partial<Reminder>): string | null | undefined => {
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', anchor_date: '2026-04-01', ...over }],
+      isLoading: false,
+    })
+    const { unmount } = render(<ReminderList vehicle={makeVehicle()} />)
+    const title = screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title')
+    unmount()
+    return title
+  }
+
+  it('says the date was kept when the rule carries an offset', () => {
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 30, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionKeptDate')
+    // An offset bound to another anchor is stale, so the date counts from the last inspection.
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 30, due_offset_anchor_date: '2025-04-01' },
+    })).toBe('reminderList.inspectionFromLast')
+    // A zero offset kept nothing, whatever anchor it names.
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 0, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionFromLast')
+  })
+
+  it('names a re-test counted in days', () => {
+    expect(hintFor({
+      retest: true,
+      rule: { ...base.rule!, interval_months: null, interval_days: 30 },
+    })).toBe('reminderList.inspectionRetest')
+  })
+
+  it('says the old date stands after a failure without a retest window', () => {
+    expect(hintFor({
+      retest: true,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: -354, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionFailedKeptDate')
+  })
+
+  it('a short manual-looking interval is not a re-test', () => {
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 2, due_offset_days: null },
+    })).toBe('reminderList.inspectionFromLast')
   })
 
   it('shows when the window opens: the due date minus the rule lead days', () => {
