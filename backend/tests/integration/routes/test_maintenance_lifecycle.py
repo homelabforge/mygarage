@@ -272,6 +272,70 @@ class TestCPackWithActiveReminder:
         assert oil["anchor_kind"] is None
         assert oil["due_date"] == "2027-01-01"
 
+    @pytest.mark.parametrize("months", [6, 12])
+    async def test_a_new_repeat_onto_an_adopted_reminder_counts_from_today(
+        self, client, auth_headers, months
+    ):
+        # N-1: the adopted one-off has no anchor, and the pack's rule nothing
+        # to count from. A new repeat starts it from today, as switching its
+        # repeat on would, rather than refusing it.
+        vin = await _vehicle(client, auth_headers)
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        assert (await _oil(client, auth_headers, vin))["anchor_kind"] is None
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": months},
+            },
+        )
+        assert r.status_code == 201, r.text
+        today = household_today()
+        assert (r.json()["id"], r.json()["anchor_kind"], r.json()["anchor_date"]) == (
+            loose.json()["id"],
+            "baseline",
+            today.isoformat(),
+        )
+        assert r.json()["due_date"] == (today + relativedelta(months=months)).isoformat()
+
+    async def test_a_new_distance_repeat_onto_an_adopted_reminder_with_no_reading_is_refused(
+        self, client, auth_headers
+    ):
+        # A baseline with no odometer gives a distance interval nothing to count from.
+        vin = await _vehicle(client, auth_headers)
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_km": 8000},
+            },
+        )
+        assert r.status_code == 422, r.text
+        oil = await _oil(client, auth_headers, vin)
+        assert (oil["id"], oil["anchor_kind"], oil["due_date"]) == (
+            loose.json()["id"],
+            None,
+            "2027-01-01",
+        )
+
 
 # ============================================================================
 #  D. Existing service + existing service-linked reminder
