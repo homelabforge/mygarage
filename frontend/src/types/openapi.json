@@ -1198,7 +1198,8 @@
               "reminder",
               "history",
               "baseline",
-              "registration"
+              "registration",
+              "completion"
             ],
             "title": "Origin",
             "type": "string"

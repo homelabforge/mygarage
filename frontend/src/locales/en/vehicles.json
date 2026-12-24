@@ -2266,7 +2266,8 @@
       "reminder": "The existing reminder keeps its own starting point.",
       "history": "Counting from the most recent matching service.",
       "baseline": "No matching service on record; counting from today.",
-      "registration": "No inspection on record; counting from the first registration date, as the law does."
+      "registration": "No inspection on record; counting from the first registration date, as the law does.",
+      "completion": "Marked done more recently, so this reminder is completed and the next cycle counts from then."
     },
     "supersedes": "{{count}} other reminders for the same item will be marked superseded.",
     "supersedes_one": "{{count}} other reminder for the same item will be marked superseded.",

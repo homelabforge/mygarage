@@ -151,6 +151,25 @@ describe('ApplyPackDialog', () => {
     expect(screen.queryByText('applyPack.skipTwoRules')).not.toBeInTheDocument()
   })
 
+  it('says a reminder marked done since completes the one it adopts', () => {
+    // F-4: a later pass marked done has no service to name, so the note says it.
+    const adopted = {
+      ...preview.items[0],
+      anchor: {
+        kind: 'completion' as const,
+        date: '2026-12-01',
+        odometer_km: null,
+        hours: null,
+        line_item_id: null,
+        origin: 'completion' as const,
+        note: 'a newer completion completes this reminder and starts the next cycle',
+      },
+    }
+    previewMock.mockReturnValue({ data: { ...preview, items: [adopted] }, isLoading: false, error: null })
+    renderDialog()
+    expect(screen.getByText('applyPack.notes.completion')).toBeInTheDocument()
+  })
+
   it('applies with NO anchors when the proposal is kept', async () => {
     const { onApplied } = renderDialog()
     fireEvent.click(screen.getByRole('button', { name: 'reminderList.applyPack' }))

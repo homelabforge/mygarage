@@ -307,7 +307,9 @@ async def _take_over(
     cycle's (a first test's four years, a re-test's weeks), not the person's.
     It gets the car's regular cycle instead, at the age on `start` (a test
     the caller records, which leaves no date to keep), else on the date it
-    keeps, else on the pending reminder's due date, with that cycle's window.
+    keeps, else on the pending reminder's due date, else with nothing pending
+    on the rule's newest event, which the reconcile counts from (F-1), with
+    that cycle's window.
     Without the data for one, a switch-on is `EngineDataGap`, raised before
     this writes anything (R1-H1); a caller that wrote first (a PUT, a merge)
     relies on the request's rollback for that. A one-off keeps the intervals
@@ -318,6 +320,9 @@ async def _take_over(
     if start is not None:
         keep_due = None
     pending = await _pending_reminder(db, rule.id)
+    if regular and start is None and keep_due is None and pending is None:
+        newest = await best_anchor(db, rule)
+        start = newest.date if newest is not None else None
     cycle = None
     if regular:
         cycle = await _takeover_cycle(db, rule.vin, keep_due, pending, start=start)
@@ -2521,6 +2526,9 @@ async def _plan_item(
     # keeping the date its reminder shows (D9a) unless the pack records a start.
     off = False
     held: date | None = None
+    # The rule's own reminder, before any adoption: none, and the anchor the
+    # pack counts from is the start (F-1). An anchorless one still holds a date.
+    nothing_pending = False
     if (
         rule is not None
         and is_engine_rule(rule)
@@ -2536,6 +2544,7 @@ async def _plan_item(
         elif gap is None:
             off = True
             held = pending.due_date if pending is not None else None
+            nothing_pending = pending is None
             cycle = await _takeover_cycle(db, vin, held, pending)
             if isinstance(cycle, str):
                 # The regular cycle needs that data too (R1-H1).
@@ -2622,8 +2631,10 @@ async def _plan_item(
             )
         ):
             plan.newer_service = newest
-            event = "service" if newest is not None else "completion"
-            note = f"a newer {event} completes this reminder and starts the next cycle"
+            if newest is None:
+                # A pass marked done since: no service to name (F-4).
+                origin = "completion"
+            note = f"a newer {_event(newest)} completes this reminder and starts the next cycle"
             new_start = newer = True
         elif (
             current.kind == "baseline"
@@ -2632,7 +2643,7 @@ async def _plan_item(
         ):
             proposal = newest_anchor
             origin = "history"
-            note = "an older service replaces the placeholder baseline"
+            note = f"an older {_event(newest)} replaces the placeholder baseline"
             new_start = True
         elif (
             newest_anchor is not None
@@ -2674,11 +2685,12 @@ async def _plan_item(
     start: date | None = None
     if off:
         assert rule is not None  # off is the engine's rule
-        picked = choice is not None and choice.line_item is not None
         if choice is not None and choice.done_today:
             start = today
-        elif effective is not None and (new_start or (picked and current is None)):
-            # With nothing pending, the service picked is the start (R2-H1).
+        elif effective is not None and (new_start or nothing_pending):
+            # With nothing pending, whatever the pack counts from is the start:
+            # a service picked, the newest one, a pass marked done, or with
+            # nothing on record today's baseline (R2-H1, F-1).
             start = effective.date
         if start is not None:
             cycle = await _takeover_cycle(db, vin, None, None, start=start)
@@ -2743,6 +2755,12 @@ async def _plan_item(
         plan.due_hours = None
         plan.reminder_type = "date"
     return plan, how
+
+
+def _event(newest: AnchorCandidate | None) -> str:
+    """What the newest event is in a preview's note: a service, or a pass
+    marked done with none (`_plan_item` drops the candidate for it)."""
+    return "service" if newest is not None else "completion"
 
 
 async def plan_pack(
