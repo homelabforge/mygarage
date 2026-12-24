@@ -3620,6 +3620,119 @@ class TestRetest:
         assert mine["retest"] is False
         assert mine["due_date"] == (_today() + relativedelta(months=24)).isoformat()
 
+    async def test_a_deleted_retest_completion_binds_the_pair_to_the_kept_anchor(
+        self, client, auth_headers, db_session, test_engine
+    ):
+        # R1-H2, Codex's French car: two failures, the re-test ticked off, then
+        # that completion deleted. Reconcile keeps the successor's own (newer)
+        # anchor, so the pair has to be bound there, or it counts plainly from
+        # the tick and the first failure's deadline slips by the gap.
+        first = _today() - relativedelta(years=11, months=1)
+        failed_first = _today() - timedelta(days=53)
+        ticked = failed_first + timedelta(days=19)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        await _inspection_visit(client, auth_headers, vin, on=failed_first, result="failed")
+        await _inspection_visit(
+            client, auth_headers, vin, on=failed_first + timedelta(days=9), result="failed"
+        )
+        (retest,) = await _pending(client, auth_headers, vin)
+        done = await _mark_done(client, auth_headers, vin, retest["id"], ticked)
+        assert done["reminder"]["retest"] is True
+        r = await client.delete(
+            f"/api/vehicles/{vin}/reminders/{retest['id']}", headers=auth_headers
+        )
+        assert r.status_code == 204, r.text
+
+        deadline = failed_first + relativedelta(months=2)
+
+        async def check() -> None:
+            (mine,) = await _pending(client, auth_headers, vin)
+            assert (mine["due_date"], mine["retest"]) == (deadline.isoformat(), True)
+            assert (mine["anchor_kind"], mine["anchor_date"]) == ("completion", ticked.isoformat())
+            assert await _pair(db_session, mine["rule"]["id"]) == (
+                (deadline - (ticked + relativedelta(months=2))).days,
+                ticked,
+            )
+
+        await _reconcile(client, auth_headers, vin)
+        await check()
+        # Bound right the first time: the next sync writes nothing, where a pair
+        # bound to the failure and fixed up after would be written twice a sync.
+        statements: list[str] = []
+
+        def record(_conn, _cursor, statement: str, *_args) -> None:
+            statements.append(" ".join(statement.split()))
+
+        event.listen(test_engine.sync_engine, "before_cursor_execute", record)
+        try:
+            await _reconcile(client, auth_headers, vin)
+        finally:
+            event.remove(test_engine.sync_engine, "before_cursor_execute", record)
+        assert any("FROM vehicle_maintenance_rules" in x for x in statements)
+        assert [x for x in statements if x.startswith("UPDATE vehicle_maintenance_rules")] == []
+        await check()
+
+    @pytest.mark.parametrize("switch_on", ["form", "x1"])
+    async def test_a_pending_anchor_retyped_away_takes_the_pair_with_it(
+        self, client, auth_headers, db_session, switch_on
+    ):
+        # A stopped repeat counts from a newer visit whose line item stops being
+        # an inspection meanwhile. Nothing reconciles a stopped rule, so the
+        # switch-on's own reconcile moves it back to the failed visit, and the
+        # pair has to follow it there (the sync can't see that coming).
+        vin, rule_id, pending, l1 = await _nl_failed(client, auth_headers, db_session)
+        _first, _grid6, grid8 = _nl_grid()
+        failed_on = _failed_on()
+        later = await _inspection_visit(client, auth_headers, vin, on=_today())
+        (moved,) = await _pending(client, auth_headers, vin)
+        assert moved["anchor_date"] == _today().isoformat()
+        assert await _pair(db_session, rule_id) == (
+            (grid8 + relativedelta(months=12) - (_today() + relativedelta(months=12))).days,
+            _today(),
+        )
+        url = f"/api/vehicles/{vin}/reminders/{moved['id']}"
+        stopped = await _put(client, auth_headers, url, {"recurrence": None})
+        assert (stopped["status"], stopped["rule"]["is_active"]) == ("pending", False)
+        item = later["line_items"][0]
+        r = await client.put(
+            f"/api/vehicles/{vin}/service-visits/{later['id']}",
+            headers=auth_headers,
+            json={
+                "line_items": [
+                    {
+                        "id": item["id"],
+                        "description": "Oil change",
+                        "category": "Maintenance",
+                        "maintenance_type": "engine_oil_filter",
+                        "is_inspection": False,
+                    }
+                ]
+            },
+        )
+        assert r.status_code == 200, r.text
+        (still,) = await _reminders(client, auth_headers, vin, "pending")
+        assert still["anchor_date"] == _today().isoformat()
+
+        if switch_on == "form":
+            await _put(client, auth_headers, url, _form(moved["rule"]["title"], 12))
+        else:
+            # An X.1 edit wakes the rule too, with nothing reanchoring after the
+            # sync. A day earlier still leaves grid8 the six-year pass's expiry.
+            _first, grid6, _grid8 = _nl_grid()
+            r = await client.put(
+                f"/api/vehicles/{vin}",
+                headers=auth_headers,
+                json={"inspection_due_date": (grid6 - timedelta(days=1)).isoformat()},
+            )
+            assert r.status_code == 200, r.text
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert (mine["anchor_date"], mine["line_item_id"]) == (failed_on.isoformat(), l1)
+        assert (mine["due_date"], mine["retest"]) == (grid8.isoformat(), True)
+        assert await _pair(db_session, rule_id) == (
+            (grid8 - (failed_on + relativedelta(months=12))).days,
+            failed_on,
+        )
+
     async def test_deleting_the_failed_visit_leaves_its_completion_as_a_pass(
         self, client, auth_headers
     ):

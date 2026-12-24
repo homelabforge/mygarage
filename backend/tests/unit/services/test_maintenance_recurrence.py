@@ -14,13 +14,16 @@ from decimal import Decimal
 
 import pytest
 
+from app.models.maintenance_rule import MaintenanceRule
 from app.services.maintenance_recurrence import (
     Anchor,
     add_interval,
     next_thresholds,
+    pair_fits,
     project_usage_date,
     reminder_type_for,
 )
+from app.services.maintenance_service import write_pair
 
 MILE = Decimal("1.609344")
 SERVICE_DATE = date(2026, 6, 13)
@@ -133,6 +136,44 @@ class TestNextThresholds:
         assert got is not None
         assert got.due_date is None
         assert got.due_mileage_km == Decimal("11000.00")
+
+
+@pytest.mark.unit
+class TestPairFits:
+    """R1-M2: a kept offset has to land on a date there is, lead window included."""
+
+    @pytest.mark.parametrize(
+        ("anchor", "months", "days", "offset", "lead", "fits"),
+        [
+            (date(9999, 6, 30), 6, None, 1, None, True),
+            (date(9999, 6, 30), 6, None, 2, None, False),
+            # relativedelta's own overflow, before the offset is added.
+            (date(9999, 7, 1), 6, None, -400, None, False),
+            (date(1, 1, 1), 6, None, -181, None, True),
+            (date(1, 1, 1), 6, None, -181, 1, False),
+            (date(2010, 1, 1), 24, None, 5630, 184, True),
+            (date(2026, 6, 1), None, 30, 99999999, None, False),
+            # Past what a timedelta holds at all.
+            (date(2026, 6, 1), 12, None, 10**12, None, False),
+        ],
+    )
+    def test_table(self, anchor, months, days, offset, lead, fits):
+        assert (
+            pair_fits(Rule(interval_months=months, interval_days=days), anchor, offset, lead)
+            is fits
+        )
+
+    def test_write_pair_drops_one_off_the_calendar(self):
+        rule = MaintenanceRule(interval_months=6, lead_days=None)
+        write_pair(rule, 2, date(9999, 6, 30))
+        assert (rule.due_offset_days, rule.due_offset_anchor_date) == (None, None)
+        write_pair(rule, 1, date(9999, 6, 30))
+        assert (rule.due_offset_days, rule.due_offset_anchor_date) == (1, date(9999, 6, 30))
+
+    def test_write_pair_counts_the_lead_window(self):
+        rule = MaintenanceRule(interval_months=6, lead_days=1)
+        write_pair(rule, -181, date(1, 1, 1))
+        assert (rule.due_offset_days, rule.due_offset_anchor_date) == (None, None)
 
 
 @pytest.mark.unit

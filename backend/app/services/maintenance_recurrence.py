@@ -93,6 +93,26 @@ def add_interval(start: date, months: int | None, days: int | None) -> date:
     return result
 
 
+def pair_fits(
+    rule: HasIntervals, anchor_date: date, offset_days: int, lead_days: int | None
+) -> bool:
+    """Whether a kept due offset bound to `anchor_date` lands on a real date.
+
+    The due date (anchor plus interval plus offset) and the day its lead window
+    opens both have to fit in a `date`. A pair that doesn't would overflow
+    every reconcile that reads it, so the importer refuses it and `write_pair`
+    never stores one.
+    """
+    try:
+        due = add_interval(anchor_date, rule.interval_months, rule.interval_days)
+        due += timedelta(days=offset_days)
+        due -= timedelta(days=lead_days or 0)
+    except OverflowError, ValueError:
+        # timedelta past date.max overflows; relativedelta past year 9999 is a ValueError.
+        return False
+    return True
+
+
 def reminder_type_for(
     due_date: date | None, due_mileage_km: Decimal | None, due_hours: Decimal | None
 ) -> str | None:

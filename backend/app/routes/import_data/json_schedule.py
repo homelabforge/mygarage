@@ -41,6 +41,7 @@ from app.schemas.maintenance import (
     validate_maintenance_type,
 )
 from app.schemas.reminder import ReminderCreate, ReminderType
+from app.services.maintenance_recurrence import pair_fits
 from app.services.reminder_service import validate_reminder_state
 from app.utils.maintenance_types import is_valid_code
 
@@ -199,13 +200,11 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         raise _RowError("recurrence needs at least one interval")
     if interval_km is not None and interval_hours is not None:
         raise _RowError("recurrence may use a distance or an hours interval, not both")
-    # Both get added to or taken from a date later, where a wild one overflows.
+    # Taken from a due date later, where a wild one overflows.
     lead_days = _json_int(row, "lead_days")
     if lead_days is not None and not 1 <= lead_days <= 366:
         raise _RowError("lead_days must be between 1 and 366")
     due_offset_days = _json_int(row, "due_offset_days")
-    if due_offset_days is not None and not -3660 <= due_offset_days <= 3660:
-        raise _RowError("due_offset_days must be between -3660 and 3660")
     due_offset_anchor_date = _json_optional_date(row, "due_offset_anchor_date")
     # A pair or nothing: an offset means nothing without the anchor it's bound to.
     if not due_offset_days or due_offset_anchor_date is None:
@@ -214,7 +213,7 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
     # Only the engine's rule keeps a pause reason, any word of it: one from a
     # newer version still says the engine paused the rule.
     pause_reason = _json_text(row, "inspection_pause_reason", max_length=32)
-    return MaintenanceRule(
+    rule = MaintenanceRule(
         vin=vin,
         maintenance_type=maintenance_type,
         title=title,
@@ -233,6 +232,15 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         notes=_json_text(row, "notes"),
         is_active=_json_bool(row, "is_active", default=True),
     )
+    # No fixed bound: a takeover onto an old service keeps a date years away
+    # from it. Only one that lands off the calendar is refused (R1-H3, R1-M2).
+    if (
+        due_offset_days is not None
+        and due_offset_anchor_date is not None
+        and not pair_fits(rule, due_offset_anchor_date, due_offset_days, lead_days)
+    ):
+        raise _RowError("due_offset_days puts the due date outside the calendar")
+    return rule
 
 
 def parse_rules(vin: str, sections: Mapping[str, list[Any]]) -> RulePlan:

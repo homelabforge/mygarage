@@ -940,6 +940,25 @@ async def inspection_history(
     return [*tests.values(), *plain]
 
 
+def _kept_anchor_date(pending: Reminder | None, newest: Anchor) -> date:
+    """The anchor date reconcile will leave the pending reminder on, for the pair.
+
+    The history's newest event, unless the pending reminder counts from a newer
+    event of its own, which reconcile keeps over an older one: a re-test ticked
+    off and then deleted leaves its successor on the tick (R1-H2). A baseline
+    or a service whose line item is gone never holds out.
+    """
+    held = maintenance_service.anchor_of(pending) if pending is not None else None
+    if (
+        held is None
+        or held.kind == "baseline"
+        or (held.kind == "service" and held.line_item_id is None)
+        or held.date <= newest.date
+    ):
+        return newest.date
+    return held.date
+
+
 async def sync_vehicle(
     db: AsyncSession,
     vehicle: Vehicle,
@@ -1034,7 +1053,9 @@ async def sync_vehicle(
     if history:
         anchor = await maintenance_service.best_anchor(db, rule)
         if anchor is not None:
-            anchor_date = anchor.date
+            anchor_date = _kept_anchor_date(
+                await maintenance_service.pending_reminder(db, rule.id), anchor
+            )
     maintenance_service.write_pair(rule, plan.offset_from(anchor_date), anchor_date)
     await db.flush()
 
@@ -1043,6 +1064,16 @@ async def sync_vehicle(
         # pending reminder from it (or re-anchors a placeholder) and the
         # successor counts from it, landing on the plan's date.
         reminder = await maintenance_service.reconcile_rule(db, rule, candidate=anchor, today=today)
+        if reminder is not None and reminder.anchor_date not in (None, anchor_date):
+            # Reconcile ended somewhere `_kept_anchor_date` didn't see coming, so
+            # the pair follows it there: anchor, pair and date agree (R1-H2).
+            assert reminder.anchor_date is not None  # checked just above
+            maintenance_service.write_pair(
+                rule, plan.offset_from(reminder.anchor_date), reminder.anchor_date
+            )
+            held = maintenance_service.anchor_of(reminder)
+            if held is not None:
+                await maintenance_service.reanchor_pending(db, reminder, rule, held)
     else:
         baseline = Anchor("baseline", plan.anchor_date)
         reminder = await maintenance_service.pending_reminder(db, rule.id)

@@ -54,6 +54,7 @@ from app.services.maintenance_recurrence import (
     add_interval,
     has_time_interval,
     next_thresholds,
+    pair_fits,
 )
 from app.services.odometer_service import nearest_odometer
 from app.services.reminder_service import (
@@ -144,9 +145,23 @@ ENGINE_RULE_SOURCE = "inspection"
 def write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
     """Store the rule's kept due offset and the anchor date it's bound to.
 
-    An offset of 0 or None stores NULL for both. Only a column that changes is
-    written, so a second pass with the same pair issues no UPDATE.
+    An offset of 0 or None stores NULL for both, and so does one that lands
+    off the calendar (`pair_fits`): the importer refuses that pair, so the app
+    never writes one either. Only a column that changes is written, so a
+    second pass with the same pair issues no UPDATE.
     """
+    if (
+        offset
+        and anchor_date is not None
+        and not pair_fits(rule, anchor_date, offset, rule.lead_days)
+    ):
+        logger.warning(
+            "Rule %s: a due offset of %s days from %s lands off the calendar, dropped",
+            rule.id,
+            offset,
+            anchor_date,
+        )
+        offset = None
     if not offset:
         offset, anchor_date = None, None
     if rule.due_offset_days != offset:

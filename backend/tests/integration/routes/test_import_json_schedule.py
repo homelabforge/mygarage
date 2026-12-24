@@ -807,8 +807,102 @@ async def test_an_offset_out_of_range_refuses_the_family(
         db_session,
         vin,
         rule,
-        "due_offset_days must be between -3660 and 3660",
+        "due_offset_days puts the due date outside the calendar",
     )
+
+
+_OFF_THE_CALENDAR = "due_offset_days puts the due date outside the calendar"
+
+
+@pytest.mark.parametrize(
+    ("anchor", "offset", "lead_days", "reason"),
+    [
+        # 9999-06-30 + 6 months = 9999-12-30: one day more is the last date there is.
+        ("9999-06-30", 1, None, None),
+        ("9999-06-30", 2, None, _OFF_THE_CALENDAR),
+        # 0001-01-01 + 6 months - 181 days is the first; its lead window opens before it.
+        ("0001-01-01", -181, None, None),
+        ("0001-01-01", -181, 1, _OFF_THE_CALENDAR),
+    ],
+)
+async def test_an_offset_is_refused_only_off_the_calendar(
+    anchor: str,
+    offset: int,
+    lead_days: int | None,
+    reason: str | None,
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+):
+    vin = await new_vehicle()
+    rule = _rule(due_offset_days=offset, due_offset_anchor_date=anchor, lead_days=lead_days)
+    if reason is not None:
+        # Bound to the reminder's own anchor, so a stored one would overflow every reconcile.
+        rule["reminders"][0]["anchor_date"] = anchor
+        await _refused_and_still_working(client, auth_headers, db_session, vin, rule, reason)
+        return
+    data = await import_json(client, auth_headers, vin, {**V9, "maintenance_rules": [rule]})
+    assert data["errors"] == []
+    assert await _rule_values(
+        db_session, vin, MaintenanceRule.due_offset_days, MaintenanceRule.due_offset_anchor_date
+    ) == (offset, date.fromisoformat(anchor))
+
+
+async def test_a_retype_onto_an_old_service_keeps_its_offset_through_a_round_trip(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    # R1-H3: the engine's French CT retyped onto a 2010 brake-fluid service
+    # keeps its due date (D9a), 5630 days past a plain count from 2010.
+    source = await new_vehicle(registration_country="FR", first_registration_date=date(2009, 6, 1))
+    target = await new_vehicle()
+    await _reconcile(client, auth_headers, source)
+    (engine,) = await _rules(db_session, source)
+    assert (engine.source, engine.interval_months) == ("inspection", 24)
+    engine_id = engine.id
+    assert (await _schedule(db_session, source))[0][7] == date(2027, 6, 1)
+    await _post(
+        client,
+        auth_headers,
+        f"/api/vehicles/{source}/service-visits",
+        {
+            "date": "2010-01-01",
+            "line_items": [{"description": "Brake fluid", "maintenance_type": "brake_fluid"}],
+        },
+    )
+    retyped = await client.put(
+        f"/api/vehicles/{source}/maintenance-rules/{engine_id}",
+        headers=auth_headers,
+        json={"maintenance_type": "brake_fluid"},
+    )
+    assert retyped.status_code == 200, retyped.text
+    # The family's other rule, which the old bound refused along with it.
+    await _post(
+        client,
+        auth_headers,
+        f"/api/vehicles/{source}/reminders",
+        {
+            "title": "Oil change",
+            "maintenance_type": "engine_oil_filter",
+            "recurrence": {"interval_months": 6},
+        },
+    )
+
+    data = await _round_trip(client, auth_headers, db_session, source, target)
+
+    assert data["errors"] == []
+    rules = {r.maintenance_type: r for r in await _rules(db_session, target)}
+    brake = rules["brake_fluid"]
+    assert (brake.source, brake.due_offset_days, brake.due_offset_anchor_date) == (
+        "manual",
+        5630,
+        date(2010, 1, 1),
+    )
+    assert rules["engine_oil_filter"].title == "Oil change"
+    due = {row[1]: row[7] for row in await _schedule(db_session, target) if row[5] == "pending"}
+    was = {row[1]: row[7] for row in await _schedule(db_session, source) if row[5] == "pending"}
+    assert due["brake_fluid"] == was["brake_fluid"] == date(2027, 6, 1)
+    assert due["engine_oil_filter"] == was["engine_oil_filter"]
 
 
 async def test_a_lead_window_out_of_range_refuses_the_family(
