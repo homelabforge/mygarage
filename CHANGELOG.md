@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them: the rest of the API now needs a signed-in session cookie, and widget API keys only cover the widget endpoints.
 
-Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
+Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
 ### Added
-- Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
+- Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly, due on the registration day and month, with a re-test 30 days after a failed inspection), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
 - The Recalls tab can link to an official national register when the country profile names one. Portugal opens the ACAP/IMT RECALL register in a new tab; it is a lookup link only, so no VIN or plate is sent and no result is imported.
 - Local accounts can enroll an authenticator app for two-factor authentication, with one-time recovery codes that can be regenerated from Settings > System > Account security.
 - Admins can require local two-factor authentication for administrators or for all local password accounts. The default is optional, and OIDC sign-ins continue under the identity provider's policy.
@@ -24,6 +24,10 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
+- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (a logged passed test, an X.1 later than the first due date, or the first Dutch APK); otherwise the next one counts from the test day, never later than the law allows.
+- Inspection windows count calendar months or the law's days instead of 30-day months.
+- Renaming or retyping the automatic inspection reminder keeps its due date.
+- The automatic inspection reminder says when its date was kept by the country's rules, or when a failed test left the earlier due date standing.
 - Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 90 days at most by default, while SSO sessions are capped at 7 days. They survive restarts and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, an SSO provider change, or a full backup restore.
 - Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
 - CSRF tokens now belong to the session that issued them, and logout requires the token. Admin enforcement changes immediately revoke local sessions that have not completed two-factor authentication.
@@ -57,8 +61,18 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - SSO sign-in turns away a username claim that isn't text (a multi-valued attribute, say) instead of failing with a server error.
 - An inspection done a little early, just before a car moves to yearly tests, no longer skips a year (Netherlands, Luxembourg, Portugal). Marking the reminder done does the same straight away.
 - A car first registered on 29 February gets its inspections in the right years.
-- Netherlands: a petrol, electric or hybrid car goes to a yearly APK once it is seven on the test day, and every car goes back to two-yearly at thirty. Luxembourg shows its inspection window a month ahead.
+- Netherlands: a petrol, electric or hybrid car goes to a yearly APK once it is seven on the test day, and every car goes back to two-yearly at thirty. Luxembourg shows its inspection window eight weeks ahead.
 - A registration certificate whose country can only be told from the plate no longer comes out Dutch when the plate fits none of the Dutch series, and a plate two countries share sets no country.
+- A failed inspection no longer starts a new cycle where the country has no retest window.
+- Luxembourg's re-test is due within 4 weeks, and Spain's counts from the first failed ITV.
+- In France, Germany and Italy a second failed re-test keeps the first re-test's deadline.
+- Marking a re-test done on the day of the failed test no longer schedules another re-test, also after restoring a backup.
+- Dutch CNG and hydrogen cars follow the diesel and LPG grid.
+- In Luxembourg a late first inspection expires six years after registration, or a year after the test when that's later, and an early voluntary one never ends before the current expiry, as the law says.
+- Retyping the automatic inspection reminder makes it yours, like renaming it already did.
+- An inspection reminder the app paused comes back once the vehicle has a schedule again; one you dismissed stays dismissed.
+- A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
+- Without logins, turning the instance setting `inspection_auto_schedule` back on brings back the inspection reminders it paused within a day.
 
 ## [3.12.1] - 2026-12-15
 

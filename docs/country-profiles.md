@@ -48,7 +48,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 |---|---|
 | `names` | Proper names shown as-is in every UI language: `inspection`, `registration_certificate`, `lez`… |
 | `currency` | ISO 4217 code |
-| `inspection` | `name`, `lead_window_months` or `lead_window_days` (how early the test may be done, counted in calendar months or days), `retest_window_months` or `retest_window_days` (after a failed test), `retest_from` (`newest_failure` or `first_failure`, which failure the re-test counts from), `cycle_start` (`test_date`, `carry_over` or `anniversary`; the last two need a lead window), `age_on` (`test_date`, or `cycle_start` with `carry_over`), the `carry_over` flags `first_test_carries_over`, `first_cycle_on_grid` and `early_test_keeps_expiry`, and `schedules` |
+| `inspection` | `name`, `lead_window_months` or `lead_window_days` (how early the test may be done, counted in calendar months or days), `retest_window_months` or `retest_window_days` (the re-test window after a failed test: 1 to 3 calendar months, or 1 to 120 days), `retest_from` (`newest_failure` or `first_failure`, which failure the re-test counts from), `cycle_start` (`test_date`, `carry_over` or `anniversary`; the last two need a lead window), `age_on` (`test_date`, or `cycle_start` with `carry_over`), the `carry_over` flags `first_test_carries_over`, `first_cycle_on_grid` and `early_test_keeps_expiry`, and `schedules` |
 | `fuel` | `octane_scale` (`RON` or `AKI`), `diesel_dyed_distinction` (US clear vs dyed diesel), `grades` (pump names mapped to EN 16942 labels, see below) |
 | `taxes` | `types` in the order the form offers them, `names` for the national proper names |
 | `lez` | low-emission-zone `scheme` (`critair`, `umweltplakette`, `lez_registration`, `ztl`, `dgt_label`), `name`, `url` |
@@ -109,7 +109,16 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   due that long after the newest failure, or with `retest_from:
   first_failure` after the first one since the last pass, until a failure
   past that deadline starts a new run. Without a window it stays due on the
-  expiry, or the first failed day when nothing says what that was.
+  expiry, or the first failed day when nothing says what that was;
+- the reminder a failed test leaves carries the re-test flag (`retest`,
+  migration 177). Marked done without a service record, the re-test passes
+  that day, so ticking it off on the failed day schedules no second re-test;
+- with nothing to schedule (the vehicle archived or sold, automatic reminders
+  off, no profile, no schedule for its type and fuel, no first registration
+  date) the engine switches its rule off, dismisses its reminder and stores
+  why in `inspection_pause_reason` (migration 176). The next sync that finds
+  the reason gone switches it back on. A rule off with no reason is the
+  owner's stop, which a routine sync leaves alone.
 
 Write `until_age_years` as the age on the day of the test. The Netherlands'
 "fewer than seven years at the test" is `7`. A law that switches at the test
@@ -129,10 +138,11 @@ Examples:
 | Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
-Every test logged after a pass knows the expiry before it, so from there the
-reminder keeps the law's dates. The first logged pass can come early when
-nothing says what it answered: by up to the lead window, if the real expiry
-sat in the window ahead of it.
+Every test logged after a pass knows the expiry before it (a Luxembourg test
+before the first window sets none), so from there the reminder keeps the
+law's dates. The first logged pass can come early when nothing says what it
+answered: by up to the lead window, if the real expiry sat in the window
+ahead of it.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

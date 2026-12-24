@@ -12,19 +12,22 @@ date on its own. The cadence comes from the country profile
 - nothing on record: the reminder counts from the last theoretical due date
   (or the first registration) and is due on the next one;
 - a service record typed `state_inspection` (« Contrôle technique », « TÜV »,
-  « APK »… are recognised) completes it and the next one counts from that
-  date; a line item marked failed schedules the re-test within the country's
-  retest window;
-- the rule carries `lead_days` (France: 180): the reminder says « can be done
-  from », and the scheduler sends one notification when that window opens.
+  « APK »… are recognised) completes it and the next one counts from it by
+  the country's rules; a line item marked failed schedules the re-test within
+  the country's retest window, or keeps the due date where the country has
+  none;
+- the rule carries `lead_days` (France: six calendar months): the reminder
+  says « can be done from », and the scheduler sends one notification when
+  that window opens.
   The due-soon status keeps its 30-day horizon.
 
 The engine writes one rule of type `state_inspection` with
 `source='inspection'` per vehicle and never touches a rule a person made
-(an existing manual rule of the type is adopted). Dismissing the reminder
+(with one of the type already there, it stands down). Dismissing the reminder
 stops it, like any recurring reminder; changing the country, the first
 registration date or the preference turns it back on. It pauses for
-archived or sold vehicles and for countries without a profile.
+archived or sold vehicles and for countries without a profile, and comes
+back on its own once that's no longer so.
 
 Off switch: Quick Settings → « Schedule the periodic technical inspection
 automatically » (per person, `PUT /api/auth/me {"inspection_auto_schedule":
