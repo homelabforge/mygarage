@@ -31,6 +31,19 @@ registration date or the preference turns it back on. It pauses for
 archived or sold vehicles and for countries without a profile, and comes
 back on its own once that's no longer so.
 
+Switching it back on yourself (the reminder, the rule, a new reminder, a
+pack, a service's follow-up or a merge, with its own interval) lets the
+engine schedule it first. With the preference off or the vehicle archived
+it becomes yours on the country's regular cycle; without a first
+registration date, a country with a profile or a schedule for the vehicle's
+type it is refused with what to add (a pack skips it and says why, a
+follow-up adds no reminder). A last done date or a service given with it is
+logged as an inspection the engine counts from: it needs a date, after the
+newest inspection on record and not in the future. Marking a dismissed one
+done logs an inspection that day. Only a `state_inspection` rule with
+`source='inspection'` is the engine's; a rule of another type keeps neither
+the automatic label nor an inspection window.
+
 Off switch: Quick Settings → « Schedule the periodic technical inspection
 automatically » (per person, `PUT /api/auth/me {"inspection_auto_schedule":
 false}`); the instance setting `inspection_auto_schedule` covers vehicles

@@ -70,9 +70,15 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Marking a re-test done on the day of the failed test no longer schedules another re-test, also after restoring a backup.
 - Dutch CNG and hydrogen cars follow the diesel and LPG grid.
 - In Luxembourg a late first inspection expires six years after registration, or a year after the test when that's later, and an early voluntary one never ends before the current expiry, as the law says.
-- Retyping the automatic inspection reminder makes it yours and keeps its due date.
+- Retyping the automatic inspection reminder makes it yours and keeps its due date, also with repeat turned off.
 - Turning off repeat on the automatic inspection reminder with a due date of your own makes it yours, so nothing moves that date back.
-- A reminder pack, or a new reminder, with the automatic inspection reminder's own interval leaves it automatic.
+- A reminder pack, a new reminder, a service follow-up or a merge with the automatic inspection reminder's own interval leaves it automatic, and a last done date or service given with it counts as an inspection.
+- Switching the automatic inspection reminder back on while the vehicle lacks a first registration date, a country with inspection rules or a schedule for its type now says what to add.
+- Switching the automatic inspection reminder back on with automatic scheduling off, or on an archived vehicle, makes it yours on the regular cycle.
+- A reminder pack that skips the inspection reminder for missing vehicle data says what is missing.
+- Marking a dismissed automatic inspection reminder done logs the inspection that day, and deleting a done one updates the next date straight away.
+- A vehicle transfer applies the new owner's inspection settings straight away.
+- A reminder retyped away from inspection no longer shows an inspection window or sends a window notification.
 - An inspection reminder the app pauses from this release on comes back once the vehicle has a schedule again; one you dismissed stays dismissed until an edit of yours turns it back on (the reminder itself, the vehicle's country, dates or X.1, the auto-schedule preference) or you unarchive the vehicle.
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
 - Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.
