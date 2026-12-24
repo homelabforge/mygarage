@@ -297,6 +297,17 @@ class TestWindows:
         assert window_end(nl, date(2026, 3, 1)) == date(2026, 5, 1)
         assert window_end(_inspection("DE"), date(2026, 3, 1)) is None
 
+    def test_a_month_end_test_answers_the_whole_target_month(self):
+        # Two months back from 04-29 and 04-30 both clamp to 02-28, so a test
+        # on 02-28 still answers them.
+        nl = _inspection("NL")
+        assert window_end(nl, date(2026, 2, 28)) == date(2026, 4, 30)
+        assert window_end(nl, date(2024, 2, 29)) == date(2024, 4, 30)
+        assert window_end(nl, date(2026, 6, 30)) == date(2026, 8, 31)
+        # Controls: not a month end, so plain months. 2024-02-28 isn't one in a leap year.
+        assert window_end(nl, date(2026, 3, 15)) == date(2026, 5, 15)
+        assert window_end(nl, date(2024, 2, 28)) == date(2024, 4, 28)
+
 
 @pytest.mark.unit
 class TestPlanCycle:

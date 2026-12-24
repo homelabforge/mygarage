@@ -208,14 +208,20 @@ def window_start(rules: InspectionRules, due: date) -> date | None:
 
 
 def window_end(rules: InspectionRules, on: date) -> date | None:
-    """The latest expiry whose window holds `on`; None with no lead window.
+    """The latest due date whose window holds `on`; None with no lead window.
 
     ES, 30 days: a test on 2026-05-02 can answer an expiry up to 2026-06-01.
+    NL, 2 months: a test on 2026-02-28 can answer one up to 2026-04-30.
     """
     if rules.lead_window_days is not None:
         return on + timedelta(days=rules.lead_window_days)
     if rules.lead_window_months:
-        return add_interval(on, rules.lead_window_months, None)
+        end = add_interval(on, rules.lead_window_months, None)
+        if on + relativedelta(day=31) == on:
+            # A month-end test answers the whole target month: counting back
+            # from any later day there clamps to `on` too.
+            return end + relativedelta(day=31)
+        return end
     return None
 
 
