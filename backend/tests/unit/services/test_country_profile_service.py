@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -220,6 +221,45 @@ def test_unknown_parent_is_refused(tmp_path: Path, monkeypatch):
     svc.clear_cache()
     with pytest.raises(svc.ProfileError):
         svc.load_profile("AA")
+
+
+def test_inspection_names_skip_a_broken_profile(tmp_path: Path, monkeypatch, caplog):
+    # One bad file mustn't stop every sync from checking a title.
+    shipped = svc.PROFILES_DIR
+    for profile_id in ("EU", "FR", "NL"):
+        (tmp_path / f"{profile_id}.json").write_text(
+            (shipped / f"{profile_id}.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    (tmp_path / "AA.json").write_text("{ not json")
+    (tmp_path / "BB.json").write_text(json.dumps({"country": "BB", "bogus": 1}))
+    (tmp_path / "CC.json").write_text(json.dumps({"country": "CC", "extends": "ZZ"}))
+    monkeypatch.setattr(svc, "PROFILES_DIR", tmp_path)
+    svc.clear_cache()
+    with caplog.at_level("ERROR", logger=svc.__name__):
+        names = svc.inspection_names()
+    assert names == {"Periodic technical inspection", "Contrôle technique", "APK"}
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert [r.getMessage().split()[2] for r in errors] == ["AA.json", "BB.json", "CC.json"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_inspection_names_skip_an_unreadable_profile(tmp_path: Path, monkeypatch, caplog):
+    for profile_id in ("EU", "FR"):
+        (tmp_path / f"{profile_id}.json").write_text(
+            (svc.PROFILES_DIR / f"{profile_id}.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+    unreadable = tmp_path / "AA.json"
+    unreadable.write_text(json.dumps({"country": "AA"}))
+    unreadable.chmod(0)
+    monkeypatch.setattr(svc, "PROFILES_DIR", tmp_path)
+    svc.clear_cache()
+    try:
+        with caplog.at_level("ERROR", logger=svc.__name__):
+            assert svc.inspection_names() == {"Periodic technical inspection", "Contrôle technique"}
+    finally:
+        unreadable.chmod(0o600)
+    assert [r.getMessage().split()[2] for r in caplog.records] == ["AA.json"]
 
 
 @pytest.mark.parametrize("profile_id", ["../etc", "FR\n"])
