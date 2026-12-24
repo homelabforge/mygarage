@@ -2620,7 +2620,8 @@ async def _plan_item(
     newer = False
     if choice is not None and choice.done_today:
         proposal = Anchor("completion", today, readings.km, readings.hours)
-        origin = "reminder"
+        # Apply marks it done today and counts from that, not its own start (fix 6).
+        origin = "completion"
         note = "treated as done today at the current readings"
     elif current is not None:
         proposal = current

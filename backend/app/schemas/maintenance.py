@@ -219,7 +219,8 @@ class AnchorProposal(BaseModel):
     #: 'history' = the newest typed service; 'baseline' = nothing on record;
     #: 'registration' = nothing on record, and the automatic inspection
     #: reminder counts from the law's date off the first registration;
-    #: 'completion' = a reminder marked done since completes the pending one.
+    #: 'completion' = a reminder marked done since, or done today as picked,
+    #: completes the pending one.
     origin: Literal["reminder", "history", "baseline", "registration", "completion"]
     note: str | None = None
 

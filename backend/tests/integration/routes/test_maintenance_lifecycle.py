@@ -2712,6 +2712,35 @@ class TestT13EdgeCasePins:
         successor = await _oil(client, auth_headers, vin)
         assert (successor["anchor_date"], successor["line_item_id"]) == (later, line_item["id"])
 
+    async def test_pack_preview_counts_a_done_today_pick_from_today(self, client, auth_headers):
+        # Fix 6: done today moves the reminder's start to today on apply, so
+        # the preview names the completion, never the reminder's own start.
+        vin = await _vehicle(client, auth_headers)
+        await _rule_from_report(client, auth_headers, vin)
+        first = await _oil(client, auth_headers, vin)
+        assert (first["anchor_kind"], first["anchor_date"]) == ("service", SERVICE_DATE)
+        anchors = {"oil_filter": {"done_today": True}}
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter", anchors)
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == first["id"]
+        today = household_today().isoformat()
+        anchor = item["anchor"] or {}
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            anchor.get("origin"),
+            anchor.get("note"),
+        ) == (
+            "completion",
+            today,
+            "completion",
+            "treated as done today at the current readings",
+        )
+        # And apply counts the reminder from today, not from its own start.
+        await _apply(client, auth_headers, vin, "oil_and_filter", anchors)
+        after = await _oil(client, auth_headers, vin)
+        assert (after["anchor_kind"], after["anchor_date"]) == ("completion", today)
+
 
 # ============================================================================
 #  V. A pack reads the vehicle's current readings once

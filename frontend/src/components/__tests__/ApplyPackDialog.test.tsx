@@ -223,7 +223,7 @@ describe('ApplyPackDialog', () => {
       items: [{
         ...oil,
         untyped_candidates: [],
-        anchor: { kind: 'completion', date: '2026-09-17', odometer_km: '150000', hours: null, line_item_id: null, origin: 'reminder', note: 'treated as done today at the current readings' },
+        anchor: { kind: 'completion', date: '2026-09-17', odometer_km: '150000', hours: null, line_item_id: null, origin: 'completion', note: 'treated as done today at the current readings' },
       }],
     }
     const proposalPlan: ApplyPackPreview = { ...completionPlan, items: [{ ...oil, untyped_candidates: [] }] }
