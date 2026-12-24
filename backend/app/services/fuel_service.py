@@ -32,7 +32,7 @@ from app.schemas.fuel import (
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
     ensure_def_capable,
@@ -948,10 +948,20 @@ class FuelRecordService:
         vin = vin.upper().strip()
 
         try:
+            driver_user_id = record_data.driver_user_id
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
-            # The odometer sync's claim reads the day first, so no other write
-            # to this vehicle may land in between.
-            await lock_vehicle_for_write(self.db, vin)
+            if driver_user_id is None:
+                # The odometer sync's claim reads the day first, so no other write
+                # to this vehicle may land in between.
+                await lock_vehicle_for_write(self.db, vin)
+            else:
+                # A driver is a key share on a user at the commit, and an account
+                # delete holds that user and then wants V, so the users go first.
+                # Then the gate again, on the actor and V as they are after the wait.
+                vehicle = await lock_vehicle_after_users(
+                    self.db, vehicle, current_user, [driver_user_id]
+                )
+                vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             record_dict = record_data.model_dump()
             record_dict["vin"] = vin
@@ -1110,9 +1120,17 @@ class FuelRecordService:
         vin = vin.upper().strip()
 
         try:
+            driver_user_id = record_data.driver_user_id
             vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
-            # A moved or lowered reading hands its day back, which reads the day.
-            await lock_vehicle_for_write(self.db, vin)
+            if driver_user_id is None:
+                # A moved or lowered reading hands its day back, which reads the day.
+                await lock_vehicle_for_write(self.db, vin)
+            else:
+                # As on create: the users, V, then the gate again.
+                vehicle = await lock_vehicle_after_users(
+                    self.db, vehicle, current_user, [driver_user_id]
+                )
+                vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             result = await self.db.execute(
                 select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)

@@ -1,8 +1,13 @@
-"""Serialise the writers that change where a vehicle's tires are, and imports.
+"""Serialise each vehicle's writers: tire changes, imports, transfers and more.
 
 Imports take the same lock for a different reason: on SQLite it opens the one
 transaction every per-row savepoint nests in, so a failed import rolls back
 whole instead of leaving the rows its released savepoints already committed.
+
+A transfer, a fill-up with a driver and the fuel, insurance and vehicle JSON
+imports take it through `lock_vehicle_after_users`, which key-shares the
+users the write names first. An account delete holds the user and then
+wants their vehicles, so the users have to come before the vehicle.
 
 The rule "one open mount period per corner per vehicle" cannot be a database
 constraint: `tire_mount_periods` carries no `vin`. It is enforced by a
@@ -31,21 +36,26 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
+from app.models.vehicle import Vehicle
+from app.models.vehicle_share import VehicleShare
+from app.services.sqlite_lock import on_sqlite, sqlite_begin_immediate
+from app.services.user_lock import reread_actor, share_user_rows
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
 
 LOCK_CONTRACT = (
-    "lock_vehicle_for_write must precede every write of a tire change or an "
-    "import: call it once, after the route's authorization check, and before any "
-    "write or any tire or period read"
+    "lock_vehicle_for_write must precede every vehicle write that takes it: call it "
+    "once, after the route's authorization check, and before any write or any read "
+    "the write is judged on"
 )
 
 LOCK_BUSY_DETAIL = "Another change to this vehicle is in progress. Try again."
@@ -87,28 +97,6 @@ def is_lock_contention(exc: DBAPIError) -> bool:
     return any(fragment in message for fragment in _SQLITE_CONTENTION_MESSAGES)
 
 
-async def sqlite_begin_immediate(db: AsyncSession, contract: str) -> None:
-    """`BEGIN IMMEDIATE` on the session's connection, or a RuntimeError if the call is misplaced.
-
-    Shared by the vehicle lock and the sign-in settings lock. A driver
-    connection already inside a transaction means the caller broke its lock's
-    contract, so that raises `contract` instead of letting the driver's "cannot
-    start a transaction within a transaction" surface as a 503. Contention is
-    left to the caller, which knows what sentence to show.
-
-    Raises:
-        RuntimeError: The connection is already in a transaction, or has no
-            driver connection at all.
-    """
-    raw = await (await db.connection()).get_raw_connection()
-    driver = raw.driver_connection
-    if driver is None:
-        raise RuntimeError("SQLite lock: the pooled connection has no driver connection")
-    if driver.in_transaction:
-        raise RuntimeError(contract)
-    await db.execute(text("BEGIN IMMEDIATE"))
-
-
 async def _require_sqlite_transaction(db: AsyncSession) -> None:
     """RuntimeError unless the session's SQLite connection is inside a transaction."""
     raw = await (await db.connection()).get_raw_connection()
@@ -141,9 +129,8 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
     a dropped connection propagates as itself, because telling the user to try
     again would send them into the same failure.
     """
-    dialect = db.get_bind().dialect.name
     try:
-        if dialect == "sqlite":
+        if on_sqlite(db):
             await sqlite_begin_immediate(db, LOCK_CONTRACT)
         else:
             await db.execute(
@@ -155,6 +142,80 @@ async def lock_vehicle_for_write(db: AsyncSession, vin: str) -> None:
             raise
         logger.warning("Vehicle write lock unavailable for %s: %s", sanitize_for_log(vin), exc)
         raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL) from exc
+
+
+async def lock_vehicle_after_users(
+    db: AsyncSession,
+    vehicle: Vehicle,
+    actor: User | None,
+    user_ids: Iterable[int | None],
+    *,
+    other_vins: Iterable[str] = (),
+) -> Vehicle:
+    """Key-share the users a vehicle write references, lock the vehicle, then re-read them.
+
+    Users before the vehicle: an account delete holds the user's row and then
+    wants their vehicles, so a writer that held the vehicle and then wanted a
+    key share on its owner, actor or `user_ids` would deadlock with it. The
+    actor's re-read comes after the vehicle lock. On SQLite that lock is the
+    only wait, so a re-read before it could miss a demotion that commits while
+    it waits; on PostgreSQL the share already holds the actor's row.
+
+    `other_vins` are more vehicles the write touches, locked with this one in
+    vin order. Their owners aren't shared: the write names none of them.
+
+    `actor` has to be loaded in `db`'s own session, as a route's
+    `get_current_user` is: the re-read refreshes that object in place, and the
+    caller re-runs its own permission check on it. The other vehicles and the
+    actor's share of every locked vehicle are refreshed too, for a caller
+    whose session still holds them.
+
+    Returns:
+        The vehicle, re-read after the lock.
+
+    Raises:
+        HTTPException: 401 or 403 from `reread_actor`; 404 if the vehicle is
+            gone; 503 `LOCK_BUSY_DETAIL` if it changed owner while this
+            waited, since the share took the old owner's row, not the new one's.
+    """
+    vin = vehicle.vin
+    owner_id = vehicle.user_id
+    actor_id = actor.id if actor is not None else None
+    others = list(other_vins)
+    await share_user_rows(db, [owner_id, actor_id, *user_ids])
+    if others:
+        await lock_vehicles_for_write(db, [vin, *others])
+    else:
+        await lock_vehicle_for_write(db, vin)
+    await reread_actor(db, actor)
+    fresh = (
+        await db.execute(
+            select(Vehicle).where(Vehicle.vin == vin).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if fresh is None:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    if fresh.user_id != owner_id:
+        logger.warning(
+            "Vehicle %s changed owner from user %s to user %s while it waited for its lock",
+            sanitize_for_log(vin),
+            owner_id,
+            fresh.user_id,
+        )
+        raise HTTPException(status_code=503, detail=LOCK_BUSY_DETAIL)
+    # A plain select hands back a row the session still holds, unchanged, so
+    # the caller's next gate would judge it as it was before the wait.
+    if others:
+        await db.execute(
+            select(Vehicle).where(Vehicle.vin.in_(others)).execution_options(populate_existing=True)
+        )
+    if actor_id is not None:
+        await db.execute(
+            select(VehicleShare)
+            .where(VehicleShare.vehicle_vin.in_([vin, *others]), VehicleShare.user_id == actor_id)
+            .execution_options(populate_existing=True)
+        )
+    return fresh
 
 
 async def lock_vehicles_for_write(
@@ -173,10 +234,9 @@ async def lock_vehicles_for_write(
     """
     if not vins:
         return
-    from app.models.vehicle import Vehicle
 
     try:
-        if db.get_bind().dialect.name == "sqlite":
+        if on_sqlite(db):
             if write_lock_held:
                 await _require_sqlite_transaction(db)
             else:

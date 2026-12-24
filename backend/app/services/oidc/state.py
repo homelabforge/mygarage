@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.oidc_state import OIDCState
+from app.services.auth_revocation import SignInOvertakenError, revocation_generation_unchanged
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -24,7 +25,13 @@ async def _cleanup_expired_states(db: AsyncSession) -> None:
         db: Database session
     """
     cutoff = utc_now()
-    await db.execute(delete(OIDCState).where(OIDCState.expires_at <= cutoff))
+    # Housekeeping never waits on a writer; a state someone holds goes next time.
+    expired = (
+        select(OIDCState.state)
+        .where(OIDCState.expires_at <= cutoff)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(OIDCState).where(OIDCState.state.in_(expired)))
     await db.commit()
 
 
@@ -34,6 +41,8 @@ async def store_oidc_state(
     redirect_uri: str,
     nonce: str,
     code_verifier: str | None = None,
+    *,
+    generation: int | None = None,
 ) -> None:
     """Store OIDC state in database for validation after callback.
 
@@ -46,6 +55,12 @@ async def store_oidc_state(
         redirect_uri: Redirect URI used in auth request
         nonce: Nonce value for ID token validation
         code_verifier: PKCE code_verifier to be sent in token exchange
+        generation: The revocation generation the login read before it
+            started, checked before the commit. None skips the check.
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            No state row is committed.
     """
     await _cleanup_expired_states(db)
 
@@ -58,6 +73,14 @@ async def store_oidc_state(
         expires_at=OIDCState.get_expiry_time(minutes=10),
     )
     db.add(oidc_state)
+    # Flushed before the check, like the pending link. On PG nobody sees this row until
+    # the commit, so the check is what orders it against a sweep. On SQLite
+    # this insert already takes the write lock, and the check's would take it anyway.
+    await db.flush()
+    if generation is not None and not await revocation_generation_unchanged(db, generation):
+        await db.rollback()
+        logger.warning("SSO login start refused, a sign-in sweep ran mid-login")
+        raise SignInOvertakenError
     await db.commit()
     logger.debug("Stored OIDC state: %s...", state[:16])
 

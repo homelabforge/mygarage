@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 
 import pytest
@@ -853,62 +854,68 @@ async def test_a_locked_factor_answers_429_whatever_the_password(
         assert user is not None and user.email == "mfa-api-user@example.com"
 
 
-async def test_a_lock_armed_while_a_right_password_is_checked_still_answers_429(
-    client: AsyncClient,
-    db_session: AsyncSession,
-    test_engine: AsyncEngine,
-    sync_engine: SyncEngine,
-    test_sessionmaker: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-    _local_user: User,
-) -> None:
-    await _enable(client, db_session, _local_user)
-    user_id = _local_user.id
-    other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
-
-    def arm_then_pass(password: str, hashed: str | None) -> bool:
-        # Another request's fifth miss lands while this one checks the right password.
-        with other.begin() as conn:
-            conn.execute(
-                update(UserTwoFactor)
-                .where(UserTwoFactor.user_id == user_id)
-                .values(locked_until=utc_now() + timedelta(minutes=10))
-            )
-        return True
-
-    monkeypatch.setattr("app.routes.auth.verify_password", arm_then_pass)
-    # No code on purpose: with one, verify_second_factor's own lock read answers
-    # 429 anyway and the helper's second read would go untested.
-    response = await client.put(
-        "/api/auth/me",
-        json={"email": "race@example.com", "current_password": PASSWORD},
-    )
-    assert response.status_code == 429, response.text
-    # A right password keeps its session.
-    assert (await client.get("/api/auth/me")).status_code == 200
-
-    async with test_sessionmaker() as fresh:
-        user = await fresh.get(User, user_id)
-        assert user is not None and user.email == "mfa-api-user@example.com"
-
-
 def _during_password_check(
     monkeypatch: pytest.MonkeyPatch,
     test_engine: AsyncEngine,
     sync_engine: SyncEngine,
     *,
+    user_id: int,
     verdict: bool,
     change: Callable[[Connection], None],
-) -> None:
-    """Commit `change` from another connection while the route checks the password."""
-    other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
+) -> Callable[[], None]:
+    """Send `change` from another connection while the route checks the password.
 
-    def change_then_answer(password: str, hashed: str | None) -> bool:
+    It takes the user's row first, as the admin reset, the reset CLI, the
+    self-service routes, the sign-in steps and the SSO link (their misses too)
+    do, so it waits for the route: on that row on PostgreSQL, on the write lock
+    on SQLite.
+
+    Call what this returns once the response is in. It waits for the change to
+    land, and fails if it landed while the route was still checking.
+    """
+    other = sync_engine(to_sync_url(test_engine.url.render_as_string(hide_password=False)))
+    pool = ThreadPoolExecutor(max_workers=1)
+    sent: list[Future[None]] = []
+    done_mid_check: list[bool] = []
+
+    def run() -> None:
         with other.begin() as conn:
+            conn.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
             change(conn)
+
+    def send_then_answer(password: str, hashed: str | None) -> bool:
+        # Its own thread, so it can wait on the route without stopping it. The
+        # second gives it time to land, which it did before the route locked first.
+        if not sent:
+            sent.append(pool.submit(run))
+            wait(sent, timeout=1)
+            done_mid_check.append(sent[0].done())
         return verdict
 
-    monkeypatch.setattr("app.routes.auth.verify_password", change_then_answer)
+    monkeypatch.setattr("app.routes.auth.verify_password", send_then_answer)
+
+    def landed() -> None:
+        assert sent, "the route never checked the password"
+        try:
+            sent[0].result(timeout=30)
+        finally:
+            pool.shutdown(wait=False)
+        assert done_mid_check == [False], "the change landed while the route checked the password"
+
+    return landed
+
+
+def _arm_lock(user_id: int) -> Callable[[Connection], None]:
+    """What another request's fifth miss commits: the factor's lock."""
+
+    def arm(conn: Connection) -> None:
+        conn.execute(
+            update(UserTwoFactor)
+            .where(UserTwoFactor.user_id == user_id)
+            .values(locked_until=utc_now() + timedelta(minutes=10))
+        )
+
+    return arm
 
 
 def _admin_reset(user_id: int) -> Callable[[Connection], None]:
@@ -963,6 +970,45 @@ async def _assert_the_reset_stands(
         assert user is not None and user.hashed_password == TEST_PASSWORD_HASH
 
 
+async def test_a_lock_armed_while_a_right_password_is_checked_waits_for_the_route(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_engine: AsyncEngine,
+    sync_engine: SyncEngine,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    _local_user: User,
+) -> None:
+    await _enable(client, db_session, _local_user)
+    user_id = _local_user.id
+    # Another request's fifth miss, sent while this one checks the right password.
+    landed = _during_password_check(
+        monkeypatch,
+        test_engine,
+        sync_engine,
+        user_id=user_id,
+        verdict=True,
+        change=_arm_lock(user_id),
+    )
+    # No code on purpose: the lock can't arm mid-check, so the route gets as
+    # far as asking for one.
+    response = await client.put(
+        "/api/auth/me",
+        json={"email": "race@example.com", "current_password": PASSWORD},
+    )
+    landed()
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "A current two-factor code is required"
+    # A right password keeps its session.
+    assert (await client.get("/api/auth/me")).status_code == 200
+
+    async with test_sessionmaker() as fresh:
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.email == "mfa-api-user@example.com"
+        record = await fresh.get(UserTwoFactor, user_id)
+        assert record is not None and record.locked_until is not None
+
+
 async def test_an_admin_reset_during_a_wrong_password_answers_the_plain_400(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -974,8 +1020,13 @@ async def test_an_admin_reset_during_a_wrong_password_answers_the_plain_400(
 ) -> None:
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
-    _during_password_check(
-        monkeypatch, test_engine, sync_engine, verdict=False, change=_admin_reset(user_id)
+    landed = _during_password_check(
+        monkeypatch,
+        test_engine,
+        sync_engine,
+        user_id=user_id,
+        verdict=False,
+        change=_admin_reset(user_id),
     )
 
     response = await client.put(
@@ -986,7 +1037,8 @@ async def test_an_admin_reset_during_a_wrong_password_answers_the_plain_400(
             "two_factor_code": "000000",
         },
     )
-    # No factor left means no lock to arm, just the plain answer.
+    landed()
+    # The reset waits for the route, and one miss arms no lock: the plain answer.
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "Current password is incorrect"
     # The reset signed this browser out, and nothing here brings it back.
@@ -994,7 +1046,7 @@ async def test_an_admin_reset_during_a_wrong_password_answers_the_plain_400(
     await _assert_the_reset_stands(test_sessionmaker, user_id)
 
 
-async def test_an_admin_reset_during_a_right_password_leaves_no_factor_to_turn_off(
+async def test_an_admin_reset_during_a_right_password_waits_for_the_route(
     client: AsyncClient,
     db_session: AsyncSession,
     test_engine: AsyncEngine,
@@ -1003,18 +1055,26 @@ async def test_an_admin_reset_during_a_right_password_leaves_no_factor_to_turn_o
     monkeypatch: pytest.MonkeyPatch,
     _local_user: User,
 ) -> None:
-    await _enable(client, db_session, _local_user)
+    secret, _ = await _enable(client, db_session, _local_user)
     user_id = _local_user.id
-    _during_password_check(
-        monkeypatch, test_engine, sync_engine, verdict=True, change=_admin_reset(user_id)
+    landed = _during_password_check(
+        monkeypatch,
+        test_engine,
+        sync_engine,
+        user_id=user_id,
+        verdict=True,
+        change=_admin_reset(user_id),
     )
 
+    # A code that's wrong for sure: the answer turns on it now.
     response = await client.post(
-        "/api/auth/2fa/disable", json={"current_password": PASSWORD, "code": "000000"}
+        "/api/auth/2fa/disable",
+        json={"current_password": PASSWORD, "code": _wrong_totp(secret)},
     )
-    # The password check reads the vanished factor as no lock, and the route finds none.
+    landed()
+    # The factor can't vanish mid-check, so the code is judged against the one the route holds.
     assert response.status_code == 400, response.text
-    assert response.json()["detail"] == "Two-factor authentication is not enabled"
+    assert response.json()["detail"] == "Invalid authentication code"
     assert (await client.get("/api/auth/me")).status_code == 401
     await _assert_the_reset_stands(test_sessionmaker, user_id)
 
@@ -1031,10 +1091,11 @@ async def test_a_disable_in_this_browser_during_a_wrong_password_answers_the_pla
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
     session_id = await _browser_session_id(db_session, user_id)
-    _during_password_check(
+    landed = _during_password_check(
         monkeypatch,
         test_engine,
         sync_engine,
+        user_id=user_id,
         verdict=False,
         change=_disable_from_this_browser(user_id, session_id),
     )
@@ -1047,13 +1108,14 @@ async def test_a_disable_in_this_browser_during_a_wrong_password_answers_the_pla
             "two_factor_code": "000000",
         },
     )
+    landed()
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "Current password is incorrect"
-    # No factor left means no lock to arm, so nobody gets signed out.
+    # One miss arms no lock, so nobody gets signed out.
     assert (await client.get("/api/auth/me")).status_code == 200
 
 
-async def test_a_disable_in_this_browser_during_a_right_password_lets_it_through(
+async def test_a_disable_in_this_browser_during_a_right_password_waits_for_the_route(
     client: AsyncClient,
     db_session: AsyncSession,
     test_engine: AsyncEngine,
@@ -1062,14 +1124,15 @@ async def test_a_disable_in_this_browser_during_a_right_password_lets_it_through
     monkeypatch: pytest.MonkeyPatch,
     _local_user: User,
 ) -> None:
-    """Only the factor row goes, so the change needs no code and this browser stays in."""
+    """The disable can't land mid-check, so the route still wants the factor's code."""
     await _enable(client, db_session, _local_user)
     user_id = _local_user.id
     session_id = await _browser_session_id(db_session, user_id)
-    _during_password_check(
+    landed = _during_password_check(
         monkeypatch,
         test_engine,
         sync_engine,
+        user_id=user_id,
         verdict=True,
         change=_disable_from_this_browser(user_id, session_id),
     )
@@ -1078,12 +1141,15 @@ async def test_a_disable_in_this_browser_during_a_right_password_lets_it_through
         "/api/auth/me/password",
         json={"current_password": PASSWORD, "new_password": "NewPassword123!"},
     )
-    assert response.status_code == 204, response.text
+    landed()
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "A current two-factor code is required"
     assert (await client.get("/api/auth/me")).status_code == 200
 
     async with test_sessionmaker() as fresh:
         user = await fresh.get(User, user_id)
-        assert user is not None and user.hashed_password != TEST_PASSWORD_HASH
+        assert user is not None and user.hashed_password == TEST_PASSWORD_HASH
+        assert await fresh.get(UserTwoFactor, user_id) is None
 
 
 async def test_an_expired_lock_lets_the_right_password_through(

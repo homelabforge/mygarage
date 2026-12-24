@@ -184,3 +184,4 @@ migrations must swallow their own operational errors.
 | `172_auth_sessions` | **FATAL**: Add server-side browser sessions and challenge-gated sign-in. |
 | `173_two_factor` | **FATAL**: Add per-user TOTP credentials, recovery codes, and the policy setting. |
 | `174_normalize_email_domains` | Store account emails normalized, so domain case no longer splits an address. |
+| `175_auth_revocation_generation` | Add the revocation generation, the counter an SSO sign-in checks against the sweeps. |

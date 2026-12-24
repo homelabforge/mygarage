@@ -6,13 +6,13 @@ These fixtures extend the base conftest.py fixtures.
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.settings import Setting
 from app.utils.settings_crypto import (
@@ -21,6 +21,8 @@ from app.utils.settings_crypto import (
     _reset_keyring_for_tests,  # the suite's reset hook
     current_kid,
 )
+from tests._lock_order import Crossing, Links, LockUsers
+from tests._lock_waits import impatient_engine
 from tests.integration._secret_helpers import Keep, UseKeys
 
 # The shared OIDC and CSRF assertions aren't in a test module, so pytest only
@@ -51,6 +53,52 @@ async def csrf_enforced(
     else:
         row.value = "local"
     await db_session.commit()
+
+
+@pytest.fixture
+def pg_only(test_engine: AsyncEngine) -> None:
+    """Skip unless the suite runs on PostgreSQL, the only dialect with row locks."""
+    if test_engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL row locks")
+
+
+@pytest.fixture
+def sqlite_only(test_engine: AsyncEngine) -> None:
+    """Skip unless the suite runs on SQLite, where the database write lock is the only wait."""
+    if test_engine.dialect.name != "sqlite":
+        pytest.skip("SQLite write lock")
+
+
+@pytest.fixture
+def crossing(
+    test_engine: AsyncEngine, test_sessionmaker: async_sessionmaker[AsyncSession]
+) -> Crossing:
+    """One lock-order pair test's two parties, watched over the test database."""
+    return Crossing(test_sessionmaker, test_engine.dialect.name)
+
+
+@pytest_asyncio.fixture
+async def lock_users(db_session: AsyncSession) -> AsyncIterator[LockUsers]:
+    """Throwaway accounts for the lock-order tests, deleted afterwards."""
+    users = LockUsers(db_session)
+    yield users
+    await users.cleanup()
+
+
+@pytest_asyncio.fixture
+async def links(test_sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[Links]:
+    """Pending SSO links for the lock-order tests, deleted afterwards."""
+    made = Links(test_sessionmaker)
+    yield made
+    await made.cleanup()
+
+
+@pytest_asyncio.fixture
+async def impatient(test_engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions that give up on a held lock after 200 ms instead of waiting it out."""
+    engine = impatient_engine(test_engine)
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False, autoflush=False)
+    await engine.dispose()
 
 
 @pytest.fixture

@@ -24,7 +24,9 @@ from app.models.csrf_token import CSRFToken
 from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.oidc_state import OIDCState
 from app.models.user import User
+from app.services.auth_revocation import bump_revocation_generation
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token, issue_csrf_token
+from app.services.user_lock import lock_every_user_row
 from app.utils.datetime_utils import utc_now
 
 #: Persist an activity touch no more often than this. The idle boundary is
@@ -67,7 +69,7 @@ class IssuedLogin:
 
 @dataclass(frozen=True)
 class ResolvedAuthSession:
-    """A live session, its user, and whether this lookup extended activity."""
+    """A live session, its user, and whether its activity is due a touch."""
 
     session: AuthSession
     user: User
@@ -156,7 +158,9 @@ async def authenticate_session(
     """Resolve a session token and its user in one lookup.
 
     The caller handles the user's active flag, but this is the one place that
-    decides whether the session itself is live and whether it was touched.
+    decides whether the session itself is live and whether it's due a touch.
+    It doesn't write the touch: the caller does, matched on the token hash, so
+    a session revoked since this read can't be written back.
     """
     current = now or utc_now()
     result = await db.execute(
@@ -171,19 +175,23 @@ async def authenticate_session(
     if not session_is_valid(session, current):
         return None
     touched = current - session.last_seen_at >= SESSION_TOUCH_INTERVAL
-    if touched:
-        session.last_seen_at = current
     return ResolvedAuthSession(session=session, user=user, touched=touched)
 
 
-async def revoke_auth_session(db: AsyncSession, session_id: int) -> None:
-    """Delete one session. Its CSRF rows go with it through the foreign key."""
+async def revoke_auth_session(db: AsyncSession, token_hash: str) -> None:
+    """Delete one session, found by its token hash. Its CSRF rows go with it through the foreign key.
+
+    The hash, not the id: on SQLite a deleted session's id can go to the next
+    sign-in, maybe someone else's. A miss is a session that's already gone, so
+    it deletes nothing.
+    """
     user_id = (
-        await db.execute(select(AuthSession.user_id).where(AuthSession.id == session_id))
+        await db.execute(select(AuthSession.user_id).where(AuthSession.token_hash == token_hash))
     ).scalar_one_or_none()
-    if user_id is not None:
-        await db.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
-    await db.execute(delete(AuthSession).where(AuthSession.id == session_id))
+    if user_id is None:
+        return
+    await db.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
+    await db.execute(delete(AuthSession).where(AuthSession.token_hash == token_hash))
 
 
 async def revoke_auth_sessions_for_user(
@@ -212,6 +220,10 @@ async def revoke_sso_auth_state(db: AsyncSession, *, except_session_id: int | No
     it, an SSO-only admin who saves a typo in the client ID is signed out and
     can't sign back in to fix it.
     """
+    # Every user row first, so it waits for sign-ins in flight instead of crossing them.
+    await lock_every_user_row(db)
+    # Before the deletes, so a sign-in checking it waits for this commit.
+    await bump_revocation_generation(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     statement = delete(AuthSession).where(AuthSession.auth_method == "oidc")
@@ -225,13 +237,20 @@ async def revoke_all_auth_sessions(db: AsyncSession) -> int:
     """Delete every browser login, challenge, CSRF, and OIDC flow for the instance.
 
     Used when the auth mode changes, where a login started under the old mode
-    must not finish under the new one.
+    must not finish under the new one. It locks every user row first, so a
+    sign-in in flight, which holds its own user's row, commits before this
+    deletes anything, and its session goes with the rest. Sessions go before
+    any leftover CSRF rows, the order housekeeping's cascade takes them in.
     """
-    await db.execute(delete(AuthChallenge))
-    await db.execute(delete(CSRFToken))
+    # Every user row first, so it waits for sign-ins in flight instead of crossing them.
+    await lock_every_user_row(db)
+    # Before the deletes, so a sign-in checking it waits for this commit.
+    await bump_revocation_generation(db)
     await db.execute(delete(OIDCState))
     await db.execute(delete(OIDCPendingLink))
     result = await db.execute(delete(AuthSession))
+    await db.execute(delete(AuthChallenge))
+    await db.execute(delete(CSRFToken))
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
@@ -244,8 +263,10 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
     idle_cutoff = current - timedelta(minutes=settings.session_idle_timeout_minutes)
     absolute_cutoff = current - timedelta(days=settings.session_absolute_timeout_days)
     sso_cutoff = current - SSO_SESSION_MAX_AGE
-    sessions = await db.execute(
-        delete(AuthSession).where(
+    # Housekeeping never waits on a writer; a row someone holds goes next time.
+    expired_sessions = (
+        select(AuthSession.id)
+        .where(
             or_(
                 AuthSession.last_seen_at <= idle_cutoff,
                 AuthSession.created_at <= absolute_cutoff,
@@ -255,8 +276,15 @@ async def purge_expired_auth_state(db: AsyncSession, *, now: datetime | None = N
                 ),
             )
         )
+        .with_for_update(skip_locked=True)
     )
-    await db.execute(delete(AuthChallenge).where(AuthChallenge.expires_at <= current))
+    sessions = await db.execute(delete(AuthSession).where(AuthSession.id.in_(expired_sessions)))
+    expired_challenges = (
+        select(AuthChallenge.id)
+        .where(AuthChallenge.expires_at <= current)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(AuthChallenge).where(AuthChallenge.id.in_(expired_challenges)))
     return int(cast(CursorResult[Any], sessions).rowcount or 0)
 
 

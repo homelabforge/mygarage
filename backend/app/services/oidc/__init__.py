@@ -18,6 +18,7 @@ from .config import get_oidc_config, get_provider_metadata, write_oidc_config
 from .diagnostics import test_oidc_connection
 from .linking import (
     create_pending_link_token,
+    pending_link_subject,
     validate_and_consume_pending_link,
 )
 from .state import store_oidc_state, validate_and_consume_state
@@ -58,6 +59,7 @@ __all__ = [
     "generate_state",
     # linking
     "create_pending_link_token",
+    "pending_link_subject",
     "validate_and_consume_pending_link",
     # diagnostics
     "test_oidc_connection",

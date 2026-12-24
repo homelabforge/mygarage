@@ -3,7 +3,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -112,7 +112,7 @@ from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.insurance_service import InsuranceService
 from app.services.tire_service import add_stored_tire
 from app.services.tire_set_service import add_tire_set
-from app.services.vehicle_lock import lock_vehicle_for_write
+from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.services.wheel_layout_service import keep_wheel_tabs
 from app.utils.csv_units import (
     CONSUMPTION,
@@ -288,6 +288,23 @@ async def import_service_csv(
     return import_result.to_dict()
 
 
+def _csv_driver_ids(rows: Sequence[Mapping[str, Any]]) -> list[int]:
+    """Each row's Driver ID, read as the row loop reads it.
+
+    A cell `parse_int` refuses is skipped: the loop reports it as a row error,
+    as it always has.
+    """
+    ids: list[int] = []
+    for row in rows:
+        try:
+            driver_id = parse_int(row.get("Driver ID") or "")
+        except ValueError:
+            continue
+        if driver_id is not None:
+            ids.append(driver_id)
+    return ids
+
+
 @router.post("/vehicles/{vin}/fuel/csv")
 @limiter.limit(settings.rate_limit_uploads)
 async def import_fuel_csv(
@@ -323,7 +340,9 @@ async def import_fuel_csv(
         ),
     )
 
-    await lock_vehicle_for_write(db, vin)
+    # The users the file names before the vehicle, the order an account delete takes them.
+    vehicle = await lock_vehicle_after_users(db, vehicle, current_user, _csv_driver_ids(rows))
+    vehicle = await get_vehicle_or_403(vin, current_user, db, require_write=True)
     # Taken before the first write; see `_converted_value_matches` for why.
     odometer_converted = units.converts(DISTANCE)
     has_volume = units.column(VOLUME) is not None
@@ -1088,7 +1107,7 @@ async def import_insurance_csv(
     current_user: User | None = Depends(require_auth),
 ):
     """Import insurance records from CSV file."""
-    await get_vehicle_or_403(vin, current_user, db, require_write=True)
+    vehicle = await get_vehicle_or_403(vin, current_user, db, require_write=True)
 
     # Validate and parse CSV
     csv_data = await validate_csv_upload(file)
@@ -1100,7 +1119,9 @@ async def import_insurance_csv(
             status_code=400, detail="This is a household export; import per vehicle"
         )
 
-    await lock_vehicle_for_write(db, vin)
+    # The actor and the owner before the vehicle, the order an account delete takes them.
+    await lock_vehicle_after_users(db, vehicle, current_user, [])
+    await get_vehicle_or_403(vin, current_user, db, require_write=True)
 
     import_result = ImportResult()
 

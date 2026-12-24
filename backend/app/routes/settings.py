@@ -43,6 +43,7 @@ from app.services.auth_settings import (
     ensure_local_mode_usable,
     ensure_sso_mode_usable,
     lock_auth_settings,
+    lock_two_factor_policy,
     revoke_sso_sessions_if_needed,
 )
 from app.services.document_reader_service import reading_enabled as document_reading_enabled
@@ -877,8 +878,12 @@ async def create_setting(
     """Create a new setting (admin only)."""
     _reject_unwritable_key(setting.key)
     auth_key = setting.key in AUTH_KEYS
-    if auth_key:
+    policy_save = setting.key == "two_factor_policy"
+    # A policy save takes the sign-in lock too, so every sweep's caller holds it.
+    if auth_key or policy_save:
         await lock_auth_settings(db)
+    if policy_save:
+        await lock_two_factor_policy(db)
     # Check if setting already exists
     result = await db.execute(select(Setting).where(Setting.key == setting.key))
     existing = result.scalar_one_or_none()
@@ -912,6 +917,8 @@ async def create_setting(
     new_sso = dict(old_sso)
     if setting.key in SSO_CONFIG_SETTING_KEYS:
         new_sso[setting.key] = value
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
+    await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode.lower())
     if auth_key:
         await _apply_sso_side_effects(db, old_sso, new_sso, request)
@@ -946,8 +953,13 @@ async def update_setting(
 ):
     """Update a setting (admin only)."""
     _reject_unwritable_key(key)
-    if key in AUTH_KEYS:
+    policy_save = key == "two_factor_policy"
+    # A policy save takes the sign-in lock too, so every sweep's caller holds it.
+    if key in AUTH_KEYS or policy_save:
         await lock_auth_settings(db)
+    if policy_save:
+        await lock_two_factor_policy(db)
+    if key in AUTH_KEYS:
         old_sso = await _sso_setting_values(db)
     else:
         old_sso = {}
@@ -997,6 +1009,8 @@ async def update_setting(
     new_sso = dict(old_sso)
     if key in SSO_CONFIG_SETTING_KEYS:
         new_sso[key] = setting.value
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
+    await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if key in AUTH_KEYS:
         await _apply_sso_side_effects(db, old_sso, new_sso, request)
@@ -1039,10 +1053,15 @@ async def batch_update_settings(
             "This exposes your application to unauthorized access. Use with caution!"
         )
 
-    # Before the first read, and only when a sign-in key is in it (R8).
+    # Before the first read, and only when a sign-in key or the policy is in it
+    # (R8). A policy save takes the sign-in lock too, so every sweep's caller holds it.
     auth_batch = not AUTH_KEYS.isdisjoint(batch.settings)
-    if auth_batch:
+    policy_save = "two_factor_policy" in batch.settings
+    if auth_batch or policy_save:
         await lock_auth_settings(db)
+    if policy_save:
+        await lock_two_factor_policy(db)
+    if auth_batch:
         old_sso = await _sso_setting_values(db)
     else:
         old_sso = {}
@@ -1107,6 +1126,8 @@ async def batch_update_settings(
     for key, resolved, _setting in resolved_writes:
         if key in SSO_CONFIG_SETTING_KEYS:
             new_sso[key] = resolved
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
+    await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, new_auth_mode)
     if auth_batch:
         await _apply_sso_side_effects(db, old_sso, new_sso, request)
@@ -1174,6 +1195,8 @@ async def delete_setting(
     new_sso = dict(old_sso)
     if key in SSO_CONFIG_SETTING_KEYS:
         new_sso.pop(key, None)
+    # Sessions don't autoflush, so settings go out before users, as the restore writes them.
+    await db.flush()
     await _disable_oidc_for_mode_change(db, new_sso, auth_mode_changed, "local")
     if key in AUTH_KEYS:
         await _apply_sso_side_effects(db, old_sso, new_sso, request)

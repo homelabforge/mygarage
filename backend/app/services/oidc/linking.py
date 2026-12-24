@@ -10,7 +10,7 @@ only way an email or username match ever links.
 import json
 import logging
 import secrets
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,10 @@ from app.models.oidc_pending_link import OIDCPendingLink
 from app.models.settings import Setting
 from app.models.user import User
 from app.services.auth import verify_password
+from app.services.auth_revocation import (
+    SignInOvertakenError,
+    revocation_generation_unchanged,
+)
 from app.services.auth_sessions import revoke_auth_sessions_for_user
 from app.services.hashed_tokens import TOKEN_BYTES, hash_token
 from app.services.oidc.config import effective_oidc_value, get_oidc_config
@@ -32,10 +36,14 @@ from app.services.two_factor import (
     is_two_factor_enabled,
     verify_second_factor,
 )
+from app.services.user_lock import lock_user_row, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
+
+#: What a link that can't finish tells the person, whatever stopped it.
+LINK_EXPIRED: Final = "Link expired, please log in again"
 
 
 async def _cleanup_expired_pending_links(db: AsyncSession) -> None:
@@ -45,7 +53,13 @@ async def _cleanup_expired_pending_links(db: AsyncSession) -> None:
         db: Database session
     """
     cutoff = utc_now()
-    await db.execute(delete(OIDCPendingLink).where(OIDCPendingLink.expires_at <= cutoff))
+    # Housekeeping never waits on a writer; a link someone holds goes next time.
+    expired = (
+        select(OIDCPendingLink.token)
+        .where(OIDCPendingLink.expires_at <= cutoff)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(OIDCPendingLink).where(OIDCPendingLink.token.in_(expired)))
     await db.commit()
 
 
@@ -55,6 +69,8 @@ async def create_pending_link_token(
     claims: dict[str, Any],
     userinfo: dict[str, Any] | None,
     config: dict[str, str],
+    *,
+    generation: int | None = None,
 ) -> str:
     """Create a pending link token for a password-confirmed OIDC account link.
 
@@ -68,9 +84,15 @@ async def create_pending_link_token(
         claims: ID token claims from OIDC provider
         userinfo: Optional userinfo endpoint claims
         config: OIDC configuration
+        generation: The revocation generation the sign-in read before it
+            started, checked before the commit. None skips the check.
 
     Returns:
         64-character URL-safe token string
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            No pending link is committed.
     """
     # Clean up expired tokens first
     await _cleanup_expired_pending_links(db)
@@ -102,6 +124,14 @@ async def create_pending_link_token(
     )
 
     db.add(pending_link)
+    # Flushed before the check. On PG nobody sees this row until the commit, so the
+    # check is what orders it against a sweep. On SQLite this insert
+    # already takes the write lock, and the check's would take it anyway.
+    await db.flush()
+    if generation is not None and not await revocation_generation_unchanged(db, generation):
+        await db.rollback()
+        logger.warning("Pending SSO link refused, a sign-in sweep ran mid-login")
+        raise SignInOvertakenError
     await db.commit()
 
     logger.info(
@@ -110,6 +140,58 @@ async def create_pending_link_token(
         expire_minutes,
     )
     return token
+
+
+async def pending_link_subject(db: AsyncSession, token: str) -> str | None:
+    """The OIDC subject a pending link would link, read the way the link looks it up.
+
+    Args:
+        db: Database session
+        token: Pending link token from the URL
+
+    Returns:
+        The ``sub`` from the stored claims, or None when there's no such link
+        or its claims carry no subject.
+    """
+    result = await db.execute(
+        select(OIDCPendingLink.oidc_claims).where(OIDCPendingLink.token == hash_token(token))
+    )
+    stored = result.scalar_one_or_none()
+    if stored is None:
+        return None
+    sub = json.loads(stored).get("sub")
+    return sub if isinstance(sub, str) else None
+
+
+async def _refuse_spent_link(
+    db: AsyncSession, pending_link: OIDCPendingLink, max_attempts: int
+) -> tuple[None, str] | None:
+    """Delete a pending link that has expired or used up its attempts, and say why.
+
+    Args:
+        db: Database session
+        pending_link: The link as last read
+        max_attempts: The per-link attempt limit
+
+    Returns:
+        The refusal, with the delete already committed, or None while the link is good.
+    """
+    if pending_link.is_expired():
+        logger.warning("Pending link token expired: %s", sanitize_for_log(pending_link.username))
+        await db.delete(pending_link)
+        await db.commit()
+        return (None, LINK_EXPIRED)
+
+    if pending_link.attempt_count >= max_attempts:
+        logger.warning(
+            "Max password attempts exceeded for username: %s",
+            sanitize_for_log(pending_link.username),
+        )
+        await db.delete(pending_link)
+        await db.commit()
+        return (None, "Too many failed attempts. Please log in again.")
+
+    return None
 
 
 async def validate_and_consume_pending_link(
@@ -137,6 +219,14 @@ async def validate_and_consume_pending_link(
     - When the account has a confirmed local factor, a current TOTP or recovery
       code is supplied and passes; the code requirement is reported as
       ``OIDCLinkTwoFactorRequiredError`` before anything is linked
+
+    Once it has found the account, the link locks the account's row (after
+    SQLite's write lock), then reads the pending link again under a lock, and
+    holds both until it commits, or rolls back to ask for the code. The expiry
+    and attempt checks run again on that row, so the checks after them, every
+    attempt count and the delete act on rows nobody else can change meanwhile:
+    a disable or another attempt either landed first and shows, or waits. A
+    link that expired or was revoked while it waited reads as expired.
 
     Every refusal deletes the pending link except two, which keep it for another
     try: a wrong password or code with attempts left, and a ``TwoFactorError``
@@ -179,14 +269,7 @@ async def validate_and_consume_pending_link(
     if not pending_link:
         # No part of the token is logged: an expired one was real (B2-5).
         logger.warning("Pending link token not found or expired")
-        return (None, "Link expired, please log in again")
-
-    # Check if expired
-    if pending_link.is_expired():
-        logger.warning("Pending link token expired: %s", sanitize_for_log(pending_link.username))
-        await db.delete(pending_link)
-        await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Get max attempts from settings (need to fetch from DB)
     result = await db.execute(
@@ -195,25 +278,41 @@ async def validate_and_consume_pending_link(
     setting = result.scalar_one_or_none()
     max_attempts = int(setting.value) if setting and setting.value else 3
 
-    # Check attempt count
-    if pending_link.attempt_count >= max_attempts:
-        logger.warning(
-            "Max password attempts exceeded for username: %s",
-            sanitize_for_log(pending_link.username),
-        )
-        await db.delete(pending_link)
-        await db.commit()
-        return (None, "Too many failed attempts. Please log in again.")
+    if (refusal := await _refuse_spent_link(db, pending_link, max_attempts)) is not None:
+        return refusal
 
     # Find user by username
     result = await db.execute(select(User).where(User.username == pending_link.username))
     user = result.scalar_one_or_none()
+    if user is not None:
+        # The account's row before any of its auth rows, so this waits for a
+        # disable, a reset or another attempt instead of crossing it.
+        await take_sqlite_write_lock(db)
+        user = await lock_user_row(db, user.id)
 
     if not user:
         logger.error("User not found for pending link: %s", sanitize_for_log(pending_link.username))
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
+    user_id = user.id
+
+    # Then the link itself, under a lock: whatever landed while this waited
+    # shows here, and nobody else can count or delete it until the commit.
+    relocked = await db.execute(
+        select(OIDCPendingLink)
+        .where(OIDCPendingLink.token == pending_link.token)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked_link = relocked.scalar_one_or_none()
+    if locked_link is None:
+        await db.rollback()
+        logger.warning("Pending SSO link for user %s was revoked while it waited", user_id)
+        return (None, LINK_EXPIRED)
+    pending_link = locked_link
+    if (refusal := await _refuse_spent_link(db, pending_link, max_attempts)) is not None:
+        return refusal
 
     # A disabled account is refused before its password is checked, so the answer
     # never depends on the password, and nothing gets linked or counted.
@@ -234,7 +333,7 @@ async def validate_and_consume_pending_link(
         )
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Deserialize claims
     claims = json.loads(pending_link.oidc_claims)
@@ -245,7 +344,7 @@ async def validate_and_consume_pending_link(
         logger.error("Pending link missing 'sub' claim")
         await db.delete(pending_link)
         await db.commit()
-        return (None, "Link expired, please log in again")
+        return (None, LINK_EXPIRED)
 
     # Security check: user not already linked to different OIDC account
     if user.oidc_subject and user.oidc_subject != sub:
@@ -291,7 +390,10 @@ async def validate_and_consume_pending_link(
     revoked_sessions = 0
     if is_two_factor_enabled(await get_two_factor_record(db, user.id)):
         if not two_factor_code or not two_factor_code.strip():
-            raise OIDCLinkTwoFactorRequiredError(user.username)
+            # Nothing's written yet, so let the rows go now, not when the session ends.
+            username = user.username
+            await db.rollback()
+            raise OIDCLinkTwoFactorRequiredError(username)
         try:
             two_factor_method = await verify_second_factor(db, user, two_factor_code)
         except InvalidTwoFactorCode:

@@ -4,6 +4,7 @@ from app.models.address_book import AddressBookEntry
 from app.models.attachment import Attachment
 from app.models.audit_log import AuditLog
 from app.models.auth_challenge import AuthChallenge
+from app.models.auth_revocation import AuthRevocationGeneration
 from app.models.auth_session import AuthSession
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminderMark
 from app.models.csrf_token import CSRFToken
@@ -128,6 +129,7 @@ __all__ = [
     # Authentication
     "AuthSession",
     "AuthChallenge",
+    "AuthRevocationGeneration",
     "UserTwoFactor",
     "UserRecoveryCode",
     # Previously missing from the registry

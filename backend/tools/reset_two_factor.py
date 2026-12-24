@@ -46,12 +46,17 @@ def reset_two_factor(conn: Connection, username: str) -> bool:
     The caller owns the transaction, so the deletion and its audit row commit
     together. Raises LookupError when no account has this username.
     """
+    # The user's row before any auth row, like every other writer of them, so
+    # this waits out a self-service change instead of deadlocking with it.
     user_id = conn.execute(
-        select(_USERS.c.id).where(_USERS.c.username == username)
+        select(_USERS.c.id).where(_USERS.c.username == username).with_for_update(key_share=True)
     ).scalar_one_or_none()
     if user_id is None:
         raise LookupError(f"No user named {username!r}.")
 
+    conn.execute(delete(_RECOVERY).where(_RECOVERY.c.user_id == user_id))
+    # Read the factor after the first delete: on SQLite that's what takes the
+    # write lock, so a confirm or disable can't land between this read and its delete.
     had_factor = (
         conn.execute(
             select(_FACTORS.c.user_id).where(
@@ -61,13 +66,13 @@ def reset_two_factor(conn: Connection, username: str) -> bool:
         ).scalar_one_or_none()
         is not None
     )
-    conn.execute(delete(_RECOVERY).where(_RECOVERY.c.user_id == user_id))
     conn.execute(delete(_FACTORS).where(_FACTORS.c.user_id == user_id))
+    # Sessions before their CSRF rows, the order housekeeping's cascade takes them in.
+    conn.execute(delete(_SESSIONS).where(_SESSIONS.c.user_id == user_id))
     conn.execute(delete(_CHALLENGES).where(_CHALLENGES.c.user_id == user_id))
     # SQLite opens tools without foreign keys, so the AuthSession cascade
     # doesn't run: delete the session-bound CSRF rows explicitly.
     conn.execute(delete(_CSRF).where(_CSRF.c.user_id == user_id))
-    conn.execute(delete(_SESSIONS).where(_SESSIONS.c.user_id == user_id))
     conn.execute(
         insert(_AUDIT).values(
             timestamp=utc_now(),

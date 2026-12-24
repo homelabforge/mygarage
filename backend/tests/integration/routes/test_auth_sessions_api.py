@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.auth_session import AuthSession
@@ -69,7 +69,10 @@ async def test_login_sets_an_http_only_session_and_never_returns_a_token(
 
 
 async def test_session_survives_three_hours_of_use(
-    client, db_session: AsyncSession, test_user: dict[str, object]
+    client,
+    db_session: AsyncSession,
+    test_sessionmaker: async_sessionmaker[AsyncSession],
+    test_user: dict[str, object],
 ) -> None:
     """The old two-hour JWT limit must no longer end an active session."""
     await _sign_in(client)
@@ -77,8 +80,14 @@ async def test_session_survives_three_hours_of_use(
     session.last_seen_at = utc_now() - timedelta(hours=3)
     await db_session.commit()
 
+    before = utc_now()
     response = await client.get("/api/auth/me")
     assert response.status_code == 200
+    # The touch is stored, so the idle clock starts over. A fresh session, since
+    # the client's own one holds whatever the touch put on the loaded row.
+    async with test_sessionmaker() as fresh:
+        stored = await fresh.get(AuthSession, session.id)
+    assert stored is not None and stored.last_seen_at >= before
 
 
 async def test_an_idle_session_expires_after_thirty_days(

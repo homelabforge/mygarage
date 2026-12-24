@@ -21,12 +21,17 @@ from urllib.parse import urlencode
 from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.constants.oidc import SSO_ACCOUNT_DISABLED, SSOError
 from app.exceptions import OIDCLoginRefusedError, PendingLinkRequiredError
 from app.models.audit_log import AuditLog
 from app.models.user import User
+from app.services.auth_revocation import (
+    SignInOvertakenError,
+    revocation_generation_unchanged,
+)
 from app.services.settings_service import parse_bool
 from app.services.user_emails import email_holders
 from app.utils.datetime_utils import utc_now
@@ -66,6 +71,30 @@ _EMAIL_SHARED = (
 )
 
 
+async def _refuse_if_overtaken(db: AsyncSession, generation: int | None) -> None:
+    """Roll back and raise if a sweep bumped the generation since this sign-in read it.
+
+    Called right before a commit. On PG an existing user's update conflicts with
+    the sweep's user lock, so one waits for the other's commit. A new user's row
+    is invisible to the sweep, so the check orders that one. On
+    SQLite the sign-in's write already holds the database write lock.
+
+    A matched account deleted since it was read gets the same refusal, since
+    its UPDATE matches no row.
+    """
+    try:
+        await db.flush()
+    except StaleDataError as exc:
+        # The subject match reads the row unlocked, so an admin delete can beat it here.
+        await db.rollback()
+        logger.warning("SSO sign-in change refused, the account was deleted mid-login")
+        raise SignInOvertakenError from exc
+    if generation is not None and not await revocation_generation_unchanged(db, generation):
+        await db.rollback()
+        logger.warning("SSO sign-in change refused, a sign-in sweep ran mid-login")
+        raise SignInOvertakenError
+
+
 async def _consume_armed_relink(
     db: AsyncSession,
     user: User,
@@ -76,6 +105,7 @@ async def _consume_armed_relink(
     ip_address: str | None,
     user_agent: str | None,
     expected_email: str | None = None,
+    generation: int | None = None,
 ) -> bool:
     """Link the account to this sub if an admin armed a relink on it, spending the arm.
 
@@ -95,10 +125,16 @@ async def _consume_armed_relink(
         user_agent: The sign-in's user agent, for the audit row
         expected_email: The stored email the email match checked, or None for a
             username match
+        generation: The revocation generation the sign-in read before it
+            started, or None to skip that check
 
     Returns:
         True if the account is now linked to ``sub``, False if nothing was armed
         or the row changed since it was read.
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            Nothing is committed.
     """
     if user.oidc_relink_until is None:
         return False
@@ -144,6 +180,7 @@ async def _consume_armed_relink(
             timestamp=now,
         )
     )
+    await _refuse_if_overtaken(db, generation)
     await db.commit()
     await db.refresh(user)
     logger.info("OIDC relink approved by an admin was used: %s", sanitize_for_log(user.username))
@@ -193,6 +230,8 @@ async def create_authorization_url(
     config: dict[str, str],
     metadata: dict[str, Any],
     base_url: str,
+    *,
+    generation: int | None = None,
 ) -> tuple[str, str]:
     """Create OIDC authorization URL.
 
@@ -201,9 +240,15 @@ async def create_authorization_url(
         config: OIDC configuration from database
         metadata: Provider metadata
         base_url: Application base URL (e.g., https://mygarage.example.com)
+        generation: The revocation generation the login read before it
+            started, checked before the state row commits. None skips the check.
 
     Returns:
         Tuple of (authorization_url, state)
+
+    Raises:
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read.
+            No state row is committed.
     """
     # Generate state, nonce, and PKCE verifier/challenge (RFC 7636 S256)
     state = generate_state()
@@ -231,7 +276,9 @@ async def create_authorization_url(
         )
 
     # Store state for validation in database
-    await store_oidc_state(db, state, redirect_uri, nonce, code_verifier=code_verifier)
+    await store_oidc_state(
+        db, state, redirect_uri, nonce, code_verifier=code_verifier, generation=generation
+    )
 
     # Build authorization URL
     auth_endpoint = metadata.get("authorization_endpoint")
@@ -267,6 +314,7 @@ async def create_or_update_user_from_oidc(
     *,
     ip_address: str | None = None,
     user_agent: str | None = None,
+    generation: int | None = None,
 ) -> User | None:
     """Resolve an SSO login to a MyGarage account, creating one if allowed.
 
@@ -301,6 +349,8 @@ async def create_or_update_user_from_oidc(
         config: OIDC configuration
         ip_address: The sign-in's IP, recorded if it uses an armed relink
         user_agent: The sign-in's user agent, recorded the same way
+        generation: The revocation generation the sign-in read before it
+            started. Each commit here checks it first. None skips the check.
 
     Returns:
         User object, or None when the claims have no subject, when no account has
@@ -313,6 +363,9 @@ async def create_or_update_user_from_oidc(
         OIDCLoginRefusedError: The matched account can't be signed into this way,
             several accounts hold the email and none exactly, or nothing matched
             and auto-create is off.
+        SignInOvertakenError: A sign-in sweep ran since ``generation`` was read,
+            or the matched account was deleted before its update. Nothing is
+            committed.
     """
     # Extract claims using configured claim names
     sub = claims.get("sub")
@@ -352,6 +405,7 @@ async def create_or_update_user_from_oidc(
         user.oidc_provider = provider_name
         # Their sign-in works, so a relink left open is only a way in for someone else.
         user.oidc_relink_until = None
+        await _refuse_if_overtaken(db, generation)
         await db.commit()
         await db.refresh(user)
         return user
@@ -435,6 +489,7 @@ async def create_or_update_user_from_oidc(
             ip_address=ip_address,
             user_agent=user_agent,
             expected_email=user.email,
+            generation=generation,
         ):
             return user
 
@@ -490,6 +545,7 @@ async def create_or_update_user_from_oidc(
             full_name,
             ip_address=ip_address,
             user_agent=user_agent,
+            generation=generation,
         ):
             return user
 
@@ -583,6 +639,7 @@ async def create_or_update_user_from_oidc(
     )
 
     db.add(user)
+    await _refuse_if_overtaken(db, generation)
     await db.commit()
     await db.refresh(user)
 

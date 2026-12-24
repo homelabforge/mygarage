@@ -1,6 +1,7 @@
 """Authentication routes."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -15,6 +16,7 @@ from app.constants.oidc import SSO_RELINK_WINDOW_MINUTES
 from app.database import get_db, refresh_if_expired
 from app.exceptions import SignedOutError
 from app.models.auth_challenge import AuthChallenge
+from app.models.auth_session import AuthSession
 from app.models.settings import Setting
 from app.models.user import User
 from app.schemas.user import (
@@ -42,6 +44,8 @@ from app.schemas.user import (
 )
 from app.services.audit_logger import AuditLogger
 from app.services.auth import (
+    NOT_AN_ADMIN_DETAIL,
+    acts_as_admin,
     authenticate_user,
     get_current_admin_user,
     get_current_user,
@@ -64,6 +68,7 @@ from app.services.auth_sessions import (
 from app.services.auth_settings import (
     admins_need_a_password,
     lock_auth_settings,
+    lock_two_factor_policy,
     password_admin_filter,
 )
 from app.services.hashed_tokens import issue_csrf_token
@@ -91,6 +96,12 @@ from app.services.two_factor import (
     verify_second_factor,
 )
 from app.services.user_emails import email_holders
+from app.services.user_lock import (
+    lock_user_row,
+    reread_actor,
+    share_user_rows,
+    take_sqlite_write_lock,
+)
 from app.utils.auth_cookies import (
     clear_login_challenge_cookie,
     clear_session_cookie,
@@ -168,6 +179,14 @@ def _factor_error(
             detail="Two-factor authentication is already enabled",
         )
     return _login_error("Two-factor authentication is not enabled", status.HTTP_400_BAD_REQUEST)
+
+
+def _credentials_error() -> HTTPException:
+    """The 401 `get_current_user` answers for an account or session that's gone."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+    )
 
 
 def _current_auth_session(request: Request):
@@ -271,8 +290,9 @@ async def _check_step_up_password(
     missing password is a plain 400 and isn't counted. A wrong one is counted,
     and a miss that leaves the factor locked signs out the session that made it,
     in the same commit as the count, and answers 401 so the page goes to sign in
-    straight away. A right one reads the lock again. It commits the session on a
-    miss, so call it before the route writes anything.
+    straight away. It commits the session on a miss, so call it before the route
+    writes anything. Call it after `_lock_signed_in_user`, too: the first lock read
+    only stands because the caller holds the user's row.
     """
     if user.hashed_password is None:
         raise _no_local_password_error()
@@ -287,10 +307,8 @@ async def _check_step_up_password(
         # Nothing was guessed, so there's nothing to count.
         raise _wrong_password_error()
     if verify_password(password, user.hashed_password):
-        # The first read and the hash check aren't atomic with anyone else's count,
-        # so look again. A factor reset in the meantime reads as None: no lock.
-        if (lock := factor_lock(await fresh_two_factor_record(db, user.id), utc_now())) is not None:
-            raise _factor_error(lock)
+        # Every miss that could arm the lock takes this account's row first, and
+        # the route holds it, so the first read still stands.
         return
     await register_step_up_failure(db, record)
     # Read the lock in the count's own transaction, so the count, the lock it may
@@ -299,7 +317,7 @@ async def _check_step_up_password(
     session = getattr(request.state, "auth_session", None)
     if lock is not None and session is not None:
         # Otherwise a stolen session could keep re-arming the lock on the owner.
-        await revoke_auth_session(db, session.id)
+        await revoke_auth_session(db, session.token_hash)
     # The count has to survive the request's rollback.
     await db.commit()
     if lock is None:
@@ -373,7 +391,10 @@ async def _resolve_login_challenge(
     response: Response,
     purpose: str,
 ):
-    """The pending login for this cookie, or a 401 that clears the cookie."""
+    """The pending login for this cookie with its user's row locked, or a refusal.
+
+    A refusal clears the cookie.
+    """
     token = read_login_challenge_cookie(request)
     if not token:
         raise _with_response_headers(_login_error("Sign in again"), response)
@@ -381,8 +402,13 @@ async def _resolve_login_challenge(
     if challenge is None:
         clear_login_challenge_cookie(response, request)
         raise _with_response_headers(_login_error("Sign in again"), response)
-    user = await db.get(User, challenge.user_id)
-    if user is None:
+    # The row before this step writes anything, so it waits for an admin change
+    # instead of crossing it. One that matters revokes the challenge, so read it again.
+    await take_sqlite_write_lock(db)
+    user = await lock_user_row(db, challenge.user_id)
+    if user is not None:
+        challenge = await resolve_auth_challenge(db, token, purpose)
+    if user is None or challenge is None:
         clear_login_challenge_cookie(response, request)
         raise _with_response_headers(_login_error("Sign in again"), response)
     if not user.is_active:
@@ -537,6 +563,100 @@ async def _locked_target(db: AsyncSession, user_id: int) -> User:
     return user
 
 
+async def _reread_admin(
+    db: AsyncSession, actor: User | None, *, expected_created_at: datetime | None = None
+) -> User | None:
+    """The acting admin, re-read after the route's last wait, and still an active admin.
+
+    The dependency checked them before the wait, and another admin can demote or
+    disable them while it lasts. With auth off there's nobody to check. A route
+    whose target can be the actor passes `expected_created_at`, as `reread_actor` takes it.
+
+    Raises:
+        HTTPException: 401 if they're gone, 403 if they're disabled or no longer an admin.
+    """
+    fresh = await reread_actor(db, actor, expected_created_at=expected_created_at)
+    if not acts_as_admin(fresh):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_AN_ADMIN_DETAIL)
+    return fresh
+
+
+async def _lock_target_and_actor[T](
+    db: AsyncSession, user_id: int, actor: User | None, lock_target: Callable[[], Awaitable[T]]
+) -> T:
+    """Take the target's row lock and key-share the acting admin's, in id order.
+
+    `_reread_admin` needs the actor's row held, so a guard demoting them either
+    landed already or waits for this. On a self-edit the target lock is that
+    hold. SQLite's write lock already covers both, and the share runs nothing there.
+    """
+    other = actor.id if actor is not None and actor.id != user_id else None
+    if other is not None and other < user_id:
+        await share_user_rows(db, [other])
+    target = await lock_target()
+    if other is not None and other > user_id:
+        await share_user_rows(db, [other])
+    return target
+
+
+async def _lock_user_for_save(
+    db: AsyncSession, user_id: int, new_email: str | None, stored_email: str
+) -> User | None:
+    """`lock_user_row`, taken `FOR UPDATE` when the save changes the email.
+
+    Judged on the read before the lock, then again on the locked row: if the
+    address moved in between, the save is a change after all, so it locks the
+    row again, still ahead of every auth row.
+    """
+    changing = new_email is not None and _is_new_email(new_email, stored_email)
+    locked = await lock_user_row(db, user_id, key_update=changing)
+    if (
+        locked is not None
+        and not changing
+        and new_email is not None
+        and _is_new_email(new_email, locked.email)
+    ):
+        locked = await lock_user_row(db, user_id, key_update=True)
+    return locked
+
+
+async def _lock_signed_in_user(
+    db: AsyncSession, request: Request, user: User, *, new_email: str | None = None
+) -> User:
+    """Lock the signed-in user's row, then this request's own session, and return the row fresh.
+
+    The first thing a self-service security change does. On SQLite it takes the
+    write lock first, so the re-reads hold until the commit. The refusals come
+    in `get_current_user`'s order, so a disabled account whose sessions went
+    with it gets the 401. `new_email` is the address an email change sends.
+
+    Raises:
+        HTTPException: 401 when the account or this session is gone, 403 when
+            the account has been turned off.
+    """
+    # The row before any auth row, so this waits for an admin change instead of
+    # crossing it. Holding the session keeps it here to the commit, and the
+    # step-up reads the factor under both.
+    await take_sqlite_write_lock(db)
+    locked = await _lock_user_for_save(db, user.id, new_email, user.email)
+    if locked is None:
+        raise _credentials_error()
+    session = _current_auth_session(request)
+    # The token hash, not the id: on SQLite a deleted session's id can go to the next one.
+    held = await db.execute(
+        select(AuthSession.id)
+        .where(AuthSession.token_hash == session.token_hash)
+        .with_for_update(key_share=True)
+    )
+    if held.scalar_one_or_none() is None:
+        raise _credentials_error()
+    if not locked.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="User account is inactive"
+        )
+    return locked
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit(settings.rate_limit_auth)
 async def register(
@@ -629,6 +749,23 @@ async def login(
             ),
             response,
         )
+
+    # A sign-in for an account the policy sweep never locked waits here for the
+    # new policy, whether or not the policy row exists.
+    await lock_two_factor_policy(db, shared=True)
+    # The row's locked after Argon2, not before, so a stranger typing a username
+    # can't hold an account's row through a hash.
+    verified_hash = user.hashed_password
+    await take_sqlite_write_lock(db)
+    locked = await lock_user_row(db, user.id)
+    # A reset while this waited means the password Argon2 passed isn't the account's now.
+    if locked is None or locked.hashed_password != verified_hash:
+        raise _with_response_headers(_login_error("Incorrect username or password"), response)
+    if not locked.is_active:
+        raise _with_response_headers(
+            _login_error("User account is inactive", status.HTTP_403_FORBIDDEN), response
+        )
+    user = locked
 
     # Opportunistic hygiene: expired rows are rejected on lookup anyway, but a
     # login is a cheap place to keep the table from growing without a cron.
@@ -768,8 +905,11 @@ async def logout(
 ):
     """Logout the current browser session and clear its cookie."""
     session = getattr(request.state, "auth_session", None)
+    # The row first, as every writer of this user's auth rows takes it. A
+    # session that's gone by then is a miss, and logout still answers 200.
+    await lock_user_row(db, current_user.id)
     if session is not None:
-        await revoke_auth_session(db, session.id)
+        await revoke_auth_session(db, session.token_hash)
     await db.commit()
     clear_session_cookie(response, request)
     clear_login_challenge_cookie(response, request)
@@ -841,6 +981,13 @@ async def refresh_csrf_token(
     session = getattr(request.state, "auth_session", None)
     if session is None:
         return {"csrf_token": None}
+    try:
+        current_user = await _lock_signed_in_user(db, request, current_user)
+    except HTTPException:
+        # Signed out or turned off since the session was read. A normal return
+        # would leave the fence's transaction open, so end it here.
+        await db.rollback()
+        return {"csrf_token": None}
     csrf_token_value = await issue_csrf_token(
         db,
         current_user.id,
@@ -882,6 +1029,7 @@ async def setup_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
     """Start an authenticator-app enrollment after re-entering the password."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     # A confirmed factor gets its 409 before the password is looked at, or
     # setup becomes a free password oracle for whoever holds the session.
@@ -906,6 +1054,7 @@ async def confirm_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> RecoveryCodesResponse:
     """Confirm enrollment, revoke other sessions, and show recovery codes once."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     try:
         codes = await confirm_enrollment(db, current_user, payload.code)
@@ -946,6 +1095,7 @@ async def disable_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Remove the factor after password and current-code verification."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     await _check_step_up_password(db, request, current_user, payload.current_password)
     if policy_requires_two_factor(current_user, await get_two_factor_policy(db)):
@@ -990,6 +1140,7 @@ async def replace_recovery_codes(
     db: AsyncSession = Depends(get_db),
 ) -> RecoveryCodesResponse:
     """Replace recovery codes after password and current-factor verification."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     _no_store(response)
     await _check_step_up_password(db, request, current_user, payload.current_password)
     try:
@@ -1014,6 +1165,7 @@ async def revoke_other_sessions(
     db: AsyncSession = Depends(get_db),
 ) -> RevokedSessionsResponse:
     """Sign out every other browser session for this account."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     session = _current_auth_session(request)
     revoked = await revoke_auth_sessions_for_user(
         db,
@@ -1058,6 +1210,9 @@ async def update_current_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Update current user information (non-admin fields only)."""
+    current_user = await _lock_signed_in_user(
+        db, request, current_user, new_email=user_update.email
+    )
     # An omitted field keeps its value and an explicit null clears a nullable
     # one; the schema refuses null on the NOT NULL preferences. Every field
     # used to be `if x is not None`, so nothing here could be cleared.
@@ -1123,7 +1278,7 @@ async def update_current_user(
             },
         )
 
-    # #211 — the country and the inspection preference decide whether each of
+    # #211: the country and the inspection preference decide whether each of
     # this person's vehicles gets an automatic inspection reminder.
     if changes.keys() & {"country", "inspection_auto_schedule"}:
         from app.services.inspection_schedule_service import resync_user_vehicles
@@ -1182,6 +1337,7 @@ async def update_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Update current user password."""
+    current_user = await _lock_signed_in_user(db, request, current_user)
     # An SSO-only account has no password here to check or change.
     if current_user.hashed_password is None:
         raise HTTPException(
@@ -1394,9 +1550,18 @@ async def admin_reset_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Clear another account's factor and sign out all of its sessions."""
-    target = await db.get(User, user_id)
+    # Noted before the lock, which refreshes this same object when the target is you.
+    actor_created_at = current_user.created_at if current_user is not None else None
+    # The target's row before its factor and sessions, the way its sign-in takes them.
+    # The actor's key share keeps a demotion from landing behind the re-read below.
+    await take_sqlite_write_lock(db)
+    target = await _lock_target_and_actor(
+        db, user_id, current_user, lambda: lock_user_row(db, user_id)
+    )
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Another admin can demote or disable this one while it waits.
+    current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
     if current_user is not None and current_user.id == user_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1432,6 +1597,9 @@ async def update_user(
     active admin with a password either, since no other admin could sign in.
     Both are a 400.
     """
+    # Noted before any lock: on a self-edit the target's locked re-read refreshes
+    # this same object, and the actor check needs the account that signed in.
+    actor_created_at = current_user.created_at if current_user is not None else None
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
@@ -1446,6 +1614,48 @@ async def update_user(
     # null for an emptied name or a "None" relationship said saved and stayed.
     changes = user_update.model_dump(exclude_unset=True)
     requested_fields = sorted(changes)
+
+    # Turning off an active admin could leave none. Any false flag takes the
+    # lock, even when the first read says the target isn't an active admin:
+    # it might have been enabled since, so it's judged from the re-read. The
+    # dialog re-sends true on an untouched save, so only an actual false counts.
+    active_admins = 0
+    password_admins = 0
+    if changes.get("is_active") is False or changes.get("is_admin") is False:
+        # The sign-in settings saves take this lock too, so SSO can't go off
+        # mid-guard. Only reads so far, so SQLite's BEGIN IMMEDIATE fits here.
+        await lock_auth_settings(db)
+        active_admins, password_admins = await _locked_admin_counts(db)
+        # On PostgreSQL a target enabled between the two reads isn't in the
+        # locked count, so this can 400 it. That fails closed; a retry works.
+        user = await _lock_target_and_actor(
+            db, user_id, current_user, lambda: _locked_target(db, user_id)
+        )
+        # Another admin can demote or disable this one while it waits.
+        current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
+        if user.is_admin and user.is_active and active_admins <= 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
+        await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
+    else:
+        # The target's row before its sessions, the way its sign-in takes them.
+        # Never ahead of lock_auth_settings: the guard above takes that, then the row.
+        await take_sqlite_write_lock(db)
+        stored_email = user.email
+        user = await _lock_target_and_actor(
+            db,
+            user_id,
+            current_user,
+            lambda: _lock_user_for_save(db, user_id, changes.get("email"), stored_email),
+        )
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        # After the fence, so it holds to the commit on SQLite. On a self-edit the
+        # dialog's untouched true flags would otherwise undo a demotion that
+        # landed while this waited.
+        current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
+
+    # The email's judged on the locked row: after a wait the stored one may
+    # have moved, and the first read would revoke sessions for nothing.
     is_self = current_user is not None and user.id == current_user.id
     email_changing = "email" in changes and _is_new_email(changes["email"], user.email)
     if "email" in changes and not email_changing:
@@ -1465,24 +1675,6 @@ async def update_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",
             )
-
-    # Turning off an active admin could leave none. Any false flag takes the
-    # lock, even when the first read says the target isn't an active admin:
-    # it might have been enabled since, so it's judged from the re-read. The
-    # dialog re-sends true on an untouched save, so only an actual false counts.
-    active_admins = 0
-    password_admins = 0
-    if changes.get("is_active") is False or changes.get("is_admin") is False:
-        # The sign-in settings saves take this lock too, so SSO can't go off
-        # mid-guard. Only reads so far, so SQLite's BEGIN IMMEDIATE fits here.
-        await lock_auth_settings(db)
-        active_admins, password_admins = await _locked_admin_counts(db)
-        # On PostgreSQL a target enabled between the two reads isn't in the
-        # locked count, so this can 400 it. That fails closed; a retry works.
-        user = await _locked_target(db, user_id)
-        if user.is_admin and user.is_active and active_admins <= 1:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_UPDATE)
-        await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_UPDATE)
 
     relationship_custom_sent = "relationship_custom" in changes
     relationship_custom = changes.pop("relationship_custom", None)
@@ -1570,6 +1762,9 @@ async def delete_user(
     # Same PostgreSQL race as update_user: a target enabled since the count can
     # 400 here. Fail closed, and a retry works.
     user = await _locked_target(db, user_id)
+    # Another admin can demote or disable this one while the guard lock waits.
+    # Every one of them holds that lock, so nothing changes this caller after it.
+    current_user = await _reread_admin(db, current_user)
     if user.is_admin and user.is_active and active_admins <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_LAST_ADMIN_DELETE)
     await _password_guard_pre_read(db, user, password_admins, _LAST_PASSWORD_ADMIN_DELETE)
@@ -1636,6 +1831,8 @@ async def delete_user(
         # cascade deletes the links first and the ORM's delete finds nothing.
         await db.flush()
 
+    # Sessions before challenges, not whatever order the cascade picks.
+    await revoke_auth_sessions_for_user(db, user_id)
     await db.delete(user)
 
     if active_admins >= 1:
@@ -1672,14 +1869,25 @@ async def admin_reset_user_password(
 
     Only available for local auth users (not OIDC users).
     """
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    # Hashed first, so neither the row nor SQLite's write lock waits out Argon2.
+    # Validation is the AdminPasswordReset schema's.
+    new_hash = hash_password(password_data.new_password)
+    # Noted before the lock, which refreshes this same object when the target is you.
+    actor_created_at = current_user.created_at if current_user is not None else None
+    # Then the target's row before its sessions, the way its sign-in takes them.
+    # The actor's key share keeps a demotion from landing behind the re-read below.
+    await take_sqlite_write_lock(db)
+    user = await _lock_target_and_actor(
+        db, user_id, current_user, lambda: lock_user_row(db, user_id)
+    )
 
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
+    # Another admin can demote or disable this one while it waits.
+    current_user = await _reread_admin(db, current_user, expected_created_at=actor_created_at)
 
     # Cannot reset password for OIDC users
     if user.auth_method == "oidc":
@@ -1694,8 +1902,7 @@ async def admin_reset_user_password(
             detail="Use Account security settings to change your own password",
         )
 
-    # Update password (validation handled by AdminPasswordReset schema)
-    user.hashed_password = hash_password(password_data.new_password)
+    user.hashed_password = new_hash
     user.updated_at = utc_now()
     revoked_sessions = await revoke_auth_sessions_for_user(db, user.id)
 

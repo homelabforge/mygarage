@@ -1,19 +1,23 @@
 """Authentication service for server-side browser sessions."""
 
 import secrets
+from typing import Any, cast
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import ColumnElement, or_, select
+from sqlalchemy import ColumnElement, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
+from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.services.auth_sessions import authenticate_session
+from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
 # Initialize Argon2 password hasher with recommended parameters
@@ -23,6 +27,9 @@ ph = PasswordHasher(time_cost=2, memory_cost=102400, parallelism=8)
 # A login with no password to check (unknown user, SSO-only account) verifies
 # against this instead, so it costs the same as a wrong password. Same ph, same params.
 _DUMMY_HASH = ph.hash(secrets.token_urlsafe(16))
+
+#: The 403 an admin-only route gives a caller who isn't an admin.
+NOT_AN_ADMIN_DETAIL = "User does not have admin privileges"
 
 
 def _verify_dummy(password: str) -> None:
@@ -84,7 +91,8 @@ async def get_current_user(
 
     A session is live only while its stored activity and creation timestamps
     are inside the configured limits. Activity is written at most once per
-    touch interval; that commit happens before the route's own writes.
+    touch interval, in its own commit before the route's writes. A session
+    revoked between the read and that write is a 401.
     """
     import logging
 
@@ -113,10 +121,22 @@ async def get_current_user(
             detail="User account is inactive",
         )
 
-    request.state.auth_session = resolved.session
     if resolved.touched:
+        # One UPDATE on the token hash: a session revoked since the read
+        # matches nothing, and on SQLite its id may be someone's next sign-in.
+        touch = await db.execute(
+            update(AuthSession)
+            .where(AuthSession.token_hash == resolved.session.token_hash)
+            .values(last_seen_at=utc_now())
+        )
+        if cast(CursorResult[Any], touch).rowcount == 0:
+            # Before the rollback, which expires the loaded session.
+            logger.debug("Session %s was revoked before its touch", resolved.session.id)
+            await db.rollback()
+            raise credentials_exception
         await db.commit()
 
+    request.state.auth_session = resolved.session
     return user
 
 
@@ -196,7 +216,7 @@ async def get_current_admin_user(
     if not acts_as_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User does not have admin privileges",
+            detail=NOT_AN_ADMIN_DETAIL,
         )
     return current_user
 

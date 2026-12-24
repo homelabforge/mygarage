@@ -11,7 +11,7 @@ text; a float keeps about 16 of the column's 25 digits.
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -219,6 +219,21 @@ def _standalone_usage_from_json(row: Mapping[str, Any]) -> SupplyUsage:
     return usage
 
 
+#: `vehicles.vin` is a String(17).
+_VIN_LENGTH = 17
+
+
+def _storable(text: str) -> bool:
+    """Whether both backends can bind the text: PostgreSQL refuses a NUL, and neither a lone surrogate."""
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _used_elsewhere_from_json(row: Mapping[str, Any]) -> UsedElsewhere | UnnamedUse:
     """One use on another vehicle's visit, checked like a line item's usage."""
     # The exporter couldn't read that vehicle, so the file only says how much.
@@ -229,6 +244,11 @@ def _used_elsewhere_from_json(row: Mapping[str, Any]) -> UsedElsewhere | Unnamed
     other_vin = _json_text(row, "vin")
     if other_vin is None:
         raise _RowError("vin is missing")
+    # The import's pre-pass looks this up before any family's error handling,
+    # so text no column can hold would 500 the whole upload instead. A VIN
+    # that's only too long stays a use nothing here matches, as on main.
+    if not _storable(other_vin):
+        raise _RowError("vin must be text")
     used_on = _json_row_date(row, "date")
     description = _json_text(row, "description")
     if description is None:
@@ -313,13 +333,52 @@ def parse_supplies(vin: str, sections: Mapping[str, list[Any]], user_id: int | N
     )
 
 
-async def write_supplies(db: AsyncSession, plan: SupplyPlan, user: User | None) -> None:
+def used_elsewhere_vins(vin: str, sections: Mapping[str, list[Any]]) -> list[str]:
+    """The other vehicles the file's pinned supplies were used on, deduped and sorted.
+
+    Parsed as the import parses them, so it touches no session. A file whose
+    supplies don't parse names none: the import refuses them after its lock,
+    and nothing moves.
+    """
+    try:
+        plan = parse_supplies(vin, sections, None)
+    except Exception:
+        # What `run_family` catches, so it refuses the family later.
+        return []
+    # No vehicle has a VIN past the column's length, so one isn't looked up:
+    # the write warns about it without asking the database either.
+    return sorted(
+        {
+            use.vin
+            for pinned in plan.supplies
+            for use in pinned.used_elsewhere
+            if isinstance(use, UsedElsewhere) and use.vin != vin and len(use.vin) <= _VIN_LENGTH
+        }
+    )
+
+
+async def editable_used_elsewhere_vins(
+    db: AsyncSession, vin: str, sections: Mapping[str, list[Any]], user: User | None
+) -> list[str]:
+    """`used_elsewhere_vins`, narrowed to the vehicles `user` may write to.
+
+    The ones the import may move usages on, so it locks them with its own.
+    """
+    return [
+        other for other in used_elsewhere_vins(vin, sections) if await _can_edit(db, other, user)
+    ]
+
+
+async def write_supplies(
+    db: AsyncSession, plan: SupplyPlan, user: User | None, *, locked_vins: Collection[str]
+) -> None:
     """Write the supplies, then their purchases and usages with each supply's new id.
 
     A supplier is the address book entry with that business name, lowest id
     first. One that isn't here leaves the purchase without one, with a warning:
     making an entry from an import would put it on the map. Each use on
     another vehicle's visit is then put back on that visit, or warned about.
+    A use only goes on a vehicle in `locked_vins`, the ones the import locked.
     """
     db.add_all([pinned.supply for pinned in plan.supplies])
     await db.flush()
@@ -359,7 +418,9 @@ async def write_supplies(db: AsyncSession, plan: SupplyPlan, user: User | None) 
                 )
                 continue
             if use.vin not in editable:
-                editable[use.vin] = await _can_edit(db, use.vin, user)
+                # Only on a vehicle the import locked: a move anywhere else would hold
+                # usage rows an account delete's cascade wants, outside the lock order.
+                editable[use.vin] = use.vin in locked_vins and await _can_edit(db, use.vin, user)
             if editable[use.vin] and await _place_used_elsewhere(db, pinned, use):
                 continue
             plan.warnings.append(

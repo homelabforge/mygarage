@@ -20,6 +20,7 @@ from app.schemas.family import (
     VehicleShareUpdate,
 )
 from app.services.auth import acts_as_admin, restricted_user, sign_in_required
+from app.services.user_lock import reread_actor, share_user_rows, take_sqlite_write_lock
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
@@ -53,6 +54,7 @@ class SharingService:
 
         Raises:
             HTTPException 400: requires_sign_in if auth_mode='none'
+            HTTPException 401/403: The sharer was deleted or disabled while this waited
             HTTPException 403: If user is not owner or admin
             HTTPException 404: If vehicle or recipient not found
             HTTPException 400: If sharing with self, owner, or disabled user
@@ -64,22 +66,29 @@ class SharingService:
             raise sign_in_required("Sharing a vehicle")
 
         try:
-            # Get the vehicle
-            result = await self.db.execute(select(Vehicle).where(Vehicle.vin == vin))
-            vehicle = result.scalar_one_or_none()
+            # Gate on plain reads first, so a caller with no way in is refused
+            # holding nothing instead of waiting out someone's account delete.
+            vehicle = await self._vehicle_to_share(vin, current_user)
 
-            if not vehicle:
-                raise HTTPException(status_code=404, detail="Vehicle not found")
+            # The share's FKs key-share the actor and the recipient at the commit,
+            # and an account delete holds its user and then wants the vehicle, so
+            # take them first. Everything below runs under SQLite's write lock too.
+            await share_user_rows(self.db, [current_user.id, share_request.user_id])
+            await take_sqlite_write_lock(self.db)
+            fresh = await reread_actor(self.db, current_user)
+            assert fresh is not None, "reread_actor keeps a signed-in actor"
+            current_user = fresh
 
-            # Check authorization (owner or admin)
-            if not acts_as_admin(current_user) and vehicle.user_id != current_user.id:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Only the owner or an admin can share this vehicle",
-                )
+            # Again after the wait, since the owner or the actor's admin flag can
+            # move meanwhile. The read refreshes the copy the first gate loaded.
+            vehicle = await self._vehicle_to_share(vin, current_user)
 
-            # Get the recipient user
-            result = await self.db.execute(select(User).where(User.id == share_request.user_id))
+            # Fresh too, in case an earlier read put the recipient in the session.
+            result = await self.db.execute(
+                select(User)
+                .where(User.id == share_request.user_id)
+                .execution_options(populate_existing=True)
+            )
             recipient = result.scalar_one_or_none()
 
             if not recipient:
@@ -159,6 +168,29 @@ class SharingService:
                 status_code=503,
                 detail="Database temporarily unavailable",
             )
+
+    async def _vehicle_to_share(self, vin: str, actor: User) -> Vehicle:
+        """The vehicle, read fresh, if the actor owns it or is an admin.
+
+        Fresh because `share_vehicle` reads it twice, and the second read comes
+        after the wait.
+
+        Raises:
+            HTTPException 404: No such vehicle.
+            HTTPException 403: The actor neither owns it nor is an admin.
+        """
+        result = await self.db.execute(
+            select(Vehicle).where(Vehicle.vin == vin).execution_options(populate_existing=True)
+        )
+        vehicle = result.scalar_one_or_none()
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        if not acts_as_admin(actor) and vehicle.user_id != actor.id:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the owner or an admin can share this vehicle",
+            )
+        return vehicle
 
     async def update_share(
         self,

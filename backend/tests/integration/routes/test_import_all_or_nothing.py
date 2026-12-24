@@ -48,6 +48,7 @@ from app.models import (
 )
 from app.models.tire import Tire, TireSet
 from app.models.vehicle import Vehicle
+from app.services import vehicle_lock
 from app.services.vehicle_lock import lock_vehicle_for_write
 from tests._importer_source import importer_modules
 from tests._logged import problems
@@ -441,8 +442,9 @@ def lock_calls(monkeypatch) -> list[str]:
         await real(db, vin)
 
     # Each route module binds the lock for itself once the importer is a
-    # package, so every module that binds it gets the patch.
-    for module in importer_modules():
+    # package, so every module that binds it gets the patch. The fuel,
+    # insurance and vehicle JSON imports take it inside lock_vehicle_after_users.
+    for module in [*importer_modules(), vehicle_lock]:
         if getattr(module, "lock_vehicle_for_write", None) is real:
             monkeypatch.setattr(module, "lock_vehicle_for_write", recording)
     return calls

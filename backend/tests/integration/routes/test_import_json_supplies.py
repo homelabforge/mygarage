@@ -18,7 +18,8 @@ from app.models.settings import Setting
 from app.models.supply import Supply, SupplyPurchase, SupplyUsage
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from tests.integration.routes._json_backup import V9, export_json, import_json
+from app.routes.import_data import json_supplies
+from tests.integration.routes._json_backup import V9, export_json, import_json, post_json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -348,6 +349,72 @@ async def test_a_bad_pinned_supply_refuses_the_family(
     assert data["errors"] == [f"{reason}, so the file's pinned supplies weren't imported"]
     assert data["supplies"]["error_count"] == 2
     assert await _pinned(db_session, vin) == []
+
+
+@pytest.mark.parametrize(
+    ("other_vin", "reason"),
+    [
+        pytest.param("1HGCM82633A00\x004", "vin must be text", id="nul"),
+        pytest.param("1HGCM82633A00\ud8004", "vin must be text", id="lone-surrogate"),
+    ],
+)
+async def test_a_bad_used_elsewhere_vin_refuses_only_its_family(
+    other_vin: str,
+    reason: str,
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+):
+    vin = await new_vehicle()
+    use = {"vin": other_vin, "date": "2026-01-01", "description": "Top up", "quantity": "1"}
+    payload = {
+        **V9,
+        "supplies": [{**_SUPPLY, "used_elsewhere": [use]}],
+        "notes": [{"date": "2026-01-02", "title": "Kept", "content": "The rest imports"}],
+    }
+    response = await post_json(client, auth_headers, vin, payload)
+    # b4c17838: the pre-pass bound the VIN outside the family, so a 500.
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["errors"] == [
+        f"Supply 0, used elsewhere 0: {reason}, so the file's pinned supplies weren't imported"
+    ]
+    assert data["notes"]["success_count"] == 1
+    assert await _pinned(db_session, vin) == []
+
+
+async def test_an_over_long_used_elsewhere_vin_is_only_a_warning(
+    client: AsyncClient,
+    auth_headers,
+    db_session: AsyncSession,
+    new_vehicle,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # No vehicle can have it, so it's main's unmatched use: the supply still
+    # imports. 09874ef9 refused the whole pinned-supplies family instead.
+    vin = await new_vehicle()
+    other_vin = "1HGCM82633A0043521"
+    looked_up: list[str] = []
+    can_edit = json_supplies._can_edit
+
+    async def record(db: AsyncSession, vin: str, user: Any) -> bool:
+        looked_up.append(vin)
+        return await can_edit(db, vin, user)
+
+    monkeypatch.setattr(json_supplies, "_can_edit", record)
+    use = {"vin": other_vin, "date": "2026-01-01", "description": "Top up", "quantity": "1"}
+    payload = {**V9, "supplies": [{**_SUPPLY, "used_elsewhere": [use]}]}
+
+    response = await post_json(client, auth_headers, vin, payload)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["errors"] == []
+    assert data["warnings"] == [_not_counted("Rags", "1", other_vin, "2026-01-01")]
+    assert [s["name"] for s in await _pinned(db_session, vin)] == ["Rags"]
+    # Never looked up: the pre-pass and the write both skip it.
+    assert other_vin not in looked_up
 
 
 _RAGS = {"name": "Rags", "part_number": None, "unit_type": "count", "volume_unit": None}

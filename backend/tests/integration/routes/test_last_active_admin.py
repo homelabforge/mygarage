@@ -266,6 +266,20 @@ async def no_active_admin(
     assert await _active_admin_ids(test_sessionmaker) == []
 
 
+async def _disabled_admin_calls(db_session: AsyncSession, made_users: list[int]) -> _Account:
+    """Make an admin whose row is disabled, and resolve `get_current_admin_user` to them.
+
+    The caller pops the override.
+    """
+    caller = await _user(db_session, made_users, active=False)
+
+    async def admin_who_was_just_disabled(db: AsyncSession = Depends(get_db)) -> User | None:
+        return await db.get(User, caller.id)
+
+    app.dependency_overrides[get_current_admin_user] = admin_who_was_just_disabled
+    return caller
+
+
 @pytest_asyncio.fixture
 async def disabled_caller(
     db_session: AsyncSession, made_users: list[int]
@@ -276,14 +290,26 @@ async def disabled_caller(
     this request got past auth. The caller is never the target, so this is the
     only way a delete can take out the last active admin.
     """
-    caller = await _user(db_session, made_users, active=False)
-
-    async def admin_who_was_just_disabled(db: AsyncSession = Depends(get_db)) -> User | None:
-        return await db.get(User, caller.id)
-
-    app.dependency_overrides[get_current_admin_user] = admin_who_was_just_disabled
-    yield caller
+    yield await _disabled_admin_calls(db_session, made_users)
     app.dependency_overrides.pop(get_current_admin_user, None)
+
+
+@pytest_asyncio.fixture
+async def uncounted_caller(
+    op: str,
+    db_session: AsyncSession,
+    made_users: list[int],
+    set_auth_mode: Callable[[str], Awaitable[None]],
+) -> AsyncIterator[None]:
+    """Who `_reduce` acts as: nobody counted as an active admin, so the target can be the last.
+
+    Every op re-reads its caller after the wait and refuses a disabled admin, so
+    this runs with auth off. A disabled admin's row is still there for the
+    counts to leave out.
+    """
+    await set_auth_mode("none")
+    await _user(db_session, made_users, active=False)
+    yield
 
 
 @pytest_asyncio.fixture
@@ -419,13 +445,19 @@ class TestDelete:
         sole_admin: _Account,
         disabled_caller: _Account,
     ):
-        """The old count included disabled admins, so this was a 204 and left none."""
+        """The old count included disabled admins, so this was a 204 and left none.
+
+        The count still leaves them out, but the caller's re-read after the guard
+        lock refuses a disabled admin before it gets that far.
+        """
         assert await _stored(test_sessionmaker, disabled_caller.id) == _Stored(False, True, _NAME)
 
         response = await client.delete(f"/api/auth/users/{sole_admin.id}")
 
-        assert response.status_code == 400, response.text
-        assert response.json()["detail"] == _REFUSED["delete"]
+        assert (response.status_code, response.json()) == (
+            403,
+            {"detail": "User account is inactive"},
+        )
         assert await _stored(test_sessionmaker, sole_admin.id) == _Stored(True, True, _NAME)
 
     @pytest.mark.parametrize(
@@ -461,7 +493,7 @@ class TestEachHalfOfTheGuardHoldsAlone:
         monkeypatch: pytest.MonkeyPatch,
         test_sessionmaker: async_sessionmaker[AsyncSession],
         sole_admin: _Account,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
     ):
         """A competitor committed between the pre-read and the write.
@@ -493,7 +525,7 @@ class TestEachHalfOfTheGuardHoldsAlone:
         monkeypatch: pytest.MonkeyPatch,
         test_sessionmaker: async_sessionmaker[AsyncSession],
         sole_admin: _Account,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
     ):
         """With a re-count that would wave it through, the locked pre-read still says no."""
@@ -531,7 +563,7 @@ class TestTheTargetIsJudgedUnderTheLock:
         test_sessionmaker: async_sessionmaker[AsyncSession],
         made_users: list[int],
         sole_admin: _Account,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
     ):
         target = await _user(db_session, made_users, active=False)
@@ -546,12 +578,23 @@ class TestTheTargetIsJudgedUnderTheLock:
             await real_lock(db)
 
         monkeypatch.setattr(auth_routes, "lock_auth_settings", others_commit_first)
+        real_recount = auth_routes._active_admin_count
+        recounts: list[AsyncSession] = []
+
+        async def recount(db: AsyncSession) -> int:
+            recounts.append(db)
+            return await real_recount(db)
+
+        monkeypatch.setattr(auth_routes, "_active_admin_count", recount)
 
         response = await _reduce(client, op, target)
 
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == _REFUSED[op]
         assert landed == [True]
+        # The locked re-read refused it. A stale one gets the same 400 from the
+        # re-count after the write, so this is what tells them apart.
+        assert recounts == []
         assert await _stored(test_sessionmaker, target.id) == _Stored(True, True, _NAME)
         assert await _active_admin_ids(test_sessionmaker) == [target.id]
 
@@ -565,7 +608,7 @@ class TestTheTargetIsJudgedUnderTheLock:
         test_sessionmaker: async_sessionmaker[AsyncSession],
         made_users: list[int],
         no_active_admin: None,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
     ):
         """The pre-read found no active admin, so there's no re-count to fall back on.
@@ -610,7 +653,7 @@ class TestTheTargetIsJudgedUnderTheLock:
         impatient: async_sessionmaker[AsyncSession],
         made_users: list[int],
         sole_admin: _Account,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
         status: int,
         after: _Stored | None,
@@ -658,7 +701,7 @@ class TestTheRecoveryPath:
         test_sessionmaker: async_sessionmaker[AsyncSession],
         made_users: list[int],
         no_active_admin: None,
-        disabled_caller: _Account,
+        uncounted_caller: None,
         op: str,
         status: int,
         after: _Stored | None,

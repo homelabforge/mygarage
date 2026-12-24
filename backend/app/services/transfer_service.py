@@ -22,10 +22,20 @@ from app.schemas.family import (
 )
 from app.services.auth import acts_as_admin, sign_in_required
 from app.services.insurance_service import InsuranceService
+from app.services.vehicle_lock import lock_vehicle_after_users
 from app.utils.datetime_utils import utc_now
 from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
+
+
+def _require_admin(user: User | None) -> None:
+    """403 unless the transfer's caller acts as an admin."""
+    if not acts_as_admin(user):
+        raise HTTPException(
+            status_code=403,
+            detail="Only admins can transfer vehicles",
+        )
 
 
 class TransferService:
@@ -58,21 +68,25 @@ class TransferService:
 
         Raises:
             HTTPException 400: requires_sign_in if auth_mode='none'
-            HTTPException 403: If current_user is not admin
+            HTTPException 401: "Could not validate credentials" if current_user
+                was deleted while the transfer waited for its locks
+            HTTPException 403: "Only admins can transfer vehicles" if current_user
+                is not admin, checked again after the locks; "User account is
+                inactive" if they were disabled while it waited
             HTTPException 404: If vehicle or recipient not found
             HTTPException 400: If recipient is current owner or disabled
+            HTTPException 503: LOCK_BUSY_DETAIL if the vehicle changed owner
+                while the transfer waited, or its lock couldn't be taken in time;
+                "Database temporarily unavailable" from this method's own
+                handler, for any other OperationalError in the transfer, such
+                as a disk I/O error
         """
         # The audit row has to say who did it (transferred_by can't be null),
         # and with auth off there's nobody to put there.
         if current_user is None:
             raise sign_in_required("Transferring a vehicle")
 
-        # Verify admin
-        if not acts_as_admin(current_user):
-            raise HTTPException(
-                status_code=403,
-                detail="Only admins can transfer vehicles",
-            )
+        _require_admin(current_user)
         # Note: vehicles with user_id=None are allowed (initial ownership assignment).
 
         try:
@@ -83,6 +97,16 @@ class TransferService:
             if not vehicle:
                 raise HTTPException(status_code=404, detail="Vehicle not found")
 
+            # Its users, then the vehicle, then its policies in release_vehicle:
+            # the order an account delete takes them. Only reads come before, so
+            # on SQLite the vehicle lock's BEGIN IMMEDIATE opens the transaction.
+            vehicle = await lock_vehicle_after_users(
+                self.db, vehicle, current_user, [transfer_request.to_user_id]
+            )
+            # Refreshed after the lock, so a demotion that landed while this
+            # waited refuses here instead of transferring.
+            _require_admin(current_user)
+
             # Current owner may be None (ownerless / pre-multi-user vehicle).
             # Admins may assign ownership in that case; audit stores from_user_id=NULL.
             from_user_id = vehicle.user_id
@@ -91,9 +115,12 @@ class TransferService:
                 result = await self.db.execute(select(User).where(User.id == from_user_id))
                 from_user = result.scalar_one_or_none()
 
-            # Get the recipient user
+            # Get the recipient user. The caller's session may already hold them,
+            # so the row is read as stored now, under the lock.
             result = await self.db.execute(
-                select(User).where(User.id == transfer_request.to_user_id)
+                select(User)
+                .where(User.id == transfer_request.to_user_id)
+                .execution_options(populate_existing=True)
             )
             to_user = result.scalar_one_or_none()
 
