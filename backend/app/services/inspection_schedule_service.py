@@ -222,8 +222,8 @@ def _first_two_dates(schedule: InspectionSchedule, first_registration: date) -> 
     (L6): 2022-05-01 and 2024-05-01 for a car registered 2018-05-01."""
     until = _first_due(schedule, first_registration)
     # The walk stops at the first date after `until`, so that's exactly two.
-    first, second = theoretical_due_dates(schedule, first_registration, until)
-    return first, second
+    g1, g2 = theoretical_due_dates(schedule, first_registration, until)
+    return g1, g2
 
 
 def _walk(
@@ -422,7 +422,8 @@ def known_expiry(
     """
     first_date = _first_due(schedule, first_registration)
     # A new car's X.1 is just its first date: nothing to carry over to (D8a).
-    # A test-date country carries nothing anyway, there it just holds a failure.
+    # Test-date and anniversary countries never carry over, so it stays known
+    # there, where it can hold a no-window failure's due date.
     no_certificate = (
         deadline is not None
         and deadline <= first_date
@@ -495,29 +496,35 @@ def _passed(
        first test gets two years, L6), else the one for the age on `on`.
     4. Otherwise the carry-over from a known expiry, or with nothing known
        `earliest_due`.
+
+    Known limits (D3): with nothing logged before it, a test in row 2's band
+    reads as a late first test, even if an on-time one went unlogged. An X.1
+    that is a late first test's own result reads as known (it's before
+    `earliest_due`), so the test takes row 3: same date on LU's grid, but 12
+    months instead of 24.
     """
     if rules.cycle_start == "anniversary":
         due, months = _next_anniversary(rules, schedule, first_registration, on)
         return due, months, True
-    second: date | None = None
+    g2: date | None = None
     if rules.first_cycle_on_grid:
-        first, second = _first_two_dates(schedule, first_registration)
-        if on < _window_opens(rules, first):
+        g1, g2 = _first_two_dates(schedule, first_registration)
+        if on < _window_opens(rules, g1):
             # Only good until the first date, so it doesn't count as a known
             # expiry for the next test (L6, L7).
-            return first, _months_between(first_registration, first), known
-        if not known and first <= on < _window_opens(rules, second):
-            counted, months = _count_from(schedule, first_registration, on, aged=second)
-            if counted >= second:
+            return g1, _months_between(first_registration, g1), known
+        if not known and g1 <= on < _window_opens(rules, g2):
+            counted, months = _count_from(schedule, first_registration, on, aged=g2)
+            if counted >= g2:
                 return counted, months, True
-            return second, _months_between(first, second), True
+            return g2, _months_between(g1, g2), True
     if known:
         assert expiry is not None  # known means there's an expiry
         if rules.early_test_keeps_expiry and on < _window_opens(rules, expiry):
             # A voluntary test never cuts the certificate short (L6). Months
             # stay the cycle's even when the expiry wins, or a pass logged
             # while the sync is down would count late.
-            aged = second if second is not None and on < second else on
+            aged = g2 if g2 is not None and on < g2 else on
             counted, months = _count_from(schedule, first_registration, on, aged=aged)
             return max(counted, expiry), months, True
         due, months = _carry_over(rules, schedule, first_registration, on, expiry)
