@@ -1344,6 +1344,112 @@ class TestQEdges:
         assert r.json()["rule"]["is_active"] is False
         assert r.json()["due_date"] == SIX_MONTHS_LATER
 
+    async def test_a_one_off_made_repeating_counts_from_today(self, client, auth_headers):
+        # Switching a hand-made one-off to repeating used to keep the target it was
+        # typed with, so "every 5,000 mi" sat on a 10,000 mi target the form hides.
+        vin = await _vehicle(client, auth_headers)
+        await _odometer(client, auth_headers, vin, SERVICE_DATE, SERVICE_KM)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={
+                    "title": "Wiper Fluid",
+                    "reminder_type": "mileage",
+                    "due_mileage_km": SERVICE_KM + 16093.44,
+                },
+            )
+        ).json()
+        assert loose["anchor_kind"] is None
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": "Wiper Fluid", "recurrence": {"interval_km": 8046.72}},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["anchor_kind"] == "baseline"
+        assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 8046.72)
+
+    async def test_a_one_off_made_repeating_counts_from_its_last_service(
+        self, client, auth_headers
+    ):
+        # With a service of its type on record it counts from that, like any rule.
+        vin = await _vehicle(client, auth_headers)
+        await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=OLDER_DATE,
+            odometer_km=OLDER_KM,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        await _odometer(client, auth_headers, vin, SERVICE_DATE, SERVICE_KM)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={
+                    "title": "Oil change",
+                    "reminder_type": "mileage",
+                    "maintenance_type": "engine_oil_filter",
+                    "due_mileage_km": SERVICE_KM + 16093.44,
+                },
+            )
+        ).json()
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={
+                "title": "Oil change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_km": INTERVAL_KM},
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["anchor_kind"] == "service"
+        assert _km(r.json()["due_mileage_km"]) == _km(OLDER_KM + INTERVAL_KM)
+
+    async def test_an_adopted_one_off_moves_only_when_its_intervals_change(
+        self, client, auth_headers
+    ):
+        # The form re-sends the intervals on every save, so an unchanged save keeps
+        # the typed target a pack adoption left; a new interval counts from today.
+        vin = await _vehicle(client, auth_headers)
+        await _odometer(client, auth_headers, vin, SERVICE_DATE, SERVICE_KM)
+        loose = (
+            await client.post(
+                f"/api/vehicles/{vin}/reminders",
+                headers=auth_headers,
+                json={
+                    "title": "Tire Rotation",
+                    "reminder_type": "mileage",
+                    "due_mileage_km": 154484.94,
+                },
+            )
+        ).json()
+        await _apply(client, auth_headers, vin, "tire_rotation")
+        (adopted,) = [
+            x for x in await _pending(client, auth_headers, vin) if x["id"] == loose["id"]
+        ]
+        rule = adopted["rule"]
+        same = {k: rule[k] for k in ("interval_km", "interval_months", "interval_days")}
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": "Tire Rotation", "recurrence": same},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["anchor_kind"] is None
+        assert _km(r.json()["due_mileage_km"]) == 154484.94
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": "Tire Rotation", "recurrence": {**same, "interval_km": 8046.72}},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["anchor_kind"] == "baseline"
+        assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 8046.72)
+
     async def test_legacy_done_and_webhook_still_advance(self, client, auth_headers, db_session):
         from app.models.settings import Setting
 

@@ -1066,7 +1066,9 @@ async def update_reminder_recurrence(
     `recurrence: null` deactivates the rule; the reminder keeps its current
     thresholds as a one-off. A recurrence on a reminder without a rule gives
     it one (reusing the vehicle's rule of the type) and recomputes its
-    thresholds from its own anchor when it has one.
+    thresholds from its own anchor. A hand-made one-off has none, so it counts
+    from the rule's newest event, else from today, the same fallback a retype
+    uses. Changed intervals on an unanchored rule reminder do the same.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1093,7 +1095,12 @@ async def update_reminder_recurrence(
         if rule is not None and rule.is_active:
             rule.is_active = False
         return
+    # Only a new rule or new intervals move an unanchored reminder's target: the
+    # form re-sends unchanged intervals on every save, and an adopted loose
+    # reminder keeps the target it was typed with until then.
+    retarget = False
     if rule is None:
+        retarget = True
         resolution = await ensure_rule(
             db,
             reminder.vin,
@@ -1113,7 +1120,8 @@ async def update_reminder_recurrence(
         reminder.rule_id = rule.id
         reminder.rule = rule
     else:
-        edited |= apply_intervals(rule, data.recurrence)
+        retarget = apply_intervals(rule, data.recurrence)
+        edited |= retarget
         rule.is_active = True
     if data.title is not None:
         edited |= rule.title != data.title
@@ -1124,6 +1132,10 @@ async def update_reminder_recurrence(
     if edited:
         await _take_over(db, rule, "manual")
     current = anchor_of(reminder)
+    if current is None and retarget:
+        current = await best_anchor(db, rule) or await baseline_anchor(
+            db, reminder.vin, household_today()
+        )
     if current is not None:
         await _reanchor(db, reminder, rule, current)
     await db.flush()
