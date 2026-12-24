@@ -550,16 +550,23 @@ def _passed(
        voluntary test, never due before that expiry. Its cycle is the second
        date's before the second date with `first_cycle_on_grid` (only the
        first test gets two years, L6), else the one for the age on `on`.
-    4. Otherwise the carry-over from a known expiry, or with nothing known
-       `earliest_due`. That's an estimate, the earliest of the expiries the
-       test could have set, so it stays unknown (R1-H1): read as known, an
-       underestimate opens its carry-over window early and a test in the gap
-       carries over late. Luxembourg's first test before the first date is
-       exact (nothing before it holds a full-term certificate, L6, L7), so
-       that one is known.
+    4. Otherwise the carry-over from a known expiry.
+    5. Nothing known, without `early_test_keeps_expiry`, and either by the
+       first date (no full-term certificate to answer, D8a) or before the
+       window of the expiry the fold has so far (the real one's window is
+       later still): counted from the test, and known, since no unlogged
+       history changes it (b1, b2).
+    6. Otherwise `earliest_due`. That's an estimate, the earliest of the
+       expiries the test could have set, so it stays unknown (R1-H1): read
+       as known, an underestimate opens its carry-over window early and a
+       test in the gap carries over late. Luxembourg's first test before the
+       first date is exact (nothing before it holds a full-term certificate,
+       L6, L7), so that one is known.
 
-    So the chain only gets exact from a known start: an X.1, the first Dutch
-    APK date, Luxembourg's first cycle, Portugal's anniversaries.
+    So the chain gets exact only from a start no unlogged history moves: an
+    X.1, the first Dutch APK date, Spain's first ITV by its date,
+    Luxembourg's first cycle, Portugal's anniversaries, or a pass before
+    every window it could have answered.
 
     Known limits (D3): with nothing logged before it, a test in row 2's band
     reads as a late first test, even if an on-time one went unlogged. An X.1
@@ -597,6 +604,16 @@ def _passed(
             return max(counted, expiry), months, True
         due, months = _carry_over(rules, schedule, first_registration, on, expiry)
         return due, months, True
+    if not rules.early_test_keeps_expiry:
+        # Nothing unlogged changes these, so they're known (b1, b2). By the
+        # first date there's no full-term certificate to answer (D8a; NL's
+        # first test never gets here, `known_expiry` has it). Before even the
+        # estimate's window, the real expiry's window is later still. A
+        # test-date country counts every pass from its day anyway.
+        by_first_date = on <= _first_due(schedule, first_registration)
+        if by_first_date or (expiry is not None and on < _window_opens(rules, expiry)):
+            due, months = _count_from(schedule, first_registration, on)
+            return due, months, True
     due, months = earliest_due(rules, schedule, first_registration, on)
     return due, months, exact
 
@@ -639,8 +656,10 @@ def _fold(
     nothing known counts from itself (`earliest_due`), so it's never later
     than the law. What it sets is only the earliest expiry it could have set,
     so the pass after it counts from itself too: the chain gets exact only
-    from a known start (an X.1, the first Dutch APK date, Luxembourg's first
-    cycle, Portugal's anniversaries; `_passed`, R1-H1). A failed day never
+    from a start no unlogged history moves (an X.1, the first Dutch APK
+    date, Spain's first ITV by its date, Luxembourg's first cycle,
+    Portugal's anniversaries, a pass before every window it could have
+    answered; `_passed`, R1-H1). A failed day never
     moves a known expiry (D-E). With none it stands in for one, so a run of
     failures stays due on its first day, but it isn't known: the pass after
     it still counts like a first one.

@@ -24,7 +24,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
-- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (an X.1 later than the first due date, the first Dutch APK, or a logged pass that renewed a known one); otherwise the next one counts from the test day, never later than the law allows.
+- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (an X.1 later than the first due date, the first Dutch APK or Spanish ITV, a logged pass well before its due date outside Luxembourg, or one that renewed a known date); otherwise the next one counts from the test day, never later than the law allows.
 - Inspection windows count calendar months or the law's days instead of 30-day months.
 - Renaming the automatic inspection reminder keeps it automatic under your name; one renamed before this release stays yours.
 - The automatic inspection reminder says when its date was kept by the country's rules, or when a failed test left the earlier due date standing.

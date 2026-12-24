@@ -960,6 +960,135 @@ class TestTheFold:
             lead=62,
         )
 
+    @pytest.mark.parametrize(
+        ("first_itv", "second", "due"),
+        [
+            # On G1 2020-06-01: two years to 2022-06-01, and 2022-05-18 carries over.
+            (date(2020, 6, 1), date(2022, 5, 18), date(2024, 6, 1)),
+            # A week early it counts from itself (D8a), to 2022-05-25.
+            (date(2020, 5, 25), date(2022, 5, 11), date(2024, 5, 25)),
+        ],
+    )
+    def test_spain_a_first_itv_by_its_date_is_a_known_start(self, first_itv, second, due):
+        # Follow-up b1. By G1 there's no full-term certificate to answer, so
+        # the test counts from its own day whatever went unlogged before it.
+        # Read as an estimate, the second would count from itself.
+        plan = _history_plan("ES", date(2016, 6, 1), _p(first_itv), _p(second))
+        _assert_plan(
+            plan,
+            anchor=second,
+            due=due,
+            months=24,
+            offset=14,
+            retest=False,
+            lead=30,
+        )
+
+    def test_netherlands_a_pass_before_every_window_is_a_known_start(self):
+        # Follow-up b2. Mid-life start: 2024-04-01 gives at least 2026-04-01.
+        # 2026-01-01 is before even that window (2026-02-01), so it counts
+        # from itself in every world: 2027-01-01, known. 2026-12-01 then
+        # carries over to 2028-01-01.
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2024, 4, 1)),
+            _p(date(2026, 1, 1)),
+            _p(date(2026, 12, 1)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 12, 1),
+            due=date(2028, 1, 1),
+            months=12,
+            offset=31,
+            retest=False,
+            lead=61,
+        )
+
+    def test_netherlands_a_late_first_apk_starts_a_known_chain_before_the_window(self):
+        # Follow-up b2. The late first APK (2022-06-15) gives at least
+        # 2024-06-15, and 2024-04-01 is before that window: 2026-04-01, known.
+        # 2026-02-15 sits in its window and carries over to 2027-04-01.
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2022, 6, 15)),
+            _p(date(2024, 4, 1)),
+            _p(date(2026, 2, 15)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 15),
+            due=date(2027, 4, 1),
+            months=12,
+            offset=45,
+            retest=False,
+            lead=59,
+        )
+
+    def test_spain_a_pass_before_every_window_counts_at_its_own_age(self):
+        # Follow-up b2. 2024-07-01 gives at least 2026-07-01, so 2026-05-15 is
+        # before every window: two years at 9, 2028-05-15. As an estimate the
+        # 10th birthday in its own window would cut it to 2027-06-01, but no
+        # expiry it could answer reaches that far.
+        plan = _history_plan("ES", date(2016, 6, 1), _p(date(2024, 7, 1)), _p(date(2026, 5, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 15),
+            due=date(2028, 5, 15),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=30,
+        )
+
+    def test_luxembourg_a_pass_before_the_estimates_window_stays_an_estimate(self):
+        # b2 skips Luxembourg: a voluntary test there keeps the certificate it
+        # renewed (L6), and the one 2025-03-01 renewed may outlast 2026-03-15.
+        # Read as known, 2026-02-01 would carry over to 2027-03-15, which can
+        # be late; it counts from itself instead.
+        plan = _history_plan(
+            "LU",
+            date(2018, 5, 1),
+            _p(date(2025, 3, 1)),
+            _p(date(2025, 3, 15)),
+            _p(date(2026, 2, 1)),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 1),
+            due=date(2027, 2, 1),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_netherlands_a_pass_inside_the_estimates_window_stays_an_estimate(self):
+        # Control for b2. 2026-03-01 is inside 2026-04-01's window, where the
+        # real expiry may be later: it counts from itself and stays unknown,
+        # so 2027-02-01 counts from itself too (2028-02-01, not 2028-03-01).
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2024, 4, 1)),
+            _p(date(2026, 3, 1)),
+            _p(date(2027, 2, 1)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2027, 2, 1),
+            due=date(2028, 2, 1),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=62,
+        )
+
     def test_netherlands_a_first_apk_on_its_date_is_a_known_start(self):
         # L1 15(1): on G1 it runs from that day, the same date a carry-over to
         # G1 gives, so the chain is known from it. 2024-04-01 carries over to
@@ -1309,19 +1438,10 @@ class TestTheFold:
             retest=False,
             lead=62,
         )
-        # A late first APK logged too: still nothing known, still from the test.
-        # Read as known, 2026-02-15 would sit in 2026-04-01's window.
-        late = _history_plan(
-            "NL",
-            NL_CAR,
-            _p(date(2022, 6, 15)),
-            _p(date(2024, 4, 1)),
-            _p(date(2026, 2, 15)),
-            fuel="gasoline",
-        )
-        # The first APK on its date makes it known instead: 2024-04-01 carries
-        # over to 2026-05-01, and 2026-02-15 is before that window.
-        on_time = _history_plan(
+        # The 2022-05-01 APK logged too: on its date it makes the chain known,
+        # 2024-04-01 carries over to 2026-05-01, and 2026-02-15 is before that
+        # window, so it's the same date.
+        logged = _history_plan(
             "NL",
             NL_CAR,
             _p(date(2022, 5, 1)),
@@ -1329,16 +1449,15 @@ class TestTheFold:
             _p(date(2026, 2, 15)),
             fuel="gasoline",
         )
-        for logged in (late, on_time):
-            _assert_plan(
-                logged,
-                anchor=date(2026, 2, 15),
-                due=date(2027, 2, 15),
-                months=12,
-                offset=0,
-                retest=False,
-                lead=62,
-            )
+        _assert_plan(
+            logged,
+            anchor=date(2026, 2, 15),
+            due=date(2027, 2, 15),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=62,
+        )
 
     def test_spain_an_early_first_itv_counts_from_itself(self):
         # D8a. Carried over like the Dutch first APK (D8b) it'd be 2022-06-01.

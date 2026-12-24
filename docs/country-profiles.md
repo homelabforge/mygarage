@@ -98,7 +98,8 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 - carrying over needs the expiry the test answered. The app knows it from X.1
   when that's before the earliest date the test could give and less than a
   cycle behind it, from the first due date with `first_test_carries_over`, or
-  from a passed test logged before that renewed a known expiry itself.
+  from a passed test logged before whose own expiry no unlogged test could
+  move.
   Without that flag an X.1 on or before the first due date is no certificate
   to carry over to (LU, ES), though it still sets the baseline's due date. A
   failed test logged before says nothing about it;
@@ -138,10 +139,12 @@ Examples:
 | Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
-A logged pass only sets a known expiry when it started from one: an X.1, the
-first Dutch APK date, Luxembourg's first cycle, Portugal's anniversaries (a
-Luxembourg test before the first window sets none). From there the reminder
-keeps the law's dates. Without a known start each pass counts from its own
+A logged pass only sets a known expiry when no unlogged test could change
+it: one that started from an X.1, the first Dutch APK date, Luxembourg's first
+cycle or Portugal's anniversaries (a Luxembourg test before the first window
+sets none), a Spanish first ITV by its due date, or, outside Luxembourg, a
+pass before the window of every expiry it could have answered. From there the
+reminder keeps the law's dates. Without one each pass counts from its own
 date, so it can come early, by up to the lead window, but never late.
 
 The `note` is shown next to the computed date: use it for regional rules and
