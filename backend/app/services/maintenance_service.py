@@ -309,7 +309,9 @@ async def _take_over(
     the caller records, which leaves no date to keep), else on the date it
     keeps, else on the pending reminder's due date, with that cycle's window.
     Without the data for one, a switch-on is `EngineDataGap`, raised before
-    anything is written (R1-H1); a one-off keeps the intervals it had.
+    this writes anything (R1-H1); a caller that wrote first (a PUT, a merge)
+    relies on the request's rollback for that. A one-off keeps the intervals
+    it had.
     """
     if not engine or source == ENGINE_RULE_SOURCE:
         return
@@ -2130,6 +2132,7 @@ async def _record_pass(
     *rows: Base,
     odometer: Decimal | None = None,
     hours: Decimal | None = None,
+    today: date | None = None,
 ) -> Reminder | None:
     """RP: the owner's own inspection on `on`, recorded as `/done` records one (I3).
 
@@ -2141,7 +2144,8 @@ async def _record_pass(
 
     Whether the pass was a re-test is the engine's plan right now, which the
     pack's preview reads too, not the pending row's flag: a done re-test
-    retyped away since leaves that flag stale (R1-H2).
+    retyped away since leaves that flag stale (R1-H2). `today` is the
+    caller's, so a pack's own day reads the same plan its preview did.
     """
     # Lazy: inspection_schedule_service imports this module.
     from app.models.vehicle import Vehicle
@@ -2149,7 +2153,7 @@ async def _record_pass(
 
     vehicle = await db.get(Vehicle, rule.vin)
     assert vehicle is not None  # the rule's vehicle
-    found = await plan_for(db, vehicle, force_reactivate=True)
+    found = await plan_for(db, vehicle, today=today, force_reactivate=True)
     if found.plan is not None and pending.retest != found.plan.retest:
         pending.retest = found.plan.retest
     odometer, hours = await _fill_readings(
@@ -2588,6 +2592,11 @@ async def _plan_item(
                 maintenance_type=maintenance_type,
             )
     newest_anchor = _anchor_of_candidate(newest) if newest is not None else None
+    # Apply counts from `best_anchor`, which reads the rule's completions too:
+    # a pass ticked off with no service after the newest one is the anchor.
+    completion = await _latest_completion(db, rule) if rule is not None else None
+    if completion is not None and (newest_anchor is None or _newer(completion, newest_anchor)):
+        newest, newest_anchor = None, completion
 
     proposal: Anchor | None
     origin: str
@@ -2595,6 +2604,8 @@ async def _plan_item(
     # A new event the apply's reconcile counts from, which ends a person's kept
     # date there (R1-M1): the same three cases as `reconcile_rule`.
     new_start = False
+    # The newest event completes the reminder and the apply counts from it.
+    newer = False
     if choice is not None and choice.done_today:
         proposal = Anchor("completion", today, readings.km, readings.hours)
         origin = "reminder"
@@ -2611,8 +2622,9 @@ async def _plan_item(
             )
         ):
             plan.newer_service = newest
-            note = "a newer service completes this reminder and starts the next cycle"
-            new_start = True
+            event = "service" if newest is not None else "completion"
+            note = f"a newer {event} completes this reminder and starts the next cycle"
+            new_start = newer = True
         elif (
             current.kind == "baseline"
             and newest_anchor is not None
@@ -2656,15 +2668,17 @@ async def _plan_item(
         origin = "baseline"
         note = "no matching service on record; counting from today"
 
-    effective = plan.newer_service and newest_anchor or proposal
+    effective = newest_anchor if newer else proposal
     # A start the pack records ends the date the reminder showed: the new
     # cycle counts from it, at the car's age on it (R1-H4).
     start: date | None = None
     if off:
         assert rule is not None  # off is the engine's rule
+        picked = choice is not None and choice.line_item is not None
         if choice is not None and choice.done_today:
             start = today
-        elif new_start and effective is not None:
+        elif effective is not None and (new_start or (picked and current is None)):
+            # With nothing pending, the service picked is the start (R2-H1).
             start = effective.date
         if start is not None:
             cycle = await _takeover_cycle(db, vin, None, None, start=start)
@@ -2876,7 +2890,7 @@ async def apply_pack(
             if pending is None:
                 pending = await reconcile_rule(db, rule, today=today, readings=readings)
             if pending is not None:
-                await _record_pass(db, rule, pending, today)
+                await _record_pass(db, rule, pending, today, today=today)
         elif done_today:
             completion = Anchor("completion", today, None, None)
             if pending is None:
