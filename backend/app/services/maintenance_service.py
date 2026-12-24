@@ -1319,12 +1319,14 @@ async def update_reminder_recurrence(
     # What the form re-sends after a scheduled switch-on is no edit: it loaded
     # the inactive rule's title and intervals, from before the sync rebuilt them.
     same_title = same_intervals = False
-    if (
+    switch_on = (
         rule is not None
         and not rule.is_active
         and "recurrence" in fields
         and data.recurrence is not None
-    ):
+    )
+    if switch_on:
+        assert rule is not None and data.recurrence is not None  # switch_on checked both
         loaded_title, loaded_intervals = rule.title, _intervals_of(rule)
         scheduled = await _engine_switch_on(db, rule, reminder)
         if scheduled:
@@ -1340,6 +1342,11 @@ async def update_reminder_recurrence(
     kept = before.due_date if before is not None else None
     # The owner's own due value on the pending reminder, not a done row's history.
     owns_date = due_changed and before is not None and reminder is before
+    # Same for a title or notes: a done or dismissed row keeps its own (N-3).
+    # Switching the repeat back on from a row is the owner naming the rule.
+    names_rule = switch_on or (
+        reminder.status == ACTIVE_STATUS and (before is None or reminder is before)
+    )
     # A changed interval or type on the inspection engine's rule makes it the
     # person's (F-1); a title, notes or stopping the repeat does not.
     edited = False
@@ -1352,10 +1359,10 @@ async def update_reminder_recurrence(
         reminder.maintenance_type = data.maintenance_type
     if "recurrence" not in fields:
         if rule is not None and rule.is_active:
-            if data.title is not None:
+            if data.title is not None and names_rule:
                 rule.title = data.title
                 _rename_engine_pending(rule, before, data.title)
-            if "notes" in fields:
+            if "notes" in fields and names_rule:
                 rule.notes = data.notes
             if edited:
                 await _take_over(db, rule, "manual", keep_due=kept)
@@ -1410,7 +1417,7 @@ async def update_reminder_recurrence(
         retarget = intervals_changed or not rule.is_active
         rule.is_active = True
         rule.inspection_pause_reason = None
-    if data.title is not None and not same_title:
+    if data.title is not None and not same_title and names_rule:
         rule.title = data.title
         # The sync named its reminder after the engine's rule.
         _rename_engine_pending(rule, before, data.title)

@@ -2761,6 +2761,35 @@ class TestOwnership:
         (woken,) = await _pending(client, auth_headers, vin)
         assert woken["rule"]["is_active"] is True
 
+    @pytest.mark.parametrize("repeating", [True, False])
+    async def test_saving_a_done_row_leaves_the_rules_name_alone(
+        self, client, auth_headers, db_session, repeating
+    ):
+        # N-3: a done row is history. Saved as the form loads it, plus a note,
+        # its old title doesn't rename the rule or the pending reminder back.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        await _inspection_visit(client, auth_headers, vin, on=_today() - timedelta(days=10))
+        (done,) = [x for x in await _reminders(client, auth_headers, vin, "done") if x["source"]]
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        months = (await _rule_row(db_session, rule_id)).interval_months
+        assert months is not None
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{pending['id']}",
+            _form("Mon CT", months),
+        )
+        form = _form(done["title"], months) | {"notes": "Paid at the garage"}
+        if not repeating:
+            del form["recurrence"]
+        body = await _put(client, auth_headers, f"/api/vehicles/{vin}/reminders/{done['id']}", form)
+        assert (body["title"], body["notes"]) == (done["title"], "Paid at the garage")
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.title, rule.notes, rule.source) == ("Mon CT", None, INSPECTION_SOURCE)
+        (still,) = await _pending(client, auth_headers, vin)
+        assert (still["title"], still["notes"]) == ("Mon CT", None)
+
     @pytest.mark.parametrize("how", ["x1", "unarchive"])
     async def test_stopping_with_the_loaded_date_is_only_a_stop(
         self, client, auth_headers, db_session, how

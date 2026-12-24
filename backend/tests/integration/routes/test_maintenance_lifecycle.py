@@ -307,6 +307,50 @@ class TestCPackWithActiveReminder:
         )
         assert r.json()["due_date"] == (today + relativedelta(months=months)).isoformat()
 
+    async def test_a_done_one_off_made_repeating_leaves_the_rules_name(self, client, auth_headers):
+        # N-3: a done row is history, so starting a repeat from it switches the
+        # stopped rule of its type back on under the rule's own name.
+        vin = await _vehicle(client, auth_headers)
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        pack = await _oil(client, auth_headers, vin)
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{pack['id']}/dismiss", headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        assert loose.json()["rule_id"] is None
+        done = await _complete(
+            client,
+            auth_headers,
+            vin,
+            loose.json()["id"],
+            {"completed_date": household_today().isoformat()},
+        )
+        assert done.status_code == 200, done.text
+
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose.json()['id']}",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "notes": None,
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": 6},
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert (r.json()["status"], r.json()["rule_id"]) == ("done", pack["rule_id"])
+        oil = await _oil(client, auth_headers, vin)
+        assert (oil["rule_id"], oil["title"]) == (pack["rule_id"], pack["title"])
+        r = await client.get(f"/api/vehicles/{vin}/maintenance-rules", headers=auth_headers)
+        (rule,) = [x for x in r.json() if x["id"] == pack["rule_id"]]
+        assert (rule["title"], rule["is_active"]) == (pack["title"], True)
+
     async def test_a_new_distance_repeat_onto_an_adopted_reminder_with_no_reading_is_refused(
         self, client, auth_headers
     ):
