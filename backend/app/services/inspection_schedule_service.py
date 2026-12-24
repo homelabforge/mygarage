@@ -540,9 +540,9 @@ def _passed(
     `carry_over`); otherwise first match wins:
 
     1. `first_cycle_on_grid` and before the first date's window: due on the
-       first date, with the months from the registration. That certificate
-       only runs to it, so it isn't one for the law's full term and `known`
-       stays as it was.
+       first date, with the months of the cycle after it (F-2). That
+       certificate only runs to it, so it isn't one for the law's full term
+       and `known` stays as it was.
     2. `first_cycle_on_grid`, nothing known, from the first date up to the
        second's window: a late first test. Due on the second date, or a full
        cycle at the second date's cadence when that's later.

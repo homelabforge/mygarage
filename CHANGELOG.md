@@ -24,7 +24,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
-- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (an X.1 later than the first due date, the first Dutch APK or Spanish ITV, a logged pass well before its due date outside Luxembourg, or one that renewed a known date); otherwise the next one counts from the test day, never later than the law allows.
+- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (an X.1 later than the first due date, the first Dutch APK or Spanish ITV, Luxembourg's first cycle, a logged pass well before its due date outside Luxembourg, or one that renewed a known date); otherwise the next one counts from the test day, never later than the law allows.
 - Inspection windows count calendar months or the law's days instead of 30-day months.
 - Renaming the automatic inspection reminder keeps it automatic under your name; one renamed before this release stays yours.
 - The automatic inspection reminder says when its date was kept by the country's rules, or when a failed test left the earlier due date standing.
@@ -55,6 +55,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Saving a reminder pack while your account is being deleted now answers 401 instead of claiming the name is taken.
 - Making a one-off reminder repeat now counts it from its last service or today, instead of keeping the target it was made with (for one switched earlier, turn repeat off and on).
 - The save-as-pack dialog now says why a reminder with no maintenance type is greyed out.
+- Saving a done or dismissed reminder no longer renames the repeating reminder after it.
 - Going over a rate limit, on sign-in or an export, now says to wait and try again instead of "An error occurred."
 - Account email addresses that differ only in the case of the domain are treated as the same address: SSO sign-in finds the account whatever case the provider sends, and stored addresses get a lowercase domain.
 - SSO sign-in no longer reads a padded, display-name or lookalike email claim as some other address: such a claim can't match or create an account by email.
@@ -70,6 +71,8 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Dutch CNG and hydrogen cars follow the diesel and LPG grid.
 - In Luxembourg a late first inspection expires six years after registration, or a year after the test when that's later, and an early voluntary one never ends before the current expiry, as the law says.
 - Retyping the automatic inspection reminder makes it yours and keeps its due date.
+- Turning off repeat on the automatic inspection reminder with a due date of your own makes it yours, so nothing moves that date back.
+- A reminder pack, or a new reminder, with the automatic inspection reminder's own interval leaves it automatic.
 - An inspection reminder the app pauses from this release on comes back once the vehicle has a schedule again; one you dismissed stays dismissed until an edit of yours turns it back on (the reminder itself, the vehicle's country, dates or X.1, the auto-schedule preference) or you unarchive the vehicle.
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
 - Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.

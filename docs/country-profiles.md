@@ -86,7 +86,7 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 - `age_on: cycle_start` (only with `carry_over`) reads the age that picks the
   cycle at the expiry the test carries over to, not on the test date;
 - `first_test_carries_over` (only with `carry_over`) carries a first test done
-  in the window before the first due date over to that date (NL);
+  in the window before the first due date, or on it, over to that date (NL);
 - `first_cycle_on_grid` (only with `carry_over`) keeps the first cycle on the
   grid (LU): a test before the first due date's window is due again on that
   date and doesn't count as a known expiry, and a late first test with nothing
