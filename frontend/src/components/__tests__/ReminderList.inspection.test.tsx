@@ -211,6 +211,22 @@ describe('ReminderList — automatic inspection (#211)', () => {
     expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
   })
 
+  it('a done or dismissed row on a taken-over rule has no chip', () => {
+    // R1-M3: the rule says whose it is now. The row's own source is history,
+    // the engine's mark from before a person took the rule over.
+    const mine = { ...base.rule!, source: 'manual' }
+    useRemindersMock.mockReturnValue({
+      data: [
+        { ...base, id: 5, status: 'done', completed_date: '2026-11-20', rule: mine },
+        { ...base, id: 6, status: 'dismissed', rule: mine },
+      ],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getAllByText('Contrôle technique')).toHaveLength(2)
+    expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
+  })
+
   it('a retyped oil change keeping its lead days shows no window', () => {
     // V1: a retype keeps the rule's lead days, but only an inspection has a window.
     useRemindersMock.mockReturnValue({

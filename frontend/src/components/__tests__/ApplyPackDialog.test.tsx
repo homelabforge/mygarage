@@ -210,6 +210,25 @@ describe('ApplyPackDialog', () => {
     expect(applyMock.mock.calls[0][0].anchors).toStrictEqual({})
   })
 
+  it('a refused preview says why and keeps the choices, so the pick can be undone', () => {
+    // R1-H5: one service picked for two items is a 422 from the preview. The
+    // dialog shows the reason and keeps the last plan, or nothing could undo it.
+    const detail = "One service can count for only one of the pack's reminders. Pick it for one of them"
+    const refused = { isAxiosError: true, response: { status: 422, data: { detail } } }
+    previewMock.mockImplementation((_vin: unknown, _pack: unknown, anchors: Record<string, unknown>) =>
+      anchors.oil_filter
+        ? { data: undefined, isLoading: false, error: refused }
+        : { data: preview, isLoading: false, error: null },
+    )
+    renderDialog()
+    fireEvent.click(screen.getByLabelText(/applyPack\.choiceLineItem/))
+    expect(screen.getByRole('alert')).toHaveTextContent(detail)
+    expect(screen.getByRole('button', { name: 'reminderList.applyPack' })).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('applyPack.choiceProposed'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'reminderList.applyPack' })).toBeEnabled()
+  })
+
   it('a failed apply shows the error and does not close', async () => {
     applyMock.mockRejectedValue(new Error('boom'))
     const { onApplied } = renderDialog()

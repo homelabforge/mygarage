@@ -209,14 +209,10 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
 
   // #211 — a reminder the country-profile inspection engine keeps: where its
   // date comes from, and the window before the due date it may be done in.
-  // The engine's rule is its source AND the inspection type; a stray is a person's.
-  const isAutomaticInspection = (reminder: Reminder): boolean => {
-    const type = reminder.rule ? reminder.rule.maintenance_type : reminder.maintenance_type
-    return (
-      type === 'state_inspection' &&
-      (reminder.source === 'inspection' || reminder.rule?.source === 'inspection')
-    )
-  }
+  // It's the rule that says so, the inspection source AND type: a done row the
+  // engine wrote keeps its old source after a person takes the rule over (R1-M3).
+  const isAutomaticInspection = (reminder: Reminder): boolean =>
+    reminder.rule?.source === 'inspection' && reminder.rule.maintenance_type === 'state_inspection'
 
   // Only the pending row: the rule says how the current cycle counts, and a
   // done re-test's rule is back on the regular cycle by then (R1-M3).
