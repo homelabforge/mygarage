@@ -85,6 +85,16 @@ describe('ReminderList — automatic inspection (#211)', () => {
       data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule, interval_months: 2 } }],
       isLoading: false,
     })
+    const second = render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title'))
+      .toBe('reminderList.inspectionRetest')
+    second.unmount()
+
+    // 3 months is the longest window the profile validator lets through, so it still reads as a re-test.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule, interval_months: 3 } }],
+      isLoading: false,
+    })
     render(<ReminderList vehicle={makeVehicle()} />)
     expect(screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title'))
       .toBe('reminderList.inspectionRetest')

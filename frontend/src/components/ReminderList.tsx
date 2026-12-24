@@ -216,8 +216,9 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
     const rule = reminder.rule
     if (reminder.anchor_kind === 'baseline') return t('reminderList.inspectionFromRegistration')
     if (reminder.retest) {
-      // A re-test window comes as days (PT, LU) or a few months (FR). No window
-      // means the failure left the old due date standing.
+      // A re-test window comes as days (PT, LU) or months (FR, ES, DE, IT), and
+      // country_profile.py caps retest_window_months at 3, hence the 3 here.
+      // No window means the failure left the old due date standing.
       const months = rule?.interval_months ?? null
       if (rule?.interval_days != null || (months != null && months <= 3)) {
         return t('reminderList.inspectionRetest')
