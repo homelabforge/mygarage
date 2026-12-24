@@ -1173,9 +1173,13 @@ async def check_due_reminders(db: AsyncSession) -> None:
 
 
 def window_opens_on(reminder: Reminder) -> date | None:
-    """The first day the work may be done: due date minus the rule's lead days."""
+    """The first day the work may be done: due date minus the rule's lead days.
+
+    None for a re-test, like the list line (F-6): it stays due on the expiry
+    with no window of its own, so the rule's lead days aren't one.
+    """
     rule = reminder.rule
-    if rule is None or not rule.lead_days or reminder.due_date is None:
+    if rule is None or not rule.lead_days or reminder.due_date is None or reminder.retest:
         return None
     return reminder.due_date - timedelta(days=rule.lead_days)
 

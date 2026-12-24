@@ -1222,7 +1222,7 @@ class TestOwnership:
     ):
         # Jamey's ruling: the form re-sends what it loaded, only the title moved.
         # A Spanish car turning 10 inside its window: still the engine's, so the
-        # next ITV steps down to yearly from the expiry (L13), name and all.
+        # next ITV steps down to yearly from the expiry (L4, D1), name and all.
         first = _today() + timedelta(days=20) - relativedelta(years=10)
         expiry = first + relativedelta(years=10)
         vin = await _vehicle(client, auth_headers, country="ES", first_registration=first)
@@ -2976,6 +2976,47 @@ class TestWindowNotification:
         )
         await reminder_service.check_due_reminders(db_session)
         assert not [s for s in sent if s.endswith("Contrôle technique")]
+
+    @pytest.mark.parametrize("failed", [False, True])
+    async def test_no_window_notification_for_a_retest(
+        self, client, auth_headers, db_session, monkeypatch, failed
+    ):
+        # Folded with F-6: the Dutch re-test has no window of its own and stays
+        # due on the expiry, rule lead days and all. Its window isn't news.
+        from app.services import reminder_service
+
+        if failed:
+            vin, rule_id, pending, _line_item = await _nl_failed(client, auth_headers, db_session)
+        else:
+            vin = await _nl_car(client, auth_headers)
+            (pending,) = await _pending(client, auth_headers, vin)
+            rule_id = pending["rule"]["id"]
+        assert pending["retest"] is failed
+        assert (await _rule_row(db_session, rule_id)).lead_days
+        sent: list[str] = []
+
+        class _Dispatcher:
+            def __init__(self, _db):
+                pass
+
+            async def dispatch(
+                self, *, event_type: str, title: str, message: str
+            ) -> dict[str, bool]:
+                sent.append(title)
+                return {"test": True}
+
+        monkeypatch.setattr(
+            "app.services.notifications.dispatcher.NotificationDispatcher", _Dispatcher
+        )
+        await reminder_service.check_due_reminders(db_session)
+        mine = [t for t in sent if t.endswith(pending["title"])]
+        assert mine, sent
+        window = [t for t in mine if t.startswith("Inspection window open")]
+        assert len(window) == (0 if failed else 1), mine
+        # The compliance panel reads the same window.
+        r = await client.get(f"/api/vehicles/{vin}/compliance", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert (r.json()["inspection"]["window_opens_on"] is None) is failed
 
 
 async def _owner_country(db_session, user_id: int) -> str | None:
