@@ -1636,6 +1636,25 @@ class _Choice:
     line_item: ServiceLineItem | None
 
 
+def _pack_keeps_pair(
+    rule: MaintenanceRule | None, intervals: HasIntervals, choice: _Choice | None
+) -> bool:
+    """Whether applying a pack item leaves the rule's kept due offset in place.
+
+    One answer for the preview and the apply (R1-M1). Only a person's active
+    rule on the same intervals keeps it; `ensure_rule` drops it otherwise. An
+    explicit "done today" is a completion, which ends the pair like any other,
+    even on the day it's bound to (R1-H5).
+    """
+    return (
+        rule is not None
+        and rule.is_active
+        and rule.source != ENGINE_RULE_SOURCE
+        and _intervals_of(rule) == _intervals_of(intervals)
+        and not (choice is not None and choice.done_today)
+    )
+
+
 async def _loose_candidates(db: AsyncSession, vin: str, maintenance_type: str) -> list[Reminder]:
     """Pending reminders of the type that belong to no rule, newest first."""
     result = await db.execute(
@@ -1875,7 +1894,10 @@ async def _plan_item(
             origin=origin,
             note=note,
         )
-        thresholds = next_thresholds(intervals, resolved)
+        offset = 0
+        if rule is not None and _pack_keeps_pair(rule, intervals, choice):
+            offset = _due_offset_of(rule, resolved)
+        thresholds = next_thresholds(intervals, resolved, offset_days=offset)
         if thresholds is not None:
             plan.due_date = thresholds.due_date
             plan.due_mileage_km = thresholds.due_mileage_km
@@ -1957,7 +1979,9 @@ async def apply_pack(
             if choice.line_item.maintenance_type != plan.maintenance_type:
                 choice.line_item.maintenance_type = plan.maintenance_type
                 await db.flush()
-        # 2. The rule.
+        # 2. The rule, and whether its kept date survives: the preview's answer.
+        before = await db.get(MaintenanceRule, plan.rule_id) if plan.rule_id is not None else None
+        keeps_pair = _pack_keeps_pair(before, plan, choice)
         resolution = await ensure_rule(
             db,
             vin,
@@ -1975,6 +1999,8 @@ async def apply_pack(
             intervals=plan,
         )
         rule = resolution.rule
+        if not keeps_pair:
+            _clear_pair(rule)
         # 3. Adopt loose reminders of the type when the rule has none.
         pending = await _pending_reminder(db, rule.id)
         if pending is None and plan.keep_reminder_id is not None:

@@ -1956,6 +1956,59 @@ class TestOwnership:
         (dismissed,) = await _reminders(client, auth_headers, vin, "dismissed")
         assert dismissed["id"] == pending["id"]
 
+    @pytest.mark.parametrize("done_today", [False, True])
+    async def test_a_pack_previews_and_applies_one_kept_date(
+        self, client, auth_headers, db_session, done_today
+    ):
+        # R1-H5, R1-M1. Codex took a French re-test over with a rename, which
+        # keeps it the engine's now. A retype onto an oil change logged today
+        # keeps a pair bound to today just the same. Only "done today" ends it.
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (engine,) = await _pending(client, auth_headers, vin)
+        kept = first + relativedelta(years=12)
+        assert engine["due_date"] == kept.isoformat()
+        rule_id = engine["rule"]["id"]
+        r = await client.post(
+            f"/api/vehicles/{vin}/service-visits",
+            headers=auth_headers,
+            json={
+                "date": _today().isoformat(),
+                "line_items": [
+                    {"description": "Oil change", "maintenance_type": "engine_oil_filter"}
+                ],
+            },
+        )
+        assert r.status_code == 201, r.text
+        url = f"/api/vehicles/{vin}/maintenance-rules/{rule_id}"
+        body = await _put(client, auth_headers, url, {"maintenance_type": "engine_oil_filter"})
+        assert (body["source"], body["interval_months"]) == ("manual", 24)
+        plain = _today() + relativedelta(months=24)
+        pair = ((kept - plain).days, _today())
+        assert await _pair(db_session, rule_id) == pair
+
+        expected, after = (plain, (None, None)) if done_today else (kept, pair)
+        body: dict = {"pack_id": "oil_and_filter"}
+        if done_today:
+            body["anchors"] = {"oil_filter": {"done_today": True}}
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/apply-pack/preview", headers=auth_headers, json=body
+        )
+        assert r.status_code == 200, r.text
+        (item,) = [i for i in r.json()["items"] if i["key"] == "oil_filter"]
+        assert item["due_date"] == expected.isoformat()
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/apply-pack", headers=auth_headers, json=body
+        )
+        assert r.status_code == 201, r.text
+        (oil,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["rule_id"] == rule_id
+        ]
+        assert oil["due_date"] == expected.isoformat()
+        assert await _pair(db_session, rule_id) == after
+
     async def test_an_owner_switch_clears_the_engines_pause_reason(
         self, client, auth_headers, db_session
     ):
