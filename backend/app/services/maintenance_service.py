@@ -1069,7 +1069,8 @@ async def update_reminder_recurrence(
     thresholds from its own anchor. A hand-made one-off has none, so it counts
     from the rule's newest event, else from today, the same fallback a retype
     uses. Changed intervals, or switching the repeat back on, do the same, and
-    a 422 refuses one that yields no due target.
+    a 422 refuses one that yields no due target. A done reminder keeps its
+    history; the rule's pending reminder is reconciled instead.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1133,8 +1134,13 @@ async def update_reminder_recurrence(
         await _retype(db, rule, data.maintenance_type)
     if edited:
         await _take_over(db, rule, "manual")
-    # A done reminder is history: editing its rule moves only the next one.
-    retarget = retarget and reminder.status == ACTIVE_STATUS
+    if reminder.status != ACTIVE_STATUS:
+        # A done reminder is history: the change goes to the rule's pending
+        # reminder instead, the way a rule edit does (`update_rule`).
+        await db.flush()
+        if retarget:
+            await reconcile_rule(db, rule)
+        return
     current = anchor_of(reminder)
     if current is None and retarget:
         current = await best_anchor(db, rule) or await baseline_anchor(

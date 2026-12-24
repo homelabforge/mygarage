@@ -1509,6 +1509,53 @@ class TestQEdges:
         assert r.json()["anchor_kind"] is None
         assert _km(r.json()["due_mileage_km"]) == _km(SERVICE_KM + 16093.44)
 
+    async def test_a_done_rule_reminder_moves_only_its_successor(self, client, auth_headers):
+        # New intervals on a done row go to the rule's pending reminder; the done
+        # row's own target is history and stays.
+        vin = await _vehicle(client, auth_headers)
+        reminder = await _rule_from_report(client, auth_headers, vin)
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            reminder["id"],
+            {"completed_date": date.today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        (done,) = [x for x in await _all(client, auth_headers, vin) if x["id"] == reminder["id"]]
+        (successor,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{reminder['id']}",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "recurrence": {"interval_km": PACK_KM, "interval_months": 3},
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "done"
+        assert r.json()["due_date"] == done["due_date"]
+        assert _km(r.json()["due_mileage_km"]) == _km(done["due_mileage_km"])
+        (moved,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        assert moved["id"] == successor["id"]
+        start = date.fromisoformat(moved["anchor_date"])
+        assert moved["due_date"] == (start + relativedelta(months=3)).isoformat()
+
+    async def test_new_intervals_with_nothing_to_count_from_are_refused(self, client, auth_headers):
+        # An anchored reminder moved to hours on a vehicle with no hours reading.
+        vin = await _vehicle(client, auth_headers)
+        reminder = await _rule_from_report(client, auth_headers, vin)
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{reminder['id']}",
+            headers=auth_headers,
+            json={"title": "Oil Change", "recurrence": {"interval_hours": 100}},
+        )
+        assert r.status_code == 422, r.text
+        assert "no due target" in r.json()["detail"]
+        oil = await _oil(client, auth_headers, vin)
+        assert oil["due_date"] == SIX_MONTHS_LATER
+        assert oil["rule"]["interval_hours"] is None
+
     async def test_switching_the_repeat_back_on_counts_from_today(self, client, auth_headers):
         # Same intervals, but the repeat was off: turning it on is a fresh start.
         vin = await _vehicle(client, auth_headers)
