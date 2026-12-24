@@ -532,8 +532,8 @@ async def test_every_rule_and_reminder_column_comes_back(
     source = await new_vehicle()
     target = await new_vehicle()
     # Inactive, so neither reconcile touches it and every column reads back as written.
-    # The engine's source, so the pause reason travels too; its type isn't
-    # state_inspection, so the engine never looks at it.
+    # The engine's source on another type: a stray, so its pause reason stays
+    # behind (E8) and the engine never looks at it.
     rule = MaintenanceRule(
         vin=source,
         maintenance_type="generator_service",
@@ -598,6 +598,11 @@ async def test_every_rule_and_reminder_column_comes_back(
 
     expected = await _columns(db_session, source)
     assert len(expected[0][1]) == 2
+    reason = _RULE_COLUMNS.index("inspection_pause_reason")
+    assert expected[0][0][reason] == "no_schedule"
+    columns = list(expected[0][0])
+    columns[reason] = None
+    expected[0] = (tuple(columns), expected[0][1])
     # main: nothing imported.
     assert await _columns(db_session, target) == expected
 
@@ -919,9 +924,18 @@ async def test_a_lead_window_out_of_range_refuses_the_family(
     )
 
 
-@pytest.mark.parametrize(("source", "reason"), [("manual", None), ("inspection", "no_schedule")])
+@pytest.mark.parametrize(
+    ("source", "maintenance_type", "reason"),
+    [
+        ("manual", "engine_oil_filter", None),
+        # A stray: the engine's source on another type isn't its rule (E8).
+        ("inspection", "engine_oil_filter", None),
+        ("inspection", "state_inspection", "no_profile"),
+    ],
+)
 async def test_a_pause_reason_comes_back_only_on_the_engines_rule(
     source: str,
+    maintenance_type: str,
     reason: str | None,
     client: AsyncClient,
     auth_headers,
@@ -929,9 +943,15 @@ async def test_a_pause_reason_comes_back_only_on_the_engines_rule(
     new_vehicle,
 ):
     vin = await new_vehicle()
-    # _rule()'s own type, not state_inspection: the engine finds its rule by
-    # type, and the import's sync would write the reason of a state_inspection one.
-    rule = _rule(source=source, inspection_pause_reason="no_schedule")
+    # No country, so the import's sync pauses the engine's rule for no_profile
+    # again. It only rewrites a reason that's there: one dropped stays None.
+    rule = _rule(
+        source=source,
+        maintenance_type=maintenance_type,
+        is_active=False,
+        reminders=[],
+        inspection_pause_reason="no_profile",
+    )
     data = await import_json(client, auth_headers, vin, {**V9, "maintenance_rules": [rule]})
     assert data["errors"] == []
     assert await _rule_values(db_session, vin, MaintenanceRule.inspection_pause_reason) == (reason,)

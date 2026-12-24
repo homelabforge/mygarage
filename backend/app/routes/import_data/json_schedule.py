@@ -42,6 +42,7 @@ from app.schemas.maintenance import (
 )
 from app.schemas.reminder import ReminderCreate, ReminderType
 from app.services.maintenance_recurrence import pair_fits
+from app.services.maintenance_service import ENGINE_RULE_SOURCE, ENGINE_RULE_TYPE
 from app.services.reminder_service import validate_reminder_state
 from app.utils.maintenance_types import is_valid_code
 
@@ -211,8 +212,10 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         due_offset_days, due_offset_anchor_date = None, None
     source = required_word(row, "source", _RULE_SOURCES)
     # Only the engine's rule keeps a pause reason, any word of it: one from a
-    # newer version still says the engine paused the rule.
+    # newer version still says the engine paused the rule. A stray with the
+    # engine's source on another type isn't the engine's (E8).
     pause_reason = _json_text(row, "inspection_pause_reason", max_length=32)
+    engine = source == ENGINE_RULE_SOURCE and maintenance_type == ENGINE_RULE_TYPE
     rule = MaintenanceRule(
         vin=vin,
         maintenance_type=maintenance_type,
@@ -224,7 +227,7 @@ def _rule_from_json(vin: str, row: Mapping[str, Any]) -> MaintenanceRule:
         lead_days=lead_days,
         due_offset_days=due_offset_days,
         due_offset_anchor_date=due_offset_anchor_date,
-        inspection_pause_reason=pause_reason if source == "inspection" else None,
+        inspection_pause_reason=pause_reason if engine else None,
         source=source,
         # A soft link: the pack may not exist here, and the rule is the vehicle's own copy (N-8).
         source_pack_id=_json_text(row, "source_pack_id"),

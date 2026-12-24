@@ -37,7 +37,7 @@ from app.services.odometer_service import nearest_odometer
 from app.utils.hours_formatting import format_hours
 from app.utils.household_time import household_date, household_today
 from app.utils.logging_utils import sanitize_for_log
-from app.utils.maintenance_types import classify
+from app.utils.maintenance_types import STATE_INSPECTION, classify
 from app.utils.notification_cooldown import in_cooldown
 from app.utils.render_context import RenderContext, render_context_for_vehicle
 from app.utils.unit_formatting import format_quantity
@@ -1176,10 +1176,13 @@ def window_opens_on(reminder: Reminder) -> date | None:
     """The first day the work may be done: due date minus the rule's lead days.
 
     None for a re-test, like the list line (F-6): it stays due on the expiry
-    with no window of its own, so the rule's lead days aren't one.
+    with no window of its own, so the rule's lead days aren't one. Only an
+    inspection has a window: a retyped one keeps its lead days (V2).
     """
     rule = reminder.rule
     if rule is None or not rule.lead_days or reminder.due_date is None or reminder.retest:
+        return None
+    if rule.maintenance_type != STATE_INSPECTION:
         return None
     return reminder.due_date - timedelta(days=rule.lead_days)
 

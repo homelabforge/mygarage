@@ -248,6 +248,11 @@ class PackItemPlan(BaseModel):
     rule_action: Literal["create", "reuse", "reactivate", "skip"]
     rule_id: int | None = None
     skip_reason: str | None = None
+    #: Why it's skipped, for the dialog to say in the user's language: two rules
+    #: of the type, or what the automatic inspection reminder still needs.
+    skip_code: (
+        Literal["two_rules", "no_profile", "no_schedule", "no_first_registration_date"] | None
+    ) = None
     keep_reminder_id: int | None = None
     adopted: bool = False
     supersede_reminder_ids: list[int] = Field(default_factory=list)

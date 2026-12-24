@@ -50,7 +50,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Literal
+from typing import Literal, cast, get_args
 
 from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
@@ -76,7 +76,7 @@ from app.utils.logging_utils import sanitize_for_log
 logger = logging.getLogger(__name__)
 
 #: The maintenance type the engine schedules (`app.utils.maintenance_types`).
-INSPECTION_TYPE = "state_inspection"
+INSPECTION_TYPE = maintenance_service.ENGINE_RULE_TYPE
 #: `vehicle_maintenance_rules.source` / `vehicle_reminders.source` of what it writes.
 INSPECTION_SOURCE = maintenance_service.ENGINE_RULE_SOURCE
 #: The instance fallback for a vehicle whose owner has no preference.
@@ -88,6 +88,7 @@ _MAX_CYCLES = 400
 PauseReason = Literal[
     "archived", "disabled", "no_profile", "no_schedule", "no_first_registration_date"
 ]
+_PAUSE_REASONS = frozenset(get_args(PauseReason))
 SyncAction = Literal["scheduled", "paused", "skipped", "kept"]
 
 
@@ -862,7 +863,7 @@ async def regular_cycle(db: AsyncSession, vin: str, on: date) -> tuple[int, Insp
 async def engine_rule(db: AsyncSession, vin: str) -> MaintenanceRule | None:
     """The engine's own rule on the vehicle, if any."""
     rules = await maintenance_service.rules_of_type(db, vin, INSPECTION_TYPE)
-    return next((r for r in rules if r.source == INSPECTION_SOURCE), None)
+    return next((r for r in rules if maintenance_service.is_engine_rule(r)), None)
 
 
 async def pause_vehicle(db: AsyncSession, vin: str, *, reason: PauseReason) -> SyncResult:
@@ -1004,6 +1005,89 @@ def _kept_anchor_date(pending: Reminder | None, newest: Anchor) -> date:
     return held.date
 
 
+@dataclass(frozen=True)
+class EnginePlan:
+    """What the engine would do for a vehicle, with nothing written (PL).
+
+    `reason` says why it would stand down (a pause reason, `two_rules`,
+    `owner_rule` or `inactive`), else `plan` is the cycle it would apply.
+    """
+
+    reason: str | None = None
+    rule: MaintenanceRule | None = None
+    profile: CountryProfile | None = None
+    history: tuple[InspectionEvent, ...] = ()
+    plan: CyclePlan | None = None
+
+
+async def plan_for(
+    db: AsyncSession,
+    vehicle: Vehicle,
+    *,
+    today: date | None = None,
+    force_reactivate: bool = False,
+    extra: Sequence[RecordedTest] = (),
+) -> EnginePlan:
+    """The checks and the plan `sync_vehicle` makes, reading only.
+
+    `extra` adds tests to the history as if they were on record: a line item
+    a pack or a create is about to make inspection history, or a pass about
+    to be recorded today. One of the same line item replaces the stored copy.
+    A caller previews with this what the sync it runs later does.
+    """
+    if today is None:
+        today = household_today()
+    vin = vehicle.vin
+    if vehicle.archived_at is not None or vehicle.sold_date is not None:
+        return EnginePlan("archived")
+    if not await auto_schedule_enabled(db, vehicle):
+        return EnginePlan("disabled")
+    profile = await profile_for_vehicle(db, vehicle)
+    if profile is None or profile.inspection is None:
+        return EnginePlan("no_profile")
+    schedule = schedule_for(
+        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
+    )
+    if schedule is None:
+        return EnginePlan("no_schedule")
+    if vehicle.first_registration_date is None:
+        return EnginePlan("no_first_registration_date")
+
+    rules = await maintenance_service.rules_of_type(db, vin, INSPECTION_TYPE)
+    if len(rules) >= 2:
+        return EnginePlan("two_rules")
+    rule = rules[0] if rules else None
+    if rule is not None and rule.source != INSPECTION_SOURCE:
+        # The owner's own rule for the test (manual, a pack, a service): it
+        # is theirs, intervals and title included. No adoption (R1-F5).
+        return EnginePlan("owner_rule", rule)
+    if (
+        rule is not None
+        and not rule.is_active
+        and rule.inspection_pause_reason is None
+        and not force_reactivate
+    ):
+        # No reason means the owner stopped it, so a routine sync keeps its
+        # hands off. An engine pause gets here only once none of the checks
+        # above holds anymore, and ensure_rule switches it back on.
+        return EnginePlan("inactive", rule)
+
+    recorded = await inspection_history(db, vin, rule)
+    if extra:
+        added = {t.line_item_id for t in extra if t.line_item_id is not None}
+        recorded = [t for t in recorded if t.line_item_id not in added] + list(extra)
+    history = inspection_days(recorded)
+    plan = plan_cycle(
+        profile,
+        schedule,
+        vehicle.first_registration_date,
+        today,
+        history=history,
+        deadline=vehicle.inspection_due_date,
+    )
+    return EnginePlan(None, rule, profile, tuple(history), plan)
+
+
 async def sync_vehicle(
     db: AsyncSession,
     vehicle: Vehicle,
@@ -1014,60 +1098,31 @@ async def sync_vehicle(
     """Bring the vehicle's inspection rule and reminder in line with its profile.
 
     The caller holds `lock_vehicle_for_write` and commits. Idempotent: a
-    second call writes nothing.
+    second call writes nothing. The checks and the plan are `plan_for`'s.
     """
     if today is None:
         today = household_today()
     vin = vehicle.vin
 
-    if vehicle.archived_at is not None or vehicle.sold_date is not None:
-        return await pause_vehicle(db, vin, reason="archived")
-    if not await auto_schedule_enabled(db, vehicle):
-        return await pause_vehicle(db, vin, reason="disabled")
-    profile = await profile_for_vehicle(db, vehicle)
-    if profile is None or profile.inspection is None:
-        return await pause_vehicle(db, vin, reason="no_profile")
-    schedule = schedule_for(
-        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
-    )
-    if schedule is None:
-        return await pause_vehicle(db, vin, reason="no_schedule")
-    if vehicle.first_registration_date is None:
-        return await pause_vehicle(db, vin, reason="no_first_registration_date")
-
-    rules = await maintenance_service.rules_of_type(db, vin, INSPECTION_TYPE)
-    if len(rules) >= 2:
+    found = await plan_for(db, vehicle, today=today, force_reactivate=force_reactivate)
+    if found.reason in _PAUSE_REASONS:
+        return await pause_vehicle(db, vin, reason=cast(PauseReason, found.reason))
+    if found.reason == "two_rules":
         logger.warning(
             "Inspection schedule skipped for %s: two %s rules exist",
             sanitize_for_log(vin),
             INSPECTION_TYPE,
         )
         return SyncResult("skipped", reason="two_rules")
-    rule = rules[0] if rules else None
-    if rule is not None and rule.source != INSPECTION_SOURCE:
-        # The owner's own rule for the test (manual, a pack, a service): it
-        # is theirs, intervals and title included. No adoption (R1-F5).
-        return SyncResult("skipped", rule_id=rule.id, reason="owner_rule")
-    if (
-        rule is not None
-        and not rule.is_active
-        and rule.inspection_pause_reason is None
-        and not force_reactivate
-    ):
-        # No reason means the owner stopped it, so a routine sync keeps its
-        # hands off. An engine pause gets here only once none of the checks
-        # above holds anymore, and ensure_rule switches it back on.
-        return SyncResult("kept", rule_id=rule.id, reason="inactive")
-
-    history = inspection_days(await inspection_history(db, vin, rule))
-    plan = plan_cycle(
-        profile,
-        schedule,
-        vehicle.first_registration_date,
-        today,
-        history=history,
-        deadline=vehicle.inspection_due_date,
-    )
+    if found.reason == "owner_rule":
+        assert found.rule is not None  # owner_rule names it
+        return SyncResult("skipped", rule_id=found.rule.id, reason="owner_rule")
+    if found.reason == "inactive":
+        assert found.rule is not None  # inactive names it
+        return SyncResult("kept", rule_id=found.rule.id, reason="inactive")
+    plan, history, profile = found.plan, found.history, found.profile
+    assert plan is not None and profile is not None  # no reason: a plan
+    assert profile.inspection is not None  # plan_for checked it
 
     resolution = await maintenance_service.ensure_rule(
         db,
