@@ -16,20 +16,23 @@ Dutch diesel grid). Every test creates its own vehicle (the shared
 from __future__ import annotations
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from dateutil.relativedelta import relativedelta
 from httpx import AsyncClient
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, event, select, update
 
 from app.models.maintenance_rule import MaintenanceRule
 from app.models.reminder import Reminder
+from app.models.settings import Setting
 from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.schemas.country_profile import CountryProfile, InspectionSchedule
 from app.services import inspection_schedule_service, maintenance_service
 from app.services.inspection_schedule_service import (
+    INSPECTION_AUTO_SCHEDULE_SETTING,
     INSPECTION_SOURCE,
     INSPECTION_TYPE,
     RecordedTest,
@@ -37,6 +40,8 @@ from app.services.inspection_schedule_service import (
     sync_vehicle,
 )
 from app.services.maintenance_service import NO_DUE_TARGET
+from app.services.settings_service import SettingsService
+from app.tasks import scheduled
 from app.utils.household_time import household_today
 from tests.integration.routes._json_backup import export_json, import_json
 
@@ -176,6 +181,20 @@ async def _auto_schedule(db_session, user_id: int, enabled: bool) -> None:
     assert owner is not None
     owner.inspection_auto_schedule = enabled
     await db_session.commit()
+
+
+async def _setting(db_session, key: str, value: str | None) -> str | None:
+    """An instance setting written straight to the table, None dropping the row.
+    Returns what it held before, so the test can put it back."""
+    await db_session.rollback()
+    row = await SettingsService.get(db_session, key)
+    before = row.value if row is not None else None
+    if value is None:
+        await db_session.execute(delete(Setting).where(Setting.key == key))
+    else:
+        await SettingsService.set(db_session, key, value)
+    await db_session.commit()
+    return before
 
 
 async def _first_registration(client: AsyncClient, headers: dict, vin: str) -> date:
@@ -786,7 +805,7 @@ class TestPreferenceAndCountry:
         assert rule.is_active is False
 
     # F-6: the engine writes down why it paused its rule, and any sync that finds
-    # the reason gone wakes it. A type or fuel edit passes no force_reactivate,
+    # the cause gone wakes it. A type or fuel edit passes no force_reactivate,
     # so an owner's stop (no reason) stays stopped through all of it. The Dutch
     # profile has no motorcycle schedule, and no schedule for fuel "other".
     # Each stop test runs an engine-paused control car through the same edits,
@@ -825,7 +844,12 @@ class TestPreferenceAndCountry:
 
         real = inspection_schedule_service.schedule_for
 
-        def with_motorcycles(profile, vehicle_type, fuel_type=None, fuel_type_secondary=None):
+        def with_motorcycles(
+            profile: CountryProfile,
+            vehicle_type: str | None,
+            fuel_type: str | None = None,
+            fuel_type_secondary: str | None = None,
+        ) -> InspectionSchedule | None:
             # The release: Dutch motorcycles get the car's APK.
             if vehicle_type == "Motorcycle":
                 vehicle_type = "Car"
@@ -948,6 +972,58 @@ class TestPreferenceAndCountry:
         assert (outcome.action, outcome.reason) == ("skipped", "no_schedule")
         await db_session.rollback()
 
+    async def test_a_sync_clears_a_reason_left_on_an_active_rule(
+        self, client, auth_headers, db_session
+    ):
+        """Every sync that schedules clears it, not only a wake. An import can
+        leave one on an active rule when its own sync can't schedule."""
+        first = _first_cycle_registration()
+        vin, before = await _young_nl_car(client, auth_headers, first)
+        rule_id = before["rule"]["id"]
+        rule = await _rule_row(db_session, rule_id)
+        rule.inspection_pause_reason = "no_schedule"
+        await db_session.commit()
+
+        await _reconcile(client, auth_headers, vin)
+        assert await _pause_reason(db_session, rule_id) is None
+        assert (await _rule_row(db_session, rule_id)).is_active is True
+        (after,) = await _pending(client, auth_headers, vin)
+        assert (after["id"], after["due_date"]) == (
+            before["id"],
+            (first + relativedelta(years=4)).isoformat(),
+        )
+
+    async def test_stopping_the_repeat_on_a_paused_rule_is_the_owners_stop(
+        self, client, auth_headers, db_session
+    ):
+        """API only, since the form sends no repeat only on an active rule. A
+        "don't repeat" on the engine-paused rule's dismissed reminder makes the
+        stop the owner's, so setting the type back doesn't wake it."""
+        first = _first_cycle_registration()
+        vin, reminder = await _young_nl_car(client, auth_headers, first)
+        rule_id = reminder["rule"]["id"]
+        control, _control_pending = await _young_nl_car(client, auth_headers, first)
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, vehicle_type="Motorcycle")
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{reminder['id']}",
+            {"recurrence": None},
+        )
+        assert body["status"] == "dismissed"
+        assert await _pause_reason(db_session, rule_id) is None
+
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, vehicle_type="Car")
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        (woken,) = await _pending(client, auth_headers, control)
+        assert woken["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert woken["rule"]["is_active"] is True
+
 
 class TestArchiveAndRules:
     async def test_archiving_pauses_and_unarchiving_resumes(self, client, auth_headers, db_session):
@@ -966,6 +1042,44 @@ class TestArchiveAndRules:
         r = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
         assert r.status_code == 200, r.text
         assert len(await _pending(client, auth_headers, vin)) == 1
+
+    async def test_auto_archiving_pauses_and_unarchiving_resumes(
+        self, client, auth_headers, db_session, test_sessionmaker, monkeypatch
+    ):
+        """The daily auto-archive pauses the engine like the archive routes do.
+        The daily sync skips archived vehicles, so nothing else would."""
+        first = _first_cycle_registration()
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        (before,) = await _pending(client, auth_headers, vin)
+        rule_id = before["rule"]["id"]
+        # Quiet since 2001, against a cutoff of 2002 that no other vehicle in
+        # the shared database is that quiet for.
+        quiet = datetime(2001, 1, 1)
+        await db_session.execute(
+            update(Vehicle).where(Vehicle.vin == vin).values(created_at=quiet, updated_at=quiet)
+        )
+        await db_session.commit()
+        days = (_today() - date(2002, 1, 1)).days
+        monkeypatch.setattr(scheduled, "AsyncSessionLocal", test_sessionmaker)
+        previous = await _setting(db_session, "auto_archive_inactive_days", str(days))
+        try:
+            await scheduled.auto_archive_inactive_vehicles()
+        finally:
+            await _setting(db_session, "auto_archive_inactive_days", previous)
+
+        archived_at = await db_session.scalar(select(Vehicle.archived_at).where(Vehicle.vin == vin))
+        assert archived_at is not None
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        assert await _pause_reason(db_session, rule_id) == "archived"
+
+        r = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        (back,) = await _pending(client, auth_headers, vin)
+        assert back["rule"]["id"] == rule_id
+        assert back["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert (await _rule_row(db_session, rule_id)).is_active is True
+        assert await _pause_reason(db_session, rule_id) is None
 
     async def test_an_existing_manual_rule_of_the_type_makes_the_engine_skip(
         self, client, auth_headers, db_session
@@ -2134,6 +2248,53 @@ class TestDailySync:
         await db_session.commit()
         outcome = await sync_vehicle(db_session, vehicle)
         assert outcome.action == "skipped" and outcome.reason == "no_schedule"
+
+    async def test_the_instance_setting_pauses_and_wakes_ownerless_vehicles(
+        self, client, auth_headers, db_session
+    ):
+        """No owner (auth_mode=none), so the instance setting decides, and no hook
+        sees it change. The daily job pauses with `disabled` and wakes that pause
+        once it's back on. A dismissed one stays off."""
+        first = _first_cycle_registration()
+        woken_vin, dismissed_vin = _vin(), _vin()
+        for vin in (woken_vin, dismissed_vin):
+            db_session.add(
+                Vehicle(
+                    vin=vin,
+                    user_id=None,
+                    nickname=f"ownerless-{vin[-4:]}",
+                    vehicle_type="Car",
+                    registration_country="FR",
+                    first_registration_date=first,
+                )
+            )
+        await db_session.commit()
+        await sync_all(db_session)
+        (mine,) = await _pending(client, auth_headers, woken_vin)
+        rule_id = mine["rule"]["id"]
+        (theirs,) = await _pending(client, auth_headers, dismissed_vin)
+        dismissed_rule_id = theirs["rule"]["id"]
+        await _dismiss(client, auth_headers, dismissed_vin, theirs["id"])
+
+        previous = await _setting(db_session, INSPECTION_AUTO_SCHEDULE_SETTING, "false")
+        try:
+            await sync_all(db_session)
+            assert await _pending(client, auth_headers, woken_vin) == []
+            assert (await _rule_row(db_session, rule_id)).is_active is False
+            assert await _pause_reason(db_session, rule_id) == "disabled"
+            assert await _pause_reason(db_session, dismissed_rule_id) is None
+
+            await _setting(db_session, INSPECTION_AUTO_SCHEDULE_SETTING, "true")
+            await sync_all(db_session)
+        finally:
+            await _setting(db_session, INSPECTION_AUTO_SCHEDULE_SETTING, previous)
+        (back,) = await _pending(client, auth_headers, woken_vin)
+        assert back["rule"]["id"] == rule_id
+        assert back["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert (await _rule_row(db_session, rule_id)).is_active is True
+        assert await _pause_reason(db_session, rule_id) is None
+        assert await _pending(client, auth_headers, dismissed_vin) == []
+        assert (await _rule_row(db_session, dismissed_rule_id)).is_active is False
 
 
 class TestWindowNotification:

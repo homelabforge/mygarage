@@ -29,7 +29,7 @@ rules with ``source='inspection'``: when the owner has a rule of the type
 (``owner_rule``) and never adopts it, and a person who edits the engine's own
 rule takes it over (`maintenance_service._take_over`).
 
-Any sync that finds the reason gone wakes the engine's own pause: a type
+Any sync that finds the cause gone wakes the engine's own pause: a type
 corrected back, a fuel with a schedule, a release that adds one (F-6). An
 inactive rule with no reason is the owner's stop (dismissing the reminder
 stops the repeat, and so does switching the rule off), and a routine sync
@@ -800,7 +800,7 @@ async def pause_vehicle(db: AsyncSession, vin: str, *, reason: PauseReason) -> S
     """Deactivate the engine's rule, say why, and dismiss its pending reminder.
 
     Switching an active rule off stores `reason` on it, and the sync that finds
-    the reason gone wakes it. On a rule that's off already, an engine pause
+    the cause gone wakes it. On a rule that's off already, an engine pause
     takes the new reason, and a rule with none stays without: that's the
     owner's stop, and waking it would undo a dismissal. A rule a person made
     (any other `source`) is left alone: the engine only takes back what it

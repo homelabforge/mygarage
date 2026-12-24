@@ -784,7 +784,7 @@ async def auto_archive_inactive_vehicles() -> None:
                         if latest is not None:
                             last_activity.setdefault(vin, []).append(latest)
 
-            archived = 0
+            archived: list[str] = []
             for vehicle in vehicles:
                 latest_dates: list[date_cls] = list(last_activity.get(vehicle.vin, []))
 
@@ -802,11 +802,18 @@ async def auto_archive_inactive_vehicles() -> None:
                 vehicle.archive_reason = "Other"
                 vehicle.archive_notes = f"Auto-archived after {days} days of inactivity"
                 vehicle.archived_visible = False
-                archived += 1
+                archived.append(vehicle.vin)
 
             if archived:
                 await db.commit()
-                logger.info("Auto-archived %d inactive vehicle(s)", archived)
+                logger.info("Auto-archived %d inactive vehicle(s)", len(archived))
+                # #211: pause the inspection engine like the archive routes do. The
+                # daily sync skips archived vehicles, so nothing else would. Each
+                # pause locks and commits on its own and logs its own failure.
+                from app.services.inspection_schedule_service import pause_vehicle_locked
+
+                for vin in archived:
+                    await pause_vehicle_locked(db, vin)
     except Exception as e:
         logger.error("Auto-archive inactive vehicles failed: %s", str(e))
 

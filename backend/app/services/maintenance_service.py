@@ -1317,9 +1317,13 @@ async def update_reminder_recurrence(
                 await _take_over(db, rule, "manual", keep_due=kept)
         return
     if data.recurrence is None:
-        if rule is not None and rule.is_active:
-            rule.is_active = False
-            rule.inspection_pause_reason = None
+        if rule is not None:
+            if rule.is_active:
+                rule.is_active = False
+            # "Don't repeat" is the owner's stop, on a rule the engine paused too,
+            # so no sync wakes it once the engine's cause is gone.
+            if rule.inspection_pause_reason is not None:
+                rule.inspection_pause_reason = None
         return
     # Only starting the repeat or new intervals move an unanchored reminder's
     # target: the form re-sends unchanged intervals on every save, and an adopted
