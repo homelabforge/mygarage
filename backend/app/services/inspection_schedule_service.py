@@ -144,9 +144,9 @@ def schedule_for(
 
     A schedule names its vehicle types; one that also names fuel types applies
     only to a vehicle running on one of them, primary or secondary. When two
-    apply (a Dutch petrol car converted to LPG matches both grids) the
-    stricter one wins, the one whose first inspection comes earliest, which
-    is what the stricter fuel's rule says about such a vehicle.
+    apply (a Dutch petrol car on LPG or CNG matches both grids) the one with
+    the earliest first test wins, the way the stricter fuel's rule reads it.
+    A tie goes to the schedule listed first.
     """
     if profile.inspection is None or not vehicle_type:
         return None

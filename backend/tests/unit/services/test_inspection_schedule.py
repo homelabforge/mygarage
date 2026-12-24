@@ -86,6 +86,27 @@ class TestScheduleFor:
         # (first inspection earliest) wins, whatever the file order.
         assert lpg_secondary is not None and lpg_secondary.steps[0].first_after_years == 3
 
+    def test_netherlands_fuel_picks_the_grid(self):
+        profile = _profile("NL")
+        # AutoRef's hybrid and range extender, and a plain EV, stay on petrol (D7).
+        for petrol in (
+            schedule_for(profile, "Car", "hybrid", "electric"),
+            schedule_for(profile, "Car", "electric", "gasoline"),
+            schedule_for(profile, "Electric", "electric"),
+        ):
+            assert petrol is not None
+            assert petrol.steps[0].first_after_years == 4
+            assert petrol.steps[1].every_years == 2
+        # Hydrogen and a petrol + CNG car take the gas grid, RDW's "gas of
+        # anders (evt. in combinatie met elektriciteit)" row.
+        for gas in (
+            schedule_for(profile, "Car", "hydrogen"),
+            schedule_for(profile, "Car", "hydrogen", "electric"),
+            schedule_for(profile, "Car", "gasoline", "cng"),
+        ):
+            assert gas is not None
+            assert gas.steps[0].first_after_years == 3
+
     def test_a_profile_without_inspection_rules_gets_none(self):
         profile = _profile("FR").model_copy(update={"inspection": None})
         assert schedule_for(profile, "Car") is None
@@ -187,6 +208,41 @@ class TestTheoreticalDueDates:
                 date(2022, 6, 1),
                 TODAY,
                 [date(2025, 6, 1), date(2026, 6, 1), date(2027, 6, 1)],
+            ),
+            # L11, L12, D7: CNG and hydrogen take the gas grid, electric
+            # stays on petrol, the way RDW registers them.
+            (
+                "NL",
+                "cng",
+                date(2020, 5, 1),
+                TODAY,
+                [
+                    date(2023, 5, 1),
+                    date(2024, 5, 1),
+                    date(2025, 5, 1),
+                    date(2026, 5, 1),
+                    date(2027, 5, 1),
+                ],
+            ),
+            (
+                "NL",
+                "hydrogen",
+                date(2020, 5, 1),
+                TODAY,
+                [
+                    date(2023, 5, 1),
+                    date(2024, 5, 1),
+                    date(2025, 5, 1),
+                    date(2026, 5, 1),
+                    date(2027, 5, 1),
+                ],
+            ),
+            (
+                "NL",
+                "electric",
+                date(2018, 5, 1),
+                TODAY,
+                [date(2022, 5, 1), date(2024, 5, 1), date(2026, 5, 1), date(2027, 5, 1)],
             ),
             (
                 "ES",

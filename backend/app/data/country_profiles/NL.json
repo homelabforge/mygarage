@@ -15,20 +15,20 @@
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
-        "fuel_types": ["gasoline", "electric", "hybrid", "plugin_hybrid", "e85", "cng", "hydrogen"],
+        "fuel_types": ["gasoline", "electric", "hybrid", "plugin_hybrid", "e85"],
         "steps": [
           { "first_after_years": 4 },
           { "every_years": 2, "until_age_years": 7 },
           { "every_years": 1, "until_age_years": 30 },
           { "every_years": 2 }
         ],
-        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg, taxi's en bussen volgen een eigen schema dat de app niet berekent."
+        "note": "Benzine, elektrisch en hybride: eerste APK vier jaar na de eerste toelating, dan twee keer om de twee jaar, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg: eerste APK na een jaar, daarna jaarlijks; de app berekent dat nog niet."
       },
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],
-        "fuel_types": ["diesel", "propane_lpg"],
+        "fuel_types": ["diesel", "propane_lpg", "cng", "hydrogen"],
         "steps": [{ "first_after_years": 3 }, { "every_years": 1, "until_age_years": 30 }, { "every_years": 2 }],
-        "note": "Diesel en LPG: eerste APK drie jaar na de eerste toelating, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg, taxi's en bussen volgen een eigen schema dat de app niet berekent."
+        "note": "Diesel, LPG, aardgas (CNG) en waterstof: eerste APK drie jaar na de eerste toelating, daarna jaarlijks. Vanaf 30 jaar om de twee jaar, vanaf 50 jaar geen APK. Voertuigen zwaarder dan 3.500 kg: eerste APK na een jaar, daarna jaarlijks; de app berekent dat nog niet."
       }
     ]
   },
@@ -103,6 +103,11 @@
       "title": "Besluit voertuigen, art. 15-16 (geldigheidsduur keuringsbewijs)",
       "url": "https://wetten.overheid.nl/BWBR0025554",
       "retrieved": "2026-12-19"
+    },
+    {
+      "title": "RDW: Wanneer en hoe vaak APK keuren",
+      "url": "https://www.rdw.nl/apk/wanneer-en-hoe-vaak-apk-keuren",
+      "retrieved": "2026-12-20"
     },
     {
       "title": "RDW: Over de APK",

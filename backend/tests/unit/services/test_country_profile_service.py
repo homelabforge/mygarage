@@ -146,6 +146,9 @@ def test_nl_schedules_are_fuel_dependent():
     assert petrol.steps[1].until_age_years == 7
     assert [s.until_age_years for s in petrol.steps[1:]] == [7, 30, None]
     assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
+    # L11, D7: CNG and hydrogen sit on the gas grid with diesel.
+    assert {"cng", "hydrogen"} <= set(diesel.fuel_types)
+    assert "cng" not in petrol.fuel_types
     # L1 15(2): a first APK in the two months before the duty starts runs from it.
     assert nl.inspection.first_test_carries_over is True
 
