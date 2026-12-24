@@ -470,7 +470,11 @@ class TestSeeds:
         assert known_expiry(nl, petrol, date(2018, 5, 1), date(2022, 3, 15), None) == date(
             2022, 5, 1
         )
-        assert known_expiry(nl, petrol, date(2018, 5, 1), date(2022, 5, 1), None) is None
+        # On G1 it runs from that day (15(1)), the same date: known too.
+        assert known_expiry(nl, petrol, date(2018, 5, 1), date(2022, 5, 1), None) == date(
+            2022, 5, 1
+        )
+        assert known_expiry(nl, petrol, date(2018, 5, 1), date(2022, 5, 2), None) is None
         # D8a: Spain's first ITV has no earlier one to carry over to.
         es = _inspection("ES")
         _profile_, es_car = _schedule("ES")
@@ -956,6 +960,28 @@ class TestTheFold:
             lead=62,
         )
 
+    def test_netherlands_a_first_apk_on_its_date_is_a_known_start(self):
+        # L1 15(1): on G1 it runs from that day, the same date a carry-over to
+        # G1 gives, so the chain is known from it. 2024-04-01 carries over to
+        # 2026-05-01, and 2026-03-15 sits in that window.
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2022, 5, 1)),
+            _p(date(2024, 4, 1)),
+            _p(date(2026, 3, 15)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 3, 15),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=47,
+            retest=False,
+            lead=61,
+        )
+
     def test_netherlands_the_first_apk_carry_over_holds_through_the_chain(self):
         # 2022-03-15 carried over to 2024-05-01, and 2024-03-20 sits in that
         # window. Without the first carry-over it'd read as late: 2026-03-20.
@@ -1283,8 +1309,19 @@ class TestTheFold:
             retest=False,
             lead=62,
         )
-        # The 2022 APK logged too: still nothing known, still from the test.
-        logged = _history_plan(
+        # A late first APK logged too: still nothing known, still from the test.
+        # Read as known, 2026-02-15 would sit in 2026-04-01's window.
+        late = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2022, 6, 15)),
+            _p(date(2024, 4, 1)),
+            _p(date(2026, 2, 15)),
+            fuel="gasoline",
+        )
+        # The first APK on its date makes it known instead: 2024-04-01 carries
+        # over to 2026-05-01, and 2026-02-15 is before that window.
+        on_time = _history_plan(
             "NL",
             NL_CAR,
             _p(date(2022, 5, 1)),
@@ -1292,15 +1329,16 @@ class TestTheFold:
             _p(date(2026, 2, 15)),
             fuel="gasoline",
         )
-        _assert_plan(
-            logged,
-            anchor=date(2026, 2, 15),
-            due=date(2027, 2, 15),
-            months=12,
-            offset=0,
-            retest=False,
-            lead=62,
-        )
+        for logged in (late, on_time):
+            _assert_plan(
+                logged,
+                anchor=date(2026, 2, 15),
+                due=date(2027, 2, 15),
+                months=12,
+                offset=0,
+                retest=False,
+                lead=62,
+            )
 
     def test_spain_an_early_first_itv_counts_from_itself(self):
         # D8a. Carried over like the Dutch first APK (D8b) it'd be 2022-06-01.

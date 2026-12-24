@@ -467,7 +467,8 @@ def known_expiry(
        no full-term certificate (D8a), so it's no expiry either. It still
        holds the baseline (`plan_cycle`).
     2. The first grid date, when the first test carries over to it (NL, L1
-       15(2)) and the test came before it.
+       15(2)) and the test came on or before it. On it, the test runs from
+       that day (15(1)): the same date, and just as exact.
     3. Otherwise nothing. The registration grid isn't a known expiry: a car
        whose real dates drifted off it would inherit the drift late (F-2).
     """
@@ -486,7 +487,7 @@ def known_expiry(
         cycle_end, _cycle = _count_from(schedule, first_registration, deadline)
         if deadline < earliest and on < cycle_end:
             return deadline
-    if rules.first_test_carries_over and on < first_date:
+    if rules.first_test_carries_over and on <= first_date:
         return first_date
     return None
 
