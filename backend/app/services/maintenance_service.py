@@ -1874,6 +1874,9 @@ async def update_reminder_recurrence(
             intervals=data.recurrence,
             source="manual",
             notes=reminder.notes,
+            # An off engine's cycle is read at the event this row counts from,
+            # like a pack's adopted keeper. A done row is history (F-1).
+            start=reminder.anchor_date if reminder.status == ACTIVE_STATUS else None,
         )
         rule = resolution.rule
         other = await _pending_reminder(db, rule.id)

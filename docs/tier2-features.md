@@ -35,7 +35,8 @@ Switching it back on yourself (the reminder, the rule, a new reminder, a
 pack, a service's follow-up or a merge, with its own interval) lets the
 engine schedule it first. With the preference off or the vehicle archived
 it becomes yours on the country's regular cycle, counted from a date or
-service you give with it, or else from the newest inspection on record.
+service you give with it, from where a one-off reminder made to repeat
+already counts, or else from the newest inspection on record.
 Without a first registration date, a country with a profile or a schedule
 for the vehicle's type there's no cycle to count,
 so it is refused with what to add, preference off or not (a pack skips it

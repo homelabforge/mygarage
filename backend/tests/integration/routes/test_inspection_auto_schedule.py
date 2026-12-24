@@ -5497,6 +5497,79 @@ class TestOwnership:
         ]
         assert now["due_date"] == mine
 
+    @pytest.mark.parametrize("state", ["pending", "done"])
+    async def test_an_off_engine_put_making_a_loose_reminder_repeat_reads_its_own_age(
+        self, client, auth_headers, db_session, test_user, state
+    ):
+        # Round 4 F-1: a one-off inspection reminder off the APK at six, made
+        # repeating with the engine off. It counts from its own anchor, so the
+        # cycle is the one at six (two years), not at the newer APK at seven.
+        # A done one is history: the rule's new reminder counts from the newest.
+        first = _today() - relativedelta(years=7, months=3)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        at_six = first + relativedelta(years=6, months=1)
+        r = await client.post(
+            f"/api/vehicles/{vin}/service-visits",
+            headers=auth_headers,
+            json={
+                "date": at_six.isoformat(),
+                "line_items": [
+                    {
+                        "description": "APK",
+                        "category": "Inspection",
+                        "maintenance_type": INSPECTION_TYPE,
+                        "is_inspection": True,
+                        "inspection_result": "passed",
+                        "reminder": {
+                            "title": "APK at the garage",
+                            "reminder_type": "date",
+                            "due_date": (_today() + timedelta(days=30)).isoformat(),
+                        },
+                    }
+                ],
+            },
+        )
+        assert r.status_code == 201, r.text
+        await _inspection_visit(
+            client, auth_headers, vin, on=first + relativedelta(years=7, months=1)
+        )
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        stored = pending["rule"]["interval_months"]
+        assert stored == 12
+        (loose,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["rule_id"] is None and x["maintenance_type"] == INSPECTION_TYPE
+        ]
+        assert (loose["anchor_kind"], loose["anchor_date"]) == ("service", at_six.isoformat())
+        if state == "done":
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/{loose['id']}/done", headers=auth_headers
+            )
+            assert r.status_code == 200, r.text
+            (pending,) = await _pending(client, auth_headers, vin)
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        await _auto_schedule(db_session, test_user["id"], False)
+        try:
+            r = await client.put(
+                f"/api/vehicles/{vin}/reminders/{loose['id']}",
+                headers=auth_headers,
+                json=_form(loose["title"], stored),
+            )
+            assert r.status_code == 200, r.text
+        finally:
+            await _auto_schedule(db_session, test_user["id"], True)
+        rule = await _rule_row(db_session, rule_id)
+        if state == "done":
+            assert r.json()["status"] == "done"
+            assert (rule.source, rule.is_active, rule.interval_months) == ("manual", True, 12)
+            return
+        assert r.json()["due_date"] == (at_six + relativedelta(months=24)).isoformat()
+        assert (rule.source, rule.is_active, rule.interval_months) == ("manual", True, 24)
+
     async def test_an_off_engine_pack_on_an_anchorless_reminder_reads_its_due_dates_age(
         self, client, auth_headers, db_session, test_user
     ):
