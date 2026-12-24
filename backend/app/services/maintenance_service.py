@@ -75,6 +75,9 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_STATUS = "pending"
 
+#: The 422 for a recurrence whose intervals have no reading to count from.
+NO_DUE_TARGET = "The recurrence produces no due target from the available readings"
+
 
 # ============================================================================
 #  Rules
@@ -997,7 +1000,7 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
     if reminder is None:
         raise HTTPException(
             status_code=422,
-            detail="The recurrence produces no due target from the available readings",
+            detail=NO_DUE_TARGET,
         )
     reminder.title = data.title
     if data.notes is not None:
@@ -1139,7 +1142,12 @@ async def update_reminder_recurrence(
         # reminder instead, the way a rule edit does (`update_rule`).
         await db.flush()
         if retarget:
-            await reconcile_rule(db, rule)
+            pending = await reconcile_rule(db, rule)
+            # reconcile keeps a successor it can't recompute, so check the rule
+            # can count from where that successor starts.
+            start = anchor_of(pending) if pending is not None else None
+            if pending is None or (start is not None and next_thresholds(rule, start) is None):
+                raise HTTPException(status_code=422, detail=NO_DUE_TARGET)
         return
     current = anchor_of(reminder)
     if current is None and retarget:
@@ -1154,7 +1162,7 @@ async def update_reminder_recurrence(
         if retarget and next_thresholds(rule, resolved) is None:
             raise HTTPException(
                 status_code=422,
-                detail="The recurrence produces no due target from the available readings",
+                detail=NO_DUE_TARGET,
             )
     await db.flush()
 
