@@ -288,6 +288,21 @@ def _failed_on() -> date:
     return _today() - relativedelta(days=10)
 
 
+async def _young_nl_car(client: AsyncClient, headers: dict, first: date) -> tuple[str, dict]:
+    """A Dutch petrol car first registered on `first`, nothing logged: the VIN
+    and its pending APK."""
+    vin = await _vehicle(
+        client, headers, country="NL", first_registration=first, fuel_type="gasoline"
+    )
+    (pending,) = await _pending(client, headers, vin)
+    return vin, pending
+
+
+async def _edit_vehicle(client: AsyncClient, headers: dict, vin: str, **fields) -> None:
+    """A vehicle PUT of `fields`, which runs the vehicle's inspection hook."""
+    await _put(client, headers, f"/api/vehicles/{vin}", fields)
+
+
 async def _nl_car(client: AsyncClient, headers: dict) -> str:
     """The Dutch car of `_nl_grid` with its six-year APK passed and logged."""
     first, grid6, _grid8 = _nl_grid()
@@ -769,6 +784,169 @@ class TestPreferenceAndCountry:
         assert await _pending(client, auth_headers, vin) == []
         (rule,) = await _rules(db_session, vin)
         assert rule.is_active is False
+
+    # F-6: the engine writes down why it paused its rule, and any sync that finds
+    # the reason gone wakes it. A type or fuel edit passes no force_reactivate,
+    # so an owner's stop (no reason) stays stopped through all of it. The Dutch
+    # profile has no motorcycle schedule, and no schedule for fuel "other".
+    # Each stop test runs an engine-paused control car through the same edits,
+    # and that one has to wake, or the test proves nothing.
+
+    async def test_a_type_with_no_schedule_pauses_and_the_correction_resumes(
+        self, client, auth_headers, db_session
+    ):
+        first = _first_cycle_registration()
+        vin, before = await _young_nl_car(client, auth_headers, first)
+        rule_id = before["rule"]["id"]
+        # Petrol: the first APK at four, counted from the registration.
+        assert before["due_date"] == (first + relativedelta(years=4)).isoformat()
+
+        await _edit_vehicle(client, auth_headers, vin, vehicle_type="Motorcycle")
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        await _edit_vehicle(client, auth_headers, vin, vehicle_type="Car")
+        (after,) = await _pending(client, auth_headers, vin)
+        assert after["rule"]["id"] == rule_id
+        assert after["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert after["rule"]["interval_months"] == 48
+        assert (await _rule_row(db_session, rule_id)).is_active is True
+        assert await _pause_reason(db_session, rule_id) is None
+
+    async def test_a_release_that_adds_a_schedule_wakes_the_pause(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        first = _first_cycle_registration()
+        vin, before = await _young_nl_car(client, auth_headers, first)
+        rule_id = before["rule"]["id"]
+        await _edit_vehicle(client, auth_headers, vin, vehicle_type="Motorcycle")
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        real = inspection_schedule_service.schedule_for
+
+        def with_motorcycles(profile, vehicle_type, fuel_type=None, fuel_type_secondary=None):
+            # The release: Dutch motorcycles get the car's APK.
+            if vehicle_type == "Motorcycle":
+                vehicle_type = "Car"
+            return real(profile, vehicle_type, fuel_type, fuel_type_secondary)
+
+        monkeypatch.setattr(inspection_schedule_service, "schedule_for", with_motorcycles)
+        await sync_all(db_session)
+        (woken,) = await _pending(client, auth_headers, vin)
+        assert woken["rule"]["id"] == rule_id
+        assert woken["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert (await _rule_row(db_session, rule_id)).is_active is True
+        assert await _pause_reason(db_session, rule_id) is None
+
+    async def test_a_dismissal_survives_car_to_motorcycle_to_car(
+        self, client, auth_headers, db_session
+    ):
+        first = _first_cycle_registration()
+        vin, reminder = await _young_nl_car(client, auth_headers, first)
+        rule_id = reminder["rule"]["id"]
+        await _dismiss(client, auth_headers, vin, reminder["id"])
+        control, _control_pending = await _young_nl_car(client, auth_headers, first)
+
+        for vehicle_type in ("Motorcycle", "Car"):
+            await _edit_vehicle(client, auth_headers, vin, vehicle_type=vehicle_type)
+            await _edit_vehicle(client, auth_headers, control, vehicle_type=vehicle_type)
+
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        # The engine never claimed the owner's stop, not even while it had no schedule.
+        assert await _pause_reason(db_session, rule_id) is None
+        (woken,) = await _pending(client, auth_headers, control)
+        assert woken["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert woken["rule"]["is_active"] is True
+
+    async def test_an_owner_switching_a_paused_rule_off_keeps_it_off(
+        self, client, auth_headers, db_session
+    ):
+        first = _first_cycle_registration()
+        vin, reminder = await _young_nl_car(client, auth_headers, first)
+        rule_id = reminder["rule"]["id"]
+        control, _control_pending = await _young_nl_car(client, auth_headers, first)
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, vehicle_type="Motorcycle")
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        # The owner's own switch-off: it's their stop now, not the engine's pause.
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/maintenance-rules/{rule_id}",
+            {"is_active": False},
+        )
+        assert body["is_active"] is False
+        assert await _pause_reason(db_session, rule_id) is None
+
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, vehicle_type="Car")
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        (woken,) = await _pending(client, auth_headers, control)
+        assert woken["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert woken["rule"]["is_active"] is True
+
+    async def test_a_fuel_change_keeps_a_dismissed_reminder_dismissed(
+        self, client, auth_headers, db_session
+    ):
+        first = _first_cycle_registration()
+        vin, reminder = await _young_nl_car(client, auth_headers, first)
+        rule_id = reminder["rule"]["id"]
+        await _dismiss(client, auth_headers, vin, reminder["id"])
+        await _edit_vehicle(client, auth_headers, vin, fuel_type="diesel")
+        assert await _pending(client, auth_headers, vin) == []
+
+        # The control car's fuel has no schedule, so the engine pauses it. Both
+        # cars then go back to diesel: only the engine's pause wakes.
+        control, _control_pending = await _young_nl_car(client, auth_headers, first)
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, fuel_type="other")
+        assert await _pending(client, auth_headers, control) == []
+        (control_rule,) = await _rules(db_session, control)
+        assert await _pause_reason(db_session, control_rule.id) == "no_schedule"
+        for car in (vin, control):
+            await _edit_vehicle(client, auth_headers, car, fuel_type="diesel")
+
+        assert await _pending(client, auth_headers, vin) == []
+        assert (await _rule_row(db_session, rule_id)).is_active is False
+        assert await _pause_reason(db_session, rule_id) is None
+        # Diesel: the first APK was due at three, so yearly from there.
+        (woken,) = await _pending(client, auth_headers, control)
+        assert woken["anchor_date"] == (first + relativedelta(years=3)).isoformat()
+        assert woken["due_date"] == (first + relativedelta(years=4)).isoformat()
+        assert woken["rule"]["interval_months"] == 12
+        assert woken["rule"]["is_active"] is True
+
+    async def test_an_engine_pause_takes_the_latest_reason(self, client, auth_headers, db_session):
+        first = _first_cycle_registration()
+        vin, reminder = await _young_nl_car(client, auth_headers, first)
+        rule_id = reminder["rule"]["id"]
+        await _edit_vehicle(client, auth_headers, vin, vehicle_type="Motorcycle")
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/archive",
+            headers=auth_headers,
+            json={"reason": "Other", "visible": True},
+        )
+        assert r.status_code == 200, r.text
+        assert await _pause_reason(db_session, rule_id) == "archived"
+        # Unarchived, it's still a motorcycle the profile has no schedule for.
+        r = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert await _pending(client, auth_headers, vin) == []
+        assert await _pause_reason(db_session, rule_id) == "no_schedule"
+
+        # Same reason again, as every daily sync finds it: nothing to write.
+        db_session.expire_all()
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        outcome = await sync_vehicle(db_session, vehicle)
+        assert (outcome.action, outcome.reason) == ("skipped", "no_schedule")
+        await db_session.rollback()
 
 
 class TestArchiveAndRules:

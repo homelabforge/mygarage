@@ -21,16 +21,22 @@ Two parts:
 
 When the engine has nothing to say (no country, a country without a profile
 or without a schedule for this vehicle type, no first registration date, the
-owner's preference off, the vehicle archived or sold) it pauses its own rule
-and dismisses the reminder it produced; a rule a person made is never
-touched. The engine only manages rules with ``source='inspection'``: when the
-owner has a rule of the type (made by hand, by a pack or from a service), the
-engine stands down (``owner_rule``) and never adopts it, and a person who
-edits the engine's own rule takes it over (`maintenance_service._take_over`).
-An inactive rule stays inactive on a routine sync (the owner
-dismissed the reminder, which stops the repeat); only the events that could
-turn the engine back on (a country, a date, the preference) pass
-``force_reactivate``.
+owner's preference off, the vehicle archived or sold) it pauses its own rule,
+writes down why (``inspection_pause_reason``) and dismisses the reminder it
+produced; a rule a person made is never touched. The engine only manages
+rules with ``source='inspection'``: when the owner has a rule of the type
+(made by hand, by a pack or from a service), the engine stands down
+(``owner_rule``) and never adopts it, and a person who edits the engine's own
+rule takes it over (`maintenance_service._take_over`).
+
+Any sync that finds the reason gone wakes the engine's own pause: a type
+corrected back, a fuel with a schedule, a release that adds one (F-6). An
+inactive rule with no reason is the owner's stop (dismissing the reminder
+stops the repeat, and so does switching the rule off), and a routine sync
+keeps it off, type and fuel edits included. Only the owner's own edits that
+could turn the engine back on (a country, a date, a sale or the X.1
+deadline, the preference, an unarchive, switching the rule back on) pass
+``force_reactivate``, which overrides a stop too.
 
 Dates are indicative: the profile's cadence is the legal minimum for the
 common case, the `note` of each schedule says what it leaves out, and the
@@ -790,13 +796,15 @@ async def engine_rule(db: AsyncSession, vin: str) -> MaintenanceRule | None:
     return next((r for r in rules if r.source == INSPECTION_SOURCE), None)
 
 
-async def pause_vehicle(
-    db: AsyncSession, vin: str, *, reason: PauseReason | None = None
-) -> SyncResult:
-    """Deactivate the engine's rule and dismiss its pending reminder.
+async def pause_vehicle(db: AsyncSession, vin: str, *, reason: PauseReason) -> SyncResult:
+    """Deactivate the engine's rule, say why, and dismiss its pending reminder.
 
-    A rule a person made (any other `source`) is left alone: the engine only
-    takes back what it wrote. The caller holds the lock and commits.
+    Switching an active rule off stores `reason` on it, and the sync that finds
+    the reason gone wakes it. On a rule that's off already, an engine pause
+    takes the new reason, and a rule with none stays without: that's the
+    owner's stop, and waking it would undo a dismissal. A rule a person made
+    (any other `source`) is left alone: the engine only takes back what it
+    wrote. The caller holds the lock and commits.
     """
     rule = await engine_rule(db, vin)
     if rule is None:
@@ -804,6 +812,10 @@ async def pause_vehicle(
     changed = False
     if rule.is_active:
         rule.is_active = False
+        rule.inspection_pause_reason = reason
+        changed = True
+    elif rule.inspection_pause_reason is not None and rule.inspection_pause_reason != reason:
+        rule.inspection_pause_reason = reason
         changed = True
     pending = await maintenance_service.pending_reminder(db, rule.id)
     if pending is not None:
@@ -968,10 +980,15 @@ async def sync_vehicle(
         # The owner's own rule for the test (manual, a pack, a service): it
         # is theirs, intervals and title included. No adoption (R1-F5).
         return SyncResult("skipped", rule_id=rule.id, reason="owner_rule")
-    if rule is not None and not rule.is_active and not force_reactivate:
-        # The owner stopped it (dismissing the reminder stops the repeat), or
-        # the engine paused it and nothing that could turn it back on has
-        # happened. Either way a routine sync keeps its hands off.
+    if (
+        rule is not None
+        and not rule.is_active
+        and rule.inspection_pause_reason is None
+        and not force_reactivate
+    ):
+        # No reason means the owner stopped it, so a routine sync keeps its
+        # hands off. An engine pause gets here only once none of the checks
+        # above holds anymore, and ensure_rule switches it back on.
         return SyncResult("kept", rule_id=rule.id, reason="inactive")
 
     history = inspection_days(await inspection_history(db, vin, rule))
@@ -1001,6 +1018,10 @@ async def sync_vehicle(
         rule.title = profile.inspection.name
     if rule.lead_days != plan.lead_days:
         rule.lead_days = plan.lead_days
+    # Scheduled, so whatever paused it is gone. Left on an active rule, a reason
+    # would make the owner's next stop look like a pause the next sync wakes.
+    if rule.inspection_pause_reason is not None:
+        rule.inspection_pause_reason = None
 
     # The pair lands the reminder on the plan's date from wherever it counts
     # from (D-A). After ensure_rule, which drops it whenever the intervals move.
