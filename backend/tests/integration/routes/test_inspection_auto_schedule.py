@@ -2342,6 +2342,11 @@ class TestTheWholeHistory:
         visit = await _inspection_visit(client, auth_headers, vin, on=failed_on)
         l2 = visit["line_items"][0]["id"]
         assert await _inspection_reminders(client, auth_headers, vin, "pending") == []
+        # Nothing touched the inactive rule, so the pair still holds the failed day.
+        assert await _pair(db_session, rule_id) == (
+            (grid8 - (failed_on + relativedelta(months=12))).days,
+            failed_on,
+        )
 
         url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
         due = grid8 + relativedelta(months=12)
@@ -2881,6 +2886,53 @@ class TestRetest:
         )
         rule = await _rule_row(db_session, retest["rule"]["id"])
         assert (rule.source, rule.interval_months) == ("manual", 6)
+
+    @pytest.mark.parametrize("via", ["reminder_form", "rule"])
+    async def test_retyping_a_retest_keeps_the_intervals_it_had(
+        self, client, auth_headers, db_session, via
+    ):
+        # Moved onto another type's history it's no inspection re-test, so no
+        # inspection cycle lands on, say, an oil change.
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        rule_id = retest["rule"]["id"]
+        if via == "reminder_form":
+            url = f"/api/vehicles/{vin}/reminders/{retest['id']}"
+            await _put(client, auth_headers, url, _form("Oil change", 2, "engine_oil_filter"))
+        else:
+            url = f"/api/vehicles/{vin}/maintenance-rules/{rule_id}"
+            await _put(client, auth_headers, url, {"maintenance_type": "engine_oil_filter"})
+
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.maintenance_type) == ("manual", "engine_oil_filter")
+        assert (rule.interval_months, rule.interval_days) == (2, None)
+        (mine,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["rule_id"] == rule_id
+        ]
+        assert (mine["maintenance_type"], mine["retest"]) == ("engine_oil_filter", False)
+        assert mine["due_date"] == (failed_on + relativedelta(months=2)).isoformat()
+
+    async def test_one_sync_reads_the_best_anchor_once(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        # R1-F6: the sync hands its anchor to the reconcile instead of reading it twice.
+        vin = await _nl_car(client, auth_headers)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        real = maintenance_service.best_anchor
+        calls: list[int] = []
+
+        async def counted(db, rule):
+            calls.append(rule.id)
+            return await real(db, rule)
+
+        monkeypatch.setattr(maintenance_service, "best_anchor", counted)
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        outcome = await sync_vehicle(db_session, vehicle)
+        assert outcome.action == "scheduled"
+        assert calls == [outcome.rule_id]
 
     async def test_taking_over_a_retest_with_no_cycle_to_read_keeps_its_window(
         self, client, auth_headers, db_session

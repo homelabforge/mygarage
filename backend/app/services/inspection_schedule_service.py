@@ -880,7 +880,18 @@ async def inspection_history(
             read[line_item_id] = (test, maintenance_type)
 
     # Keyed by line item: a completion linked to a typed one is the same test.
-    tests = {row.line_item_id: read[row.line_item_id][0] for row in typed}
+    tests: dict[int, RecordedTest] = {}
+    for row in typed:
+        if row.line_item_id in read:
+            tests[row.line_item_id] = read[row.line_item_id][0]
+        else:
+            # Gone between the two reads. Only a writer without the vehicle
+            # lock gets here, on PG's read committed.
+            logger.warning(
+                "Inspection history for %s lost line item %s between reads",
+                sanitize_for_log(vin),
+                row.line_item_id,
+            )
     for line_item_id, completed_on, retest in linked:
         assert rule is not None  # only a rule has completions
         if line_item_id not in read:

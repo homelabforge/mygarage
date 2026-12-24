@@ -9,11 +9,16 @@ name in the test id.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.country_profile import InspectionRules, InspectionSchedule, InspectionStep
+from app.schemas.maintenance import AnchorCandidate
+from app.services import inspection_schedule_service, maintenance_service
 from app.services.country_profile_service import load_profile
 from app.services.inspection_schedule_service import (
     CyclePlan,
@@ -2017,3 +2022,43 @@ class TestInspectionDays:
 
     def test_no_tests_no_days(self):
         assert inspection_days([]) == []
+
+
+class _NoRows:
+    """A result with nothing in it."""
+
+    def all(self) -> list[object]:
+        return []
+
+
+class _LineItemGoneSession:
+    """A session whose line-item read finds nothing: the row went between reads."""
+
+    async def execute(self, _statement: object) -> _NoRows:
+        return _NoRows()
+
+
+@pytest.mark.unit
+class TestInspectionHistoryRace:
+    async def test_a_typed_row_gone_before_the_line_item_read_is_skipped(self, monkeypatch, caplog):
+        # Only a writer without the vehicle lock gets here, on PG's read committed.
+        async def typed(_db, _vin, _maintenance_type, *, for_rule_id, limit=None):
+            return [
+                AnchorCandidate(
+                    line_item_id=7,
+                    visit_id=3,
+                    date=date(2026, 4, 20),
+                    odometer_km=None,
+                    engine_hours=None,
+                    description="APK",
+                    maintenance_type="state_inspection",
+                )
+            ]
+
+        monkeypatch.setattr(maintenance_service, "typed_history", typed)
+        db = cast(AsyncSession, _LineItemGoneSession())
+        with caplog.at_level(logging.WARNING, logger=inspection_schedule_service.__name__):
+            tests = await inspection_schedule_service.inspection_history(db, "VIN1", None)
+        assert tests == []
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert "line item 7" in caplog.records[0].getMessage()

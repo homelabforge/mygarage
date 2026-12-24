@@ -141,7 +141,7 @@ def apply_intervals(rule: MaintenanceRule, spec: HasIntervals) -> bool:
 ENGINE_RULE_SOURCE = "inspection"
 
 
-def _write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
+def write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
     """Store the rule's kept due offset and the anchor date it's bound to.
 
     An offset of 0 or None stores NULL for both. Only a column that changes is
@@ -155,14 +155,9 @@ def _write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | N
         rule.due_offset_anchor_date = anchor_date
 
 
-def write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
-    """`_write_pair` for the inspection engine, which computes its own offset (D-A)."""
-    _write_pair(rule, offset, anchor_date)
-
-
 def _clear_pair(rule: MaintenanceRule) -> None:
     """Drop the rule's kept due offset: the reminder counts plainly from its anchor."""
-    _write_pair(rule, None, None)
+    write_pair(rule, None, None)
 
 
 def _due_offset_of(rule: HasIntervals, anchor: Anchor) -> int:
@@ -212,7 +207,7 @@ async def _take_over(
             rule.interval_days = None
     if keep_due is not None and anchor is not None and has_time_interval(rule):
         plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
-        _write_pair(rule, (keep_due - plain).days, anchor.date)
+        write_pair(rule, (keep_due - plain).days, anchor.date)
     else:
         _clear_pair(rule)
     if pending is None:
@@ -406,6 +401,10 @@ async def _retype(db: AsyncSession, rule: MaintenanceRule, maintenance_type: str
     if pending is None:
         return
     pending.maintenance_type = maintenance_type
+    if pending.retest:
+        # Counted from the new type's work now, so it's no inspection re-test,
+        # and a takeover mustn't hand it the inspection's cycle.
+        pending.retest = False
     anchor = await best_anchor(db, rule)
     if anchor is None:
         anchor = await baseline_anchor(db, rule.vin, household_today())
