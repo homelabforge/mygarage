@@ -26,8 +26,9 @@ writes down why (``inspection_pause_reason``) and dismisses the reminder it
 produced; a rule a person made is never touched. The engine only manages
 rules with ``source='inspection'``: when the owner has a rule of the type
 (made by hand, by a pack or from a service), the engine stands down
-(``owner_rule``) and never adopts it, and a person who edits the engine's own
-rule takes it over (`maintenance_service._take_over`).
+(``owner_rule``) and never adopts it, and a person who changes the engine's
+own rule's intervals or type takes it over (`maintenance_service._take_over`).
+A rename doesn't: the rule stays the engine's, keeping the owner's title.
 
 Any sync that finds the cause gone wakes the engine's own pause: a type
 corrected back, a fuel with a schedule, a release that adds one (F-6). An
@@ -65,7 +66,7 @@ from app.models.vehicle import Vehicle
 from app.schemas.country_profile import CountryProfile, InspectionRules, InspectionSchedule
 from app.schemas.maintenance import AnchorKind, RecurrenceSpec
 from app.services import maintenance_service
-from app.services.country_profile_service import profile_for_vehicle
+from app.services.country_profile_service import inspection_names, profile_for_vehicle
 from app.services.maintenance_recurrence import Anchor, add_interval
 from app.services.settings_service import SettingsService
 from app.services.vehicle_lock import lock_vehicle_for_write
@@ -799,6 +800,13 @@ class SyncResult:
     reason: str | None = None
 
 
+def _engine_named(title: str | None) -> bool:
+    """Whether a title is one the engine issued: any shipped profile's name
+    for the test, or nothing at all. Any other is the owner's, and a rename
+    leaves the rule the engine's, so the sync keeps it."""
+    return not (title or "").strip() or title in inspection_names()
+
+
 async def auto_schedule_enabled(db: AsyncSession, vehicle: Vehicle) -> bool:
     """The owner's preference; the instance setting for an ownerless vehicle."""
     if vehicle.user_id is not None:
@@ -932,28 +940,6 @@ async def inspection_history(
     return [*tests.values(), *plain]
 
 
-async def regular_cycle_months(db: AsyncSession, vin: str, on: date) -> int | None:
-    """The vehicle's ordinary cycle at its age on `on`, in months: 24 for a
-    French car of eleven. None when it has no profile, schedule or first
-    registration date to read it from.
-
-    A re-test taken over gets this back as its interval (D9a), so the next
-    pass isn't due again inside the re-test window.
-    """
-    vehicle = await db.get(Vehicle, vin)
-    if vehicle is None or vehicle.first_registration_date is None:
-        return None
-    profile = await profile_for_vehicle(db, vehicle)
-    if profile is None or profile.inspection is None:
-        return None
-    schedule = schedule_for(
-        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
-    )
-    if schedule is None:
-        return None
-    return every_years_at(schedule, age_in_years(vehicle.first_registration_date, on)) * 12
-
-
 async def sync_vehicle(
     db: AsyncSession,
     vehicle: Vehicle,
@@ -1031,8 +1017,8 @@ async def sync_vehicle(
     )
     rule = resolution.rule
     # The test's proper name (« Contrôle technique », « Hauptuntersuchung
-    # (HU) ») follows the vehicle's country.
-    if rule.title != profile.inspection.name:
+    # (HU) ») follows the vehicle's country, unless the owner named it.
+    if rule.title != profile.inspection.name and _engine_named(rule.title):
         rule.title = profile.inspection.name
     if rule.lead_days != plan.lead_days:
         rule.lead_days = plan.lead_days

@@ -172,21 +172,33 @@ def _due_offset_of(rule: HasIntervals, anchor: Anchor) -> int:
     return getattr(rule, "due_offset_days", None) or 0
 
 
+def _rename_engine_pending(rule: MaintenanceRule, pending: Reminder | None, title: str) -> None:
+    """A new title on the engine's rule goes onto its pending reminder too.
+
+    The sync copies the rule's title over anyway; this saves the wait. Only
+    the engine's: a person's rule never renamed its reminder.
+    """
+    if rule.source == ENGINE_RULE_SOURCE and pending is not None and pending.title != title:
+        pending.title = title
+
+
 async def _take_over(
     db: AsyncSession, rule: MaintenanceRule, source: str, *, keep_due: date | None
 ) -> None:
-    """A person changed the engine's rule: from now on it is theirs (B7, F-1).
+    """A person changed what the engine's rule counts: from now on it is theirs (B7, F-1).
 
-    The rule takes the caller's source, and its pending reminder loses the
-    engine's mark, so the inspection engine leaves both alone and never
-    rewrites the intervals or the title the person chose. Switching the rule
-    off is not a change of this kind: the caller does not call this for it.
+    An interval or a type, or another caller reusing the rule. A title isn't
+    one: a renamed rule stays the engine's, which leaves a name it didn't
+    issue alone. Switching the rule off isn't either: the caller doesn't call
+    this for it. The rule takes the caller's source, and its pending reminder
+    loses the engine's mark, so the inspection engine leaves both alone and
+    never rewrites the intervals the person chose.
 
     `keep_due` is the pending reminder's due date from before the edit (D9a):
     the kept pair makes the reminder land on it again from its anchor. None,
-    for an interval change, counts plainly from the anchor instead. A re-test
-    kept that way gets the regular cycle back as its interval, and the
-    pending reminder loses its re-test flag either way.
+    for an interval change, counts plainly from the anchor instead. A retype
+    keeps the intervals it had (no inspection cycle lands on an oil change),
+    and the pending reminder loses its re-test flag either way.
     """
     if rule.source != ENGINE_RULE_SOURCE or source == ENGINE_RULE_SOURCE:
         return
@@ -194,17 +206,6 @@ async def _take_over(
     rule.inspection_pause_reason = None
     pending = await _pending_reminder(db, rule.id)
     anchor = anchor_of(pending) if pending is not None else None
-    if keep_due is not None and pending is not None and pending.retest:
-        # The re-test window was the engine's interval, not the person's. Kept,
-        # every cycle after the re-test would be due again that soon.
-        # Lazy: inspection_schedule_service imports this module.
-        from app.services.inspection_schedule_service import regular_cycle_months
-
-        months = await regular_cycle_months(db, rule.vin, household_today())
-        if months is not None:
-            rule.interval_months = months
-            # PT and LU count the window in days, and add_interval adds both.
-            rule.interval_days = None
     if keep_due is not None and anchor is not None and has_time_interval(rule):
         plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
         write_pair(rule, (keep_due - plain).days, anchor.date)
@@ -402,8 +403,7 @@ async def _retype(db: AsyncSession, rule: MaintenanceRule, maintenance_type: str
         return
     pending.maintenance_type = maintenance_type
     if pending.retest:
-        # Counted from the new type's work now, so it's no inspection re-test,
-        # and a takeover mustn't hand it the inspection's cycle.
+        # Counted from the new type's work now, so it's no inspection re-test.
         pending.retest = False
     anchor = await best_anchor(db, rule)
     if anchor is None:
@@ -414,10 +414,11 @@ async def _retype(db: AsyncSession, rule: MaintenanceRule, maintenance_type: str
 async def update_rule(db: AsyncSession, rule: MaintenanceRule, data: MaintenanceRuleUpdate) -> None:
     """Patch a rule and recompute its pending reminder from its own anchor.
 
-    A changed interval, title or type on the inspection engine's rule makes
-    it the person's (F-11); switching it on or off, or its notes, does not.
-    A takeover keeps the pending reminder's due date unless the intervals
-    changed (D9a). Switching the engine's rule back on runs its sync first.
+    A changed interval or type on the inspection engine's rule makes it the
+    person's (F-11); switching it on or off, its title or its notes do not.
+    A new title goes onto the engine's pending reminder too. A takeover keeps
+    the pending reminder's due date unless the intervals changed (D9a).
+    Switching the engine's rule back on runs its sync first.
     """
     fields = data.model_fields_set
     if "is_active" in fields and data.is_active and not rule.is_active:
@@ -430,8 +431,9 @@ async def update_rule(db: AsyncSession, rule: MaintenanceRule, data: Maintenance
     edited = False
     intervals_changed = False
     if "title" in fields and data.title is not None:
-        edited |= rule.title != data.title
+        # Still the engine's: the sync keeps a name it didn't issue.
         rule.title = data.title
+        _rename_engine_pending(rule, before, data.title)
     if "maintenance_type" in fields:
         edited |= rule.maintenance_type != data.maintenance_type
         await _retype(db, rule, data.maintenance_type)
@@ -1270,6 +1272,8 @@ async def update_reminder_recurrence(
     Switching the engine's rule back on runs its sync first, so the edit
     lands on the engine's own pending reminder (`_engine_switch_on`). A
     takeover keeps that reminder's due date unless the intervals changed (D9a).
+    A new title alone is no takeover: it goes onto the engine's rule and its
+    pending reminder, and the rule stays the engine's.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1296,8 +1300,8 @@ async def update_reminder_recurrence(
     # retype, which moves the pending one.
     before = await _pending_reminder(db, rule.id) if rule is not None else None
     kept = before.due_date if before is not None else None
-    # A changed interval, title or type on the inspection engine's rule
-    # makes it the person's (F-1); stopping the repeat does not.
+    # A changed interval or type on the inspection engine's rule makes it the
+    # person's (F-1); a title, notes or stopping the repeat does not.
     edited = False
     intervals_changed = False
     if "maintenance_type" in fields:
@@ -1309,8 +1313,8 @@ async def update_reminder_recurrence(
     if "recurrence" not in fields:
         if rule is not None and rule.is_active:
             if data.title is not None:
-                edited |= rule.title != data.title
                 rule.title = data.title
+                _rename_engine_pending(rule, before, data.title)
             if "notes" in fields:
                 rule.notes = data.notes
             if edited:
@@ -1360,11 +1364,9 @@ async def update_reminder_recurrence(
         rule.is_active = True
         rule.inspection_pause_reason = None
     if data.title is not None and not same_title:
-        edited |= rule.title != data.title
         rule.title = data.title
-        if scheduled and before is not None:
-            # The sync named its reminder after the engine's rule.
-            before.title = data.title
+        # The sync named its reminder after the engine's rule.
+        _rename_engine_pending(rule, before, data.title)
     if "maintenance_type" in fields:
         edited |= rule.maintenance_type != data.maintenance_type
         await _retype(db, rule, data.maintenance_type)

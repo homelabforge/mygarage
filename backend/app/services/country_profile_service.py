@@ -109,9 +109,22 @@ def available_profile_ids() -> tuple[str, ...]:
     )
 
 
+@cache
+def inspection_names() -> frozenset[str]:
+    """Every name a shipped profile gives its periodic inspection ("APK",
+    "ITV"...): the titles the inspection engine issues."""
+    names: set[str] = set()
+    for profile_id in available_profile_ids():
+        profile = load_profile(profile_id)
+        if profile is not None and profile.inspection is not None:
+            names.add(profile.inspection.name)
+    return frozenset(names)
+
+
 def clear_cache() -> None:
     load_profile.cache_clear()
     available_profile_ids.cache_clear()
+    inspection_names.cache_clear()
 
 
 def profile_id_for_country(country: str | None) -> str | None:

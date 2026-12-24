@@ -2174,3 +2174,25 @@ class TestInspectionHistoryRace:
         assert tests == []
         assert [r.levelname for r in caplog.records] == ["WARNING"]
         assert "line item 7" in caplog.records[0].getMessage()
+
+
+@pytest.mark.unit
+class TestEngineNamed:
+    """Which titles the sync may rename: the engine's own, any country's, or none."""
+
+    @pytest.mark.parametrize(
+        ("title", "engine_named"),
+        [
+            ("Contrôle technique", True),
+            # Another country's name still came from the engine: a move renames it.
+            ("APK", True),
+            ("Hauptuntersuchung (HU)", True),
+            ("", True),
+            ("   ", True),
+            (None, True),
+            ("Mon CT", False),
+            ("apk", False),
+        ],
+    )
+    def test_table(self, title, engine_named):
+        assert inspection_schedule_service._engine_named(title) is engine_named
