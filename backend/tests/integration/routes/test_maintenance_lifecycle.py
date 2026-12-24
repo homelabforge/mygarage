@@ -2666,6 +2666,52 @@ class TestT13EdgeCasePins:
         item = next(i for i in preview["items"] if i["key"] == "oil_filter")
         assert item["newer_service"] is None
 
+    @pytest.mark.parametrize("reading", ["on_the_visit", "nearest_record"])
+    async def test_pack_preview_lets_a_newer_service_decide_the_anchor_alone(
+        self, client, auth_headers, reading
+    ):
+        # Fix 5: a newer service picked for the pack completes the reminder, so
+        # the preview has no note that'd make the dialog say the reminder keeps
+        # its own start next to the newer service line. Nor a reading's note.
+        vin = await _vehicle(client, auth_headers)
+        await _rule_from_report(client, auth_headers, vin)
+        first = await _oil(client, auth_headers, vin)
+        later, later_km = "2026-09-01", SERVICE_KM + 3000
+        if reading == "nearest_record":
+            await _odometer(client, auth_headers, vin, later, later_km)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=later,
+            odometer_km=later_km if reading == "on_the_visit" else None,
+            items=[{"description": "Shop visit"}],
+        )
+        (line_item,) = visit["line_items"]
+        assert line_item["maintenance_type"] is None
+        anchors = {"oil_filter": {"line_item_id": line_item["id"]}}
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter", anchors)
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == first["id"]
+        assert (item["newer_service"] or {}).get("line_item_id") == line_item["id"]
+        anchor = item["anchor"] or {}
+        assert (anchor.get("date"), anchor.get("line_item_id"), anchor.get("note")) == (
+            later,
+            line_item["id"],
+            None,
+        )
+        assert _km(anchor["odometer_km"]) == _km(later_km)
+        # And apply does what the newer service line says.
+        await _apply(client, auth_headers, vin, "oil_and_filter", anchors)
+        done = [
+            x
+            for x in _of_type(await _all(client, auth_headers, vin), "engine_oil_filter")
+            if x["status"] == "done"
+        ]
+        assert [x["id"] for x in done] == [first["id"]]
+        successor = await _oil(client, auth_headers, vin)
+        assert (successor["anchor_date"], successor["line_item_id"]) == (later, line_item["id"])
+
 
 # ============================================================================
 #  V. A pack reads the vehicle's current readings once

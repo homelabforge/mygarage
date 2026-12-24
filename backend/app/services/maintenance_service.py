@@ -2637,7 +2637,9 @@ async def _plan_item(
             if newest is None:
                 # A pass marked done since: no service to name (F-4).
                 origin = "completion"
-            note = f"a newer {_event(newest)} completes this reminder and starts the next cycle"
+                note = "a newer completion completes this reminder and starts the next cycle"
+            # A newer service says so itself, and a reminder note beside it would
+            # say the reminder keeps its own start (fix 5).
             new_start = newer = True
         elif (
             current.kind == "baseline"
@@ -2709,7 +2711,8 @@ async def _plan_item(
             how = _ItemApply(_StoredIntervals.of(rule), start=start)
     if effective is not None:
         resolved = await resolve_readings(db, vin, effective, intervals)
-        if resolved.odometer_km != effective.odometer_km or resolved.hours != effective.hours:
+        filled = resolved.odometer_km != effective.odometer_km or resolved.hours != effective.hours
+        if filled and plan.newer_service is None:
             note = (note + "; " if note else "") + "a reading was taken from the nearest record"
         plan.anchor = AnchorProposal(
             kind=resolved.kind,  # pyright: ignore[reportArgumentType]  # lenient vocab reads the stored str
