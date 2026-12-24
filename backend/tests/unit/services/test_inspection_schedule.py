@@ -85,27 +85,43 @@ class TestScheduleFor:
         # A petrol car converted to LPG matches both grids; the stricter one
         # (first inspection earliest) wins, whatever the file order.
         assert lpg_secondary is not None and lpg_secondary.steps[0].first_after_years == 3
-
-    def test_netherlands_fuel_picks_the_grid(self):
-        profile = _profile("NL")
         # AutoRef's hybrid and range extender, and a plain EV, stay on petrol (D7).
-        for petrol in (
+        for on_petrol in (
             schedule_for(profile, "Car", "hybrid", "electric"),
             schedule_for(profile, "Car", "electric", "gasoline"),
             schedule_for(profile, "Electric", "electric"),
         ):
-            assert petrol is not None
-            assert petrol.steps[0].first_after_years == 4
-            assert petrol.steps[1].every_years == 2
+            assert on_petrol is not None
+            assert on_petrol.steps[0].first_after_years == 4
+            assert on_petrol.steps[1].every_years == 2
         # Hydrogen and a petrol + CNG car take the gas grid, RDW's "gas of
         # anders (evt. in combinatie met elektriciteit)" row.
-        for gas in (
+        for on_gas in (
             schedule_for(profile, "Car", "hydrogen"),
             schedule_for(profile, "Car", "hydrogen", "electric"),
             schedule_for(profile, "Car", "gasoline", "cng"),
         ):
-            assert gas is not None
-            assert gas.steps[0].first_after_years == 3
+            assert on_gas is not None
+            assert on_gas.steps[0].first_after_years == 3
+
+    def test_a_tie_goes_to_the_schedule_listed_first(self):
+        # No shipped profile ties, so two made-up grids with the same first
+        # test, tried in both orders.
+        two_yearly = InspectionSchedule(
+            vehicle_types=["Car"],
+            steps=[InspectionStep(first_after_years=4), InspectionStep(every_years=2)],
+        )
+        yearly = InspectionSchedule(
+            vehicle_types=["Car"],
+            steps=[InspectionStep(first_after_years=4), InspectionStep(every_years=1)],
+        )
+        fr = _profile("FR")
+        rules = _inspection("FR")
+        for first, second in ((two_yearly, yearly), (yearly, two_yearly)):
+            profile = fr.model_copy(
+                update={"inspection": rules.model_copy(update={"schedules": [first, second]})}
+            )
+            assert schedule_for(profile, "Car") == first
 
     def test_a_profile_without_inspection_rules_gets_none(self):
         profile = _profile("FR").model_copy(update={"inspection": None})
