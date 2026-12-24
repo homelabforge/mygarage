@@ -422,6 +422,50 @@ def _passed(*days: date) -> list[InspectionEvent]:
     return [InspectionEvent(day) for day in days]
 
 
+def _p(day: date) -> InspectionEvent:
+    """A passed day."""
+    return InspectionEvent(day)
+
+
+def _f(day: date) -> InspectionEvent:
+    """A failed day."""
+    return InspectionEvent(day, failed=True)
+
+
+def _history_plan(
+    country: str,
+    first: date,
+    *events: InspectionEvent,
+    fuel: str | None = None,
+    deadline: date | None = None,
+) -> CyclePlan:
+    profile, schedule = _schedule(country, "Car", fuel)
+    return plan_cycle(profile, schedule, first, TODAY, history=list(events), deadline=deadline)
+
+
+def _assert_plan(
+    plan: CyclePlan,
+    *,
+    anchor: date,
+    due: date,
+    months: int | None,
+    offset: int,
+    retest: bool,
+    lead: int | None,
+    days: int | None = None,
+) -> None:
+    """Everything a history plan says, failed newest day or not."""
+    assert plan.due_date == due
+    assert plan.interval_months == months
+    assert plan.interval_days == days
+    assert plan.due_offset_days == offset
+    assert plan.retest is retest
+    assert plan.lead_days == lead
+    assert plan.anchor_date == anchor
+    assert plan.anchor_kind == "service"
+    assert plan.first_cycle is False
+
+
 def _pass_plan(
     country: str,
     first: date,
@@ -565,34 +609,6 @@ class TestPlanCycle:
         assert plan.anchor_date == date(2026, 2, 28)
         assert plan.due_date == date(2028, 2, 28)
 
-    def test_a_failed_inspection_is_due_again_within_the_retest_window(self):
-        profile, schedule = _schedule("FR")
-        plan = plan_cycle(
-            profile,
-            schedule,
-            date(2015, 5, 1),
-            TODAY,
-            history=[InspectionEvent(date(2026, 2, 10), failed=True)],
-        )
-        assert plan.interval_months == 2
-        assert plan.due_date == date(2026, 4, 10)
-        assert plan.retest is True
-        assert plan.lead_days is None
-
-    def test_the_newest_day_decides_a_retest(self):
-        profile, schedule = _schedule("FR")
-        plan = plan_cycle(
-            profile,
-            schedule,
-            date(2015, 5, 1),
-            TODAY,
-            history=[InspectionEvent(date(2024, 2, 10)), InspectionEvent(date(2026, 2, 10), True)],
-        )
-        assert plan.anchor_date == date(2026, 2, 10)
-        assert plan.due_date == date(2026, 4, 10)
-        assert plan.interval_months == 2
-        assert plan.retest is True
-
     def test_an_offset_counts_the_interval_in_days_too(self):
         # A 28-day re-test from 2026-01-20 lands on its due date exactly.
         plan = CyclePlan(
@@ -607,21 +623,6 @@ class TestPlanCycle:
         )
         assert plan.due_offset_days == 0
         assert plan.offset_from(date(2026, 1, 10)) == 10
-
-    def test_a_failure_without_a_retest_window_is_an_ordinary_cycle(self):
-        profile, schedule = _schedule("LU")
-        plan = plan_cycle(
-            profile,
-            schedule,
-            date(2020, 1, 15),
-            TODAY,
-            history=[InspectionEvent(date(2026, 1, 20), failed=True)],
-        )
-        assert plan.retest is False
-        assert plan.interval_months == 12
-        assert plan.due_date == date(2027, 1, 20)
-        # No statutory re-test window, so it keeps the country's lead.
-        assert plan.lead_days == 56
 
     def test_luxembourg_goes_yearly_from_age_six(self):
         profile, schedule = _schedule("LU")
@@ -685,10 +686,17 @@ class TestPlanCycle:
             schedule,
             date(2018, 1, 1),
             TODAY,
-            history=[InspectionEvent(date(2026, 9, 1), failed=True)],
+            history=[_f(date(2026, 9, 1))],
         )
-        assert retest.due_date == date(2026, 10, 1)
-        assert retest.interval_months == 1
+        _assert_plan(
+            retest,
+            anchor=date(2026, 9, 1),
+            due=date(2026, 10, 1),
+            months=1,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
 
 
 #: The Dutch petrol car most of the fold's rows use: G1 2022-05-01, then
@@ -892,4 +900,436 @@ class TestTheFold:
             due=date(2024, 2, 29),
             months=24,
             offset=-638,
+        )
+
+
+@pytest.mark.unit
+class TestFailedDays:
+    """A failed day never moves the expiry the app knows (D-E). With a retest
+    window it's due again inside it; without one the expiry stands, overdue
+    when the test came after it, and the reminder is still the re-test's."""
+
+    def test_netherlands_a_failed_apk_keeps_the_old_due_date(self):
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 5, 1)), _f(date(2026, 4, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=-354,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_failed_apk_after_the_due_date_is_overdue(self):
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 5, 1)), _f(date(2026, 6, 10)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 6, 10),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=-405,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_second_failure_keeps_the_overdue_date(self):
+        # R1-H1: the pass set 2026-05-01 and no failure moves it.
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2024, 5, 1)),
+            _f(date(2026, 6, 10)),
+            _f(date(2026, 12, 20)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 12, 20),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=-598,
+            retest=True,
+            lead=61,
+        )
+
+    def test_a_first_logged_failure_without_a_known_expiry_is_due_that_day(self):
+        # F-2: nothing says what it answered, so it's due the day it failed.
+        plan = _history_plan("NL", NL_CAR, _f(date(2026, 12, 20)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2026, 12, 20),
+            due=date(2026, 12, 20),
+            months=12,
+            offset=-365,
+            retest=True,
+            lead=61,
+        )
+
+    def test_a_run_of_failures_without_a_known_expiry_keeps_the_first_day(self):
+        # So a run of failures never pushes the date out.
+        plan = _history_plan(
+            "NL", NL_CAR, _f(date(2026, 6, 10)), _f(date(2026, 12, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 12, 20),
+            due=date(2026, 6, 10),
+            months=12,
+            offset=-558,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_failed_first_apk_keeps_the_first_date(self):
+        # L1 15(2): the first APK date is the law's, failed or not.
+        plan = _history_plan("NL", NL_CAR, _f(date(2022, 3, 15)), fuel="gasoline")
+        _assert_plan(
+            plan,
+            anchor=date(2022, 3, 15),
+            due=date(2022, 5, 1),
+            months=24,
+            offset=-684,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_failure_keeps_the_last_pass_expiry(self):
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2024, 6, 15)), _f(date(2026, 6, 1)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 6, 1),
+            due=date(2026, 6, 15),
+            months=12,
+            offset=-351,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_failure_counts_the_cycle_for_its_own_age(self):
+        # Failed at 6, before the 7th birthday: two years, though the
+        # 2025-06-01 expiry it keeps falls after the birthday.
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2023, 6, 1)), _f(date(2025, 4, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2025, 4, 20),
+            due=date(2025, 6, 1),
+            months=24,
+            offset=-688,
+            retest=True,
+            lead=61,
+        )
+
+    def test_netherlands_a_retest_pass_carries_over(self):
+        # The failure left 2026-05-01 standing, and the pass is in its window.
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _p(date(2024, 5, 1)),
+            _f(date(2026, 4, 20)),
+            _p(date(2026, 4, 25)),
+            fuel="gasoline",
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 25),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=6,
+            retest=False,
+            lead=61,
+        )
+
+    def test_a_retest_pass_after_a_first_logged_failure_counts_from_itself(self):
+        plan = _history_plan(
+            "NL", NL_CAR, _f(date(2026, 4, 20)), _p(date(2026, 4, 25)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 25),
+            due=date(2027, 4, 25),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=59,
+        )
+
+    def test_spain_a_failed_day_is_not_a_known_expiry(self):
+        # The failure's day stands in for an expiry nobody knows, so the pass
+        # still counts like a first one and the 10th birthday cuts it. Read
+        # as known it'd be 2028-05-15, a year late.
+        plan = _history_plan("ES", date(2016, 6, 1), _f(date(2026, 5, 10)), _p(date(2026, 5, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 15),
+            due=date(2027, 6, 1),
+            months=12,
+            offset=17,
+            retest=False,
+            lead=30,
+        )
+
+    def test_an_x1_deadline_stands_after_failed_apks(self):
+        # R1-H2: X.1 2026-03-01 is less than a cycle behind 2026-04-20 and
+        # before anything that test could give, so it's the expiry they keep.
+        one = _history_plan(
+            "NL", NL_CAR, _f(date(2026, 4, 20)), fuel="gasoline", deadline=date(2026, 3, 1)
+        )
+        _assert_plan(
+            one,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 3, 1),
+            months=12,
+            offset=-415,
+            retest=True,
+            lead=59,
+        )
+        two = _history_plan(
+            "NL",
+            NL_CAR,
+            _f(date(2026, 4, 20)),
+            _f(date(2026, 6, 10)),
+            fuel="gasoline",
+            deadline=date(2026, 3, 1),
+        )
+        _assert_plan(
+            two,
+            anchor=date(2026, 6, 10),
+            due=date(2026, 3, 1),
+            months=12,
+            offset=-466,
+            retest=True,
+            lead=59,
+        )
+
+    def test_a_pass_after_an_overdue_x1_counts_from_the_test(self):
+        plan = _history_plan(
+            "NL",
+            NL_CAR,
+            _f(date(2026, 4, 20)),
+            _p(date(2026, 4, 25)),
+            fuel="gasoline",
+            deadline=date(2026, 3, 1),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 25),
+            due=date(2027, 4, 25),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=59,
+        )
+
+    def test_belgium_a_failure_keeps_the_old_due_date(self):
+        plan = _history_plan("BE", date(2015, 5, 1), _p(date(2025, 5, 1)), _f(date(2026, 4, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=-354,
+            retest=True,
+            lead=61,
+        )
+
+    def test_the_eu_baseline_failure_keeps_the_old_due_date(self):
+        plan = _history_plan("EU", date(2016, 5, 1), _p(date(2024, 5, 1)), _f(date(2026, 4, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 5, 1),
+            months=24,
+            offset=-720,
+            retest=True,
+            lead=None,
+        )
+
+    def test_luxembourg_a_failure_is_due_again_within_four_weeks(self):
+        plan = _history_plan("LU", date(2020, 1, 15), _f(date(2026, 1, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 1, 20),
+            due=date(2026, 2, 17),
+            months=None,
+            days=28,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_luxembourg_a_second_failure_counts_four_weeks_from_itself(self):
+        # L7: each failed control's certificate is good for 4 weeks and
+        # annuls the one before it.
+        plan = _history_plan("LU", date(2020, 1, 15), _f(date(2026, 1, 20)), _f(date(2026, 2, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 10),
+            due=date(2026, 3, 10),
+            months=None,
+            days=28,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_portugal_a_failure_is_due_again_within_thirty_days(self):
+        plan = _history_plan("PT", date(2018, 5, 1), _f(date(2026, 4, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 4, 20),
+            due=date(2026, 5, 20),
+            months=None,
+            days=30,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_portugal_a_second_failure_is_also_thirty_days(self):
+        # L9's 15 days needs a fact the app doesn't record, so it's 30 again.
+        plan = _history_plan("PT", date(2018, 5, 1), _f(date(2026, 4, 20)), _f(date(2026, 5, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 10),
+            due=date(2026, 6, 9),
+            months=None,
+            days=30,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_portugal_a_retest_pass_keeps_the_anniversary(self):
+        plan = _history_plan("PT", date(2018, 5, 1), _f(date(2026, 4, 20)), _p(date(2026, 5, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 10),
+            due=date(2027, 5, 1),
+            months=12,
+            offset=-9,
+            retest=False,
+            lead=89,
+        )
+
+    def test_a_failed_inspection_is_due_again_within_the_retest_window(self):
+        plan = _history_plan("FR", date(2015, 5, 1), _f(date(2026, 2, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 10),
+            due=date(2026, 4, 10),
+            months=2,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_the_newest_day_decides_a_retest(self):
+        plan = _history_plan("FR", date(2015, 5, 1), _p(date(2024, 2, 10)), _f(date(2026, 2, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 2, 10),
+            due=date(2026, 4, 10),
+            months=2,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_france_a_second_failure_keeps_the_first_deadline(self):
+        # D10a. From the newest failure (D10b) it'd be 2026-05-20, offset 0.
+        plan = _history_plan("FR", date(2015, 5, 1), _f(date(2026, 2, 10)), _f(date(2026, 3, 20)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 3, 20),
+            due=date(2026, 4, 10),
+            months=2,
+            offset=-40,
+            retest=True,
+            lead=None,
+        )
+
+    def test_spain_a_failure_gets_two_months(self):
+        plan = _history_plan("ES", date(2016, 6, 1), _f(date(2026, 5, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 5, 15),
+            due=date(2026, 7, 15),
+            months=2,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_spain_a_second_failure_keeps_the_first_deadline(self):
+        # F-3, L13 11.2: the plazo counts from the first failure since the last pass.
+        plan = _history_plan("ES", date(2016, 6, 1), _f(date(2026, 5, 15)), _f(date(2026, 7, 10)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 7, 10),
+            due=date(2026, 7, 15),
+            months=2,
+            offset=-57,
+            retest=True,
+            lead=None,
+        )
+
+    def test_spain_a_failure_on_the_deadline_day_keeps_it(self):
+        # L13 11.2, "no superior a dos meses": the deadline day is still inside.
+        plan = _history_plan("ES", date(2016, 6, 1), _f(date(2026, 5, 15)), _f(date(2026, 7, 15)))
+        _assert_plan(
+            plan,
+            anchor=date(2026, 7, 15),
+            due=date(2026, 7, 15),
+            months=2,
+            offset=-62,
+            retest=True,
+            lead=None,
+        )
+
+    def test_spain_a_pass_ends_the_run(self):
+        # 2026-06-01 is inside the first failure's plazo, but the pass in
+        # between closed that run: this one gets its own two months.
+        plan = _history_plan(
+            "ES",
+            date(2016, 6, 1),
+            _f(date(2026, 5, 15)),
+            _p(date(2026, 5, 20)),
+            _f(date(2026, 6, 1)),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 6, 1),
+            due=date(2026, 8, 1),
+            months=2,
+            offset=0,
+            retest=True,
+            lead=None,
+        )
+
+    def test_spain_a_failure_after_the_deadline_starts_over(self):
+        # L13 11.4: past the plazo it's a full ITV with its own two months.
+        plan = _history_plan(
+            "ES",
+            date(2016, 6, 1),
+            _f(date(2026, 5, 15)),
+            _f(date(2026, 7, 10)),
+            _f(date(2026, 7, 20)),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2026, 7, 20),
+            due=date(2026, 9, 20),
+            months=2,
+            offset=0,
+            retest=True,
+            lead=None,
         )

@@ -105,13 +105,15 @@ class CyclePlan:
     #: 'service' when counted from a recorded inspection, 'baseline' when
     #: computed from the first registration date alone.
     anchor_kind: AnchorKind
-    #: The rule's interval in months. The anchor plus the interval can fall
-    #: short of `due_date` or overshoot it; `offset_from` gives the difference.
+    #: The rule's interval in months; None for a re-test the law counts in
+    #: days. The anchor plus the interval can fall short of `due_date` or
+    #: overshoot it; `offset_from` gives the difference.
     interval_months: int | None
     due_date: date
     #: No inspection is due yet: the vehicle has never reached its first one.
     first_cycle: bool
-    #: The last inspection failed and a re-test is due within the retest window.
+    #: The newest inspection day failed, so the pending reminder is the
+    #: re-test's, with a retest window or without one (D-D).
     retest: bool
     #: Days before `due_date` from which the inspection may be done, or None
     #: (no lead window, or a re-test with its own window).
@@ -442,31 +444,73 @@ def _carry_over(
     return _count_from(schedule, first_registration, on)
 
 
+def _has_retest_window(rules: InspectionRules) -> bool:
+    """Whether the law gives a failed test a re-test window, in months or days."""
+    return rules.retest_window_months is not None or rules.retest_window_days is not None
+
+
+def _retest_due(rules: InspectionRules, failed_on: date) -> date:
+    """The last day of the re-test window a failure on `failed_on` opens."""
+    return add_interval(failed_on, rules.retest_window_months, rules.retest_window_days)
+
+
+@dataclass(frozen=True)
+class _Folded:
+    """Where the history leaves the cycle (D-D)."""
+
+    #: The current expiry: what the last pass set, the known one, or with
+    #: neither the first failed day of the run.
+    expiry: date
+    #: The months of the row that set `expiry` on a pass; 0 before any pass.
+    months: int
+    #: The day the re-test window counts from with `retest_from:
+    #: first_failure`: the first failure since the last pass, or the one that
+    #: started a new run past the deadline. None when no failure is pending.
+    first_fail: date | None
+
+
 def _fold(
     rules: InspectionRules,
     schedule: InspectionSchedule,
     first_registration: date,
     history: Sequence[InspectionEvent],
     deadline: date | None,
-) -> tuple[date, int]:
-    """The expiry the history ends on, and the months its newest day counts.
+) -> _Folded:
+    """Fold the history, oldest first, into the cycle it leaves (D-D).
 
-    The first day reads what it answered from `known_expiry`; when that's
-    nothing it counts from itself (`earliest_due`), so it's never later than
-    the law. Every later pass knows the expiry before it. A failed day reads
-    as a pass for now.
+    The first day reads what it answered from `known_expiry`. A pass with
+    nothing known counts from itself (`earliest_due`), so it's never later
+    than the law; every pass after a pass knows the expiry before it. A failed
+    day never moves a known expiry (D-E). With none it stands in for one, so
+    a run of failures stays due on its first day, but it isn't known: the
+    pass after it still counts like a first one.
     """
     expiry = known_expiry(rules, schedule, first_registration, history[0].on, deadline)
+    known = expiry is not None
     months = 0
+    first_fail: date | None = None
     for event in history:
+        if event.failed:
+            # The first failure after a pass opens a run. In Spain one past the
+            # deadline is a full ITV, so it opens a new run too (L13 11.4).
+            if first_fail is None or (
+                rules.retest_from == "first_failure" and event.on > _retest_due(rules, first_fail)
+            ):
+                first_fail = event.on
+            if expiry is None:
+                expiry = event.on
+            continue
         if rules.cycle_start == "anniversary":
             expiry, months = _next_anniversary(rules, schedule, first_registration, event.on)
-        elif expiry is not None:
+        elif known:
+            assert expiry is not None  # known means there's an expiry
             expiry, months = _carry_over(rules, schedule, first_registration, event.on, expiry)
         else:
             expiry, months = earliest_due(rules, schedule, first_registration, event.on)
+        known = True
+        first_fail = None
     assert expiry is not None  # history is never empty here
-    return expiry, months
+    return _Folded(expiry, months, first_fail)
 
 
 def plan_cycle(
@@ -481,20 +525,25 @@ def plan_cycle(
     """The cycle the vehicle is in.
 
     `history` is one event per inspection day on record, oldest first. The
-    newest day anchors the plan.
+    newest day anchors the plan, and the days fold oldest first (`_fold`).
 
-    1. The newest day failed and the profile has a retest window in months:
-       the re-test is due that many months after it, with no lead window.
-       A failure with no window reads as a pass.
-    2. Something on record: the passed days fold, oldest first (`_fold`), and
-       the plan is due on the expiry they end on. Where the law carries an
-       early test over (NL, ES, LU) or keeps the anniversary (PT), that's not
-       the anchor plus the interval, and `due_offset_days` is the difference.
-    3. Nothing on record: the registration grid (`grid_dates`). The reminder
+    1. The newest day failed and the profile has a retest window (months or
+       days): the re-test is due that long after the newest failure, or after
+       the first of the run with `retest_from: first_failure`, with no lead
+       window. Past a Spanish deadline it stays there, overdue.
+    2. The newest day failed and there's no retest window: due on the expiry
+       the fold ends on, the known one or else the run's first failed day,
+       with the cycle for the age on the test day. Overdue when the test came
+       after it; a failure never starts a fresh cycle.
+    3. The newest day passed: due on the expiry the fold ends on. Where the
+       law carries an early test over (NL, ES, LU) or keeps the anniversary
+       (PT), that's not the anchor plus the interval, and `due_offset_days`
+       is the difference.
+    4. Nothing on record: the registration grid (`grid_dates`). The reminder
        counts from the last grid date (the owner is assumed to have passed
        it) and is due on the next one; before the first one it counts from
        the first registration itself.
-    4. Nothing on record but a `deadline` (field X.1 of the registration
+    5. Nothing on record but a `deadline` (field X.1 of the registration
        certificate, the date the next test is due by) inside the current
        grid cycle, after its anchor and before the next date: the reminder is
        due on the deadline, past or not, and counts from one cycle before it.
@@ -506,34 +555,51 @@ def plan_cycle(
        by whole months, a deadline on 29 February comes out a day early,
        never late.
 
-    Every plan's `lead_days` counts back from its own `due_date`.
+    A failed newest day always makes `retest` True: the pending reminder is
+    the re-test's in 1 and 2 alike. Apart from 1, which has none, every
+    plan's `lead_days` counts back from its own `due_date`.
     """
     rules = profile.inspection
     assert rules is not None
 
     if history:
         newest = history[-1]
-        if newest.failed and rules.retest_window_months:
-            months = rules.retest_window_months
+        folded = _fold(rules, schedule, first_registration, history, deadline)
+        if newest.failed and _has_retest_window(rules):
+            start = folded.first_fail if rules.retest_from == "first_failure" else newest.on
+            assert start is not None  # the newest day failed, so a run is open
             # A six-month lead before a two-month re-test is just noise.
             return CyclePlan(
                 anchor_date=newest.on,
                 anchor_kind="service",
-                interval_months=months,
-                due_date=add_interval(newest.on, months, None),
+                interval_months=rules.retest_window_months,
+                interval_days=rules.retest_window_days,
+                due_date=_retest_due(rules, start),
                 first_cycle=False,
                 retest=True,
                 lead_days=None,
             )
-        due, months = _fold(rules, schedule, first_registration, history, deadline)
+        if newest.failed:
+            # No re-test window in the law: the expiry stands, overdue when
+            # the test came after it, with the cycle for the age on test day.
+            _counted, months = _count_from(schedule, first_registration, newest.on)
+            return CyclePlan(
+                anchor_date=newest.on,
+                anchor_kind="service",
+                interval_months=months,
+                due_date=folded.expiry,
+                first_cycle=False,
+                retest=True,
+                lead_days=lead_days_for(rules, folded.expiry),
+            )
         return CyclePlan(
             anchor_date=newest.on,
             anchor_kind="service",
-            interval_months=months,
-            due_date=due,
+            interval_months=folded.months,
+            due_date=folded.expiry,
             first_cycle=False,
             retest=False,
-            lead_days=lead_days_for(rules, due),
+            lead_days=lead_days_for(rules, folded.expiry),
         )
 
     dues = grid_dates(rules, schedule, first_registration, today)

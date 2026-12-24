@@ -102,7 +102,8 @@ def test_pt_profile_facts():
     assert pt is not None and pt.inspection is not None
     assert pt.inspection.name == "Inspeção periódica"
     assert pt.inspection.lead_window_months == 3
-    assert pt.inspection.retest_window_months == 1
+    assert pt.inspection.retest_window_months is None
+    assert pt.inspection.retest_window_days == 30
     assert pt.inspection.cycle_start == "anniversary"
     cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
@@ -110,6 +111,7 @@ def test_pt_profile_facts():
     assert set(cars.vehicle_types) == {"Car", "SUV", "Electric", "Hybrid", "RV"}
     assert cars.note is not None
     assert "30 dias" in cars.note and "15 dias" in cars.note
+    assert "1 mês" not in cars.note
     truck = next(s for s in pt.inspection.schedules if "Truck" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in truck.steps] == [2, 1]
     assert truck.note is not None and "2 anos" in truck.note
@@ -146,6 +148,30 @@ def test_nl_schedules_are_fuel_dependent():
     assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
     # L1 15(2): a first APK in the two months before the duty starts runs from it.
     assert nl.inspection.first_test_carries_over is True
+
+
+@pytest.mark.parametrize(
+    ("country", "months", "days", "counts_from"),
+    [
+        # L13 11.2: the plazo runs from the first failure since the last pass.
+        ("ES", 2, None, "first_failure"),
+        # D10: France, Germany and Italy count the same way until it's researched.
+        ("FR", 2, None, "first_failure"),
+        ("DE", 1, None, "first_failure"),
+        ("IT", 1, None, "first_failure"),
+        # D2, L7: four weeks from each failed control.
+        ("LU", None, 28, "newest_failure"),
+        ("PT", None, 30, "newest_failure"),
+    ],
+)
+def test_retest_windows_count_where_each_law_counts_them(
+    country: str, months: int | None, days: int | None, counts_from: str
+):
+    profile = svc.load_profile(country)
+    assert profile is not None and profile.inspection is not None
+    assert profile.inspection.retest_window_months == months
+    assert profile.inspection.retest_window_days == days
+    assert profile.inspection.retest_from == counts_from
 
 
 def test_profile_id_resolution():

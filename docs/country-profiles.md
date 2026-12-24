@@ -93,7 +93,12 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   `first_test_carries_over`;
 - with none of those, the first logged test counts from its own date, so it's
   never later than the law. In Spain a birthday inside the window where the
-  cycle drops can make it earlier.
+  cycle drops can make it earlier;
+- a failed test never moves the expiry. With a retest window the re-test is
+  due that long after the newest failure, or with `retest_from:
+  first_failure` after the first one since the last pass, until a failure
+  past that deadline starts over (ES). Without a window it stays due on the
+  expiry, or the first failed day when nothing says what that was.
 
 Write `until_age_years` as the age on the day of the test. The Netherlands'
 "fewer than seven years at the test" is `7`. A law that switches at the test

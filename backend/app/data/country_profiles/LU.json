@@ -9,7 +9,7 @@
   "inspection": {
     "name": "Contrôle technique (SNCT)",
     "lead_window_days": 56,
-    "retest_window_months": null,
+    "retest_window_days": 28,
     "cycle_start": "carry_over",
     "schedules": [
       {

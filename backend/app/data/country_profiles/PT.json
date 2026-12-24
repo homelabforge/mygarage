@@ -9,13 +9,13 @@
   "inspection": {
     "name": "Inspeção periódica",
     "lead_window_months": 3,
-    "retest_window_months": 1,
+    "retest_window_days": 30,
     "cycle_start": "anniversary",
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Electric", "Hybrid", "RV"],
         "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 7 }, { "every_years": 1 }],
-        "note": "Automóveis ligeiros de passageiros: primeira inspeção aos 4 anos, de 2 em 2 anos até aos 8 e anual a partir daí; pode ser feita nos 3 meses anteriores. Reinspeção: 30 dias, reduzidos a 15 dias em caso de incumprimento anterior; a aplicação mostra 1 mês."
+        "note": "Automóveis ligeiros de passageiros: primeira inspeção aos 4 anos, de 2 em 2 anos até aos 8 e anual a partir daí; pode ser feita nos 3 meses anteriores. Reinspeção: 30 dias (15 dias se as deficiências anteriores não foram corrigidas a tempo; a aplicação conta sempre 30)."
       },
       {
         "vehicle_types": ["Truck"],

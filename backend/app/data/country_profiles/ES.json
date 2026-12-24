@@ -11,6 +11,7 @@
     "name": "ITV",
     "lead_window_days": 30,
     "retest_window_months": 2,
+    "retest_from": "first_failure",
     "cycle_start": "carry_over",
     "age_on": "cycle_start",
     "schedules": [
