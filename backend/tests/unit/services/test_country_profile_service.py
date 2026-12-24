@@ -213,32 +213,80 @@ def test_schema_refuses_unknown_keys_and_bad_steps():
                 },
             }
         )
-    # The base validates, so each case fails on its own key alone.
-    _inspection_profile({})
-    anniversary = {"cycle_start": "anniversary", "lead_window_months": 3}
-    for overrides, match in (
-        ({"lead_window_months": 1, "lead_window_days": 30}, "not both"),
-        ({"retest_window_months": 1, "retest_window_days": 30}, "not both"),
+
+
+_ANNIVERSARY = {"cycle_start": "anniversary", "lead_window_months": 3}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        pytest.param(
+            {"lead_window_months": 1, "lead_window_days": 30}, "not both", id="lead-months-and-days"
+        ),
+        pytest.param(
+            {"retest_window_months": 1, "retest_window_days": 30},
+            "not both",
+            id="retest-months-and-days",
+        ),
         # PT's 15-day repeat needs a fact the app doesn't record (L9).
-        ({"retest_repeat_window_days": 15}, "Extra inputs"),
-        ({"cycle_start": "carry_over"}, "needs a lead window"),
-        ({"cycle_start": "anniversary"}, "needs a lead window"),
-        ({"age_on": "cycle_start", "cycle_start": "test_date"}, "only with carry_over"),
-        ({"age_on": "cycle_start", **anniversary}, "only with carry_over"),
-        ({"first_cycle_on_grid": True}, "only with carry_over"),
-        ({"first_test_carries_over": True}, "only with carry_over"),
-        ({"early_test_keeps_expiry": True}, "only with carry_over"),
-        ({"first_cycle_on_grid": True, **anniversary}, "only with carry_over"),
-        ({"first_test_carries_over": True, **anniversary}, "only with carry_over"),
-        ({"early_test_keeps_expiry": True, **anniversary}, "only with carry_over"),
-        ({"retest_from": "first_failure"}, "needs a retest window"),
-        ({"lead_window_days": 0}, "between 1 and 120"),
-        ({"lead_window_days": 121}, "between 1 and 120"),
-        ({"retest_window_days": 0}, "between 1 and 120"),
-        ({"retest_window_days": 121}, "between 1 and 120"),
-    ):
-        with pytest.raises(ValueError, match=match):
-            _inspection_profile(overrides)
+        pytest.param({"retest_repeat_window_days": 15}, "Extra inputs", id="repeat-window-unknown"),
+        pytest.param({"cycle_start": "carry_over"}, "needs a lead window", id="carry-over-no-lead"),
+        pytest.param(
+            {"cycle_start": "anniversary"}, "needs a lead window", id="anniversary-no-lead"
+        ),
+        pytest.param(
+            {"age_on": "cycle_start", "cycle_start": "test_date"},
+            "only with carry_over",
+            id="age-on-with-test-date",
+        ),
+        pytest.param(
+            {"age_on": "cycle_start", **_ANNIVERSARY},
+            "only with carry_over",
+            id="age-on-with-anniversary",
+        ),
+        pytest.param(
+            {"first_cycle_on_grid": True}, "only with carry_over", id="grid-with-test-date"
+        ),
+        pytest.param(
+            {"first_test_carries_over": True},
+            "only with carry_over",
+            id="first-test-with-test-date",
+        ),
+        pytest.param(
+            {"early_test_keeps_expiry": True},
+            "only with carry_over",
+            id="early-test-with-test-date",
+        ),
+        pytest.param(
+            {"first_cycle_on_grid": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="grid-with-anniversary",
+        ),
+        pytest.param(
+            {"first_test_carries_over": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="first-test-with-anniversary",
+        ),
+        pytest.param(
+            {"early_test_keeps_expiry": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="early-test-with-anniversary",
+        ),
+        pytest.param(
+            {"retest_from": "first_failure"}, "needs a retest window", id="first-failure-no-window"
+        ),
+        pytest.param({"lead_window_days": 0}, "between 1 and 120", id="lead-days-0"),
+        pytest.param({"lead_window_days": 121}, "between 1 and 120", id="lead-days-121"),
+        pytest.param({"retest_window_days": 0}, "between 1 and 120", id="retest-days-0"),
+        pytest.param({"retest_window_days": 121}, "between 1 and 120", id="retest-days-121"),
+    ],
+)
+def test_schema_refuses_bad_inspection_windows(overrides: dict[str, object], match: str):
+    # The base validates, so each case fails on its own keys alone.
+    _inspection_profile({})
+    with pytest.raises(ValueError, match=match):
+        _inspection_profile(overrides)
 
 
 def _inspection_profile(overrides: Mapping[str, object]) -> CountryProfile:
