@@ -24,9 +24,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
-- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (a logged passed test, an X.1 later than the first due date, or the first Dutch APK); otherwise the next one counts from the test day, never later than the law allows.
+- In the Netherlands, Spain and Luxembourg an early inspection keeps the previous due date when the app knows it (an X.1 later than the first due date, the first Dutch APK, or a logged pass that renewed a known one); otherwise the next one counts from the test day, never later than the law allows.
 - Inspection windows count calendar months or the law's days instead of 30-day months.
-- Renaming or retyping the automatic inspection reminder keeps its due date.
+- Renaming the automatic inspection reminder keeps it automatic under your name; one renamed before this release stays yours.
 - The automatic inspection reminder says when its date was kept by the country's rules, or when a failed test left the earlier due date standing.
 - Browser authentication uses sliding server-side sessions instead of two-hour JWTs. Sessions last 30 days idle and 90 days at most by default, while SSO sessions are capped at 7 days. They survive restarts and are revoked immediately on sign-out, password or email change, account disablement, role change, factor change, auth-mode change, admin reset, an SSO provider change, or a full backup restore.
 - Sign-in responses no longer return an access token; the browser holds only an HttpOnly cookie. Extra `Authorization: Bearer` access-token authentication and the JWT cookie/secret settings were removed.
@@ -69,10 +69,10 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Marking a re-test done on the day of the failed test no longer schedules another re-test, also after restoring a backup.
 - Dutch CNG and hydrogen cars follow the diesel and LPG grid.
 - In Luxembourg a late first inspection expires six years after registration, or a year after the test when that's later, and an early voluntary one never ends before the current expiry, as the law says.
-- Retyping the automatic inspection reminder makes it yours, like renaming it already did.
-- An inspection reminder the app paused comes back once the vehicle has a schedule again; one you dismissed stays dismissed.
+- Retyping the automatic inspection reminder makes it yours and keeps its due date.
+- An inspection reminder the app pauses from this release on comes back once the vehicle has a schedule again; one you dismissed stays dismissed until an edit of yours turns it back on (the reminder itself, the vehicle's country, dates or X.1, the auto-schedule preference) or you unarchive the vehicle.
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
-- Without logins, turning the instance setting `inspection_auto_schedule` back on brings back the inspection reminders it paused within a day.
+- Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.
 
 ## [3.12.1] - 2026-12-15
 

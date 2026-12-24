@@ -23,7 +23,9 @@ date on its own. The cadence comes from the country profile
 
 The engine writes one rule of type `state_inspection` with
 `source='inspection'` per vehicle and never touches a rule a person made
-(with one of the type already there, it stands down). Dismissing the reminder
+(with one of the type already there, it stands down). Renaming the reminder
+keeps it the engine's under the new name; changing its interval or type makes
+it the person's, a retype keeping the date it showed. Dismissing the reminder
 stops it, like any recurring reminder; changing the country, the first
 registration date or the preference turns it back on. It pauses for
 archived or sold vehicles and for countries without a profile, and comes

@@ -864,9 +864,11 @@ async def inspection_history(
     line items no other rule owns, and the rule's completions. Unordered;
     `inspection_days` sorts them into days.
 
-    At most three statements, however long the history (R1-F6): the typed
-    history, the rule's done reminders, and one read of every line item
-    either names. A completion linked to a line item counts as that line item,
+    This read is at most three statements, however long the history (R1-F6):
+    the typed history, the rule's done reminders, and one read of every line
+    item either names. Only this one: the sync's `best_anchor` still reads
+    each linked completion on its own, as on main (R1-F1). A completion
+    linked to a line item counts as that line item,
     read as it is now; one whose line item is gone counts as a plain
     completion. Work of another type than the rule tracks is skipped, as
     `_latest_completion` skips it.
