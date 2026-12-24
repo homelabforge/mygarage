@@ -253,6 +253,95 @@ class TestRecordedInspections:
         assert mine[0]["anchor_kind"] == "service"
         assert mine[0]["due_date"] == (done_on + relativedelta(months=24)).isoformat()
 
+    async def test_an_early_eight_year_apk_opens_a_yearly_cycle(self, client, auth_headers):
+        # Due in 20 days, done today while the car is still 7: yearly.
+        first = _today() + relativedelta(days=20) - relativedelta(years=8)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+
+        mine = await _pending(client, auth_headers, vin)
+        assert len(mine) == 1
+        assert mine[0]["rule"]["interval_months"] == 12
+        assert mine[0]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+
+    async def test_marking_the_inspection_done_at_the_yearly_age_opens_a_yearly_cycle(
+        self, client, auth_headers
+    ):
+        # Same car, but ticked off on the reminder with no visit logged.
+        first = _today() + relativedelta(days=20) - relativedelta(years=8)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        [pending] = await _pending(client, auth_headers, vin)
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{pending['id']}/complete",
+            headers=auth_headers,
+            json={"completed_date": _today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        due = (_today() + relativedelta(months=12)).isoformat()
+        successor = r.json()["next_reminder"]
+        assert successor["due_date"] == due
+        assert successor["rule"]["interval_months"] == 12
+
+        mine = await _pending(client, auth_headers, vin)
+        assert len(mine) == 1
+        assert mine[0]["id"] == successor["id"]
+        assert mine[0]["due_date"] == due
+        assert mine[0]["rule"]["interval_months"] == 12
+
+    async def test_marking_a_retest_done_goes_back_to_the_normal_cycle(self, client, auth_headers):
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        await _inspection_visit(
+            client, auth_headers, vin, on=_today() - relativedelta(days=10), result="failed"
+        )
+        [retest] = await _pending(client, auth_headers, vin)
+        assert retest["rule"]["interval_months"] == 2
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{retest['id']}/complete",
+            headers=auth_headers,
+            json={"completed_date": _today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        successor = r.json()["next_reminder"]
+        due = (_today() + relativedelta(months=24)).isoformat()
+        assert successor["due_date"] == due
+        assert successor["rule"]["interval_months"] == 24
+        [mine] = await _pending(client, auth_headers, vin)
+        assert mine["id"] == successor["id"]
+
+    async def test_marking_done_when_the_engine_pauses_returns_no_successor(
+        self, client, auth_headers, db_session
+    ):
+        vin = await _vehicle(
+            client,
+            auth_headers,
+            country="NL",
+            first_registration=_first_cycle_registration(),
+            fuel_type="gasoline",
+        )
+        [pending] = await _pending(client, auth_headers, vin)
+        # Pull the date out behind the API's back, so the next sync pauses.
+        vehicle = (await db_session.execute(select(Vehicle).where(Vehicle.vin == vin))).scalar_one()
+        vehicle.first_registration_date = None
+        await db_session.commit()
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{pending['id']}/complete",
+            headers=auth_headers,
+            json={"completed_date": _today().isoformat(), "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["next_reminder"] is None
+        still_pending = await _reminders(client, auth_headers, vin, "pending")
+        assert [x for x in still_pending if x["maintenance_type"] == INSPECTION_TYPE] == []
+        assert [rule.is_active for rule in await _rules(db_session, vin)] == [False]
+
     async def test_a_failed_inspection_is_due_again_within_two_months(self, client, auth_headers):
         first = _today() - relativedelta(years=11, months=1)
         vin = await _vehicle(client, auth_headers, first_registration=first)
@@ -317,7 +406,7 @@ class TestPreferenceAndCountry:
         assert lu["title"] == "Contrôle technique (SNCT)"
         assert lu["due_date"] == (first + relativedelta(years=7)).isoformat()
         assert lu["rule"]["interval_months"] == 12
-        assert lu["rule"]["lead_days"] is None
+        assert lu["rule"]["lead_days"] == 30
 
         # The United States: no profile, the engine stands down.
         r = await client.put(

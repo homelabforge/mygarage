@@ -55,6 +55,10 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Account email addresses that differ only in the case of the domain are treated as the same address: SSO sign-in finds the account whatever case the provider sends, and stored addresses get a lowercase domain.
 - SSO sign-in no longer reads a padded, display-name or lookalike email claim as some other address: such a claim can't match or create an account by email.
 - SSO sign-in turns away a username claim that isn't text (a multi-valued attribute, say) instead of failing with a server error.
+- An inspection done a little early, just before a car moves to yearly tests, no longer skips a year (Netherlands, Luxembourg, Portugal). Marking the reminder done does the same straight away.
+- A car first registered on 29 February gets its inspections in the right years.
+- Netherlands: a petrol, electric or hybrid car goes to a yearly APK once it is seven on the test day, and every car goes back to two-yearly at thirty. Luxembourg shows its inspection window a month ahead.
+- A registration certificate whose country can only be told from the plate no longer comes out Dutch when the plate fits none of the Dutch series, and a plate two countries share sets no country.
 
 ## [3.12.1] - 2026-12-15
 

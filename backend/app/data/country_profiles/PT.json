@@ -13,7 +13,7 @@
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Electric", "Hybrid", "RV"],
-        "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 8 }, { "every_years": 1 }],
+        "steps": [{ "first_after_years": 4 }, { "every_years": 2, "until_age_years": 7 }, { "every_years": 1 }],
         "note": "Automóveis ligeiros de passageiros: primeira inspeção aos 4 anos, de 2 em 2 anos até aos 8 e anual a partir daí; pode ser feita nos 3 meses anteriores. Reinspeção: 30 dias, reduzidos a 15 dias em caso de incumprimento anterior; a aplicação mostra 1 mês."
       },
       {
@@ -80,10 +80,10 @@
   "registration_certificate": {
     "markers": ["CERTIFICADO DE MATRÍCULA", "DOCUMENTO ÚNICO AUTOMÓVEL", "REPÚBLICA PORTUGUESA"],
     "plate_patterns": [
-      "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$",
-      "^[A-Z]{2}[- ]?[0-9]{2}[- ]?[0-9]{2}$",
-      "^[0-9]{2}[- ]?[A-Z]{2}[- ]?[0-9]{2}$",
-      "^[0-9]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}$"
+      "^[A-Z]{2}([- ]?)[0-9]{2}\\1[A-Z]{2}$",
+      "^[A-Z]{2}([- ]?)[0-9]{2}\\1[0-9]{2}$",
+      "^[0-9]{2}([- ]?)[A-Z]{2}\\1[0-9]{2}$",
+      "^[0-9]{2}([- ]?)[0-9]{2}\\1[A-Z]{2}$"
     ],
     "energy_codes": {},
     "national_categories": []

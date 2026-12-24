@@ -140,9 +140,13 @@ def schedule_for(
 
 
 def age_in_years(first_registration: date, on: date) -> int:
-    """Whole years between the first registration and `on`, birthday style."""
+    """Whole years between the first registration and `on`, birthday style.
+
+    A 29 February car has its birthday on the 28th in common years, the same
+    clamp `add_interval` uses for the dates themselves.
+    """
     years = on.year - first_registration.year
-    if (on.month, on.day) < (first_registration.month, first_registration.day):
+    if on < first_registration + relativedelta(years=years):
         years -= 1
     return years
 
@@ -171,16 +175,21 @@ def theoretical_due_dates(
 
     France, car registered 2023-03-12, until 2026-10-07: [2027-03-12].
     Luxembourg, 2020-01-15, until 2026-10-07: [2024-01-15, 2026-01-15,
-    2027-01-15] (4 years, then 2 until age 6, then yearly).
+    2027-01-15] (4 years, then 2 until age 5, then yearly).
     """
     first = schedule.steps[0].first_after_years
     assert first is not None
+    # Count the age along the walk instead of reading it off the date: a
+    # chained 28 February due in a leap year is still the car's birthday.
+    # A test recorded on that day reads a year younger, but that's only ever
+    # a multiple of 4 and no shipped `until_age_years` is one.
+    age = first
     due = first_registration + relativedelta(years=first)
     dates = [due]
     while due <= until and len(dates) < _MAX_CYCLES:
-        due = due + relativedelta(
-            years=every_years_at(schedule, age_in_years(first_registration, due))
-        )
+        step = every_years_at(schedule, age)
+        age += step
+        due = due + relativedelta(years=step)
         dates.append(due)
     return dates
 
@@ -211,9 +220,10 @@ def plan_cycle(
     1. The last inspection failed and the profile has a retest window: the
        re-test is due that many months after it.
     2. An inspection is on record: the next one is due the cycle length (at
-       the vehicle's age at that inspection) after it. Validity runs from the
-       test date in every profiled country, so an early test moves the next
-       due date earlier too.
+       the vehicle's age at that inspection) after it. We count from the test
+       date, but NL, ES and LU carry an early test over to the old due date
+       and PT keeps fixed anniversaries, so there the reminder can come early,
+       and each early test pulls it a bit further forward.
     3. Nothing on record: the theoretical cadence from the first registration.
        The reminder counts from the last theoretical due date (the owner is
        assumed to have passed it) and is due on the next one; before the first

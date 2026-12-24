@@ -55,7 +55,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 | `insurance` | `policy_types`, `coverage_keys`, the `no_claims` scheme (CRM, SF-Klasse, classe di merito, bonus-malus) |
 | `tolls` | brand names, for reference (the toll form reads `frontend/src/constants/tollSystems.ts`) |
 | `data_sources` | recall providers (`rappelconso`…), an optional official register link and the fuel price provider |
-| `registration_certificate` | markers that identify the document, plate regexes, field P.3 energy codes, national categories (J.1) |
+| `registration_certificate` | markers that identify the document, plate regexes (as narrow as the national format: a plate that matches two countries detects neither), field P.3 energy codes, national categories (J.1) |
 | `sources` | where every figure comes from: title, URL, date retrieved |
 
 The shape is strict: an unknown key or an out-of-range value fails
@@ -73,16 +73,30 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   until what vehicle age that rhythm applies (`until_age_years`, exclusive);
 - the next due date is the previous one plus `every_years` of the first step
   whose `until_age_years` is null or above the vehicle's age at the previous
-  due date.
+  due date;
+- after a recorded test, the cycle's length comes from the vehicle's age on
+  the test date, and the next test is due that long after it.
+
+Write `until_age_years` as the age on the day of the test. The Netherlands'
+"fewer than seven years at the test" is `7`. A law that switches at the test
+on the Nth anniversary, which may be done a little early, is `N-1`:
+Luxembourg's second test is `5`, and Portugal's yearly tests from the eighth
+anniversary are `7`. Don't do that on a guess: Spain stays `10`
+because its decree doesn't say which day counts.
 
 Examples:
 
 | Country | Steps | Due at ages |
 |---|---|---|
 | France, cars | `4` then every `2` | 4, 6, 8, 10… |
-| Luxembourg | `4`, every `2` until `6`, then every `1` | 4, 6, 7, 8… |
-| Netherlands, petrol | `4`, every `2` until `8`, then every `1` | 4, 6, 8, 9, 10… |
+| Luxembourg | `4`, every `2` until `5`, then every `1` | 4, 6, 7, 8… |
+| Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
+
+A recorded test starts the next cycle on the test date. Where the law carries
+an early test over to the old due date (NL, ES, LU) or keeps fixed
+anniversaries (PT), the reminder can come early, and each early test pulls it
+a bit further forward.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).
@@ -166,8 +180,12 @@ profile without the field shows no such link.
 3. Cite every figure in `sources` with the official page you read and the
    date. Prefer the authority's own site (a ministry, the inspection body,
    the vehicle registry) over secondary guides.
-4. Run `cd backend && pytest tests/unit/services/test_country_profile_service.py`.
-5. Mention the country in `CHANGELOG.md`.
+4. Write `plate_patterns` per real national format, not one loose catch-all,
+   and add the country's sample plates to `PLATE_SAMPLES` in
+   `backend/tests/unit/services/test_registration_parser.py`. A shape another
+   country also issues detects nothing from the plate alone; that's expected.
+5. Run `cd backend && pytest tests/unit/services/test_country_profile_service.py tests/unit/services/test_registration_parser.py`.
+6. Mention the country in `CHANGELOG.md`.
 
 Figures change: an inspection cadence is reformed, a sticker scheme is
 replaced. The UI treats every computed date and badge as indicative and links

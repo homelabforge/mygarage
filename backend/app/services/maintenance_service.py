@@ -1326,12 +1326,18 @@ async def complete_reminder(
     rule = reminder.rule
     if rule is not None and rule.is_active:
         successor = await reconcile_rule(db, rule)
-    if line_item_id is not None:
-        # The typed line item written above is a service like any other, so
-        # every active rule of the vehicle reconciles against it in this
-        # transaction (a one-off reminder of a type can sit beside that type's
-        # rule). The reminder's own rule is reconciled again as a no-op.
+    engine_rule = rule is not None and rule.is_active and rule.source == ENGINE_RULE_SOURCE
+    if line_item_id is not None or engine_rule:
+        # A typed line item is a service like any other, so every active rule
+        # reconciles against it (a one-off reminder of a type can sit beside
+        # that type's rule). A mark-only done on the inspection reminder needs
+        # the engine's sync too: only it knows the next interval at the car's
+        # age. The source check just saves the full pass for other rules.
         await reconcile_vehicle_unlocked(db, vin)
+        if successor is not None and rule is not None:
+            # The sync can re-anchor the successor or pause the rule, which
+            # dismisses it, so hand back whatever is actually pending.
+            successor = await _pending_reminder(db, rule.id)
 
     await db.commit()
     await db.refresh(reminder)

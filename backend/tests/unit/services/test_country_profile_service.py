@@ -53,6 +53,21 @@ def test_no_profile_offers_two_presets_for_the_same_fuel():
         assert len(keys) == len(set(keys)), profile_id
 
 
+def test_no_age_limit_is_a_multiple_of_four():
+    """A 29 February car tested on a leap-year 28 February reads a year younger
+    than the walk says, which only matters if a limit sits on a multiple of 4
+    (see `theoretical_due_dates`)."""
+    for profile_id in svc.available_profile_ids():
+        profile = svc.load_profile(profile_id)
+        assert profile is not None
+        if profile.inspection is None:
+            continue
+        for schedule in profile.inspection.schedules:
+            for step in schedule.steps:
+                if step.until_age_years is not None:
+                    assert step.until_age_years % 4, (profile_id, step)
+
+
 def test_extends_replaces_sections_and_concatenates_sources():
     eu = svc.load_profile("EU")
     fr = svc.load_profile("FR")
@@ -89,7 +104,7 @@ def test_pt_profile_facts():
     assert pt.inspection.retest_window_months == 1
     cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
-    assert cars.steps[1].until_age_years == 8
+    assert cars.steps[1].until_age_years == 7
     assert set(cars.vehicle_types) == {"Car", "SUV", "Electric", "Hybrid", "RV"}
     assert cars.note is not None
     assert "30 dias" in cars.note and "15 dias" in cars.note
@@ -124,7 +139,9 @@ def test_nl_schedules_are_fuel_dependent():
     diesel = next(s for s in nl.inspection.schedules if "diesel" in s.fuel_types)
     petrol = next(s for s in nl.inspection.schedules if "gasoline" in s.fuel_types)
     assert diesel.steps[0].first_after_years == 3
-    assert petrol.steps[1].until_age_years == 8
+    assert petrol.steps[1].until_age_years == 7
+    assert [s.until_age_years for s in petrol.steps[1:]] == [7, 30, None]
+    assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
 
 
 def test_profile_id_resolution():
