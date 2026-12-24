@@ -1206,7 +1206,10 @@ async def create_recurring_reminder(db: AsyncSession, vin: str, data: ReminderCr
         reminder = await create_reminder_for_rule(db, rule, explicit)
     else:
         reminder = await reconcile_rule(db, rule)
-    if reminder is None:
+    # A reused pending reminder (the engine's, after a switch-on) can survive
+    # a reconcile that had nothing to count from, still on its old thresholds.
+    anchor = anchor_of(reminder) if reminder is not None else None
+    if reminder is None or anchor is None or next_thresholds(rule, anchor) is None:
         raise HTTPException(
             status_code=422,
             detail=NO_DUE_TARGET,

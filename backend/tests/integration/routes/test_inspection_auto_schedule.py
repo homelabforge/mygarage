@@ -2009,6 +2009,44 @@ class TestOwnership:
         assert oil["due_date"] == expected.isoformat()
         assert await _pair(db_session, rule_id) == after
 
+    @pytest.mark.parametrize("recurrence", [{"interval_km": 10000}, {"interval_hours": 100}])
+    async def test_a_create_with_nothing_to_count_from_leaves_a_dismissed_rule(
+        self, client, auth_headers, db_session, recurrence
+    ):
+        # R1-H4: the sync-first create finds the engine's fresh reminder, but a
+        # distance or hours interval has no reading to count from. A 422, and
+        # the rollback leaves the dismissal, the source and the pair.
+        vin, rule_id, pending, anchor = await self._kept_pair(client, auth_headers, db_session)
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.is_active, rule.source) == (False, INSPECTION_SOURCE)
+        reason = await _pause_reason(db_session, rule_id)
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Contrôle technique",
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": recurrence,
+            },
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == NO_DUE_TARGET
+        rule = await _rule_row(db_session, rule_id)
+        assert (
+            rule.is_active,
+            rule.source,
+            rule.interval_months,
+            rule.interval_km,
+            rule.interval_hours,
+        ) == (False, INSPECTION_SOURCE, 24, None, None)
+        assert await _pause_reason(db_session, rule_id) == reason
+        assert await _pair(db_session, rule_id) == (30, anchor)
+        assert await _reminders(client, auth_headers, vin, "pending") == []
+        (dismissed,) = await _reminders(client, auth_headers, vin, "dismissed")
+        assert dismissed["id"] == pending["id"]
+
     async def test_an_owner_switch_clears_the_engines_pause_reason(
         self, client, auth_headers, db_session
     ):
