@@ -17238,6 +17238,23 @@
             ],
             "title": "Rule Id"
           },
+          "skip_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "two_rules",
+                  "no_profile",
+                  "no_schedule",
+                  "no_first_registration_date"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Code"
+          },
           "skip_reason": {
             "anyOf": [
               {

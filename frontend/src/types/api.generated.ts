@@ -15649,6 +15649,8 @@ export interface components {
             rule_action: "create" | "reuse" | "reactivate" | "skip";
             /** Rule Id */
             rule_id?: number | null;
+            /** Skip Code */
+            skip_code?: ("two_rules" | "no_profile" | "no_schedule" | "no_first_registration_date") | null;
             /** Skip Reason */
             skip_reason?: string | null;
             /** Supersede Reminder Ids */

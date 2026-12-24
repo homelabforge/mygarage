@@ -201,6 +201,41 @@ describe('ReminderList — automatic inspection (#211)', () => {
     expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
   })
 
+  it('a stray with the engine\'s source on another type has no chip', () => {
+    // V1: the engine's rule is its source AND the inspection type (EP).
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, maintenance_type: 'oil_change', rule: { ...base.rule, maintenance_type: 'oil_change' } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
+  })
+
+  it('a retyped oil change keeping its lead days shows no window', () => {
+    // V1: a retype keeps the rule's lead days, but only an inspection has a window.
+    useRemindersMock.mockReturnValue({
+      data: [{
+        ...base,
+        source: null,
+        maintenance_type: 'oil_change',
+        rule: { ...base.rule, source: 'manual', maintenance_type: 'oil_change', lead_days: 181 },
+      }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
+  })
+
+  it('a taken-over inspection keeps its window', () => {
+    // The window follows the type alone, so the owner's inspection still has one.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, source: null, rule: { ...base.rule, source: 'manual', lead_days: 181 } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getByText(/reminderList\.inspectionWindowOpen/)).toBeInTheDocument()
+  })
+
   it('names a shipped pack from the bundle and a saved pack as typed', () => {
     useReminderPacksMock.mockReturnValue({
       data: [

@@ -37,6 +37,14 @@ import type {
 } from '../types/reminder'
 import { withUnitSession } from '../contexts/UnitSession'
 
+// Why the backend skipped an item. The inspection ones say what the vehicle still needs.
+const SKIP_REASON_KEYS: Record<NonNullable<PackItemPlan['skip_code']>, string> = {
+  two_rules: 'applyPack.skipTwoRules',
+  no_profile: 'applyPack.skipNoProfile',
+  no_schedule: 'applyPack.skipNoSchedule',
+  no_first_registration_date: 'applyPack.skipNoFirstRegistration',
+}
+
 /**
  * The item's planned intervals as a recurrence draft.
  *
@@ -173,7 +181,7 @@ function ApplyPackDialog({ vin, packId, packName, onClose, onApplied }: ApplyPac
           </Chip>
         </div>
         {item.rule_action === 'skip' ? (
-          <p className="text-xs text-warning">{t('applyPack.skipTwoRules')}</p>
+          <p className="text-xs text-warning">{t(SKIP_REASON_KEYS[item.skip_code ?? 'two_rules'])}</p>
         ) : (
           <>
             {item.anchor?.origin === 'history' && item.anchor.kind === 'service' && (

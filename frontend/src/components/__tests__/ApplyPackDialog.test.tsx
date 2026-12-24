@@ -88,6 +88,7 @@ const preview: ApplyPackPreview = {
       rule_action: 'skip',
       rule_id: null,
       skip_reason: 'two rules of this type exist on the vehicle',
+      skip_code: 'two_rules',
       keep_reminder_id: null,
       adopted: false,
       supersede_reminder_ids: [],
@@ -128,6 +129,26 @@ describe('ApplyPackDialog', () => {
     expect(screen.getByText(/151,064 km/)).toBeInTheDocument()
     expect(screen.getByText('applyPack.skipTwoRules')).toBeInTheDocument()
     expect(screen.getByText('applyPack.ruleAction.skip')).toBeInTheDocument()
+  })
+
+  it('says what the vehicle still needs when the inspection item is skipped for missing data', () => {
+    // Addendum 8: the actual skip reason, not the two-rules line for every skip.
+    const inspection = {
+      ...preview.items[1],
+      key: 'state_inspection',
+      maintenance_type: 'state_inspection',
+      title: 'State inspection',
+      skip_reason: "The automatic inspection reminder needs the vehicle's first registration date.",
+      skip_code: 'no_first_registration_date' as const,
+    }
+    previewMock.mockReturnValue({
+      data: { ...preview, items: [preview.items[0], inspection] },
+      isLoading: false,
+      error: null,
+    })
+    renderDialog()
+    expect(screen.getByText('applyPack.skipNoFirstRegistration')).toBeInTheDocument()
+    expect(screen.queryByText('applyPack.skipTwoRules')).not.toBeInTheDocument()
   })
 
   it('applies with NO anchors when the proposal is kept', async () => {

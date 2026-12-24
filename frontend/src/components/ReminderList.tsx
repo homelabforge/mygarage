@@ -209,8 +209,14 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
 
   // #211 — a reminder the country-profile inspection engine keeps: where its
   // date comes from, and the window before the due date it may be done in.
-  const isAutomaticInspection = (reminder: Reminder): boolean =>
-    reminder.source === 'inspection' || reminder.rule?.source === 'inspection'
+  // The engine's rule is its source AND the inspection type; a stray is a person's.
+  const isAutomaticInspection = (reminder: Reminder): boolean => {
+    const type = reminder.rule ? reminder.rule.maintenance_type : reminder.maintenance_type
+    return (
+      type === 'state_inspection' &&
+      (reminder.source === 'inspection' || reminder.rule?.source === 'inspection')
+    )
+  }
 
   // Only the pending row: the rule says how the current cycle counts, and a
   // done re-test's rule is back on the regular cycle by then (R1-M3).
@@ -240,6 +246,8 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
     // A re-test has no window, and a failure with none is due on the day it
     // failed, so one counted back from it would open before the test (F-6).
     if (!leadDays || !reminder.due_date || reminder.status !== 'pending' || reminder.retest) return null
+    // Only an inspection has one; a retyped oil change can keep its lead days.
+    if (reminder.rule?.maintenance_type !== 'state_inspection') return null
     const opens = new Date(`${reminder.due_date}T00:00:00`)
     opens.setDate(opens.getDate() - leadDays)
     const iso = `${opens.getFullYear()}-${String(opens.getMonth() + 1).padStart(2, '0')}-${String(opens.getDate()).padStart(2, '0')}`
