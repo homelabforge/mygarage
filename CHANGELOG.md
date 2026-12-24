@@ -49,7 +49,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A session ended mid-request now answers 401 instead of an error.
 - On SQLite, a sign-in, account security change, vehicle transfer, share or import that overlaps an admin's change to its account now sees the change.
 - Saving a reminder pack while your account is being deleted now answers 401 instead of claiming the name is taken.
-- Making a one-off reminder repeat now counts it from its last service or today, instead of keeping the target it was made with.
+- Making a one-off reminder repeat now counts it from its last service or today, instead of keeping the target it was made with (for one switched earlier, turn repeat off and on).
 - The save-as-pack dialog now says why a reminder with no maintenance type is greyed out.
 - Going over a rate limit, on sign-in or an export, now says to wait and try again instead of "An error occurred."
 - Account email addresses that differ only in the case of the domain are treated as the same address: SSO sign-in finds the account whatever case the provider sends, and stored addresses get a lowercase domain.
