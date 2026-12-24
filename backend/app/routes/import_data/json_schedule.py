@@ -137,6 +137,8 @@ def reminder_from_json(vin: str, row: Any) -> tuple[Reminder, bool]:
         "completed_date": _json_optional_date(data, "completed_date"),
         "completed_odometer_km": completed_odometer_km,
         "completed_hours": completed_hours,
+        # Line items don't travel, so a re-test ticked off without one leans on this.
+        "retest": _json_bool(data, "retest", default=False),
     }
     # Missing keeps the column's default, the import's own now.
     created_at = _json_row_datetime(data, "created_at")

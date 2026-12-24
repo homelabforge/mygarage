@@ -51,7 +51,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.maintenance_rule import MaintenanceRule
+from app.models.reminder import Reminder
 from app.models.service_line_item import ServiceLineItem
+from app.models.service_visit import ServiceVisit
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.schemas.country_profile import CountryProfile, InspectionRules, InspectionSchedule
@@ -93,6 +95,48 @@ class InspectionEvent:
 
     on: date
     failed: bool = False
+
+
+@dataclass(frozen=True)
+class RecordedTest:
+    """One inspection on record, before the day it's on is decided (D-F).
+
+    A service line item has its visit and line item ids; a completion with no
+    service record has neither, and `retest_done` says its reminder was the
+    engine's re-test.
+    """
+
+    on: date
+    failed: bool
+    visit_id: int | None = None
+    line_item_id: int | None = None
+    retest_done: bool = False
+
+
+def inspection_days(tests: Sequence[RecordedTest]) -> list[InspectionEvent]:
+    """One event per day, oldest first, each day decided by D-F:
+
+    1. A re-test ticked off without a service record passes the day.
+    2. Else the day's newest line item decides: the newest visit, then its
+       newest item, which is the row `best_anchor` reads first. An item added
+       later to an older visit can't outvote a newer one (R1-H6).
+    3. Else (only plain completions) the day passed. A plain completion on a
+       day with a line item says nothing: it was ticked off before the visit
+       was logged.
+    """
+    by_day: dict[date, list[RecordedTest]] = {}
+    for test in tests:
+        by_day.setdefault(test.on, []).append(test)
+    days: list[InspectionEvent] = []
+    for day in sorted(by_day):
+        recorded = by_day[day]
+        items = [t for t in recorded if t.line_item_id is not None]
+        if any(t.retest_done for t in recorded) or not items:
+            days.append(InspectionEvent(day))
+            continue
+        decider = max(items, key=lambda t: (t.visit_id or 0, t.line_item_id or 0))
+        days.append(InspectionEvent(day, failed=decider.failed))
+    return days
 
 
 @dataclass(frozen=True)
@@ -775,30 +819,98 @@ async def pause_vehicle(
     )
 
 
-async def _newest_inspection(
+async def inspection_history(
     db: AsyncSession, vin: str, rule: MaintenanceRule | None
-) -> Anchor | None:
-    """The newest inspection on record: the rule's best anchor (typed history
-    and completions), or, before the rule exists, the newest typed line item."""
+) -> list[RecordedTest]:
+    """Every inspection on record, the same set `best_anchor` reads: the typed
+    line items no other rule owns, and the rule's completions. Unordered;
+    `inspection_days` sorts them into days.
+
+    At most three statements, however long the history (R1-F6): the typed
+    history, the rule's done reminders, and one read of every line item
+    either names. A completion linked to a line item counts as that line item,
+    read as it is now; one whose line item is gone counts as a plain
+    completion. Work of another type than the rule tracks is skipped, as
+    `_latest_completion` skips it.
+    """
+    typed = await maintenance_service.typed_history(
+        db, vin, INSPECTION_TYPE, for_rule_id=rule.id if rule is not None else None
+    )
+    item_ids = {row.line_item_id for row in typed}
+    linked: list[tuple[int, date, bool]] = []
+    plain: list[RecordedTest] = []
     if rule is not None:
-        return await maintenance_service.best_anchor(db, rule)
-    history = await maintenance_service.typed_history(
-        db, vin, INSPECTION_TYPE, for_rule_id=None, limit=1
-    )
-    if not history:
+        done = await db.execute(
+            select(
+                Reminder.completed_date,
+                Reminder.completed_line_item_id,
+                Reminder.maintenance_type,
+                Reminder.retest,
+            ).where(
+                Reminder.rule_id == rule.id,
+                Reminder.status == "done",
+                Reminder.completed_date.isnot(None),
+            )
+        )
+        for completed_on, line_item_id, maintenance_type, retest in done.all():
+            assert completed_on is not None  # the query asks for it
+            if maintenance_service.of_another_type(rule, maintenance_type):
+                continue
+            if line_item_id is None:
+                plain.append(RecordedTest(completed_on, False, retest_done=retest))
+            else:
+                linked.append((line_item_id, completed_on, retest))
+                item_ids.add(line_item_id)
+
+    read: dict[int, tuple[RecordedTest, str | None]] = {}
+    if item_ids:
+        result = await db.execute(
+            select(
+                ServiceLineItem.id,
+                ServiceLineItem.visit_id,
+                ServiceLineItem.inspection_result,
+                ServiceLineItem.maintenance_type,
+                ServiceVisit.date,
+            )
+            .join(ServiceVisit, ServiceLineItem.visit_id == ServiceVisit.id)
+            .where(ServiceLineItem.id.in_(item_ids), ServiceVisit.vin == vin)
+        )
+        for line_item_id, visit_id, inspection_result, maintenance_type, on in result.all():
+            test = RecordedTest(on, inspection_result == "failed", visit_id, line_item_id)
+            read[line_item_id] = (test, maintenance_type)
+
+    # Keyed by line item: a completion linked to a typed one is the same test.
+    tests = {row.line_item_id: read[row.line_item_id][0] for row in typed}
+    for line_item_id, completed_on, retest in linked:
+        assert rule is not None  # only a rule has completions
+        if line_item_id not in read:
+            # Gone since, or another vehicle's: the completion's own snapshot stands.
+            plain.append(RecordedTest(completed_on, False, retest_done=retest))
+        elif not maintenance_service.of_another_type(rule, read[line_item_id][1]):
+            tests[line_item_id] = read[line_item_id][0]
+    return [*tests.values(), *plain]
+
+
+async def regular_cycle_months(db: AsyncSession, vin: str, on: date) -> int | None:
+    """The vehicle's ordinary cycle at its age on `on`, in months: 24 for a
+    French car of eleven. None when it has no profile, schedule or first
+    registration date to read it from.
+
+    A re-test taken over gets this back as its interval (D9a), so the next
+    pass isn't due again inside the re-test window.
+    """
+    vehicle = await db.get(Vehicle, vin)
+    if vehicle is None or vehicle.first_registration_date is None:
         return None
-    first = history[0]
-    return Anchor("service", first.date, first.odometer_km, first.engine_hours, first.line_item_id)
-
-
-async def _failed(db: AsyncSession, anchor: Anchor | None) -> bool:
-    """Whether the anchor's line item records a failed inspection."""
-    if anchor is None or anchor.line_item_id is None:
-        return False
-    result = await db.execute(
-        select(ServiceLineItem.inspection_result).where(ServiceLineItem.id == anchor.line_item_id)
+    profile = await profile_for_vehicle(db, vehicle)
+    if profile is None or profile.inspection is None:
+        return None
+    schedule = schedule_for(
+        profile, vehicle.vehicle_type, vehicle.fuel_type, vehicle.fuel_type_secondary
     )
-    return result.scalar_one_or_none() == "failed"
+    if schedule is None:
+        return None
+    return every_years_at(schedule, age_in_years(vehicle.first_registration_date, on)) * 12
 
 
 async def sync_vehicle(
@@ -851,10 +963,7 @@ async def sync_vehicle(
         # happened. Either way a routine sync keeps its hands off.
         return SyncResult("kept", rule_id=rule.id, reason="inactive")
 
-    last = await _newest_inspection(db, vin, rule)
-    # Only the newest day goes in for now, so there's no chain of passes to
-    # carry over yet.
-    history = [InspectionEvent(last.date, await _failed(db, last))] if last is not None else ()
+    history = inspection_days(await inspection_history(db, vin, rule))
     plan = plan_cycle(
         profile,
         schedule,
@@ -881,25 +990,38 @@ async def sync_vehicle(
         rule.title = profile.inspection.name
     if rule.lead_days != plan.lead_days:
         rule.lead_days = plan.lead_days
+
+    # The pair lands the reminder on the plan's date from wherever it counts
+    # from (D-A). After ensure_rule, which drops it whenever the intervals move.
+    anchor: Anchor | None = None
+    anchor_date = plan.anchor_date
+    if history:
+        anchor = await maintenance_service.best_anchor(db, rule)
+        if anchor is not None:
+            anchor_date = anchor.date
+    maintenance_service.write_pair(rule, plan.offset_from(anchor_date), anchor_date)
     await db.flush()
 
-    if last is not None:
+    if history:
         # A real inspection on record: the ordinary lifecycle completes the
         # pending reminder from it (or re-anchors a placeholder) and the
-        # successor counts from the test date with the interval set above.
-        reminder = await maintenance_service.reconcile_rule(db, rule, today=today)
+        # successor counts from it, landing on the plan's date.
+        reminder = await maintenance_service.reconcile_rule(db, rule, candidate=anchor, today=today)
     else:
-        anchor = Anchor("baseline", plan.anchor_date)
+        baseline = Anchor("baseline", plan.anchor_date)
         reminder = await maintenance_service.pending_reminder(db, rule.id)
         if reminder is None:
-            reminder = await maintenance_service.create_reminder_for_rule(db, rule, anchor)
+            reminder = await maintenance_service.create_reminder_for_rule(db, rule, baseline)
         else:
-            await maintenance_service.reanchor_pending(db, reminder, rule, anchor)
+            await maintenance_service.reanchor_pending(db, reminder, rule, baseline)
     if reminder is not None:
         if reminder.source != INSPECTION_SOURCE:
             reminder.source = INSPECTION_SOURCE
         if reminder.title != rule.title:
             reminder.title = rule.title
+        # The newest day failed: this is the re-test's reminder (D-F reads it).
+        if reminder.retest != plan.retest:
+            reminder.retest = plan.retest
     await db.flush()
     return SyncResult(
         "scheduled",

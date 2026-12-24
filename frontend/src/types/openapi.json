@@ -20086,6 +20086,11 @@
             "title": "Reminder Type",
             "type": "string"
           },
+          "retest": {
+            "default": false,
+            "title": "Retest",
+            "type": "boolean"
+          },
           "rule": {
             "anyOf": [
               {

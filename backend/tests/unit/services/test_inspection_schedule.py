@@ -18,11 +18,13 @@ from app.services.country_profile_service import load_profile
 from app.services.inspection_schedule_service import (
     CyclePlan,
     InspectionEvent,
+    RecordedTest,
     age_in_years,
     anniversary_dates,
     earliest_due,
     every_years_at,
     grid_dates,
+    inspection_days,
     known_expiry,
     lead_days_for,
     plan_cycle,
@@ -1972,3 +1974,46 @@ class TestFailedDays:
             retest=True,
             lead=None,
         )
+
+
+@pytest.mark.unit
+class TestInspectionDays:
+    """D-F: one event per day, oldest first, each day decided by what's on it."""
+
+    D = date(2026, 4, 20)
+
+    def test_a_ticked_off_retest_passes_the_failed_day(self):
+        days = inspection_days(
+            [RecordedTest(self.D, True, 3, 7), RecordedTest(self.D, False, retest_done=True)]
+        )
+        assert days == [_p(self.D)]
+
+    def test_a_plain_completion_does_not_pass_a_failed_visit(self):
+        # Ticked off before the failed visit was logged, so it says nothing.
+        days = inspection_days([RecordedTest(self.D, False), RecordedTest(self.D, True, 3, 7)])
+        assert days == [_f(self.D)]
+
+    def test_the_newest_visit_decides_then_its_newest_item(self):
+        # R1-H6: a failed item added later to the older visit doesn't outvote the newer visit.
+        older_item_later = [RecordedTest(self.D, False, 11, 21), RecordedTest(self.D, True, 10, 50)]
+        assert inspection_days(older_item_later) == [_p(self.D)]
+        same_visit = [RecordedTest(self.D, False, 11, 21), RecordedTest(self.D, True, 11, 22)]
+        assert inspection_days(same_visit) == [_f(self.D)]
+
+    def test_a_day_of_plain_completions_passes(self):
+        assert inspection_days([RecordedTest(self.D, False)]) == [_p(self.D)]
+        assert inspection_days([RecordedTest(self.D, False), RecordedTest(self.D, False)]) == [
+            _p(self.D)
+        ]
+
+    def test_days_come_out_oldest_first_one_each(self):
+        d0, d1 = date(2026, 3, 1), date(2026, 4, 1)
+        tests = [
+            RecordedTest(d1, True, 9, 9),
+            RecordedTest(d0, False, 3, 3),
+            RecordedTest(d1, True, 9, 8),
+        ]
+        assert inspection_days(tests) == [_p(d0), _f(d1)]
+
+    def test_no_tests_no_days(self):
+        assert inspection_days([]) == []

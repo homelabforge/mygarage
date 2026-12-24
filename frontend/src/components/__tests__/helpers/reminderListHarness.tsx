@@ -19,7 +19,7 @@ export function makeReminder(over: Partial<Reminder> = {}): Reminder {
     id: 1, vin: 'V1', title: 'Oil change', reminder_type: 'mileage', status: 'pending',
     due_date: null, due_mileage_km: null, due_hours: null,
     estimated_due_date: null, projected_usage_date: null, snoozed_until: null,
-    notes: null, line_item_id: null, last_notified_at: null,
+    notes: null, line_item_id: null, last_notified_at: null, retest: false,
     created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
     due_status: null, progress: null, progress_basis: null,
     days_until_due: null, km_until_due: null, hours_until_due: null,

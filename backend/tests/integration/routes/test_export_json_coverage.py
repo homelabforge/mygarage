@@ -86,6 +86,7 @@ _REMINDER_KEYS = frozenset(
         "completed_date",
         "completed_odometer_km",
         "completed_hours",
+        "retest",
         "created_at",
     }
 )

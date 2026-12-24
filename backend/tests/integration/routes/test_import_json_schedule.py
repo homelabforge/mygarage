@@ -481,6 +481,7 @@ _REMINDER_COLUMNS = (
     "completed_date",
     "completed_odometer_km",
     "completed_hours",
+    "retest",
     "created_at",
 )
 _RULE_COLUMNS = (
@@ -570,6 +571,8 @@ async def test_every_rule_and_reminder_column_comes_back(
                 completed_date=date(2026, 4, 1),
                 completed_odometer_km=Decimal("14000.00"),
                 completed_hours=Decimal("298.5"),
+                # A re-test ticked off without a record: the flag has to travel.
+                retest=True,
                 created_at=datetime(2025, 4, 1, 8, 0),
             ),
             Reminder(

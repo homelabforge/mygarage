@@ -16700,6 +16700,11 @@ export interface components {
             projected_usage_date?: string | null;
             /** Reminder Type */
             reminder_type: string;
+            /**
+             * Retest
+             * @default false
+             */
+            retest: boolean;
             rule?: components["schemas"]["MaintenanceRuleSummary"] | null;
             /** Rule Id */
             rule_id?: number | null;

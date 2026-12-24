@@ -204,6 +204,9 @@ class ReminderResponse(BaseModel):
     completed_hours: Decimal | None = None
     completed_line_item_id: int | None = None
     superseded_by_id: int | None = None
+    #: The inspection engine's re-test reminder (#211): the newest test failed.
+    #: Done with it still true, the re-test was ticked off without a record.
+    retest: bool = False
 
 
 class ReminderCompleteResponse(BaseModel):

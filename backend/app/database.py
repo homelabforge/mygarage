@@ -370,6 +370,7 @@ _INSPECTION_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("vehicle_maintenance_rules", "due_offset_days", "176_add_rule_inspection_state"),
     ("vehicle_maintenance_rules", "due_offset_anchor_date", "176_add_rule_inspection_state"),
     ("vehicle_maintenance_rules", "inspection_pause_reason", "176_add_rule_inspection_state"),
+    ("vehicle_reminders", "retest", "177_add_reminder_retest"),
 )
 
 

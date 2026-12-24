@@ -155,6 +155,11 @@ def _write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | N
         rule.due_offset_anchor_date = anchor_date
 
 
+def write_pair(rule: MaintenanceRule, offset: int | None, anchor_date: date | None) -> None:
+    """`_write_pair` for the inspection engine, which computes its own offset (D-A)."""
+    _write_pair(rule, offset, anchor_date)
+
+
 def _clear_pair(rule: MaintenanceRule) -> None:
     """Drop the rule's kept due offset: the reminder counts plainly from its anchor."""
     _write_pair(rule, None, None)
@@ -184,7 +189,9 @@ async def _take_over(
 
     `keep_due` is the pending reminder's due date from before the edit (D9a):
     the kept pair makes the reminder land on it again from its anchor. None,
-    for an interval change, counts plainly from the anchor instead.
+    for an interval change, counts plainly from the anchor instead. A re-test
+    kept that way gets the regular cycle back as its interval, and the
+    pending reminder loses its re-test flag either way.
     """
     if rule.source != ENGINE_RULE_SOURCE or source == ENGINE_RULE_SOURCE:
         return
@@ -192,6 +199,17 @@ async def _take_over(
     rule.inspection_pause_reason = None
     pending = await _pending_reminder(db, rule.id)
     anchor = anchor_of(pending) if pending is not None else None
+    if keep_due is not None and pending is not None and pending.retest:
+        # The re-test window was the engine's interval, not the person's. Kept,
+        # every cycle after the re-test would be due again that soon.
+        # Lazy: inspection_schedule_service imports this module.
+        from app.services.inspection_schedule_service import regular_cycle_months
+
+        months = await regular_cycle_months(db, rule.vin, household_today())
+        if months is not None:
+            rule.interval_months = months
+            # PT and LU count the window in days, and add_interval adds both.
+            rule.interval_days = None
     if keep_due is not None and anchor is not None and has_time_interval(rule):
         plain = add_interval(anchor.date, rule.interval_months, rule.interval_days)
         _write_pair(rule, (keep_due - plain).days, anchor.date)
@@ -201,6 +219,8 @@ async def _take_over(
         return
     if pending.source == ENGINE_RULE_SOURCE:
         pending.source = None
+    if pending.retest:
+        pending.retest = False
     if anchor is not None:
         await _reanchor(db, pending, rule, anchor)
 
@@ -568,6 +588,19 @@ async def untyped_candidates(
     return out
 
 
+def of_another_type(rule: MaintenanceRule, maintenance_type: str | None) -> bool:
+    """Whether work recorded as `maintenance_type` is another type than `rule`
+    tracks now, so it isn't the rule's history (the rule was retyped since).
+
+    Both have to say: untyped work, or an untyped rule, is never another type.
+    """
+    return (
+        maintenance_type is not None
+        and rule.maintenance_type is not None
+        and maintenance_type != rule.maintenance_type
+    )
+
+
 async def _latest_completion(db: AsyncSession, rule: MaintenanceRule) -> Anchor | None:
     """The newest completion of this rule.
 
@@ -590,22 +623,14 @@ async def _latest_completion(db: AsyncSession, rule: MaintenanceRule) -> Anchor 
     best: Anchor | None = None
     for done in result.scalars().all():
         assert done.completed_date is not None
-        if (
-            done.maintenance_type is not None
-            and rule.maintenance_type is not None
-            and done.maintenance_type != rule.maintenance_type
-        ):
+        if of_another_type(rule, done.maintenance_type):
             continue
         anchor: Anchor | None = None
         if done.completed_line_item_id is not None:
             found = await _anchor_from_line_item(db, rule.vin, done.completed_line_item_id)
             if found is not None:
                 live, line_item = found
-                if (
-                    line_item.maintenance_type is not None
-                    and rule.maintenance_type is not None
-                    and line_item.maintenance_type != rule.maintenance_type
-                ):
+                if of_another_type(rule, line_item.maintenance_type):
                     continue
                 anchor = live
         if anchor is None:
@@ -805,6 +830,10 @@ def _complete(reminder: Reminder, anchor: Anchor) -> None:
     # The cycle this snooze silenced is over; a rule's successor is a new
     # row and starts un-snoozed either way.
     reminder.snoozed_until = None
+    if anchor.line_item_id is not None:
+        # The service record says how the re-test went. Done with the flag still
+        # on means it was ticked off without one, which counts as the pass (D-F).
+        reminder.retest = False
 
 
 async def _pending_reminder(db: AsyncSession, rule_id: int) -> Reminder | None:
@@ -930,11 +959,7 @@ async def reconcile_rule(
             refreshed = await _anchor_from_line_item(db, rule.vin, pending.line_item_id)
             if refreshed is not None:
                 anchor, line_item = refreshed
-                if (
-                    line_item.maintenance_type is not None
-                    and rule.maintenance_type is not None
-                    and line_item.maintenance_type != rule.maintenance_type
-                ):
+                if of_another_type(rule, line_item.maintenance_type):
                     retyped_away = True
                 else:
                     _set_anchor(pending, await resolve_readings(db, rule.vin, anchor, rule))

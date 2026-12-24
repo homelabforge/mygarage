@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 from dateutil.relativedelta import relativedelta
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 
 from app.models.maintenance_rule import MaintenanceRule
 from app.models.reminder import Reminder
@@ -32,11 +32,13 @@ from app.services import inspection_schedule_service, maintenance_service
 from app.services.inspection_schedule_service import (
     INSPECTION_SOURCE,
     INSPECTION_TYPE,
+    RecordedTest,
     sync_all,
     sync_vehicle,
 )
 from app.services.maintenance_service import NO_DUE_TARGET
 from app.utils.household_time import household_today
+from tests.integration.routes._json_backup import export_json, import_json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -208,7 +210,7 @@ def _form(title: str, months: int, maintenance_type: str = INSPECTION_TYPE) -> d
 
 
 async def _inspection_visit(
-    client: AsyncClient, headers: dict, vin: str, *, on: date, result: str = "passed"
+    client: AsyncClient, headers: dict, vin: str, *, on: date, result: str | None = "passed"
 ) -> dict:
     r = await client.post(
         f"/api/vehicles/{vin}/service-visits",
@@ -231,10 +233,17 @@ async def _inspection_visit(
 
 
 async def _assert_day_counted_retest(
-    client: AsyncClient, headers: dict, country: str, days: int
+    client: AsyncClient,
+    headers: dict,
+    country: str,
+    days: int,
+    *,
+    passed_due: date,
+    passed_lead: int,
 ) -> None:
     """A failed visit five days ago, on a car of nine: the re-test is due `days`
-    after it, then a pass two days ago puts the rule back on the yearly cycle.
+    after it, then a pass two days ago puts the rule back on the yearly cycle,
+    due on `passed_due` with `passed_lead` days of window before it.
     F-8: the day interval has to make it through the sync's RecurrenceSpec, or
     the sync fails and the reminder keeps the old cycle."""
     first = _today() - relativedelta(years=9)
@@ -243,21 +252,143 @@ async def _assert_day_counted_retest(
     failed_on = _today() - relativedelta(days=5)
     await _inspection_visit(client, headers, vin, on=failed_on, result="failed")
     [mine] = await _pending(client, headers, vin)
-    # Counted from its own failure, so it's due exactly the window after it.
+    # The plan's date: the window after its own failure, so no offset.
     assert mine["due_date"] == (failed_on + timedelta(days=days)).isoformat()
     assert mine["anchor_kind"] == "service"
     assert mine["anchor_date"] == failed_on.isoformat()
+    assert mine["retest"] is True
     assert mine["rule"]["interval_months"] is None
     assert mine["rule"]["interval_days"] == days
     assert mine["rule"]["lead_days"] is None
+    assert mine["rule"]["due_offset_days"] is None
 
     # The pass has to clear the days, or every cycle after it stays a re-test.
     passed_on = _today() - relativedelta(days=2)
     await _inspection_visit(client, headers, vin, on=passed_on)
     [mine] = await _pending(client, headers, vin)
     assert mine["anchor_date"] == passed_on.isoformat()
+    assert mine["due_date"] == passed_due.isoformat()
+    assert mine["retest"] is False
     assert mine["rule"]["interval_days"] is None
     assert mine["rule"]["interval_months"] == 12
+    assert mine["rule"]["lead_days"] == passed_lead
+
+
+def _nl_grid() -> tuple[date, date, date]:
+    """The Dutch petrol car that turns 8 in 20 days: its first registration,
+    its six-year APK and its eight-year one, chained like the walk."""
+    first = _today() + relativedelta(days=20) - relativedelta(years=8)
+    grid6 = first + relativedelta(years=4) + relativedelta(years=2)
+    grid8 = grid6 + relativedelta(years=2)
+    return first, grid6, grid8
+
+
+def _failed_on() -> date:
+    """Ten days ago: inside the eight-year APK's two-month window."""
+    return _today() - relativedelta(days=10)
+
+
+async def _nl_car(client: AsyncClient, headers: dict) -> str:
+    """The Dutch car of `_nl_grid` with its six-year APK passed and logged."""
+    first, grid6, _grid8 = _nl_grid()
+    vin = await _vehicle(
+        client, headers, country="NL", first_registration=first, fuel_type="gasoline"
+    )
+    await _inspection_visit(client, headers, vin, on=grid6)
+    return vin
+
+
+async def _nl_failed(client: AsyncClient, headers: dict, db_session) -> tuple[str, int, dict, int]:
+    """The Dutch car whose eight-year APK failed on `_failed_on()`: still due
+    `grid8`, with the pair bound to the failed day.
+
+    Returns the VIN, the rule id, the pending reminder and the failed line item.
+    """
+    _first, _grid6, grid8 = _nl_grid()
+    failed_on = _failed_on()
+    vin = await _nl_car(client, headers)
+    visit = await _inspection_visit(client, headers, vin, on=failed_on, result="failed")
+    (pending,) = await _pending(client, headers, vin)
+    assert pending["due_date"] == grid8.isoformat()
+    assert pending["anchor_date"] == failed_on.isoformat()
+    assert pending["retest"] is True
+    rule_id = pending["rule"]["id"]
+    assert await _pair(db_session, rule_id) == (
+        (grid8 - (failed_on + relativedelta(months=12))).days,
+        failed_on,
+    )
+    return vin, rule_id, pending, visit["line_items"][0]["id"]
+
+
+async def _french_retest(client: AsyncClient, headers: dict, *, on: date) -> tuple[str, dict]:
+    """A French car of eleven whose CT failed on `on`: its re-test reminder."""
+    first = _today() - relativedelta(years=11, months=1)
+    vin = await _vehicle(client, headers, first_registration=first)
+    await _inspection_visit(client, headers, vin, on=on, result="failed")
+    (retest,) = await _pending(client, headers, vin)
+    assert retest["due_date"] == (on + relativedelta(months=2)).isoformat()
+    assert retest["retest"] is True
+    assert retest["rule"]["interval_months"] == 2
+    return vin, retest
+
+
+async def _inspection_reminders(
+    client: AsyncClient, headers: dict, vin: str, status: str
+) -> list[dict]:
+    """The vehicle's inspection reminders in `status`, whoever's rule they're on."""
+    return [
+        x
+        for x in await _reminders(client, headers, vin, status)
+        if x["maintenance_type"] == INSPECTION_TYPE
+    ]
+
+
+async def _mark_done(
+    client: AsyncClient, headers: dict, vin: str, reminder_id: int, on: date
+) -> dict:
+    """Tick the reminder off on `on` with no service record; the response body."""
+    r = await client.post(
+        f"/api/vehicles/{vin}/reminders/{reminder_id}/complete",
+        headers=headers,
+        json={"mode": "mark_only", "completed_date": on.isoformat()},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _reconcile(client: AsyncClient, headers: dict, vin: str) -> None:
+    r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=headers)
+    assert r.status_code == 200, r.text
+
+
+async def _restore(client: AsyncClient, headers: dict, db_session, vin: str, backup: dict) -> None:
+    """The JSON backup restored onto a rule-free target.
+
+    The vehicle's reminders and rules go first, committed: the import's lock
+    can't open on a connection already in a transaction, and a vehicle that
+    still has a rule skips the whole family.
+    """
+    await db_session.execute(delete(Reminder).where(Reminder.vin == vin))
+    await db_session.execute(delete(MaintenanceRule).where(MaintenanceRule.vin == vin))
+    await db_session.commit()
+    body = await import_json(client, headers, vin, backup)
+    assert body["maintenance_rules"]["success_count"] == 1
+    assert body["maintenance_rules"]["skipped_count"] == 0
+
+
+def _without_retest(backup: dict) -> dict:
+    """The backup as an older release wrote it: no reminder carries `retest`."""
+    rules = [
+        {
+            **rule,
+            "reminders": [
+                {k: v for k, v in reminder.items() if k != "retest"}
+                for reminder in rule["reminders"]
+            ],
+        }
+        for rule in backup["maintenance_rules"]
+    ]
+    return {**backup, "maintenance_rules": rules}
 
 
 class TestScheduling:
@@ -392,7 +523,9 @@ class TestRecordedInspections:
         mine = await _pending(client, auth_headers, vin)
         assert len(mine) == 1
         assert mine[0]["rule"]["interval_months"] == 12
+        # Nothing says what it answered, so it counts from itself: no offset.
         assert mine[0]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+        assert mine[0]["rule"]["due_offset_days"] is None
 
     async def test_marking_the_inspection_done_at_the_yearly_age_opens_a_yearly_cycle(
         self, client, auth_headers
@@ -480,6 +613,9 @@ class TestRecordedInspections:
         assert len(mine) == 1
         assert mine[0]["due_date"] == (failed_on + relativedelta(months=2)).isoformat()
         assert mine[0]["rule"]["interval_months"] == 2
+        assert mine[0]["retest"] is True
+        # Six months of window before a two-month re-test is just noise.
+        assert mine[0]["rule"]["lead_days"] is None
 
         # The re-test passes: back to the ordinary two-year cycle.
         passed_on = _today() - relativedelta(days=3)
@@ -492,12 +628,30 @@ class TestRecordedInspections:
     async def test_a_failed_portuguese_inspection_is_due_again_within_thirty_days(
         self, client, auth_headers
     ):
-        await _assert_day_counted_retest(client, auth_headers, "PT", 30)
+        # The pass two days ago is inside today's anniversary window, so it
+        # answers today's and the next one is a year out (L8), not a year after it.
+        due = _today() + relativedelta(months=12)
+        await _assert_day_counted_retest(
+            client,
+            auth_headers,
+            "PT",
+            30,
+            passed_due=due,
+            passed_lead=(due - (due - relativedelta(months=3))).days,
+        )
 
     async def test_a_failed_luxembourg_inspection_is_due_again_within_four_weeks(
         self, client, auth_headers
     ):
-        await _assert_day_counted_retest(client, auth_headers, "LU", 28)
+        # Nothing known before the failure, so the pass counts from itself.
+        await _assert_day_counted_retest(
+            client,
+            auth_headers,
+            "LU",
+            28,
+            passed_due=_today() - relativedelta(days=2) + relativedelta(months=12),
+            passed_lead=56,
+        )
 
 
 class TestPreferenceAndCountry:
@@ -1914,3 +2068,1030 @@ class TestOwnerCountry:
             # The engine's rule on the shared user's other vehicles, if any,
             # was paused by the country reset above; nothing else to undo.
             await maintenance_service.reconcile_vehicle(db_session, vin)
+
+
+class TestTheWholeHistory:
+    """Task 7: the sync reads every inspection day, and the engine's reminder
+    lands on the plan's date, its window counted back from that date."""
+
+    async def test_an_early_apk_after_a_logged_one_carries_over(self, client, auth_headers):
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(months=12)
+        assert mine["due_date"] == due.isoformat()
+        assert (mine["anchor_kind"], mine["anchor_date"]) == ("service", _today().isoformat())
+        assert mine["retest"] is False
+        assert mine["rule"]["interval_months"] == 12
+        assert mine["rule"]["due_offset_days"] == (due - (_today() + relativedelta(months=12))).days
+        assert mine["rule"]["due_offset_anchor_date"] == _today().isoformat()
+        # The window opens two calendar months before the date it lands on.
+        assert mine["rule"]["lead_days"] == (due - (due - relativedelta(months=2))).days
+
+    async def test_a_second_sync_writes_nothing(
+        self, client, auth_headers, db_session, test_engine
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        await sync_all(db_session)
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(months=12)
+        assert mine["due_date"] == due.isoformat()
+        assert await _pair(db_session, mine["rule"]["id"]) == (
+            (due - (_today() + relativedelta(months=12))).days,
+            _today(),
+        )
+
+        statements: list[str] = []
+
+        def record(_conn, _cursor, statement: str, *_args) -> None:
+            statements.append(" ".join(statement.split()))
+
+        event.listen(test_engine.sync_engine, "before_cursor_execute", record)
+        try:
+            await _reconcile(client, auth_headers, vin)
+            counts = await sync_all(db_session)
+        finally:
+            event.remove(test_engine.sync_engine, "before_cursor_execute", record)
+
+        assert "failed" not in counts
+        # The capture saw the syncs read the rules, so an empty one can't pass.
+        assert any(
+            s.startswith("SELECT") and "FROM vehicle_maintenance_rules" in s for s in statements
+        )
+        written = [
+            s
+            for s in statements
+            if s.startswith(("UPDATE vehicle_maintenance_rules", "UPDATE vehicle_reminders"))
+        ]
+        assert written == []
+        (again,) = await _pending(client, auth_headers, vin)
+        assert (again["id"], again["due_date"]) == (mine["id"], due.isoformat())
+
+    async def test_a_failed_apk_keeps_the_old_due_date(self, client, auth_headers):
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["due_date"] == grid8.isoformat()
+        assert mine["anchor_date"] == _today().isoformat()
+        assert mine["retest"] is True
+        assert mine["rule"]["interval_months"] == 12
+        offset = (grid8 - (_today() + relativedelta(months=12))).days
+        assert offset < 0
+        assert mine["rule"]["due_offset_days"] == offset
+        assert mine["rule"]["due_offset_anchor_date"] == _today().isoformat()
+        # No re-test window in NL, so the APK's own window stays.
+        assert mine["rule"]["lead_days"] == (grid8 - (grid8 - relativedelta(months=2))).days
+
+    async def test_a_first_logged_failed_apk_is_due_that_day(self, client, auth_headers):
+        first, _grid6, _grid8 = _nl_grid()
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["due_date"] == _today().isoformat()
+        assert mine["retest"] is True
+        assert mine["rule"]["interval_months"] == 12
+        assert (
+            mine["rule"]["due_offset_days"]
+            == (_today() - (_today() + relativedelta(months=12))).days
+        )
+        assert mine["rule"]["due_offset_anchor_date"] == _today().isoformat()
+
+    @pytest.mark.parametrize("day", ["today", "failed_on"])
+    async def test_two_rules_and_a_mark_done_count_plainly(
+        self, client, auth_headers, db_session, day
+    ):
+        vin, rule_id, pending, _l1 = await _nl_failed(client, auth_headers, db_session)
+        r = await client.post(
+            f"/api/vehicles/{vin}/maintenance-rules",
+            headers=auth_headers,
+            json={"title": "My APK", "maintenance_type": INSPECTION_TYPE, "interval_months": 12},
+        )
+        assert r.status_code == 201, r.text
+        on = _today() if day == "today" else _failed_on()
+
+        body = await _mark_done(client, auth_headers, vin, pending["id"], on)
+        # No sync runs with two rules, so nothing writes the pair back.
+        assert body["next_reminder"]["due_date"] == (on + relativedelta(months=12)).isoformat()
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_a_swallowed_sync_after_a_pass_counts_plainly(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        vin, _rule_id, _pending_row, _l1 = await _nl_failed(client, auth_headers, db_session)
+
+        async def boom(db, vin_, *, force_reactivate=False):
+            raise RuntimeError("sync blew up")
+
+        monkeypatch.setattr(inspection_schedule_service, "sync_vehicle_by_vin", boom)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        # No sync, so no engine mark on the successor either.
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        # The pair is bound to the failed day, so today's pass counts plainly.
+        assert mine["anchor_date"] == _today().isoformat()
+        assert mine["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+
+        monkeypatch.undo()
+        await _reconcile(client, auth_headers, vin)
+        (again,) = await _pending(client, auth_headers, vin)
+        assert again["id"] == mine["id"]
+        assert again["due_date"] == (grid8 + relativedelta(months=12)).isoformat()
+
+    async def test_switching_a_dismissed_rule_back_on_carries_over_a_pass_logged_while_off(
+        self, client, auth_headers, db_session
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        vin, rule_id, pending, _l1 = await _nl_failed(client, auth_headers, db_session)
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        assert await _pending(client, auth_headers, vin) == []
+
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/maintenance-rules/{rule_id}",
+            {"is_active": True},
+        )
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(months=12)
+        assert (mine["anchor_date"], mine["due_date"]) == (_today().isoformat(), due.isoformat())
+        assert mine["source"] == INSPECTION_SOURCE
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active) == (INSPECTION_SOURCE, True)
+        assert await _pair(db_session, rule_id) == (
+            (due - (_today() + relativedelta(months=12))).days,
+            _today(),
+        )
+
+    async def test_a_pass_on_the_failed_day_of_a_renamed_apk_counts_plainly(
+        self, client, auth_headers, db_session
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        failed_on = _failed_on()
+        vin, rule_id, pending, _l1 = await _nl_failed(client, auth_headers, db_session)
+        pair = await _pair(db_session, rule_id)
+        renamed = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{pending['id']}",
+            {"title": "My APK"},
+        )
+        assert renamed["due_date"] == grid8.isoformat()
+        assert renamed["rule"]["source"] == "manual"
+        assert await _pair(db_session, rule_id) == pair
+
+        visit = await _inspection_visit(client, auth_headers, vin, on=failed_on)
+        l2 = visit["line_items"][0]["id"]
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["anchor_date"], mine["line_item_id"]) == (failed_on.isoformat(), l2)
+        assert mine["due_date"] == (failed_on + relativedelta(months=12)).isoformat()
+        assert mine["retest"] is False
+        assert (await _rule_row(db_session, rule_id)).source == "manual"
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_a_renamed_failed_apk_keeps_its_date_through_a_restore(
+        self, client, auth_headers, db_session
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        failed_on = _failed_on()
+        vin, rule_id, pending, l1 = await _nl_failed(client, auth_headers, db_session)
+        pair = ((grid8 - (failed_on + relativedelta(months=12))).days, failed_on)
+        renamed = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{pending['id']}",
+            {"title": "My APK"},
+        )
+        assert (renamed["rule"]["source"], renamed["rule"]["interval_months"]) == ("manual", 12)
+        assert (renamed["due_date"], renamed["retest"]) == (grid8.isoformat(), False)
+        assert await _pair(db_session, rule_id) == pair
+
+        backup = await export_json(client, auth_headers, vin)
+        await _restore(client, auth_headers, db_session, vin, backup)
+
+        async def check() -> None:
+            (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+            assert mine["title"] == "My APK"
+            assert (mine["anchor_kind"], mine["anchor_date"]) == ("service", failed_on.isoformat())
+            assert mine["line_item_id"] == l1
+            assert (mine["due_date"], mine["retest"]) == (grid8.isoformat(), False)
+            (rule,) = await _rules(db_session, vin)
+            assert (rule.source, rule.interval_months) == ("manual", 12)
+            assert await _pair(db_session, rule.id) == pair
+
+        await check()
+        await _reconcile(client, auth_headers, vin)
+        await check()
+
+    async def test_a_kept_failed_apk_date_ends_when_completed_the_same_day(
+        self, client, auth_headers, db_session
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+        (pending,) = await _pending(client, auth_headers, vin)
+        assert (pending["anchor_date"], pending["due_date"]) == (
+            _today().isoformat(),
+            grid8.isoformat(),
+        )
+        assert pending["retest"] is True
+        assert pending["rule"]["interval_months"] == 12
+        rule_id = pending["rule"]["id"]
+        pair = ((grid8 - (_today() + relativedelta(months=12))).days, _today())
+        assert await _pair(db_session, rule_id) == pair
+
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{pending['id']}",
+            _form("My APK", 12),
+        )
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["anchor_date"], mine["due_date"]) == (_today().isoformat(), grid8.isoformat())
+        assert mine["retest"] is False
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months) == ("manual", 12)
+        assert await _pair(db_session, rule_id) == pair
+
+        body = await _mark_done(client, auth_headers, vin, mine["id"], _today())
+        assert (
+            body["next_reminder"]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+        )
+        assert await _pair(db_session, rule_id) == (None, None)
+        assert len(await _inspection_reminders(client, auth_headers, vin, "pending")) == 1
+
+    @pytest.mark.parametrize("requests", ["one_request", "two_requests"])
+    async def test_a_pass_logged_while_a_failed_apk_is_dismissed_reopens_on_the_engines_date(
+        self, client, auth_headers, db_session, requests
+    ):
+        _first, _grid6, grid8 = _nl_grid()
+        failed_on = _failed_on()
+        vin, rule_id, pending, _l1 = await _nl_failed(client, auth_headers, db_session)
+        title = pending["rule"]["title"]
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        visit = await _inspection_visit(client, auth_headers, vin, on=failed_on)
+        l2 = visit["line_items"][0]["id"]
+        assert await _inspection_reminders(client, auth_headers, vin, "pending") == []
+
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        due = grid8 + relativedelta(months=12)
+        if requests == "one_request":
+            await _put(client, auth_headers, url, _form("My APK", 12))
+        else:
+            await _put(client, auth_headers, url, _form(title, 12))
+            (engines,) = await _pending(client, auth_headers, vin)
+            assert (engines["due_date"], engines["retest"]) == (due.isoformat(), False)
+            assert (engines["rule"]["source"], engines["rule"]["is_active"]) == (
+                INSPECTION_SOURCE,
+                True,
+            )
+            await _put(
+                client,
+                auth_headers,
+                f"/api/vehicles/{vin}/reminders/{engines['id']}",
+                {"title": "My APK"},
+            )
+
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["anchor_date"], mine["line_item_id"]) == (failed_on.isoformat(), l2)
+        assert (mine["due_date"], mine["retest"]) == (due.isoformat(), False)
+        assert mine["title"] == "My APK"
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months) == ("manual", 12)
+        assert await _pair(db_session, rule_id) == (
+            (due - (failed_on + relativedelta(months=12))).days,
+            failed_on,
+        )
+
+    async def test_switching_on_a_stopped_repeat_carries_over_a_pass_logged_while_stopped(
+        self, client, auth_headers, db_session
+    ):
+        # The sync's own reconcile completes the stopped reminder here, so it
+        # has to keep the pair it just wrote.
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        (pending,) = await _pending(client, auth_headers, vin)
+        assert pending["due_date"] == grid8.isoformat()
+        rule_id = pending["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        stopped = await _put(client, auth_headers, url, {"recurrence": None})
+        assert (stopped["status"], stopped["rule"]["is_active"]) == ("pending", False)
+        visit = await _inspection_visit(client, auth_headers, vin, on=_today())
+        (still,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (still["id"], still["due_date"]) == (pending["id"], grid8.isoformat())
+
+        await _put(client, auth_headers, url, _form(pending["rule"]["title"], 24))
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(months=12)
+        assert (mine["anchor_date"], mine["line_item_id"]) == (
+            _today().isoformat(),
+            visit["line_items"][0]["id"],
+        )
+        assert mine["due_date"] == due.isoformat()
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active, rule.interval_months) == (INSPECTION_SOURCE, True, 12)
+        assert await _pair(db_session, rule_id) == (
+            (due - (_today() + relativedelta(months=12))).days,
+            _today(),
+        )
+
+    async def test_switching_on_a_stopped_repeat_after_a_pass_on_the_failed_day_carries_over(
+        self, client, auth_headers, db_session
+    ):
+        # Same day, another service: the sync's reconcile moves the anchor to
+        # it and has to keep the pair.
+        _first, _grid6, grid8 = _nl_grid()
+        failed_on = _failed_on()
+        vin, rule_id, pending, _l1 = await _nl_failed(client, auth_headers, db_session)
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        stopped = await _put(client, auth_headers, url, {"recurrence": None})
+        assert (stopped["status"], stopped["rule"]["is_active"]) == ("pending", False)
+        visit = await _inspection_visit(client, auth_headers, vin, on=failed_on)
+        l2 = visit["line_items"][0]["id"]
+
+        await _put(client, auth_headers, url, _form(pending["rule"]["title"], 12))
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(months=12)
+        assert (mine["id"], mine["anchor_date"], mine["line_item_id"]) == (
+            pending["id"],
+            failed_on.isoformat(),
+            l2,
+        )
+        assert (mine["due_date"], mine["retest"]) == (due.isoformat(), False)
+        assert await _pair(db_session, rule_id) == (
+            (due - (failed_on + relativedelta(months=12))).days,
+            failed_on,
+        )
+
+    async def test_switching_on_a_stopped_repeat_after_a_test_before_its_baseline_carries_over(
+        self, client, auth_headers, db_session
+    ):
+        # A Portuguese test ten days before the anniversary the baseline sits
+        # on replaces the baseline, and the sync's reconcile has to keep the pair.
+        first = _today() - relativedelta(years=9, months=1)
+        a9 = first + relativedelta(years=9)
+        a10 = first + relativedelta(years=10)
+        vin = await _vehicle(client, auth_headers, country="PT", first_registration=first)
+        (pending,) = await _pending(client, auth_headers, vin)
+        assert (pending["anchor_kind"], pending["anchor_date"]) == ("baseline", a9.isoformat())
+        assert pending["due_date"] == a10.isoformat()
+        rule_id = pending["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        stopped = await _put(client, auth_headers, url, {"recurrence": None})
+        assert (stopped["status"], stopped["rule"]["is_active"]) == ("pending", False)
+        tested = a9 - relativedelta(days=10)
+        await _inspection_visit(client, auth_headers, vin, on=tested)
+
+        await _put(client, auth_headers, url, _form(pending["rule"]["title"], 12))
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert (mine["id"], mine["anchor_kind"], mine["anchor_date"]) == (
+            pending["id"],
+            "service",
+            tested.isoformat(),
+        )
+        assert mine["due_date"] == a10.isoformat()
+        assert await _pair(db_session, rule_id) == (
+            (a10 - (tested + relativedelta(months=12))).days,
+            tested,
+        )
+
+    @pytest.mark.parametrize("fuel", ["cng", "hydrogen"])
+    async def test_a_dutch_gas_car_scheduled_on_the_petrol_grid_moves_to_the_gas_grid(
+        self, client, auth_headers, db_session, fuel
+    ):
+        # Before the gas grid listed them, CNG and hydrogen cars got the petrol one.
+        first = _today() - relativedelta(years=4, months=6)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        (before,) = await _pending(client, auth_headers, vin)
+        assert (before["anchor_date"], before["due_date"]) == (
+            (first + relativedelta(years=4)).isoformat(),
+            (first + relativedelta(years=4) + relativedelta(years=2)).isoformat(),
+        )
+        assert before["rule"]["interval_months"] == 24
+        # The fuel as a release before the gas grid left it, with no hook run.
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        vehicle.fuel_type = fuel
+        await db_session.commit()
+
+        await sync_all(db_session)
+        (after,) = await _pending(client, auth_headers, vin)
+        assert after["id"] == before["id"]
+        assert (after["anchor_kind"], after["anchor_date"]) == (
+            "baseline",
+            (first + relativedelta(years=3) + relativedelta(years=1)).isoformat(),
+        )
+        assert (
+            after["due_date"]
+            == (
+                first + relativedelta(years=3) + relativedelta(years=1) + relativedelta(years=1)
+            ).isoformat()
+        )
+        assert after["rule"]["interval_months"] == 12
+
+
+class TestLandingDates:
+    """Each country's reminder lands on its plan's date from a logged history."""
+
+    async def test_a_spanish_itv_ten_days_early_carries_over_at_the_age_it_starts(
+        self, client, auth_headers
+    ):
+        # Ten in ten days: the cycle the early test starts is a yearly one.
+        first = _today() + relativedelta(days=10) - relativedelta(years=10)
+        grid8 = first + relativedelta(years=4) + relativedelta(years=2) + relativedelta(years=2)
+        vin = await _vehicle(client, auth_headers, country="ES", first_registration=first)
+        await _inspection_visit(client, auth_headers, vin, on=grid8)
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = grid8 + relativedelta(years=2) + relativedelta(months=12)
+        assert (mine["anchor_date"], mine["due_date"]) == (_today().isoformat(), due.isoformat())
+        assert mine["retest"] is False
+        assert mine["rule"]["interval_months"] == 12
+        assert mine["rule"]["due_offset_days"] == (due - (_today() + relativedelta(months=12))).days
+        assert mine["rule"]["lead_days"] == 30
+
+    async def test_a_failed_belgian_keuring_stays_due_on_the_last_pass_expiry(
+        self, client, auth_headers
+    ):
+        first = _today() - relativedelta(years=11)
+        passed = _today() - relativedelta(months=12) + relativedelta(days=10)
+        vin = await _vehicle(client, auth_headers, country="BE", first_registration=first)
+        await _inspection_visit(client, auth_headers, vin, on=passed)
+        await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = passed + relativedelta(months=12)
+        assert (mine["anchor_date"], mine["due_date"]) == (_today().isoformat(), due.isoformat())
+        assert mine["retest"] is True
+        assert mine["rule"]["interval_months"] == 12
+        assert mine["rule"]["due_offset_days"] == (due - (_today() + relativedelta(months=12))).days
+        assert mine["rule"]["lead_days"] == (due - (due - relativedelta(months=2))).days
+
+    async def test_a_failed_eu_baseline_inspection_stays_due_on_the_last_pass_expiry(
+        self, client, auth_headers
+    ):
+        # Austria has no profile of its own, so it reads the EU minimum.
+        first = _today() - relativedelta(years=11)
+        passed = _today() - relativedelta(months=24) + relativedelta(days=10)
+        vin = await _vehicle(client, auth_headers, country="AT", first_registration=first)
+        await _inspection_visit(client, auth_headers, vin, on=passed)
+        await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        due = passed + relativedelta(months=24)
+        assert (mine["anchor_date"], mine["due_date"]) == (_today().isoformat(), due.isoformat())
+        assert mine["retest"] is True
+        assert mine["rule"]["interval_months"] == 24
+        assert mine["rule"]["due_offset_days"] == (due - (_today() + relativedelta(months=24))).days
+        assert mine["rule"]["lead_days"] is None
+
+
+class TestRetest:
+    """The re-test reminder's flag (migration 177): set by the engine, cleared
+    by a takeover or a completion with a service record, and read back as a
+    pass when the re-test was ticked off without one (D-F)."""
+
+    async def test_taking_over_a_retest_restores_the_cycle_interval(
+        self, client, auth_headers, db_session
+    ):
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            {"title": "My CT"},
+        )
+        assert body["due_date"] == (failed_on + relativedelta(months=2)).isoformat()
+        assert body["retest"] is False
+        assert (body["rule"]["source"], body["rule"]["interval_months"]) == ("manual", 24)
+
+        done = await _mark_done(client, auth_headers, vin, retest["id"], _today())
+        assert (
+            done["next_reminder"]["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+        )
+
+    async def test_taking_over_a_retest_from_the_form_restores_the_cycle_interval(
+        self, client, auth_headers, db_session
+    ):
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            _form("My CT", 2),
+        )
+        assert body["due_date"] == (failed_on + relativedelta(months=2)).isoformat()
+        assert body["retest"] is False
+        rule = await _rule_row(db_session, retest["rule"]["id"])
+        assert (rule.source, rule.interval_months) == ("manual", 24)
+        assert rule.due_offset_anchor_date == failed_on
+
+        done = await _mark_done(client, auth_headers, vin, retest["id"], _today())
+        assert (
+            done["next_reminder"]["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+        )
+
+    async def test_taking_over_a_dismissed_retest_from_the_form_restores_the_cycle_interval(
+        self, client, auth_headers, db_session
+    ):
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        rule_id = retest["rule"]["id"]
+        await _dismiss(client, auth_headers, vin, retest["id"])
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            _form("My CT", 2),
+        )
+        assert body["status"] == "dismissed"
+
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        due = failed_on + relativedelta(months=2)
+        assert (mine["anchor_date"], mine["due_date"]) == (failed_on.isoformat(), due.isoformat())
+        assert mine["retest"] is False
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active, rule.interval_months, rule.interval_days) == (
+            "manual",
+            True,
+            24,
+            None,
+        )
+        assert await _pair(db_session, rule_id) == (
+            (due - (failed_on + relativedelta(months=24))).days,
+            failed_on,
+        )
+
+        done = await _mark_done(client, auth_headers, vin, mine["id"], _today())
+        assert (
+            done["next_reminder"]["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+        )
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_reopening_a_dismissed_retest_after_a_pass_keeps_the_engines_interval(
+        self, client, auth_headers, db_session
+    ):
+        vin, retest = await _french_retest(client, auth_headers, on=_failed_on())
+        rule_id = retest["rule"]["id"]
+        await _dismiss(client, auth_headers, vin, retest["id"])
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            _form("My CT", 2),
+        )
+        assert body["status"] == "dismissed"
+
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["anchor_date"], mine["due_date"]) == (
+            _today().isoformat(),
+            (_today() + relativedelta(months=24)).isoformat(),
+        )
+        assert (mine["retest"], mine["title"]) == (False, "My CT")
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active, rule.interval_months, rule.interval_days) == (
+            "manual",
+            True,
+            24,
+            None,
+        )
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_taking_over_a_portuguese_retest_counts_in_months(
+        self, client, auth_headers, db_session
+    ):
+        first = _today() - relativedelta(years=9)
+        pt_failed = _today() - relativedelta(days=5)
+        vin = await _vehicle(client, auth_headers, country="PT", first_registration=first)
+        await _inspection_visit(client, auth_headers, vin, on=pt_failed, result="failed")
+        (retest,) = await _pending(client, auth_headers, vin)
+        due = pt_failed + timedelta(days=30)
+        assert (retest["due_date"], retest["retest"]) == (due.isoformat(), True)
+        assert (retest["rule"]["interval_days"], retest["rule"]["interval_months"]) == (30, None)
+        rule_id = retest["rule"]["id"]
+
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            {
+                "title": "My IPO",
+                "notes": None,
+                "maintenance_type": INSPECTION_TYPE,
+                "recurrence": {"interval_days": 30},
+            },
+        )
+        assert (body["due_date"], body["retest"]) == (due.isoformat(), False)
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.interval_months, rule.interval_days) == ("manual", 12, None)
+        assert await _pair(db_session, rule_id) == (
+            (due - (pt_failed + relativedelta(months=12))).days,
+            pt_failed,
+        )
+
+        done = await _mark_done(client, auth_headers, vin, retest["id"], _today())
+        assert (
+            done["next_reminder"]["due_date"] == (_today() + relativedelta(months=12)).isoformat()
+        )
+
+    async def test_a_same_day_retest_marked_done_goes_back_to_the_normal_cycle(
+        self, client, auth_headers
+    ):
+        vin, retest = await _french_retest(client, auth_headers, on=_today())
+        done = await _mark_done(client, auth_headers, vin, retest["id"], _today())
+        successor = done["next_reminder"]
+        assert successor["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+        assert successor["rule"]["interval_months"] == 24
+        assert successor["retest"] is False
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["id"] == successor["id"]
+
+    async def test_a_reactivated_retest_marked_done_goes_back_to_the_normal_cycle(
+        self, client, auth_headers, db_session
+    ):
+        vin, retest = await _french_retest(client, auth_headers, on=_today())
+        rule_id = retest["rule"]["id"]
+        await _dismiss(client, auth_headers, vin, retest["id"])
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            _form(retest["rule"]["title"], 2),
+        )
+        assert body["status"] == "dismissed"
+        (rebuilt,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert rebuilt["due_date"] == (_today() + relativedelta(months=2)).isoformat()
+        assert rebuilt["retest"] is True
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active) == (INSPECTION_SOURCE, True)
+
+        done = await _mark_done(client, auth_headers, vin, rebuilt["id"], _today())
+        successor = done["next_reminder"]
+        due = (_today() + relativedelta(months=24)).isoformat()
+        assert (successor["due_date"], successor["retest"]) == (due, False)
+        assert (await _rule_row(db_session, rule_id)).interval_months == 24
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert mine["id"] == successor["id"]
+
+        await sync_all(db_session)
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["id"], mine["due_date"]) == (successor["id"], due)
+
+        await _restore(
+            client, auth_headers, db_session, vin, await export_json(client, auth_headers, vin)
+        )
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["due_date"], mine["retest"]) == (due, False)
+
+    async def test_a_same_day_retest_survives_a_json_restore(
+        self, client, auth_headers, db_session
+    ):
+        vin, retest = await _french_retest(client, auth_headers, on=_today())
+        await _mark_done(client, auth_headers, vin, retest["id"], _today())
+        backup = await export_json(client, auth_headers, vin)
+
+        await _restore(client, auth_headers, db_session, vin, backup)
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert mine["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+        assert mine["retest"] is False
+
+        # Control: without the flag the ticked-off re-test is a plain
+        # completion, the failed visit decides the day, and it's a re-test again.
+        await _restore(client, auth_headers, db_session, vin, _without_retest(backup))
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert mine["due_date"] == (_today() + relativedelta(months=2)).isoformat()
+        assert mine["retest"] is True
+
+    @pytest.mark.parametrize("history", ["retest", "baseline"])
+    async def test_a_restored_dismissed_reminder_reopened_with_a_rename_keeps_its_date(
+        self, client, auth_headers, db_session, history
+    ):
+        failed_on = _failed_on()
+        if history == "retest":
+            first = _today() - relativedelta(years=11, months=1)
+            vin, pending = await _french_retest(client, auth_headers, on=failed_on)
+            months = 2
+        else:
+            first = _today() - relativedelta(years=5, months=1)
+            vin = await _vehicle(client, auth_headers, first_registration=first)
+            (pending,) = await _pending(client, auth_headers, vin)
+            assert (pending["anchor_kind"], pending["anchor_date"]) == (
+                "baseline",
+                (first + relativedelta(years=4)).isoformat(),
+            )
+            assert pending["due_date"] == (first + relativedelta(years=6)).isoformat()
+            months = 24
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        await _restore(
+            client, auth_headers, db_session, vin, await export_json(client, auth_headers, vin)
+        )
+        assert await _inspection_reminders(client, auth_headers, vin, "pending") == []
+        (dismissed,) = await _inspection_reminders(client, auth_headers, vin, "dismissed")
+
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{dismissed['id']}",
+            _form("My CT", months),
+        )
+        assert body["status"] == "dismissed"
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["title"], mine["retest"]) == ("My CT", False)
+        (rule,) = await _rules(db_session, vin)
+        assert (rule.source, rule.is_active, rule.interval_months, rule.interval_days) == (
+            "manual",
+            True,
+            24,
+            None,
+        )
+        if history == "retest":
+            due = failed_on + relativedelta(months=2)
+            assert (mine["anchor_date"], mine["due_date"]) == (
+                failed_on.isoformat(),
+                due.isoformat(),
+            )
+            assert await _pair(db_session, rule.id) == (
+                (due - (failed_on + relativedelta(months=24))).days,
+                failed_on,
+            )
+            done = await _mark_done(client, auth_headers, vin, mine["id"], _today())
+            assert (
+                done["next_reminder"]["due_date"]
+                == (_today() + relativedelta(months=24)).isoformat()
+            )
+            assert await _pair(db_session, rule.id) == (None, None)
+        else:
+            assert (mine["anchor_kind"], mine["anchor_date"]) == (
+                "baseline",
+                (first + relativedelta(years=4)).isoformat(),
+            )
+            assert mine["due_date"] == (first + relativedelta(years=6)).isoformat()
+            assert await _pair(db_session, rule.id) == (None, None)
+
+    async def test_a_retest_completed_by_a_failed_visit_stays_a_retest_through_a_restore(
+        self, client, auth_headers, db_session
+    ):
+        # The visit says how the re-test went, so the done reminder drops the
+        # flag. Restored without its line item, it mustn't pass the day.
+        first_fail = _today() - relativedelta(days=20)
+        vin, retest = await _french_retest(client, auth_headers, on=first_fail)
+        await _inspection_visit(client, auth_headers, vin, on=_failed_on(), result="failed")
+        done = await _inspection_reminders(client, auth_headers, vin, "done")
+        assert [x["retest"] for x in done if x["id"] == retest["id"]] == [False]
+        due = (first_fail + relativedelta(months=2)).isoformat()
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert (mine["due_date"], mine["retest"]) == (due, True)
+
+        await _restore(
+            client, auth_headers, db_session, vin, await export_json(client, auth_headers, vin)
+        )
+        (mine,) = await _inspection_reminders(client, auth_headers, vin, "pending")
+        assert (mine["due_date"], mine["retest"]) == (due, True)
+
+    async def test_new_intervals_on_a_retest_are_the_persons(
+        self, client, auth_headers, db_session
+    ):
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            _form("My CT", 6),
+        )
+        assert (body["due_date"], body["retest"]) == (
+            (failed_on + relativedelta(months=6)).isoformat(),
+            False,
+        )
+        rule = await _rule_row(db_session, retest["rule"]["id"])
+        assert (rule.source, rule.interval_months) == ("manual", 6)
+
+    async def test_taking_over_a_retest_with_no_cycle_to_read_keeps_its_window(
+        self, client, auth_headers, db_session
+    ):
+        failed_on = _failed_on()
+        vin, retest = await _french_retest(client, auth_headers, on=failed_on)
+        # The date pulled out behind the API's back: no age, so no cycle.
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        vehicle.first_registration_date = None
+        await db_session.commit()
+
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{retest['id']}",
+            {"title": "My CT"},
+        )
+        assert (body["due_date"], body["retest"]) == (
+            (failed_on + relativedelta(months=2)).isoformat(),
+            False,
+        )
+        rule = await _rule_row(db_session, retest["rule"]["id"])
+        assert (rule.source, rule.interval_months) == ("manual", 2)
+
+    async def test_taking_over_an_ordinary_reminder_keeps_its_interval(
+        self, client, auth_headers, db_session
+    ):
+        # Only a re-test gets the cycle back: the eight-year APK came from the
+        # six-year one's two years, even though the car is 7 now.
+        _first, _grid6, grid8 = _nl_grid()
+        vin = await _nl_car(client, auth_headers)
+        (pending,) = await _pending(client, auth_headers, vin)
+        assert (pending["due_date"], pending["rule"]["interval_months"]) == (grid8.isoformat(), 24)
+        body = await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/reminders/{pending['id']}",
+            {"title": "My APK"},
+        )
+        assert body["due_date"] == grid8.isoformat()
+        rule = await _rule_row(db_session, pending["rule"]["id"])
+        assert (rule.source, rule.interval_months) == ("manual", 24)
+        assert await _pair(db_session, rule.id) == (None, None)
+
+    async def test_inspection_history_reads_what_best_anchor_reads(
+        self, client, auth_headers, db_session
+    ):
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        other = await _vehicle(client, auth_headers, first_registration=first)
+        d0, d1, d2, d3 = (_today() - relativedelta(days=n) for n in (40, 30, 20, 10))
+        # No result recorded reads as a pass, as it always has.
+        unsure = await _inspection_visit(client, auth_headers, vin, on=d0, result=None)
+        theirs = await _inspection_visit(client, auth_headers, other, on=d3, result="failed")
+        r = await client.post(
+            f"/api/vehicles/{vin}/service-visits",
+            headers=auth_headers,
+            json={
+                "date": d3.isoformat(),
+                "line_items": [
+                    {
+                        "description": "Oil",
+                        "category": "Maintenance",
+                        "maintenance_type": "oil_change",
+                    }
+                ],
+            },
+        )
+        assert r.status_code == 201, r.text
+        oil = r.json()["line_items"][0]["id"]
+        (rule,) = await _rules(db_session, vin)
+
+        def done(on: date, **extra) -> Reminder:
+            row = {"maintenance_type": INSPECTION_TYPE, **extra}
+            return Reminder(
+                vin=vin,
+                rule_id=rule.id,
+                title="CT",
+                reminder_type="date",
+                status="done",
+                completed_date=on,
+                **row,
+            )
+
+        db_session.add_all(
+            [
+                # Another vehicle's line item: the completion's own snapshot stands.
+                done(d1, completed_line_item_id=theirs["line_items"][0]["id"], retest=True),
+                # Work of another type, whichever way it says so, isn't this rule's.
+                done(d2, maintenance_type="oil_change"),
+                done(d3, completed_line_item_id=oil),
+            ]
+        )
+        await db_session.commit()
+
+        tests = await inspection_schedule_service.inspection_history(db_session, vin, rule)
+        assert sorted(tests, key=lambda t: t.on) == [
+            RecordedTest(d0, False, unsure["id"], unsure["line_items"][0]["id"]),
+            RecordedTest(d1, False, retest_done=True),
+        ]
+        anchor = await maintenance_service.best_anchor(db_session, rule)
+        assert anchor is not None and anchor.date == d1
+
+    async def test_an_item_added_to_an_older_visit_does_not_outvote_a_newer_pass(
+        self, client, auth_headers
+    ):
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        older = await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+        await _inspection_visit(client, auth_headers, vin, on=_today())
+        item = older["line_items"][0]
+        kept = {
+            k: item[k]
+            for k in ("id", "description", "category", "maintenance_type", "is_inspection")
+        }
+        added = {
+            "description": "Contrôle technique (second item)",
+            "category": "Inspection",
+            "maintenance_type": INSPECTION_TYPE,
+            "is_inspection": True,
+            "inspection_result": "failed",
+        }
+        await _put(
+            client,
+            auth_headers,
+            f"/api/vehicles/{vin}/service-visits/{older['id']}",
+            {"line_items": [{**kept, "inspection_result": "failed"}, added]},
+        )
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["retest"] is False
+        assert mine["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+
+    async def test_deleting_the_failed_visit_leaves_its_completion_as_a_pass(
+        self, client, auth_headers
+    ):
+        first = _today() - relativedelta(years=11, months=1)
+        vin = await _vehicle(client, auth_headers, first_registration=first)
+        visit = await _inspection_visit(client, auth_headers, vin, on=_today(), result="failed")
+        r = await client.delete(
+            f"/api/vehicles/{vin}/service-visits/{visit['id']}", headers=auth_headers
+        )
+        assert r.status_code == 204, r.text
+
+        (mine,) = await _pending(client, auth_headers, vin)
+        assert mine["retest"] is False
+        assert mine["due_date"] == (_today() + relativedelta(months=24)).isoformat()
+
+    async def test_a_portuguese_leap_day_registration_is_due_on_the_29th(
+        self, db_session, test_user
+    ):
+        vin = _vin()
+        vehicle = Vehicle(
+            vin=vin,
+            user_id=test_user["id"],
+            nickname="leap",
+            vehicle_type="Car",
+            registration_country="PT",
+            first_registration_date=date(2016, 2, 29),
+        )
+        db_session.add(vehicle)
+        await db_session.commit()
+        outcome = await sync_vehicle(db_session, vehicle, today=date(2027, 6, 1))
+        await db_session.commit()
+        assert outcome.action == "scheduled"
+
+        (rule,) = await _rules(db_session, vin)
+        assert rule.interval_months == 12
+        assert await _pair(db_session, rule.id) == (1, date(2027, 2, 28))
+        pending = await maintenance_service.pending_reminder(db_session, rule.id)
+        assert pending is not None
+        assert (pending.anchor_date, pending.due_date) == (date(2027, 2, 28), date(2028, 2, 29))
+
+    async def test_inspection_history_reads_in_a_fixed_number_of_statements(
+        self, client, auth_headers, test_engine, test_sessionmaker
+    ):
+        first = _today() - relativedelta(years=11, months=1)
+        short = await _vehicle(client, auth_headers, first_registration=first)
+        await _inspection_visit(client, auth_headers, short, on=_today() - relativedelta(months=6))
+        long = await _vehicle(client, auth_headers, first_registration=first)
+        for months in (60, 40, 30, 20):
+            await _inspection_visit(
+                client, auth_headers, long, on=_today() - relativedelta(months=months)
+            )
+        for on in (_today() - relativedelta(days=5), _today()):
+            (pending,) = await _pending(client, auth_headers, long)
+            await _mark_done(client, auth_headers, long, pending["id"], on)
+
+        statements: list[str] = []
+
+        def record(_conn, _cursor, statement: str, *_args) -> None:
+            statements.append(" ".join(statement.split()))
+
+        async def reads(vin: str) -> tuple[int, int]:
+            async with test_sessionmaker() as db:
+                (rule,) = (
+                    (await db.execute(select(MaintenanceRule).where(MaintenanceRule.vin == vin)))
+                    .scalars()
+                    .all()
+                )
+                statements.clear()
+                event.listen(test_engine.sync_engine, "before_cursor_execute", record)
+                try:
+                    tests = await inspection_schedule_service.inspection_history(db, vin, rule)
+                finally:
+                    event.remove(test_engine.sync_engine, "before_cursor_execute", record)
+            return len(tests), sum(1 for s in statements if s.startswith("SELECT"))
+
+        short_tests, short_reads = await reads(short)
+        long_tests, long_reads = await reads(long)
+        # Typed history, the done reminders, one read of their line items.
+        assert (short_tests, long_tests) == (1, 6)
+        assert short_reads == long_reads == 3
