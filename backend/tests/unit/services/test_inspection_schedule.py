@@ -853,6 +853,22 @@ class TestTheFold:
             lead=61,
         )
 
+    def test_netherlands_an_early_test_can_end_before_the_expiry_it_had(self):
+        # No early_test_keeps_expiry here: 2022-04-01 carried over to
+        # 2024-05-01, and a re-do 19 days later ends 11 days before that.
+        plan = _history_plan(
+            "NL", NL_CAR, _p(date(2022, 4, 1)), _p(date(2022, 4, 20)), fuel="gasoline"
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2022, 4, 20),
+            due=date(2024, 4, 20),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=60,
+        )
+
     def test_netherlands_reads_the_age_on_the_test_day_when_it_carries_over(self):
         # L2 16(3) counts 30 on the day of issue: still 29 on 2026-05-01, so
         # yearly from the 2026-06-01 expiry, not two years.
@@ -1074,6 +1090,180 @@ class TestTheFold:
             plan,
             anchor=date(2022, 5, 1),
             due=date(2024, 5, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_test_before_the_first_window_covers_only_to_it(self):
+        # G1 is 2022-05-01 and its window opens 2022-03-06. Anything earlier
+        # only holds up to G1 (L6, L7).
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2021, 6, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2021, 6, 1),
+            due=date(2022, 5, 1),
+            months=48,
+            offset=-1127,
+            retest=False,
+            lead=56,
+        )
+        # The window's first day is in it, so that's an early first test (D8a).
+        opening = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 3, 6)))
+        _assert_plan(
+            opening,
+            anchor=date(2022, 3, 6),
+            due=date(2024, 3, 6),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_test_before_the_window_does_not_carry_the_next_one(self):
+        # D8a: the first test counts from itself even with G1 on record.
+        # Carried over to G1 (D8b) it'd be 2024-05-01, offset 30.
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2021, 6, 1)), _p(date(2022, 4, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 4, 1),
+            due=date(2024, 4, 1),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_late_first_test_expires_at_six_years(self):
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 8, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 8, 1),
+            due=date(2024, 5, 1),
+            months=24,
+            offset=-92,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_late_first_test_gets_at_least_a_year(self):
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2023, 6, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2023, 6, 1),
+            due=date(2024, 6, 1),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+        # A year on lands right on G2: still the yearly count, not G2's 24 months.
+        exact = _history_plan("LU", date(2018, 5, 1), _p(date(2023, 5, 1)))
+        _assert_plan(
+            exact,
+            anchor=date(2023, 5, 1),
+            due=date(2024, 5, 1),
+            months=12,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_voluntary_test_never_ends_before_the_current_expiry(self):
+        # Yearly from the second test on, so 12 months even though 2024-05-01 wins.
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 5, 1)), _p(date(2022, 11, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 11, 1),
+            due=date(2024, 5, 1),
+            months=12,
+            offset=182,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_voluntary_test_keeps_an_early_first_certificate(self):
+        # D8a: the early first test runs to 2024-03-20 and the voluntary one
+        # keeps it. Carried over to G1 (D8b) it'd be 2024-05-01, offset 182.
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 3, 20)), _p(date(2022, 11, 1)))
+        _assert_plan(
+            plan,
+            anchor=date(2022, 11, 1),
+            due=date(2024, 3, 20),
+            months=12,
+            offset=140,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_an_in_window_test_carries_over_from_an_early_first_certificate(self):
+        # D8a. With the first test carried over to G1 (D8b) this one would sit
+        # before 2024-05-01's window and give 2025-02-25, offset 0.
+        plan = _history_plan("LU", date(2018, 5, 1), _p(date(2022, 3, 20)), _p(date(2024, 2, 25)))
+        _assert_plan(
+            plan,
+            anchor=date(2024, 2, 25),
+            due=date(2025, 3, 20),
+            months=12,
+            offset=23,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_a_voluntary_test_after_a_carried_over_one_keeps_its_expiry(self):
+        # Past the first cycle: 2025-04-01 carries over to 2026-05-01, and a
+        # test 19 days later doesn't cut that short.
+        plan = _history_plan(
+            "LU",
+            date(2018, 5, 1),
+            _p(date(2024, 5, 1)),
+            _p(date(2025, 4, 1)),
+            _p(date(2025, 4, 20)),
+        )
+        _assert_plan(
+            plan,
+            anchor=date(2025, 4, 20),
+            due=date(2026, 5, 1),
+            months=12,
+            offset=11,
+            retest=False,
+            lead=56,
+        )
+
+    def test_luxembourg_takes_the_second_dates_cadence_only_in_the_first_cycle(self):
+        # A made-up grid on LU's rules: G2 2024-05-01 is yearly, but ages 5
+        # and 7 on are two-yearly, which LU's own grid can't tell apart.
+        schedule = InspectionSchedule(
+            vehicle_types=["Car"],
+            steps=[
+                InspectionStep(first_after_years=4),
+                InspectionStep(every_years=2, until_age_years=6),
+                InspectionStep(every_years=1, until_age_years=7),
+                InspectionStep(every_years=2),
+            ],
+        )
+        profile = _profile("LU")
+        first = date(2018, 5, 1)
+        # G2's window opens 2024-03-06: from there on it's not a late first test.
+        opening = plan_cycle(profile, schedule, first, TODAY, history=[_p(date(2024, 3, 6))])
+        _assert_plan(
+            opening,
+            anchor=date(2024, 3, 6),
+            due=date(2026, 3, 6),
+            months=24,
+            offset=0,
+            retest=False,
+            lead=56,
+        )
+        # Past G2 a voluntary test gets the cycle for its own age, not G2's year.
+        later = plan_cycle(
+            profile, schedule, first, TODAY, history=[_p(date(2025, 5, 1)), _p(date(2025, 6, 1))]
+        )
+        _assert_plan(
+            later,
+            anchor=date(2025, 6, 1),
+            due=date(2027, 6, 1),
             months=24,
             offset=0,
             retest=False,

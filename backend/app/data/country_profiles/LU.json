@@ -11,6 +11,8 @@
     "lead_window_days": 56,
     "retest_window_days": 28,
     "cycle_start": "carry_over",
+    "first_cycle_on_grid": true,
+    "early_test_keeps_expiry": true,
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],

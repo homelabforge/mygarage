@@ -217,6 +217,15 @@ def _first_due(schedule: InspectionSchedule, first_registration: date) -> date:
     return first_registration + relativedelta(years=_first_years(schedule))
 
 
+def _first_two_dates(schedule: InspectionSchedule, first_registration: date) -> tuple[date, date]:
+    """The first two theoretical dates, which bound Luxembourg's first cycle
+    (L6): 2022-05-01 and 2024-05-01 for a car registered 2018-05-01."""
+    until = _first_due(schedule, first_registration)
+    # The walk stops at the first date after `until`, so that's exactly two.
+    first, second = theoretical_due_dates(schedule, first_registration, until)
+    return first, second
+
+
 def _walk(
     schedule: InspectionSchedule,
     first_registration: date,
@@ -286,11 +295,17 @@ def lead_days_for(rules: InspectionRules, due: date) -> int | None:
     return (due - start).days if start is not None else None
 
 
+def _window_opens(rules: InspectionRules, due: date) -> date:
+    """The first day the test for `due` may be done: its window's start, or
+    with no window the date itself."""
+    start = window_start(rules, due)
+    return start if start is not None else due
+
+
 def _opens_after(rules: InspectionRules, due: date, until: date) -> bool:
     """Whether the test for `due` can't be done yet on `until`: its window
     opens after it, or with no window the date itself is after it."""
-    start = window_start(rules, due)
-    return (start if start is not None else due) > until
+    return _window_opens(rules, due) > until
 
 
 def anniversary_dates(
@@ -444,6 +459,63 @@ def _carry_over(
     return _count_from(schedule, first_registration, on)
 
 
+def _passed(
+    rules: InspectionRules,
+    schedule: InspectionSchedule,
+    first_registration: date,
+    on: date,
+    expiry: date | None,
+    known: bool,
+) -> tuple[date, int, bool]:
+    """What a pass on `on` leaves (D-D): the expiry, its months, and whether
+    that expiry is known from here on. `expiry` and `known` are the fold's so
+    far. Portugal's anniversary goes on its own (the flags below need
+    `carry_over`); otherwise first match wins:
+
+    1. `first_cycle_on_grid` and before the first date's window: due on the
+       first date, with the months from the registration. That certificate
+       only runs to it, so it isn't one for the law's full term and `known`
+       stays as it was.
+    2. `first_cycle_on_grid`, nothing known, from the first date up to the
+       second's window: a late first test. Due on the second date, or a full
+       cycle at the second date's cadence when that's later.
+    3. `early_test_keeps_expiry` and before a known expiry's window: a
+       voluntary test, never due before that expiry. Its cycle is the second
+       date's before the second date with `first_cycle_on_grid` (only the
+       first test gets two years, L6), else the one for the age on `on`.
+    4. Otherwise the carry-over from a known expiry, or with nothing known
+       `earliest_due`.
+    """
+    if rules.cycle_start == "anniversary":
+        due, months = _next_anniversary(rules, schedule, first_registration, on)
+        return due, months, True
+    second: date | None = None
+    if rules.first_cycle_on_grid:
+        first, second = _first_two_dates(schedule, first_registration)
+        if on < _window_opens(rules, first):
+            # Only good until the first date, so it doesn't count as a known
+            # expiry for the next test (L6, L7).
+            return first, _months_between(first_registration, first), known
+        if not known and first <= on < _window_opens(rules, second):
+            counted, months = _count_from(schedule, first_registration, on, aged=second)
+            if counted >= second:
+                return counted, months, True
+            return second, _months_between(first, second), True
+    if known:
+        assert expiry is not None  # known means there's an expiry
+        if rules.early_test_keeps_expiry and on < _window_opens(rules, expiry):
+            # A voluntary test never cuts the certificate short (L6). Months
+            # stay the cycle's even when the expiry wins, or a pass logged
+            # while the sync is down would count late.
+            aged = second if second is not None and on < second else on
+            counted, months = _count_from(schedule, first_registration, on, aged=aged)
+            return max(counted, expiry), months, True
+        due, months = _carry_over(rules, schedule, first_registration, on, expiry)
+        return due, months, True
+    due, months = earliest_due(rules, schedule, first_registration, on)
+    return due, months, True
+
+
 def _has_retest_window(rules: InspectionRules) -> bool:
     """Whether the law gives a failed test a re-test window, in months or days."""
     return rules.retest_window_months is not None or rules.retest_window_days is not None
@@ -480,7 +552,8 @@ def _fold(
 
     The first day reads what it answered from `known_expiry`. A pass with
     nothing known counts from itself (`earliest_due`), so it's never later
-    than the law; every pass after a pass knows the expiry before it. A failed
+    than the law; every pass after a pass knows the expiry before it, apart
+    from Luxembourg's test before the first window (`_passed`). A failed
     day never moves a known expiry (D-E). With none it stands in for one, so
     a run of failures stays due on its first day, but it isn't known: the
     pass after it still counts like a first one.
@@ -500,14 +573,9 @@ def _fold(
             if expiry is None:
                 expiry = event.on
             continue
-        if rules.cycle_start == "anniversary":
-            expiry, months = _next_anniversary(rules, schedule, first_registration, event.on)
-        elif known:
-            assert expiry is not None  # known means there's an expiry
-            expiry, months = _carry_over(rules, schedule, first_registration, event.on, expiry)
-        else:
-            expiry, months = earliest_due(rules, schedule, first_registration, event.on)
-        known = True
+        expiry, months, known = _passed(
+            rules, schedule, first_registration, event.on, expiry, known
+        )
         first_fail = None
     assert expiry is not None  # history is never empty here
     return _Folded(expiry, months, first_fail)
@@ -536,9 +604,10 @@ def plan_cycle(
        with the cycle for the age on the test day. Overdue when the test came
        after it; a failure never starts a fresh cycle.
     3. The newest day passed: due on the expiry the fold ends on. Where the
-       law carries an early test over (NL, ES, LU) or keeps the anniversary
-       (PT), that's not the anchor plus the interval, and `due_offset_days`
-       is the difference.
+       law carries an early test over (NL, ES, LU), keeps the anniversary
+       (PT), or keeps the first cycle on the grid and the expiry a voluntary
+       test answered (LU), that's not the anchor plus the interval, and
+       `due_offset_days` is the difference.
     4. Nothing on record: the registration grid (`grid_dates`). The reminder
        counts from the last grid date (the owner is assumed to have passed
        it) and is due on the next one; before the first one it counts from

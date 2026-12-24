@@ -87,6 +87,14 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
   cycle at the expiry the test carries over to, not on the test date;
 - `first_test_carries_over` (only with `carry_over`) carries a first test done
   in the window before the first due date over to that date (NL);
+- `first_cycle_on_grid` (only with `carry_over`) keeps the first cycle on the
+  grid (LU): a test before the first due date's window is due again on that
+  date and doesn't count as a known expiry, and a late first test with nothing
+  known runs to the second due date, or a full cycle at that date's cadence
+  when that's later;
+- `early_test_keeps_expiry` (only with `carry_over`) never lets a test before
+  a known expiry's window end before that expiry (LU). It counts the cycle at
+  the second due date's cadence until that date with `first_cycle_on_grid`;
 - carrying over needs the expiry the test answered. The app knows it from a
   passed test logged before, from X.1 when that's before the earliest date the
   test could give and less than a cycle behind it, or from the first due date
