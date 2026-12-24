@@ -33,6 +33,18 @@ vi.mock('../../hooks/useUnitPreference', async () => {
   }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// The global t mock drops its options, so a reason swap would still read
+// "savePack.cannotInclude". This one keeps the reason; stable, like the real one.
+const { mockT, mockI18n } = vi.hoisted(() => ({
+  mockT: (key: string, opts?: { reason?: string }) =>
+    opts?.reason ? `${key} (${opts.reason})` : key,
+  mockI18n: { language: 'en', changeLanguage: () => Promise.resolve() },
+}))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: mockT, i18n: mockI18n }),
+  Trans: ({ children }: { children: React.ReactNode }) => children,
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}))
 
 import SavePackDialog from '../SavePackDialog'
 
@@ -180,8 +192,11 @@ describe('what a pack cannot hold', () => {
     // A disabled box can't be ticked, so a reason shown only once ticked was
     // never shown at all.
     renderDialog([rule(1, null, 'Wiper Fluid'), rule(2, 'tire_rotation', 'Tires')])
-    expect(screen.getByLabelText('Wiper Fluid')).toBeDisabled()
-    expect(screen.getByText(/savePack\.cannotInclude/)).toBeInTheDocument()
+    const box = screen.getByLabelText('Wiper Fluid')
+    expect(box).toBeDisabled()
+    const reason = screen.getByText('savePack.cannotInclude (savePack.reasonTypeless)')
+    // A screen reader reads the reason with the box it belongs to.
+    expect(box).toHaveAttribute('aria-describedby', reason.id)
   })
 
   it('warns about a repeated type only on the ticked rows', () => {
@@ -192,7 +207,10 @@ describe('what a pack cannot hold', () => {
     ])
     fireEvent.click(screen.getByLabelText('Oil & Filter (winter)'))
     // 1 and 2 are ticked and clash; 3 isn't ticked, so it isn't in the way.
-    expect(screen.getAllByText(/savePack\.cannotInclude/)).toHaveLength(2)
+    expect(
+      screen.getAllByText('savePack.cannotInclude (savePack.reasonRepeatedType)')
+    ).toHaveLength(2)
+    expect(screen.getByLabelText('Oil & Filter (track)')).not.toHaveAttribute('aria-describedby')
   })
 
   it('only asks to tick a reminder when one can be ticked', () => {
