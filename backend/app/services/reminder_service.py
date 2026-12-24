@@ -745,6 +745,8 @@ async def update_reminder(reminder: Reminder, data: ReminderUpdate, db: AsyncSes
         validate_reminder_state(final_type, final_date, final_km, final_hours)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    # Read before the fields below change: the form re-sends what it loaded.
+    due_changed = _due_values_changed(reminder, data, set_fields)
 
     # reject_null keeps an explicit null title out, so this only narrows.
     if "title" in set_fields and data.title is not None:
@@ -760,8 +762,20 @@ async def update_reminder(reminder: Reminder, data: ReminderUpdate, db: AsyncSes
     if "notes" in set_fields:
         reminder.notes = data.notes
 
-    await update_reminder_recurrence(db, reminder, data)
+    await update_reminder_recurrence(db, reminder, data, due_changed=due_changed)
     return reminder
+
+
+def _due_values_changed(reminder: Reminder, data: ReminderUpdate, set_fields: set[str]) -> bool:
+    """Whether the patch moves a due value off what the reminder stores.
+
+    A target the form loaded and sent back isn't a change: Decimals compare by
+    value, so 12345.6 equals the stored 12345.60.
+    """
+    return any(
+        field in set_fields and getattr(data, field) != getattr(reminder, field)
+        for field in ("due_date", "due_mileage_km", "due_hours")
+    )
 
 
 async def enrich_with_estimate(

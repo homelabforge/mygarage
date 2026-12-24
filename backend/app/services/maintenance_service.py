@@ -198,7 +198,12 @@ def _rename_engine_pending(rule: MaintenanceRule, pending: Reminder | None, titl
 
 
 async def _take_over(
-    db: AsyncSession, rule: MaintenanceRule, source: str, *, keep_due: date | None
+    db: AsyncSession,
+    rule: MaintenanceRule,
+    source: str,
+    *,
+    keep_due: date | None,
+    one_off: bool = False,
 ) -> None:
     """A person changed what the engine's rule counts: from now on it is theirs (B7, F-1).
 
@@ -213,7 +218,8 @@ async def _take_over(
     the kept pair makes the reminder land on it again from its anchor. None,
     for an interval change, counts plainly from the anchor instead. A retype
     keeps the intervals it had (no inspection cycle lands on an oil change),
-    and the pending reminder loses its re-test flag either way.
+    and the pending reminder loses its re-test flag either way. `one_off`, a
+    stopped repeat with the owner's own due values, keeps those as they are.
     """
     if rule.source != ENGINE_RULE_SOURCE or source == ENGINE_RULE_SOURCE:
         return
@@ -232,7 +238,7 @@ async def _take_over(
         pending.source = None
     if pending.retest:
         pending.retest = False
-    if anchor is not None:
+    if anchor is not None and not one_off:
         await _reanchor(db, pending, rule, anchor)
 
 
@@ -1274,7 +1280,7 @@ async def create_reminder_for_line_item(
 
 
 async def update_reminder_recurrence(
-    db: AsyncSession, reminder: Reminder, data: ReminderUpdate
+    db: AsyncSession, reminder: Reminder, data: ReminderUpdate, *, due_changed: bool = False
 ) -> None:
     """Apply the recurrence and type parts of a reminder update.
 
@@ -1291,7 +1297,9 @@ async def update_reminder_recurrence(
     lands on the engine's own pending reminder (`_engine_switch_on`). A
     takeover keeps that reminder's due date unless the intervals changed (D9a).
     A new title alone is no takeover: it goes onto the engine's rule and its
-    pending reminder, and the rule stays the engine's.
+    pending reminder, and the rule stays the engine's. A new due value on the
+    engine's pending reminder with the repeat stopped is one (`due_changed`,
+    R2-H1): the one-off date is the owner's, and no reactivation may move it.
     """
     fields = data.model_fields_set
     rule = reminder.rule
@@ -1318,6 +1326,8 @@ async def update_reminder_recurrence(
     # retype, which moves the pending one.
     before = await _pending_reminder(db, rule.id) if rule is not None else None
     kept = before.due_date if before is not None else None
+    # The owner's own due value on the pending reminder, not a done row's history.
+    owns_date = due_changed and before is not None and reminder is before
     # A changed interval or type on the inspection engine's rule makes it the
     # person's (F-1); a title, notes or stopping the repeat does not.
     edited = False
@@ -1337,6 +1347,9 @@ async def update_reminder_recurrence(
                 rule.notes = data.notes
             if edited:
                 await _take_over(db, rule, "manual", keep_due=kept)
+        elif rule is not None and owns_date:
+            # A stopped repeat's own date, typed later: the owner's too.
+            await _take_over(db, rule, "manual", keep_due=None, one_off=True)
         return
     if data.recurrence is None:
         if rule is not None:
@@ -1346,6 +1359,10 @@ async def update_reminder_recurrence(
             # so no sync wakes it once the engine's cause is gone.
             if rule.inspection_pause_reason is not None:
                 rule.inspection_pause_reason = None
+            if owns_date:
+                # With a date of their own the one-off is theirs, or a forced
+                # reactivation would wake the engine's rule over it (R2-H1).
+                await _take_over(db, rule, "manual", keep_due=None, one_off=True)
         return
     # Only starting the repeat or new intervals move an unanchored reminder's
     # target: the form re-sends unchanged intervals on every save, and an adopted

@@ -2411,6 +2411,140 @@ class TestOwnership:
         assert (mine["anchor_kind"], mine["anchor_date"]) == ("baseline", _today().isoformat())
         assert mine["due_date"] == (_today() + relativedelta(months=24)).isoformat()
 
+    @staticmethod
+    def _stop_form(reminder: dict, due_date: str) -> dict:
+        """The form's save with "Don't repeat" on a date reminder (`ReminderForm.tsx`)."""
+        return {
+            "title": reminder["title"],
+            "reminder_type": reminder["reminder_type"],
+            "due_date": due_date,
+            "due_mileage_km": None,
+            "due_hours": None,
+            "notes": None,
+            "recurrence": None,
+        }
+
+    async def _force_reactivation(self, client, auth_headers, vin: str, how: str) -> None:
+        if how == "x1":
+            await _edit_vehicle(
+                client,
+                auth_headers,
+                vin,
+                inspection_due_date=(_today() + relativedelta(months=5)).isoformat(),
+            )
+            return
+        r = await client.post(
+            f"/api/vehicles/{vin}/archive",
+            headers=auth_headers,
+            json={"reason": "Sold", "visible": True},
+        )
+        assert r.status_code == 200, r.text
+        r = await client.post(f"/api/vehicles/{vin}/unarchive", headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+    @pytest.mark.parametrize("how", ["x1", "unarchive"])
+    async def test_stopping_with_a_new_date_makes_the_date_the_owners(
+        self, client, auth_headers, db_session, how
+    ):
+        # R2-H1: the owner's own date on a stopped repeat. A forced
+        # reactivation would wake the engine's rule over it, so it's theirs.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        mine = (_today() + relativedelta(months=9)).isoformat()
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        body = await _put(client, auth_headers, url, self._stop_form(pending, mine))
+        assert (body["due_date"], body["rule"]["is_active"]) == (mine, False)
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.inspection_pause_reason) == ("manual", None)
+
+        await self._force_reactivation(client, auth_headers, vin, how)
+        (kept,) = await _reminders(client, auth_headers, vin, "pending")
+        assert (kept["id"], kept["due_date"], kept["rule"]["is_active"]) == (
+            pending["id"],
+            mine,
+            False,
+        )
+        vehicle = await db_session.get(Vehicle, vin)
+        assert vehicle is not None
+        outcome = await sync_vehicle(db_session, vehicle)
+        assert (outcome.action, outcome.reason) == ("skipped", "owner_rule")
+
+    @pytest.mark.parametrize(
+        ("reminder_type", "target"),
+        [("both", {"due_mileage_km": 150000}), ("smart", {"due_hours": 500})],
+    )
+    async def test_stopping_with_a_new_reading_target_makes_it_the_owners(
+        self, client, auth_headers, db_session, reminder_type, target
+    ):
+        # Same for a distance or hours target added with the loaded date.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        form = self._stop_form(pending, pending["due_date"]) | {"reminder_type": reminder_type}
+        body = await _put(client, auth_headers, url, form | target)
+        assert body["reminder_type"] == reminder_type
+        assert (await _rule_row(db_session, rule_id)).source == "manual"
+
+        await self._force_reactivation(client, auth_headers, vin, "unarchive")
+        (kept,) = await _reminders(client, auth_headers, vin, "pending")
+        assert (kept["reminder_type"], kept["rule"]["is_active"]) == (reminder_type, False)
+
+    async def test_a_new_date_on_a_stopped_repeat_makes_it_the_owners(
+        self, client, auth_headers, db_session
+    ):
+        # Stopped first, dated later: the form sends no repeat for an inactive
+        # rule, just the values. Same as typing it with the stop.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        await _put(client, auth_headers, url, self._stop_form(pending, pending["due_date"]))
+        assert (await _rule_row(db_session, rule_id)).source == INSPECTION_SOURCE
+        mine = (_today() + relativedelta(months=9)).isoformat()
+        form = {k: v for k, v in self._stop_form(pending, mine).items() if k != "recurrence"}
+        await _put(client, auth_headers, url, form)
+        assert (await _rule_row(db_session, rule_id)).source == "manual"
+
+        await self._force_reactivation(client, auth_headers, vin, "x1")
+        (kept,) = await _reminders(client, auth_headers, vin, "pending")
+        assert (kept["due_date"], kept["rule"]["is_active"]) == (mine, False)
+
+    async def test_a_new_date_on_a_done_row_is_only_a_stop(self, client, auth_headers, db_session):
+        # A done row's date is history, not the engine's pending one.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        await _inspection_visit(client, auth_headers, vin, on=_today() - timedelta(days=10))
+        (done,) = [x for x in await _reminders(client, auth_headers, vin, "done") if x["source"]]
+        rule_id = done["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{done['id']}"
+        history = (_today() - timedelta(days=12)).isoformat()
+        await _put(client, auth_headers, url, self._stop_form(done, history))
+        assert (await _rule_row(db_session, rule_id)).source == INSPECTION_SOURCE
+
+        await self._force_reactivation(client, auth_headers, vin, "x1")
+        (woken,) = await _pending(client, auth_headers, vin)
+        assert woken["rule"]["is_active"] is True
+
+    @pytest.mark.parametrize("how", ["x1", "unarchive"])
+    async def test_stopping_with_the_loaded_date_is_only_a_stop(
+        self, client, auth_headers, db_session, how
+    ):
+        # The form re-sends the date it loaded: no new date, so the stop is
+        # all it is, and a forced reactivation wakes the engine as before.
+        vin = await _vehicle(client, auth_headers, first_registration=_first_cycle_registration())
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        url = f"/api/vehicles/{vin}/reminders/{pending['id']}"
+        body = await _put(client, auth_headers, url, self._stop_form(pending, pending["due_date"]))
+        assert body["rule"]["is_active"] is False
+        assert (await _rule_row(db_session, rule_id)).source == INSPECTION_SOURCE
+
+        await self._force_reactivation(client, auth_headers, vin, how)
+        (woken,) = await _pending(client, auth_headers, vin)
+        assert woken["rule"]["is_active"] is True
+        assert (await _rule_row(db_session, rule_id)).source == INSPECTION_SOURCE
+
 
 class TestDailySync:
     async def test_sync_all_schedules_what_no_hook_saw_and_is_idempotent(
