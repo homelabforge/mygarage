@@ -14,11 +14,14 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 
 from app.models.hours import HoursRecord
+from app.models.maintenance_rule import MaintenanceRule
 from app.models.reminder import Reminder
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
-from app.models.vehicle_transfer import VehicleTransfer  # noqa: F401
+from app.models.vehicle_transfer import VehicleTransfer
+from app.services.inspection_schedule_service import resync_vehicle
+from app.utils.household_time import household_today
 from tests.auth_helpers import session_headers
 
 
@@ -201,6 +204,63 @@ class TestVehicleTransfer:
         )
 
         assert response.status_code == 403
+
+    async def test_a_transfer_resyncs_the_inspection_reminder(
+        self, client: AsyncClient, family_admin, family_member, db_session
+    ):
+        """E11: the new owner's preference and country apply at once, not at the
+        next daily sync. Off for the new owner, the reminder pauses right away."""
+        admin = await db_session.get(User, family_admin["id"])
+        member = await db_session.get(User, family_member["id"])
+        assert admin is not None and member is not None
+        before = (admin.country, admin.inspection_auto_schedule, member.inspection_auto_schedule)
+        # No country on the car, so the owner's country decides.
+        admin.country = "FR"
+        admin.inspection_auto_schedule = True
+        member.inspection_auto_schedule = False
+        vin = f"E11{uuid.uuid4().hex[:14].upper()}"
+        db_session.add(
+            Vehicle(
+                vin=vin,
+                user_id=family_admin["id"],
+                nickname="Transfer inspection",
+                vehicle_type="Car",
+                first_registration_date=household_today() - timedelta(days=5 * 366 + 30),
+            )
+        )
+        await db_session.commit()
+        try:
+            await resync_vehicle(db_session, vin)
+            rule = (
+                await db_session.execute(select(MaintenanceRule).where(MaintenanceRule.vin == vin))
+            ).scalar_one()
+            assert (rule.source, rule.is_active) == ("inspection", True)
+            response = await client.post(
+                f"/api/family/vehicles/{vin}/transfer",
+                headers=family_admin["headers"],
+                json={"to_user_id": family_member["id"]},
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["to_user"]["id"] == family_member["id"]
+            db_session.expire_all()
+            rule = (
+                await db_session.execute(select(MaintenanceRule).where(MaintenanceRule.vin == vin))
+            ).scalar_one()
+            assert (rule.is_active, rule.inspection_pause_reason) == (False, "disabled")
+        finally:
+            await db_session.rollback()
+            await db_session.execute(
+                delete(VehicleTransfer).where(VehicleTransfer.vehicle_vin == vin)
+            )
+            await db_session.execute(delete(Reminder).where(Reminder.vin == vin))
+            await db_session.execute(delete(MaintenanceRule).where(MaintenanceRule.vin == vin))
+            await db_session.execute(delete(Vehicle).where(Vehicle.vin == vin))
+            admin = await db_session.get(User, family_admin["id"])
+            member = await db_session.get(User, family_member["id"])
+            assert admin is not None and member is not None
+            admin.country, admin.inspection_auto_schedule = before[0], before[1]
+            member.inspection_auto_schedule = before[2]
+            await db_session.commit()
 
     async def test_get_transfer_history(self, client: AsyncClient, family_admin, family_vehicle):
         """Test getting transfer history."""
