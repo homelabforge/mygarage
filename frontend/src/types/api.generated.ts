@@ -187,6 +187,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/vehicles/{vin}/fuel-blends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fuel Blend Analytics
+         * @description Fuel economy by ethanol blend: each full tank in the band of the blend it burned.
+         *
+         *     Read-only. Its own endpoint, like tires, so the vehicle analytics payload
+         *     stays as it was and a failure here can't break the page. The PDF report
+         *     and the widget leave it out.
+         */
+        get: operations["get_fuel_blend_analytics_api_analytics_vehicles__vin__fuel_blends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/vehicles/{vin}/seasonal": {
         parameters: {
             query?: never;
@@ -11770,6 +11794,61 @@ export interface components {
             label: string;
             /** Vin */
             vin: string;
+        };
+        /**
+         * FuelBlendBand
+         * @description One ethanol band's full tanks, summed (metric canonical).
+         *
+         *     A tank lands in the band of the blend it burned, which is the tank after
+         *     the fill that started it, never the fill that closed it. The figures are
+         *     None while the band has no tank.
+         */
+        FuelBlendBand: {
+            /** Cost Per Km */
+            cost_per_km: string | null;
+            /** Distance Km */
+            distance_km: string;
+            /** Energy Adjusted L Per 100Km */
+            energy_adjusted_l_per_100km: string | null;
+            /** L Per 100Km */
+            l_per_100km: string | null;
+            /** Liters */
+            liters: string;
+            /** Max Pct */
+            max_pct: number;
+            /** Mean Ethanol Pct */
+            mean_ethanol_pct: string | null;
+            /** Min Pct */
+            min_pct: number;
+            /** Period Count */
+            period_count: number;
+            /** Priced Period Count */
+            priced_period_count: number;
+        };
+        /**
+         * FuelBlendSummary
+         * @description Fuel economy by ethanol blend for one vehicle, from the tank blend on its fill-ups.
+         *
+         *     `show` is false for a trailer whatever it carries; otherwise it's true on a
+         *     flex vehicle or once any fill-up has a reading. Towing and implausible
+         *     tanks go in no band and count as `excluded`, as the vehicle average leaves
+         *     them out.
+         */
+        FuelBlendSummary: {
+            /** Bands */
+            bands: components["schemas"]["FuelBlendBand"][];
+            /** Excluded */
+            excluded: number;
+            /** Is Flex */
+            is_flex: boolean;
+            /** Reading Count */
+            reading_count: number;
+            /** Show */
+            show: boolean;
+            /** Untagged Mixed */
+            untagged_mixed: number;
+            /** Untagged No Reading */
+            untagged_no_reading: number;
         };
         /**
          * FuelEconomyDataPoint
@@ -23915,6 +23994,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    get_fuel_blend_analytics_api_analytics_vehicles__vin__fuel_blends_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FuelBlendSummary"];
                 };
             };
             /** @description Validation error, or a request the server refused */

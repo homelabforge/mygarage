@@ -8289,6 +8289,140 @@
         "title": "FleetNextDue",
         "type": "object"
       },
+      "FuelBlendBand": {
+        "description": "One ethanol band's full tanks, summed (metric canonical).\n\nA tank lands in the band of the blend it burned, which is the tank after\nthe fill that started it, never the fill that closed it. The figures are\nNone while the band has no tank.",
+        "properties": {
+          "cost_per_km": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Km"
+          },
+          "distance_km": {
+            "title": "Distance Km",
+            "type": "string"
+          },
+          "energy_adjusted_l_per_100km": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energy Adjusted L Per 100Km"
+          },
+          "l_per_100km": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Per 100Km"
+          },
+          "liters": {
+            "title": "Liters",
+            "type": "string"
+          },
+          "max_pct": {
+            "title": "Max Pct",
+            "type": "integer"
+          },
+          "mean_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ethanol Pct"
+          },
+          "min_pct": {
+            "title": "Min Pct",
+            "type": "integer"
+          },
+          "period_count": {
+            "title": "Period Count",
+            "type": "integer"
+          },
+          "priced_period_count": {
+            "title": "Priced Period Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_pct",
+          "max_pct",
+          "period_count",
+          "distance_km",
+          "liters",
+          "mean_ethanol_pct",
+          "l_per_100km",
+          "energy_adjusted_l_per_100km",
+          "priced_period_count",
+          "cost_per_km"
+        ],
+        "title": "FuelBlendBand",
+        "type": "object"
+      },
+      "FuelBlendSummary": {
+        "description": "Fuel economy by ethanol blend for one vehicle, from the tank blend on its fill-ups.\n\n`show` is false for a trailer whatever it carries; otherwise it's true on a\nflex vehicle or once any fill-up has a reading. Towing and implausible\ntanks go in no band and count as `excluded`, as the vehicle average leaves\nthem out.",
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/FuelBlendBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "excluded": {
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "is_flex": {
+            "title": "Is Flex",
+            "type": "boolean"
+          },
+          "reading_count": {
+            "title": "Reading Count",
+            "type": "integer"
+          },
+          "show": {
+            "title": "Show",
+            "type": "boolean"
+          },
+          "untagged_mixed": {
+            "title": "Untagged Mixed",
+            "type": "integer"
+          },
+          "untagged_no_reading": {
+            "title": "Untagged No Reading",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "show",
+          "is_flex",
+          "reading_count",
+          "bands",
+          "untagged_no_reading",
+          "untagged_mixed",
+          "excluded"
+        ],
+        "title": "FuelBlendSummary",
+        "type": "object"
+      },
       "FuelEconomyDataPoint": {
         "description": "Single fuel economy data point (metric canonical).",
         "properties": {
@@ -38833,6 +38967,56 @@
           }
         },
         "summary": "Export Analytics Pdf",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/analytics/vehicles/{vin}/fuel-blends": {
+      "get": {
+        "description": "Fuel economy by ethanol blend: each full tank in the band of the blend it burned.\n\nRead-only. Its own endpoint, like tires, so the vehicle analytics payload\nstays as it was and a failure here can't break the page. The PDF report\nand the widget leave it out.",
+        "operationId": "get_fuel_blend_analytics_api_analytics_vehicles__vin__fuel_blends_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelBlendSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Get Fuel Blend Analytics",
         "tags": [
           "analytics"
         ]
