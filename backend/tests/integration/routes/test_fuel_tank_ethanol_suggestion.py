@@ -12,6 +12,7 @@ UTC stamp reads as the same wall clock as the fill-up's.
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -20,8 +21,8 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, event, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models.fuel import FuelRecord
 from app.models.livelink_device import LiveLinkDevice
@@ -1371,6 +1372,65 @@ async def test_fifty_distinct_ids_are_the_most(
         BATCH.format(vin=armed), params={"record_ids": f"{fifty},51"}, headers=auth_headers
     )
     _refused_ids(r)
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param((KEY, "K52"), id="two-keys"),
+        pytest.param((KEY, "K52", "EthanolPct"), id="three-keys"),
+    ],
+)
+async def test_a_full_batch_reads_telemetry_twice_a_fill_whatever_the_keys(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    test_engine: AsyncEngine,
+    keys: tuple[str, ...],
+) -> None:
+    # Every fill reaches both reads: an anchor at 10:02 on each key, then E42 from 10:13.
+    vin = own_vehicle.vin
+    fills = await _seed(
+        db_session,
+        *(_fill(vin, D + timedelta(days=n), "10:00", odo=str(10000 + 100 * n)) for n in range(50)),
+    )
+    record_ids = ",".join(str(fill.id) for fill in fills)
+    for key in keys:
+        drive = [
+            row
+            for n in range(50)
+            for row in [
+                (at(D + timedelta(days=n), "10:02"), 10.0),
+                *every_minute(at(D + timedelta(days=n), "10:13"), 5, 42.0),
+            ]
+        ]
+        db_session.add_all(
+            VehicleTelemetry(vin=vin, device_id=DEVICE, param_key=key, value=value, timestamp=stamp)
+            for stamp, value in drive
+        )
+        db_session.add(
+            VehicleTelemetryLatest(vin=vin, param_key=key, value=42.0, timestamp=drive[-1][0])
+        )
+    await db_session.commit()
+
+    telemetry_reads: list[str] = []
+
+    def count(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        # vehicle_telemetry_latest is the key lookup, not a reading.
+        if re.search(r"\bvehicle_telemetry\b", statement):
+            telemetry_reads.append(statement)
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", count)
+    try:
+        found = await _batch(client, auth_headers, vin, record_ids)
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", count)
+
+    assert sorted(found) == sorted(fill.id for fill in fills if fill.id is not None)
+    assert {item["ethanol_pct"] for item in found.values()} == {42}
+    assert len(telemetry_reads) <= 2 * len(fills), len(telemetry_reads)
 
 
 @pytest.mark.parametrize("bad", ["abc", "0", "-3", "1.5", "2147483648", ""])

@@ -14,13 +14,13 @@ first five readings after that.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, Row, select
+from sqlalchemy import ColumnElement, Row, Select, Subquery, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
@@ -251,25 +251,34 @@ def _key_before(vin: str, key: str, end: datetime) -> tuple[ColumnElement[bool],
     )
 
 
+def _stacked[*Columns](queries: Iterable[Select[*Columns]]) -> Subquery:
+    """Each key's query as its own subselect, stacked with UNION ALL into one statement.
+
+    Each member keeps its ORDER BY and LIMIT, so each still reads the index in order.
+    SQLite won't take those on a bare UNION member, hence the wrap.
+    """
+    members = [select(*query.subquery().c) for query in queries]
+    return union_all(*members).subquery()
+
+
 async def _anchor(
     db: AsyncSession, vin: str, keys: Sequence[str], start: datetime, end: datetime
 ) -> datetime | None:
     """The first reading in [start, end) on any key, whatever its value: the engine ran.
 
-    One query per key, so each reads the index in order. An IN over two keys
-    would sort the whole window first.
+    Each key's first reading on its own, then the earliest of those. An IN over two
+    keys would sort the whole window first.
     """
-    found: list[datetime] = []
-    for key in keys:
-        stamp = await db.scalar(
-            select(VehicleTelemetry.timestamp)
-            .where(*_key_before(vin, key, end), VehicleTelemetry.timestamp >= start)
-            .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-            .limit(1)
-        )
-        if stamp is not None:
-            found.append(stamp)
-    return min(found, default=None)
+    firsts = _stacked(
+        select(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+        .where(*_key_before(vin, key, end), VehicleTelemetry.timestamp >= start)
+        .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+        .limit(1)
+        for key in keys
+    )
+    return await db.scalar(
+        select(firsts.c.timestamp).order_by(firsts.c.timestamp, firsts.c.id).limit(1)
+    )
 
 
 async def _samples(
@@ -279,28 +288,29 @@ async def _samples(
 
     Each key's first few, merged by (timestamp, id) as one query would order them.
     """
-    rows: list[Row[datetime, int, float, str]] = []
-    for key in keys:
-        rows += (
-            await db.execute(
-                select(
-                    VehicleTelemetry.timestamp,
-                    VehicleTelemetry.id,
-                    VehicleTelemetry.value,
-                    VehicleTelemetry.param_key,
-                )
-                .where(
-                    *_key_before(vin, key, end),
-                    VehicleTelemetry.timestamp >= since,
-                    VehicleTelemetry.value >= _LOWEST_PCT,
-                    VehicleTelemetry.value <= _HIGHEST_PCT,
-                )
-                .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-                .limit(SAMPLE_COUNT)
-            )
-        ).all()
-    rows.sort(key=lambda row: (row.timestamp, row.id))
-    return rows[:SAMPLE_COUNT]
+    firsts = _stacked(
+        select(
+            VehicleTelemetry.timestamp,
+            VehicleTelemetry.id,
+            VehicleTelemetry.value,
+            VehicleTelemetry.param_key,
+        )
+        .where(
+            *_key_before(vin, key, end),
+            VehicleTelemetry.timestamp >= since,
+            VehicleTelemetry.value >= _LOWEST_PCT,
+            VehicleTelemetry.value <= _HIGHEST_PCT,
+        )
+        .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+        .limit(SAMPLE_COUNT)
+        for key in keys
+    )
+    rows = await db.execute(
+        select(firsts.c.timestamp, firsts.c.id, firsts.c.value, firsts.c.param_key)
+        .order_by(firsts.c.timestamp, firsts.c.id)
+        .limit(SAMPLE_COUNT)
+    )
+    return list(rows.all())
 
 
 async def suggest_for_fill(
