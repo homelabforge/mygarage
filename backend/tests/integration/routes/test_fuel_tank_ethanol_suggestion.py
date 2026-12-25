@@ -1493,9 +1493,35 @@ async def test_a_record_at_the_calendars_edge_leaves_the_rest_of_the_page_alone(
             reading(42, datetime(9999, 12, 31, 22, 0), 2, after=10020, same_day=False),
             id="household-day-past-the-end",
         ),
+        # Tokyo ran 9:18:59 ahead then, so this day starts before year 1 in UTC.
+        # It ends at 14:41:01 UTC, and only the end is needed.
+        pytest.param(
+            "Asia/Tokyo",
+            date(1, 1, 1),
+            "10:00",
+            [
+                (datetime(1, 1, 1, 1, 0), 10.0),
+                (datetime(1, 1, 1, 1, 15), 42.0),
+                (datetime(1, 1, 1, 1, 16), 42.0),
+            ],
+            reading(42, datetime(1, 1, 1, 1, 15), 2, after=33),
+            id="timed-on-the-first-day",
+        ),
+        pytest.param(
+            "Asia/Tokyo",
+            date(1, 1, 1),
+            None,
+            [
+                (datetime(1, 1, 1, 15, 0), 10.0),
+                (datetime(1, 1, 1, 15, 15), 42.0),
+                (datetime(1, 1, 1, 15, 16), 42.0),
+            ],
+            reading(42, datetime(1, 1, 1, 15, 15), 2, same_day=False),
+            id="date-only-on-the-first-day",
+        ),
     ],
 )
-async def test_a_fill_in_the_calendars_last_week_answers_on_both_routes(
+async def test_a_fill_in_the_calendars_first_or_last_week_answers_on_both_routes(
     client: AsyncClient,
     auth_headers: dict[str, str],
     db_session: AsyncSession,
@@ -1504,7 +1530,7 @@ async def test_a_fill_in_the_calendars_last_week_answers_on_both_routes(
     keep_rows: Keep,
     zone: str,
     day: date,
-    clock: str,
+    clock: str | None,
     readings: list[Reading],
     expected: dict[str, Any] | None,
 ) -> None:
@@ -1512,7 +1538,7 @@ async def test_a_fill_in_the_calendars_last_week_answers_on_both_routes(
     await _household(db_session, keep_rows, zone)
     (fill,) = await _seed(db_session, _fill(vin, day, clock, odo="10500"))
     record_id, params = fill.id, as_edit(fill)
-    # A device with a wrong clock can stamp readings this late.
+    # A device with a wrong clock can stamp readings this late, or this early.
     await _readings(db_session, vin, readings)
 
     assert await _single(client, auth_headers, vin, params) == expected

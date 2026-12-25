@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -157,6 +157,14 @@ def _instant(day: date, filled_at: datetime) -> datetime:
     return household_wall_clock_to_utc(datetime.combine(day, clock))
 
 
+def _day_end(day: date) -> datetime:
+    """When a household day ends, in naive UTC.
+
+    Only the end: on 0001-01-01 east of UTC the day's start is before year 1.
+    """
+    return household_wall_clock_to_utc(datetime.combine(day + timedelta(days=1), time.min))
+
+
 def _start(fill: FillPoint) -> datetime:
     """When a fill starts as a neighbour: its time, or the start of its day."""
     if fill.filled_at is not None:
@@ -190,7 +198,7 @@ def _window(ctx: SuggestionContext, fill: FillPoint) -> tuple[datetime, datetime
             start = _instant(fill.date, fill.filled_at)
         else:
             # A reading earlier on the day may predate a fill with no time.
-            start = household_day_utc_bounds(fill.date)[1]
+            start = _day_end(fill.date)
         end = start + WINDOW_CAP
         for other in ctx.fills:
             if other.id == fill.id:
@@ -318,7 +326,7 @@ async def suggest_for_fill(
         param_key=first.param_key,
         # Nothing read is before the fill's own day, so it's that day until the day ends.
         # Kept in UTC: on the household clock a late reading can pass year 9999.
-        same_day_as_fill=first.timestamp < household_day_utc_bounds(fill.date)[1],
+        same_day_as_fill=first.timestamp < _day_end(fill.date),
     )
 
 
