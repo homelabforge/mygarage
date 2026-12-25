@@ -296,7 +296,7 @@ class TestCSVSchemaVersionAlsoAppliesToUnitBearingPairs:
     too.
     """
 
-    async def test_fuel_csv_emits_schema_version_8(
+    async def test_fuel_csv_emits_the_csv_schema_version(
         self, client: AsyncClient, auth_headers, test_user, db_session
     ):
         from app.models.fuel import FuelRecord
@@ -344,7 +344,7 @@ class TestJSONExportVersionUnchanged:
     Proves JSON_SCHEMA_VERSION did not silently move alongside CSV_SCHEMA_VERSION.
     """
 
-    async def test_json_export_emits_schema_version_9(
+    async def test_json_export_emits_the_json_schema_version(
         self, client: AsyncClient, auth_headers, test_user, db_session
     ):
         from app.models.hours import HoursRecord

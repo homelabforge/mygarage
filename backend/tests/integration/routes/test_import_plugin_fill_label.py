@@ -177,13 +177,16 @@ async def test_an_old_json_export_over_the_repaired_row_is_a_duplicate(
     assert await _labels(db_session, vin) == ["gasoline"]
 
 
-async def test_a_current_json_export_keeps_a_deliberate_electric(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+# "10" is the first version that restores as written, so it catches `<` turning
+# into `<=`; "11" is today's, the one a string compare gets wrong.
+@pytest.mark.parametrize("version", ["10", "11"], ids=["threshold", "current"])
+async def test_a_v10_or_later_json_export_keeps_a_deliberate_electric(
+    version: str, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
 ):
-    source = await _rex(db_session, test_user["id"], "PLUGLBLJSONNEW001")
+    source = await _rex(db_session, test_user["id"], f"PLUGLBLJSN{version:0>2}SRC01")
     await _petrol_tagged_electric(db_session, source)
-    current = await _json_export(client, auth_headers, source, "10")
-    target = await _rex(db_session, test_user["id"], "PLUGLBLJSONNEW002")
+    current = await _json_export(client, auth_headers, source, version)
+    target = await _rex(db_session, test_user["id"], f"PLUGLBLJSN{version:0>2}DST01")
 
     assert await _post_json(client, auth_headers, target, current) == (1, 0)
     assert await _labels(db_session, target) == ["electric"]
@@ -202,13 +205,15 @@ async def test_an_old_csv_export_brings_the_petrol_in_as_petrol(
     assert await _labels(db_session, target) == ["gasoline"]
 
 
-async def test_a_current_csv_export_keeps_a_deliberate_electric(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
+# Same pair for the CSV: "9" is the threshold, "10" today's ("10" < "9" as text).
+@pytest.mark.parametrize("version", ["9", "10"], ids=["threshold", "current"])
+async def test_a_v9_or_later_csv_export_keeps_a_deliberate_electric(
+    version: str, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
 ):
-    source = await _rex(db_session, test_user["id"], "PLUGLBLCSVNEW0001")
+    source = await _rex(db_session, test_user["id"], f"PLUGLBLCSV{version:0>2}SRC01")
     await _petrol_tagged_electric(db_session, source)
-    current = await _csv_export(client, auth_headers, source, "9")
-    target = await _rex(db_session, test_user["id"], "PLUGLBLCSVNEW0002")
+    current = await _csv_export(client, auth_headers, source, version)
+    target = await _rex(db_session, test_user["id"], f"PLUGLBLCSV{version:0>2}DST01")
 
     assert await _post_csv(client, auth_headers, target, current) == (1, 0)
     assert await _labels(db_session, target) == ["electric"]
