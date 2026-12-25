@@ -368,3 +368,118 @@ class TestChipSave:
             await db_session.rollback()
             await db_session.execute(delete(FuelRecord).where(FuelRecord.id == record_id))
             await db_session.commit()
+
+
+async def _vin_rows(sessionmaker: async_sessionmaker[AsyncSession], vin: str) -> dict:
+    """Every odometer, hours and DEF row of the vin, as columns, by id."""
+    async with sessionmaker() as fresh:
+        found = {}
+        for name, model in (
+            ("odometer", OdometerRecord),
+            ("hours", HoursRecord),
+            ("def", DEFRecord),
+        ):
+            rows = await fresh.scalars(select(model).where(model.vin == vin).order_by(model.id))
+            found[name] = [_columns(r) for r in rows]
+    return found
+
+
+@pytest.mark.own_vehicle(fuel_type="diesel", fuel_type_secondary="e85")
+class TestAnEditThatMovesNoReading:
+    """Two fills on one day: the second one's create takes the first one's odometer row.
+
+    An edit of the first that moves no reading (the chip's figure, a note, or the
+    form sending everything back unchanged) must leave every reading row alone.
+    """
+
+    async def _two_fills(self, client: AsyncClient, headers: dict, vin: str) -> tuple[int, int]:
+        first = await _create(
+            client,
+            headers,
+            vin,
+            date="2026-04-20",
+            odometer_km=50000,
+            engine_hours=1000,
+            def_fill_level=0.5,
+        )
+        assert first.status_code == 201, first.text
+        second = await _create(
+            client, headers, vin, date="2026-04-20", odometer_km=50100, engine_hours=1002
+        )
+        assert second.status_code == 201, second.text
+        return first.json()["id"], second.json()["id"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({_FIELD: 42}, id="tank-figure"),
+            pytest.param({"notes": "receipt found"}, id="notes"),
+            pytest.param(
+                {
+                    "date": "2026-04-20",
+                    "odometer_km": 50000,
+                    "engine_hours": 1000,
+                    "notes": "receipt found",
+                },
+                id="form-sends-it-all-back",
+            ),
+        ],
+    )
+    async def test_every_reading_row_stays_put(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        test_sessionmaker,
+        body: dict[str, Any],
+    ):
+        vin = own_vehicle.vin
+        first_id, second_id = await self._two_fills(client, auth_headers, vin)
+        before = await _vin_rows(test_sessionmaker, vin)
+        # The premise: the second fill took the first one's row; each kept its hours, and DEF.
+        assert [row["fuel_record_id"] for row in before["odometer"]] == [second_id], before
+        assert [row["fuel_record_id"] for row in before["hours"]] == [first_id, second_id]
+        assert [row["origin_fuel_record_id"] for row in before["def"]] == [first_id], before
+
+        r = await _put(client, auth_headers, vin, first_id, body)
+
+        assert r.status_code == 200, r.text
+        assert await _vin_rows(test_sessionmaker, vin) == before
+
+    async def test_a_moved_reading_still_syncs(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        # Control: a new odometer on the first fill gets it a row of its own again.
+        vin = own_vehicle.vin
+        first_id, _ = await self._two_fills(client, auth_headers, vin)
+
+        r = await _put(client, auth_headers, vin, first_id, {"odometer_km": 50050})
+
+        assert r.status_code == 200, r.text
+        rows = (await _vin_rows(test_sessionmaker, vin))["odometer"]
+        assert [
+            (row["fuel_record_id"], row["odometer_km"])
+            for row in rows
+            if row["fuel_record_id"] == first_id
+        ] == [(first_id, Decimal("50050.00"))]
+
+    async def test_a_hand_deleted_hours_row_stays_gone(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+        test_sessionmaker,
+    ):
+        # Hours rows are found by owner, so no sibling takes one; a delete is how one goes.
+        vin = own_vehicle.vin
+        first_id, second_id = await self._two_fills(client, auth_headers, vin)
+        await db_session.execute(delete(HoursRecord).where(HoursRecord.fuel_record_id == first_id))
+        await db_session.commit()
+        before = await _vin_rows(test_sessionmaker, vin)
+        assert [row["fuel_record_id"] for row in before["hours"]] == [second_id], before
+
+        r = await _put(client, auth_headers, vin, first_id, {"notes": "receipt found"})
+
+        assert r.status_code == 200, r.text
+        assert await _vin_rows(test_sessionmaker, vin) == before

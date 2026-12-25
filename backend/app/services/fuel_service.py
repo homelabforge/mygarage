@@ -1168,6 +1168,7 @@ class FuelRecordService:
             if not record:
                 raise HTTPException(status_code=404, detail=f"Fuel record {record_id} not found")
             old_reading = (record.date, record.odometer_km)
+            old_hours = (record.date, record.engine_hours)
 
             update_data = record_data.model_dump(exclude_unset=True)
             # Only a changed driver is checked, so a fill-up keeps its driver
@@ -1271,7 +1272,13 @@ class FuelRecordService:
             # ---- Single outer transaction begins ----
             await self.db.flush()  # apply field changes inside the same tx
 
-            if record.date and record.odometer_km:
+            # Only an edit that moves a reading touches the reading rows. A note or the
+            # chip's tank figure re-synced a fill whose row a same-day sibling had taken,
+            # and that wrote it a second row.
+            moved_odometer = (record.date, record.odometer_km) != old_reading
+            moved_hours = (record.date, record.engine_hours) != old_hours
+
+            if moved_odometer and record.date and record.odometer_km:
                 try:
                     await sync_odometer_from_record(
                         db=self.db,
@@ -1296,10 +1303,10 @@ class FuelRecordService:
                 # deletes its row.
                 await remove_synced_odometer(self.db, vin, "fuel", record.id)
 
-            # Engine-hours sync. Runs unconditionally (not gated on a non-null
-            # reading) so clearing engine_hours to null deletes the synced row;
-            # located by source identity, composed into the same transaction.
-            if record.date:
+            # Engine-hours sync. Not gated on a non-null reading, so clearing
+            # engine_hours to null deletes the synced row; located by source
+            # identity, composed into the same transaction.
+            if moved_hours and record.date:
                 try:
                     await sync_hours_from_record(
                         db=self.db,
@@ -1339,7 +1346,7 @@ class FuelRecordService:
                         sanitize_for_log(e),
                     )
                     raise
-            elif (record.date, record.odometer_km) != old_reading:
+            elif moved_odometer:
                 # The form doesn't send a DEF level, but the fill-up's DEF record
                 # still has to move with it.
                 await follow_fuel_edit(self.db, vin, record.id, record.date, record.odometer_km)
