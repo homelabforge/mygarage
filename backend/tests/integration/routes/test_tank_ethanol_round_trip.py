@@ -351,3 +351,72 @@ async def test_a_json_reimport_skips_every_fill_even_with_a_changed_reading(
 
     back = await _stored(test_sessionmaker, target)
     assert [r.tank_ethanol_pct for r in back] == list(_READINGS)
+
+
+# --- A same-day stop keeps its order through a round trip ---
+
+#: (day, odometer, litres, cost, reading). The two fills on the 5th are one stop:
+#: the first closes the tank, the top-off after it starts the next one.
+_STOP_FILLS = (
+    (date(2026, 9, 1), "10000", "40", "40.00", 10),
+    (date(2026, 9, 5), "10500", "35", "52.50", 70),
+    (date(2026, 9, 5), "10500", "20", "22.00", 12),
+    (date(2026, 9, 10), "11000", "30", "36.00", 70),
+)
+
+
+async def _blends(client: AsyncClient, headers: dict, vin: str) -> dict:
+    r = await client.get(f"/api/analytics/vehicles/{vin}/fuel-blends", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _economy(client: AsyncClient, headers: dict, vin: str) -> list[tuple[str, str, Any]]:
+    """Each fill-up's own figure, by date and litres, as the list shows it."""
+    r = await client.get(f"/api/vehicles/{vin}/fuel?limit=500", headers=headers)
+    assert r.status_code == 200, r.text
+    return sorted(
+        (row["date"], f"{Decimal(row['liters']):.3f}", row["l_per_100km"])
+        for row in r.json()["records"]
+    )
+
+
+async def test_a_same_day_stop_tags_the_next_tank_the_same_after_a_round_trip(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+):
+    source = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    for day, odometer, litres, cost, reading in _STOP_FILLS:
+        db_session.add(
+            FuelRecord(
+                vin=source,
+                date=day,
+                odometer_km=Decimal(odometer),
+                liters=Decimal(litres),
+                cost=Decimal(cost),
+                is_full_tank=True,
+                tank_ethanol_pct=reading,
+            )
+        )
+        # One at a time, so the stop's ids run in the order above.
+        await db_session.flush()
+    await db_session.commit()
+
+    blends = await _blends(client, auth_headers, source)
+    economy = await _economy(client, auth_headers, source)
+    # The top-off's E12 tags the next tank, so both tanks sit in E0-15.
+    assert [band["period_count"] for band in blends["bands"]] == [2, 0, 0, 0], blends
+    assert ("2026-09-05", "35.000", "7.0000") in economy, economy
+
+    csv_target = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    text = await _export_csv(client, auth_headers, source, "metric")
+    assert _counts(await _import_csv(client, auth_headers, csv_target, text.encode())) == (4, 0, 0)
+
+    json_target = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    exported = await _export_json(client, auth_headers, source)
+    payload = {key: exported[key] for key in ("export_version", "units", "fuel_records")}
+    result = await _import_json(client, auth_headers, json_target, payload)
+    assert _counts(result["fuel_records"]) == (4, 0, 0), result
+
+    for target in (csv_target, json_target):
+        assert await _blends(client, auth_headers, target) == blends, target
+        assert await _economy(client, auth_headers, target) == economy, target

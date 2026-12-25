@@ -682,9 +682,12 @@ async def export_fuel_records_csv(
     # Verify vehicle exists and user has access
     vehicle = await get_vehicle_or_403(vin, current_user, db)
 
-    # Get all fuel records
+    # Same-day fill-ups in id order: the import numbers them as it reads them, and the
+    # economy walk orders a stop by id, so a reversed pair moves the stop's figures.
     result = await db.execute(
-        select(FuelRecord).where(FuelRecord.vin == vin).order_by(FuelRecord.date.desc())
+        select(FuelRecord)
+        .where(FuelRecord.vin == vin)
+        .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     records = result.scalars().all()
     # "Station" showed only freetext, so it came out blank for every station
@@ -1477,8 +1480,11 @@ async def export_vehicle_json(
     )
     service_visits = service_result.scalars().all()
 
+    # Same-day fill-ups in id order, as the CSV has them.
     fuel_result = await db.execute(
-        select(FuelRecord).where(FuelRecord.vin == vin).order_by(FuelRecord.date.desc())
+        select(FuelRecord)
+        .where(FuelRecord.vin == vin)
+        .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     fuel_records = fuel_result.scalars().all()
     station_names = await resolve_station_names(db, list(fuel_records))
