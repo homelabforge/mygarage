@@ -5,7 +5,7 @@
  * Reads the shipped English, so the message, the gap and the validation copy
  * are what a reader sees, not keys.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import { IMPERIAL_UNITS } from '../../__tests__/factories'
@@ -13,6 +13,7 @@ import type { UnitSet } from '../../types/units'
 import type { Vehicle } from '../../types/vehicle'
 import type { FuelRecord, TankEthanolReading } from '../../types/fuel'
 import { formatDateTime, formatTime } from '../../utils/parseAPITimestamp'
+import { setHouseholdTimeZone } from '../../constants/i18n'
 import FuelRecordForm from '../FuelRecordForm'
 import { fillReadingAndAmount } from '../../__tests__/fuelForm'
 import { validationError } from '../../__tests__/serverErrors'
@@ -227,6 +228,42 @@ describe('the box and its flex gate', () => {
     await waitFor(() => expect(field('octane')).toBeInTheDocument())
     expect(box()).not.toBeInTheDocument()
     expect(suggestionCalls()).toHaveLength(0)
+  })
+})
+
+describe('the suggestion reads on the household clock', () => {
+  // Kiritimati is UTC+14, so its day starts while any zone from UTC west (CI's, a
+  // dev box's Central) is still on the day before.
+  const HOUSEHOLD = 'Pacific/Kiritimati'
+  const browserDay = (stamp: string): string => new Date(`${stamp}Z`).toLocaleDateString('en-CA')
+
+  beforeEach(() => setHouseholdTimeZone(HOUSEHOLD))
+  afterEach(() => setHouseholdTimeZone(null))
+
+  it("a reading on the fill's household day shows the household's clock, though the browser is still on the day before", async () => {
+    // 00:30 on 1 March in the household; the browser has it on 28 February.
+    const stamp = '2026-02-28T10:30:00'
+    expect(browserDay(stamp)).toBe('2026-02-28')
+    expect(formatTime(stamp, '24h')).not.toBe('00:30')
+    ask = answers({ suggestion: reading({ first_read_at: stamp, minutes_after_fill: 20, same_day_as_fill: true }) })
+    render(<FuelRecordForm {...PROPS} record={record({ date: '2026-03-01', filled_at: '2026-03-01T00:10:00' })} />)
+    await editLoaded()
+
+    await waitFor(() => expect(message()).toBeInTheDocument())
+    expect(message()?.textContent).toBe('LiveLink read about E42 from 00:30, 20 min after this fill-up')
+  })
+
+  it("a reading on the household's next day shows that date, though the browser has it on the fill's", async () => {
+    // 00:30 on 2 March in the household; the browser has it on 1 March, the fill's date.
+    const stamp = '2026-03-01T10:30:00'
+    expect(browserDay(stamp)).toBe('2026-03-01')
+    expect(formatDateTime(stamp, '24h')).not.toBe('3/2/2026, 00:30')
+    ask = answers({ suggestion: reading({ first_read_at: stamp, minutes_after_fill: 40, same_day_as_fill: false }) })
+    render(<FuelRecordForm {...PROPS} record={record({ date: '2026-03-01', filled_at: '2026-03-01T23:50:00' })} />)
+    await editLoaded()
+
+    await waitFor(() => expect(message()).toBeInTheDocument())
+    expect(message()?.textContent).toBe('LiveLink read about E42 from 3/2/2026, 00:30, 40 min after this fill-up')
   })
 })
 

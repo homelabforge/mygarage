@@ -78,7 +78,7 @@ import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, detailOr, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
-import { getActiveDecimalMark } from '../constants/i18n'
+import { getActiveDecimalMark, getHouseholdTimeZone } from '../constants/i18n'
 import { parseDecimalInput, readTextWith, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 import { useMarkCarry } from '@/hooks/useMarkCarry'
@@ -789,9 +789,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
   /** The offer in words: a clock time on the fill's own day, the date too otherwise. */
   const tankSuggestionText = (reading: TankEthanolReading): string => {
+    // The server's "same day" is the household's, so the clock and date read there too.
+    const zoned = { timeZone: getHouseholdTimeZone() }
     const when = reading.same_day_as_fill
-      ? formatTime(reading.first_read_at, timeFormat)
-      : formatDateTime(reading.first_read_at, timeFormat)
+      ? formatTime(reading.first_read_at, timeFormat, zoned)
+      : formatDateTime(reading.first_read_at, timeFormat, zoned)
     const minutes = reading.minutes_after_fill
     if (minutes == null) return t('fuel.tankEthanolSuggestionDateOnly', { pct: reading.ethanol_pct, when })
     return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap: tankGapText(minutes, t) })

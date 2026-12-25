@@ -55,6 +55,20 @@ export function formatAPITimestamp(
 
 type TimeFormatPref = '12h' | '24h'
 
+/** `timeZone` reads the instant on that zone's clock; none, or one the browser rejects, is the browser's. */
+type FormatOpts = { seconds?: boolean; timeZone?: string | null }
+
+function zoneOption(timeZone: string | null | undefined): { timeZone?: string } {
+  if (!timeZone) return {}
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone })
+    return { timeZone }
+  } catch {
+    // A zone name this browser doesn't know falls back to its own, as todayInHousehold does.
+    return {}
+  }
+}
+
 /**
  * Normalize a timestamp input to a Date, or null.
  * Accepts an API datetime string (via parseAPITimestamp), epoch milliseconds
@@ -77,7 +91,7 @@ function toDate(value: string | number | Date | null | undefined): Date | null {
 export function formatTime(
   value: string | number | Date | null | undefined,
   timeFormat: TimeFormatPref,
-  opts: { seconds?: boolean } = {},
+  opts: FormatOpts = {},
   fallback = '',
 ): string {
   const d = toDate(value)
@@ -88,6 +102,7 @@ export function formatTime(
     minute: '2-digit',
     ...(opts.seconds ? { second: '2-digit' } : {}),
     hour12: timeFormat === '12h',
+    ...zoneOption(opts.timeZone),
   })
 }
 
@@ -98,7 +113,7 @@ export function formatTime(
 export function formatDateTime(
   value: string | number | Date | null | undefined,
   timeFormat: TimeFormatPref,
-  opts: { seconds?: boolean } = {},
+  opts: FormatOpts = {},
   fallback = '',
 ): string {
   const d = toDate(value)
@@ -112,5 +127,6 @@ export function formatDateTime(
     minute: '2-digit',
     ...(opts.seconds ? { second: '2-digit' } : {}),
     hour12: timeFormat === '12h',
+    ...zoneOption(opts.timeZone),
   })
 }
