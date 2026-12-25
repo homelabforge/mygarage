@@ -154,6 +154,17 @@ function readsAsCharge(fill: ChargeSigns): boolean {
   return CHARGE_FIELDS.some((field) => fill[field] != null) || fill.fuel_type_used === 'electric' || fill.price_basis === 'per_kwh'
 }
 
+type NonLiquidSigns = ChargeSigns & Partial<Record<'propane_liters' | 'tank_size_kg' | 'tank_quantity', number | string | null>>
+
+/**
+ * The server's `is_non_liquid_fill`: no litres, and a charge or a propane bottle (by volume or
+ * a tank pair). The distance walk skips those, so nothing reads their tank ethanol figure.
+ */
+function readsAsNonLiquid(fill: NonLiquidSigns): boolean {
+  if (readNumber(fill.liters)) return false
+  return readsAsCharge(fill) || (readNumber(fill.propane_liters) ?? 0) > 0 || (fill.tank_size_kg != null && fill.tank_quantity != null)
+}
+
 /**
  * Which grade boxes a fuel shows (#164, #211): octane for petrol and E85, the clear-vs-dyed
  * diesel grade unless the profile says it isn't a thing there, and the EN 16942 label where a
@@ -767,42 +778,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const isMultiFuel = !!vehicleFuelTypeSecondary
   const obcAvailable = !!filledAt && filledAt.length > 0
 
-  // The tank's ethanol box shows on a flex vehicle, or wherever a figure is already
-  // stored so it stays visible and clearable (0 counts).
-  const showTankEthanol = isFlexFuel || record?.tank_ethanol_pct != null
-  // What LiveLink read after this fill-up, asked with what the save would send so the server
-  // places the same fill: the time to the minute on the form's date, the odometer in canonical
-  // km through the same origin, and the full-tank flag.
-  const { suggestion: tankSuggestion, dismiss: dismissTankSuggestion } = useTankEthanolSuggestion({
-    vin,
-    enabled: showTankEthanol,
-    fillDate: recordDate,
-    filledAt: joinFilledAt(recordDate, normalizeTime(filledTime, timeFormat)),
-    odometerKm: canonicalFromUnitField(readNumber(watch('odometer_km')), unitOrigins.odometer_km, u.distance),
-    isFullTank: watch('is_full_tank'),
-    recordId: record?.id,
-  })
-  // Nothing to offer once the box already holds it.
-  const tankEthanolTyped = readNumber(watch('tank_ethanol_pct'))
-  const shownTankSuggestion =
-    tankSuggestion != null && tankEthanolTyped !== tankSuggestion.ethanol_pct ? tankSuggestion : null
-
-  /** The offer in words: a clock time on the fill's own day, the date too otherwise. */
-  const tankSuggestionText = (reading: TankEthanolReading): string => {
-    // The server's "same day" is the household's, so the clock and date read there too.
-    const zoned = { timeZone: getHouseholdTimeZone() }
-    const when = reading.same_day_as_fill
-      ? formatTime(reading.first_read_at, timeFormat, zoned)
-      : formatDateTime(reading.first_read_at, timeFormat, zoned)
-    const minutes = reading.minutes_after_fill
-    if (minutes == null) return t('fuel.tankEthanolSuggestionDateOnly', { pct: reading.ethanol_pct, when })
-    return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap: tankGapText(minutes, t) })
-  }
-
-  const takeTankSuggestion = (reading: TankEthanolReading): void => {
-    setValue('tank_ethanol_pct', reading.ethanol_pct, { shouldDirty: true, shouldValidate: true })
-  }
-
   const handleStationSelect = (entry: AddressBookEntry | null) => {
     setLinkedStation(entry ? { id: entry.id, name: entry.business_name || '' } : null)
     if (entry) {
@@ -1152,6 +1127,60 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // grades hide rather than say another one. What they hold comes back on an untick.
   const showFuelUsed = isMultiFuel && !missed
   const gradesShown = !(missed && takesBoth && missedKind === 'charge')
+
+  // The tank's ethanol box shows on a flex vehicle's fill-ups, or wherever a figure is already
+  // stored so it stays visible and clearable (0 counts). Not on a charge or a propane bottle,
+  // read as the save sends it: a missed entry goes out as its box says.
+  const nonLiquidEntry = readsAsNonLiquid({
+    liters: readNumber(watch('liters')),
+    propane_liters: readNumber(watch('propane_liters')),
+    kwh: readNumber(watch('kwh')),
+    soc_start_pct: readNumber(watch('soc_start_pct')),
+    soc_end_pct: readNumber(watch('soc_end_pct')),
+    battery_soh_pct: readNumber(watch('battery_soh_pct')),
+    // An unpicked select holds ''.
+    charge_level: watch('charge_level') || undefined,
+    charge_location: watch('charge_location') || undefined,
+    ...(missed
+      ? { fuel_type_used: shownKind === 'charge' ? 'electric' : undefined }
+      : { fuel_type_used: watch('fuel_type_used'), price_basis: watch('price_basis') }),
+    tank_size_kg: record?.tank_size_kg,
+    tank_quantity: record?.tank_quantity,
+  })
+  const showTankEthanol = (isFlexFuel && !nonLiquidEntry) || record?.tank_ethanol_pct != null
+  // What LiveLink read after this fill-up, asked with what the save would send so the server
+  // places the same fill: the time to the minute on the form's date, the odometer in canonical
+  // km through the same origin, and the full-tank flag.
+  const { suggestion: tankSuggestion, dismiss: dismissTankSuggestion } = useTankEthanolSuggestion({
+    vin,
+    // A stored figure on a charge shows to be cleared, never to be filled.
+    enabled: showTankEthanol && !nonLiquidEntry,
+    fillDate: recordDate,
+    filledAt: joinFilledAt(recordDate, normalizeTime(filledTime, timeFormat)),
+    odometerKm: canonicalFromUnitField(readNumber(watch('odometer_km')), unitOrigins.odometer_km, u.distance),
+    isFullTank: watch('is_full_tank'),
+    recordId: record?.id,
+  })
+  // Nothing to offer once the box already holds it.
+  const tankEthanolTyped = readNumber(watch('tank_ethanol_pct'))
+  const shownTankSuggestion =
+    tankSuggestion != null && tankEthanolTyped !== tankSuggestion.ethanol_pct ? tankSuggestion : null
+
+  /** The offer in words: a clock time on the fill's own day, the date too otherwise. */
+  const tankSuggestionText = (reading: TankEthanolReading): string => {
+    // The server's "same day" is the household's, so the clock and date read there too.
+    const zoned = { timeZone: getHouseholdTimeZone() }
+    const when = reading.same_day_as_fill
+      ? formatTime(reading.first_read_at, timeFormat, zoned)
+      : formatDateTime(reading.first_read_at, timeFormat, zoned)
+    const minutes = reading.minutes_after_fill
+    if (minutes == null) return t('fuel.tankEthanolSuggestionDateOnly', { pct: reading.ethanol_pct, when })
+    return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap: tankGapText(minutes, t) })
+  }
+
+  const takeTankSuggestion = (reading: TankEthanolReading): void => {
+    setValue('tank_ethanol_pct', reading.ethanol_pct, { shouldDirty: true, shouldValidate: true })
+  }
 
   // Once the vehicle loads, those early edits play out as they would have after it, and a
   // cost typed after the last one that totals stays.

@@ -267,6 +267,90 @@ describe('the suggestion reads on the household clock', () => {
   })
 })
 
+describe('a charge or a propane bottle', () => {
+  // The server's is_non_liquid_fill: the distance walk skips these, so their figure is never read.
+  it.each([
+    ['a charge by its kWh', { kwh: '30' }],
+    ['a charge by its level alone', { charge_level: 'L2' }],
+    ['a charge by where it was', { charge_location: 'home' }],
+    ['a charge by its starting charge', { soc_start_pct: '20' }],
+    ['a charge by its ending charge', { soc_end_pct: '80' }],
+    ['a charge by its battery health', { battery_soh_pct: '95' }],
+    ['an electric fill-up', { fuel_type_used: 'electric' }],
+    ['a per-kWh price', { price_basis: 'per_kwh' }],
+    ['a propane bottle by volume', { propane_liters: '20' }],
+    ['a propane tank pair', { tank_size_kg: '9', tank_quantity: 2 }],
+  ])('%s with no litres shows no box, asks nothing and saves no key', async (_case, signs) => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: null, ...signs })} />)
+    await editLoaded()
+
+    expect(box()).not.toBeInTheDocument()
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalledTimes(1))
+    expect(Object.keys(putBody())).not.toContain('tank_ethanol_pct')
+    expect(suggestionCalls()).toHaveLength(0)
+  })
+
+  it('the same signs beside litres are a fill-up, and keep the box', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ kwh: '30', propane_liters: '20', price_basis: 'per_kwh' })} />)
+    await editLoaded()
+
+    expect(box()).toBeInTheDocument()
+  })
+
+  it('a stored figure on a charge still shows, so it can be cleared, and nothing is offered', async () => {
+    ask = answers({ suggestion: reading() })
+    render(<FuelRecordForm {...PROPS} record={record({ liters: null, kwh: '30', tank_ethanol_pct: 40 })} />)
+    await editLoaded()
+
+    expect(box()?.value).toBe('40')
+    expect(suggestionCalls()).toHaveLength(0)
+    fireEvent.change(box() as HTMLInputElement, { target: { value: '' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalledTimes(1))
+    expect(putBody().tank_ethanol_pct).toBeNull()
+  })
+
+  it('an edit ticked from a missed charge to a missed fill-up gets the box, as its save goes out as fuel', async () => {
+    // Nothing on the form follows the box on an edit; only the save reshapes it.
+    vehicle = mockVehicle({ is_flex_fuel: true, fuel_type_secondary: 'electric' })
+    render(
+      <FuelRecordForm
+        {...PROPS}
+        record={record({ liters: null, missed_fillup: true, fuel_type_used: 'electric', price_basis: 'per_kwh' })}
+      />,
+    )
+    await editLoaded()
+    expect(box()).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('Missed Fill-up'))
+    await waitFor(() => expect(box()).toBeInTheDocument())
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalledTimes(1))
+    expect(putBody()).toMatchObject({ fuel_type_used: 'gasoline', price_basis: 'per_volume', tank_ethanol_pct: null })
+  })
+
+  it('on a flex car that plugs in, the box goes while the entry reads as a charge', async () => {
+    vehicle = mockVehicle({ is_flex_fuel: true, fuel_type_secondary: 'electric' })
+    render(<FuelRecordForm {...PROPS} />)
+    await waitFor(() => expect(box()).toBeInTheDocument())
+
+    fireEvent.change(field('kwh'), { target: { value: '30' } })
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.change(field('liters'), { target: { value: '20' } })
+    await waitFor(() => expect(box()).toBeInTheDocument())
+    fireEvent.change(field('liters'), { target: { value: '' } })
+    fireEvent.change(field('kwh'), { target: { value: '' } })
+    await waitFor(() => expect(box()).toBeInTheDocument())
+
+    // A missed charge goes out electric; a missed fill-up is still fuel.
+    fireEvent.click(screen.getByLabelText('Missed Charging Session'))
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Missed Fill-up'))
+    await waitFor(() => expect(box()).toBeInTheDocument())
+  })
+})
+
 describe('what the save sends', () => {
   it('a typed 42 goes out on a new fill-up', async () => {
     render(<FuelRecordForm {...PROPS} />)
