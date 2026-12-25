@@ -2744,6 +2744,74 @@ class TestT13EdgeCasePins:
         after = await _oil(client, auth_headers, vin)
         assert (after["anchor_kind"], after["anchor_date"]) == ("completion", today)
 
+    async def test_pack_preview_counts_a_keeper_whose_service_is_gone_from_today(
+        self, client, auth_headers
+    ):
+        # Fix 9: an oil follow-up whose line item was deleted, nothing else on
+        # record. Apply's reconcile re-anchors it on today's baseline, so the
+        # preview does too instead of keeping the old due date.
+        vin = await _vehicle(client, auth_headers)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=SERVICE_DATE,
+            odometer_km=None,
+            items=[
+                {
+                    "description": "Oil and filter change",
+                    "maintenance_type": "engine_oil_filter",
+                    "reminder": {
+                        "title": "Oil change",
+                        "reminder_type": "date",
+                        "due_date": (household_today() + timedelta(days=30)).isoformat(),
+                    },
+                },
+                {"description": "Wiper blades"},
+            ],
+        )
+        r = await client.delete(
+            f"/api/vehicles/{vin}/service-visits/{visit['id']}"
+            f"/line-items/{visit['line_items'][0]['id']}",
+            headers=auth_headers,
+        )
+        assert r.status_code == 204, r.text
+        keeper = await _oil(client, auth_headers, vin)
+        assert (keeper["rule_id"], keeper["anchor_kind"], keeper["line_item_id"]) == (
+            None,
+            "service",
+            None,
+        )
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter")
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == keeper["id"]
+        applied = next(
+            x
+            for x in await _apply(client, auth_headers, vin, "oil_and_filter")
+            if x["id"] == keeper["id"]
+        )
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        after = await _oil(client, auth_headers, vin)
+        today = household_today().isoformat()
+        anchor = item["anchor"] or {}
+        assert (anchor.get("kind"), anchor.get("date"), anchor.get("origin"), item["due_date"]) == (
+            "baseline",
+            today,
+            "baseline",
+            applied["due_date"],
+        )
+        assert (applied["anchor_kind"], applied["anchor_date"], applied["due_date"]) == (
+            after["anchor_kind"],
+            after["anchor_date"],
+            after["due_date"],
+        )
+        assert (after["id"], after["anchor_kind"], after["anchor_date"]) == (
+            keeper["id"],
+            "baseline",
+            today,
+        )
+
 
 # ============================================================================
 #  V. A pack reads the vehicle's current readings once

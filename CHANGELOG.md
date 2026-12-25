@@ -80,6 +80,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A reminder pack's preview shows where the automatic inspection reminder will count from, and no longer hides an unlabelled service behind ones other reminders use.
 - A reminder pack's preview counts from a reminder marked done after the newest service, as applying the pack does, and says so.
 - A reminder pack's preview no longer says a reminder keeps its own starting point when a newer service completes it or it's marked done today.
+- A reminder pack's preview counts a reminder whose service was deleted or retyped to another type from where applying the pack does.
 - Marking the stopped automatic inspection reminder done logs the inspection that day, and deleting a done one updates the next date straight away.
 - The automatic inspection label shows only while the inspection rule is still automatic.
 - A vehicle transfer applies the new owner's inspection settings straight away.

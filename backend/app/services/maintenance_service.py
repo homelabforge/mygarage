@@ -2632,9 +2632,11 @@ async def _plan_item(
     # so nothing completes it on the way (R1-M1).
     kept_by_engine = engine_plan is not None and plan.adopted
     current = anchor_of(pending) if pending is not None and not kept_by_engine else None
+    stale = False
     if current is not None:
         # A keeper retyped from another type's service: apply's reconcile replaces it (fix 8).
         current = await _as_reconciled(db, vin, maintenance_type, current)
+        stale = current is None
     newest = history[0] if history else None
     if choice is not None and choice.anchor is not None and choice.line_item is not None:
         # A chosen line item counts as typed history for this plan.
@@ -2724,7 +2726,9 @@ async def _plan_item(
         else:
             proposal = Anchor("completion", engine_plan.anchor_date, None, None)
             origin = "history"
-    elif pending is not None:
+    elif pending is not None and not stale:
+        # A legacy reminder with no anchor. A stale one isn't that: with nothing
+        # on record, apply's reconcile counts it from today (fix 9).
         proposal = None
         origin = "reminder"
         note = "keeps its current due values until the first service is logged"

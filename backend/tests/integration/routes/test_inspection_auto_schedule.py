@@ -5901,6 +5901,67 @@ class TestOwnership:
             due,
         )
 
+    async def test_an_off_engine_pack_counts_a_keeper_retyped_into_inspection_with_no_history_from_today(
+        self, client, auth_headers, db_session, test_user
+    ):
+        # Fix 9: as fix 8's pack case, with no inspection on record. Apply's
+        # reconcile re-anchors the keeper on today's baseline, so the preview
+        # counts from today at the car's age today (yearly at seven), as apply does.
+        first = _today() - relativedelta(years=7, months=3)
+        vin = await _vehicle(
+            client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
+        )
+        (pending,) = await _pending(client, auth_headers, vin)
+        rule_id = pending["rule"]["id"]
+        pack_id, _key = await self._save_pack(client, auth_headers, vin, rule_id)
+        loose = await self._loose_oil_follow_up(
+            client, auth_headers, vin, first + relativedelta(years=7, months=1)
+        )
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose['id']}",
+            headers=auth_headers,
+            json={"title": loose["title"], "maintenance_type": INSPECTION_TYPE, "recurrence": None},
+        )
+        assert r.status_code == 200, r.text
+        await _dismiss(client, auth_headers, vin, pending["id"])
+        await _auto_schedule(db_session, test_user["id"], False)
+        try:
+            item = await self._preview(client, auth_headers, vin, {"pack_id": pack_id})
+            r = await client.post(
+                f"/api/vehicles/{vin}/reminders/apply-pack",
+                headers=auth_headers,
+                json={"pack_id": pack_id},
+            )
+            assert r.status_code == 201, r.text
+        finally:
+            await _auto_schedule(db_session, test_user["id"], True)
+            await self._drop_pack(db_session, pack_id)
+        (applied,) = r.json()
+        assert applied["id"] == item["keep_reminder_id"] == loose["id"]
+        edited = self._state(applied, await _rule_row(db_session, rule_id))
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        (after,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["id"] == loose["id"]
+        ]
+        assert self._state(after, await _rule_row(db_session, rule_id)) == edited
+        due = (_today() + relativedelta(months=12)).isoformat()
+        assert edited == ("baseline", _today().isoformat(), None, due, 12)
+        anchor = item["anchor"] or {}
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            item["interval_months"],
+            item["due_date"],
+        ) == (
+            "baseline",
+            _today().isoformat(),
+            12,
+            due,
+        )
+
     async def test_an_off_engine_pack_on_an_anchorless_reminder_reads_its_due_dates_age(
         self, client, auth_headers, db_session, test_user
     ):
