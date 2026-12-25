@@ -73,6 +73,9 @@ class FuelRecord(Base):
     # NULL on every pre-existing row and never inferred: the form defaults a
     # NEW fill-up to the country profile's scale and an edit keeps the pair.
     octane_scale: Mapped[str | None] = mapped_column(String(3))
+    # Tank blend after this fill, 0-100 (migration 178). Economy by blend reads
+    # it off the fill that STARTS a tank.
+    tank_ethanol_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
     diesel_grade: Mapped[str | None] = mapped_column(String(10))
     # #211 — the EN 16942 pump label (E10, B7, XTL…), a FuelGradeEnum value
     # validated by Pydantic (migration 144). Prefilled from the last fill-up
