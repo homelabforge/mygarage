@@ -264,6 +264,10 @@ class EconomyPeriod:
 
     ``towing`` is set when the closing fill-up or any partial fill-up within the
     tank is marked towing: that fuel was burned towing, so the whole tank was.
+
+    A stop is an endpoint plus every fill since the endpoint before it at the
+    same odometer reading. After a top-off (two full tanks at one reading) the
+    second stop takes in the first.
     """
 
     record: FuelRecord
@@ -273,6 +277,12 @@ class EconomyPeriod:
     distance_km: Decimal
     l_per_100km: Decimal
     towing: bool
+    #: The endpoint before this one. This period burned the tank it left.
+    start: FuelRecord
+    #: The stop that made that tank, ``start`` last.
+    start_stop: tuple[FuelRecord, ...]
+    #: Every fill walked since ``start``, the closing fill last.
+    fills: tuple[FuelRecord, ...]
 
     @property
     def plausible(self) -> bool:
@@ -405,16 +415,22 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
     unknown) voids that tank's figure; a missed endpoint still anchors the next
     tank.
 
+    Each period also carries its start, the stop that made its tank and the
+    fills walked inside it; economy by blend reads those (``fuel_blend``).
+
     Returns one period per endpoint that produced a valid figure, in odometer
     order.
     """
     results: list[EconomyPeriod] = []
     prev_endpoint: FuelRecord | None = None
+    prev_stop: tuple[FuelRecord, ...] = ()  # the stop prev_endpoint closed
+    fills_since: list[FuelRecord] = []  # every fill-up strictly after prev_endpoint
     liters_since = Decimal(0)  # fuel added strictly after prev_endpoint
     towing_since = False  # any fill-up since prev_endpoint marked towing
     missed_since = False  # any fill-up since prev_endpoint marked missed
 
     for record in economy_sequence(records, "odometer_km"):
+        fills_since.append(record)
         if record.liters is not None:
             liters_since += record.liters
         towing_since = towing_since or bool(record.is_hauling)
@@ -422,6 +438,12 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
 
         if record.odometer_km is None or not record.is_full_tank:
             continue
+
+        # Every fill here at this reading, wherever the walk put it, so a readingless
+        # partial in between can't split the stop. A top-off keeps the stop before it.
+        stop = tuple(fill for fill in fills_since if fill.odometer_km == record.odometer_km)
+        if prev_endpoint is not None and prev_endpoint.odometer_km == record.odometer_km:
+            stop = prev_stop + stop
 
         # `record` is an endpoint; its own liters are already in `liters_since`.
         value = None if missed_since else calculate_l_per_100km(record, prev_endpoint, liters_since)
@@ -438,10 +460,16 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
                     distance_km=record.odometer_km - prev_endpoint.odometer_km,
                     l_per_100km=value,
                     towing=towing_since,
+                    start=prev_endpoint,
+                    start_stop=prev_stop,
+                    fills=tuple(fills_since),
                 )
             )
 
+        # Out here, not in the if: a missed or void endpoint still starts the next tank.
         prev_endpoint = record
+        prev_stop = stop
+        fills_since = []
         liters_since = Decimal(0)
         towing_since = False
         missed_since = False
