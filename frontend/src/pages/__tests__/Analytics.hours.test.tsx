@@ -168,6 +168,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
     if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+    if (url.endsWith('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
     return Promise.resolve({ data: analytics })
   })
 }
@@ -189,7 +190,7 @@ function findChartData(key: string): unknown[] | undefined {
   )
 }
 
-// The fixture fails all three side fetches, and each test checks the page logged them.
+// The fixture fails all four side fetches, and each test checks the page logged them.
 const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {
@@ -344,7 +345,32 @@ describe('Analytics: a vehicle type the app does not recognise', () => {
     expect(screen.getByText('vehicle.avgFuelEconomy')).toBeInTheDocument()
     expect(screen.getByText('vehicle.fuelEfficiencyAlerts')).toBeInTheDocument()
 
+    // The full load includes the fuel blend section, so it mounts here too.
     await sideFetchesFailed(...FULL_PAGE_LOAD)
+  })
+})
+
+describe('Analytics: the fuel blend section is for motorized vehicles', () => {
+  it('never mounts on a trailer, while the tire section still does', async () => {
+    mockAnalyticsResponse(baseAnalytics({ vehicle_type: 'Trailer' }))
+    renderAnalytics()
+    await screen.findByText('Test Tractor')
+
+    // No fuel blend line, because the section never mounted.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire')
+    const paths = mockedApiGet.mock.calls.map(([url]) => String(url))
+    expect(paths.filter((path) => path.endsWith('/tires'))).toHaveLength(1)
+    expect(paths.filter((path) => path.endsWith('/fuel-blends'))).toHaveLength(0)
+  })
+
+  it('mounts once on a car', async () => {
+    mockAnalyticsResponse(baseAnalytics())
+    renderAnalytics()
+    await screen.findByText('Test Tractor')
+
+    await sideFetchesFailed(...FULL_PAGE_LOAD)
+    const paths = mockedApiGet.mock.calls.map(([url]) => String(url))
+    expect(paths.filter((path) => path === '/analytics/vehicles/V1/fuel-blends')).toHaveLength(1)
   })
 })
 

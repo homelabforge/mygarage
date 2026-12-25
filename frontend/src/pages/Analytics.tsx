@@ -77,6 +77,7 @@ import { keyForFilename, vinForDisplay } from '../utils/vehicleIdentifier'
 import AdvancedStatistics from '../components/AdvancedStatistics'
 import AnalyticsHelpModal from '../components/AnalyticsHelpModal'
 import TireAnalyticsSection from '../components/TireAnalyticsSection'
+import FuelBlendSection from '../components/FuelBlendSection'
 import ServiceCategoryBreakdown from '../components/ServiceCategoryBreakdown'
 import { CHART_AVG_LONG, CHART_AVG_SHORT, CHART_AXIS, CHART_GAP_BG, CHART_GAP_SURFACE, CHART_GRID, ChartTooltipBox, categoryColor, chartLegendText, chartNumberTick, chartSeries, pieLabelText } from '../components/charts/chartTheme'
 import ExportMenu from '../components/ExportMenu'
@@ -1432,6 +1433,10 @@ function AnalyticsContent({
           </div>
         </div>
       )}
+
+      {/* Economy by ethanol blend. A trailer has no engine to compare, so it never
+          asks; the section hides itself when the API says there's nothing to show. */}
+      {isMotorized && vin && <FuelBlendSection vin={vin} />}
 
       {/* Hours Efficiency (l/hr + cost/hr trend) — the hours analog of the Fuel
           Economy Details section above. Gated on data presence rather than

@@ -261,6 +261,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
     if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+    if (url.endsWith('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
     if (url.includes('/compare?')) return Promise.resolve({ data: COMPARISON })
     return Promise.resolve({ data: analytics })
   })
@@ -322,7 +323,7 @@ function tooltipTexts(): string[] {
 
 /**
  * Mount the page for one resolved set and wait for the alert card, then for the
- * side fetches. The tire one only starts once the page renders, so it's last.
+ * side fetches. The tire and fuel blend ones only start once the page renders, so they're last.
  */
 async function mountWith(units: UnitSet): Promise<void> {
   unitPreferenceMock.mockReturnValue({
@@ -336,7 +337,7 @@ async function mountWith(units: UnitSet): Promise<void> {
   await sideFetchesFailed(...FULL_PAGE_LOAD)
 }
 
-// The fixture fails all three side fetches, and mountWith checks the page logged them.
+// The fixture fails all four side fetches, and mountWith checks the page logged them.
 const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {

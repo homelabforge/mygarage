@@ -377,6 +377,21 @@
       "retiredOn": "Retired {{date}}",
       "inStorage": "In storage"
     },
+    "fuelBlend": {
+      "title": "Economy by ethanol blend",
+      "band": "E{{min}} to E{{max}}",
+      "meanBlend": "mean E{{pct}}",
+      "colBand": "Blend",
+      "colTanks": "Tanks",
+      "colDistance": "Distance",
+      "colVolume": "Fuel used",
+      "colConsumption": "Fuel economy",
+      "colEnergyAdjusted": "Energy adjusted (estimate)",
+      "colCostPerDistance": "Cost per {{unit}}",
+      "energyAdjustedHint": "Estimate: litres scaled to gasoline energy content",
+      "empty": "No tanks to compare yet. Add the tank ethanol % on fill-ups.",
+      "untagged": "{{noReading}} tanks without a reading, {{mixed}} with mixed blends, {{excluded}} towing or out of range"
+    },
     "statsTitle": "Advanced statistics",
     "statsOverall": "Overall",
     "statsFuelUps": "Fuel-Ups ({{count}})",
