@@ -528,6 +528,10 @@
   "fuelList": {
     "octane": "Octane",
     "fuelGrade": "Label",
+    "tankEthanol": "Tank E%",
+    "tankEthanolChip": "E{{pct}} from LiveLink",
+    "tankEthanolChipLabel": "Save E{{pct}} from LiveLink as this fill-up's tank ethanol",
+    "tankEthanolChipAction": "save the tank ethanol figure",
     "actions": "Actions",
     "addFillUp": "Add Fill-up",
     "addFirstFillUp": "Add First Fill-up",

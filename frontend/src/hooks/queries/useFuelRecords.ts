@@ -1,8 +1,15 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { invalidateReadingViews } from '@/hooks/useReminders'
-import type { FuelRecord, FuelRecordListResponse, FuelRecordCreate, FuelRecordUpdate } from '@/types/fuel'
+import type {
+  FuelRecord,
+  FuelRecordListResponse,
+  FuelRecordCreate,
+  FuelRecordUpdate,
+  TankEthanolReading,
+  TankEthanolSuggestionBatchResponse,
+} from '@/types/fuel'
 
 export interface UseFuelRecordsOptions {
   /** Records to skip — backend pagination cursor. Default 0. */
@@ -101,6 +108,48 @@ export function useUpdateFuelRecord(vin: string) {
       invalidateFuelWrite(queryClient, vin)
     },
   })
+}
+
+/** One shared empty answer, so an idle or failed ask hands out the same Map every render. */
+const NO_SUGGESTIONS: ReadonlyMap<number, TankEthanolReading> = new Map()
+
+/**
+ * What LiveLink read for each of these fill-ups, keyed by record id, for the
+ * list's chips. Never cached: a remount asks the server again, and any fuel
+ * write re-asks too, since the key sits under the `fuelRecords` prefix.
+ * Nothing is saved from here.
+ */
+export function useTankEthanolSuggestions(
+  vin: string,
+  recordIds: number[],
+  enabled: boolean,
+): ReadonlyMap<number, TankEthanolReading> {
+  const { data, isError } = useQuery({
+    queryKey: ['fuelRecords', vin, 'tankEthanolSuggestions', recordIds],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<TankEthanolSuggestionBatchResponse>(
+        `/vehicles/${vin}/fuel/tank-ethanol-suggestions`,
+        { params: { record_ids: recordIds.join(',') }, signal },
+      )
+      return data
+    },
+    enabled: enabled && recordIds.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+  return useMemo(() => {
+    // A failed re-ask keeps the old answer in the cache, and that one mustn't be offered.
+    const items: unknown = isError ? undefined : (data as { suggestions?: unknown } | undefined)?.suggestions
+    if (!Array.isArray(items)) return NO_SUGGESTIONS
+    const byRecord = new Map<number, TankEthanolReading>()
+    for (const item of items as Partial<TankEthanolSuggestionBatchResponse['suggestions'][number]>[]) {
+      if (typeof item?.record_id === 'number' && typeof item.suggestion?.ethanol_pct === 'number') {
+        byRecord.set(item.record_id, item.suggestion)
+      }
+    }
+    return byRecord
+  }, [data, isError])
 }
 
 export function useImportFuelCSV(vin: string) {
