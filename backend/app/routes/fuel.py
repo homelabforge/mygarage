@@ -1,7 +1,7 @@
 """Fuel Record CRUD API endpoints with MPG calculation."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import (
@@ -31,12 +31,22 @@ from app.schemas.fuel import (
     FuelRecordResponse,
     FuelRecordUpdate,
     ObcSuggestionResponse,
+    TankEthanolSuggestionBatchResponse,
+    TankEthanolSuggestionItem,
+    TankEthanolSuggestionResponse,
 )
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
 from app.services.fuel_service import FuelRecordService, build_fuel_response
 from app.services.read_budget import read_budget
 from app.services.receipt_parse_service import parse_receipt_draft
+from app.services.tank_ethanol_suggestion import (
+    RECORD_ID_MAX,
+    SUGGESTION_BATCH_MAX,
+    FillPoint,
+    tank_ethanol_suggestion,
+    tank_ethanol_suggestions,
+)
 from app.utils.error_handlers import PHOTO_TOO_LARGE, READ_TIMED_OUT, document_read_422
 from app.utils.household_time import household_wall_clock_to_utc
 
@@ -244,6 +254,114 @@ async def obc_suggestion(
         obc_l_per_100km=obc_l_per_100km,
         obc_avg_speed_kmh=avg_speed,
         obc_trip_duration_s=session.duration_seconds,
+    )
+
+
+@router.get("/tank-ethanol-suggestion", response_model=TankEthanolSuggestionResponse)
+async def get_tank_ethanol_suggestion(
+    vin: str,
+    fill_date: date = Query(..., description="The fill-up's date, the household's day"),
+    filled_at: datetime | None = Query(
+        default=None,
+        description=(
+            "The fill-up's time, household wall clock. Only its clock counts, to the minute; "
+            "the day is fill_date."
+        ),
+    ),
+    odometer_km: Decimal | None = Query(
+        default=None,
+        ge=0,
+        le=99999999.99,
+        description="Canonical km, as the save would send it. Places the fill in a same-day stop",
+    ),
+    is_full_tank: bool | None = Query(default=None, description="As the save would send it"),
+    record_id: int | None = Query(
+        default=None,
+        ge=1,
+        le=RECORD_ID_MAX,
+        description="The fill-up being edited, left out of its own bounds. Unset on a create",
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+) -> TankEthanolSuggestionResponse:
+    """The tank ethanol figure LiveLink read after this fill-up, for the form to offer.
+
+    Null when there's nothing to offer, the master switch is off, or the fill
+    is a stored charge or propane bottle. Never cached and never saved.
+    """
+    vin = vin.upper().strip()
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    fill = FillPoint(
+        id=record_id,
+        date=fill_date,
+        filled_at=filled_at,
+        odometer_km=odometer_km,
+        is_full_tank=is_full_tank,
+    )
+    return TankEthanolSuggestionResponse(
+        suggestion=await tank_ethanol_suggestion(db, vehicle.vin, fill)
+    )
+
+
+#: The message for any part of record_ids that isn't an id.
+_RECORD_IDS_PART = f"record_ids takes whole numbers from 1 to {RECORD_ID_MAX}, comma-separated"
+
+
+def _parse_record_ids(raw: str) -> set[int]:
+    """The batch's ids, each a whole number from 1 to the INTEGER max, repeats counted once.
+
+    An empty value is no ids. A 422 for any other part, or for more distinct ids
+    than a list page holds.
+    """
+    if not raw.strip():
+        return set()
+    ids: set[int] = set()
+    for part in raw.split(","):
+        digits = part.strip()
+        # Ten digits at most, so int() never sees a huge string.
+        if not (digits.isascii() and digits.isdigit() and len(digits) <= 10):
+            raise HTTPException(status_code=422, detail=_RECORD_IDS_PART)
+        record_id = int(digits)
+        if not 1 <= record_id <= RECORD_ID_MAX:
+            raise HTTPException(status_code=422, detail=_RECORD_IDS_PART)
+        ids.add(record_id)
+    if len(ids) > SUGGESTION_BATCH_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=f"record_ids takes at most {SUGGESTION_BATCH_MAX} distinct ids",
+        )
+    return ids
+
+
+@router.get("/tank-ethanol-suggestions", response_model=TankEthanolSuggestionBatchResponse)
+async def get_tank_ethanol_suggestions(
+    vin: str,
+    record_ids: str = Query(
+        ...,
+        description=(
+            f"Comma-separated fuel record ids, at most {SUGGESTION_BATCH_MAX} distinct. "
+            "Empty asks about none"
+        ),
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+) -> TankEthanolSuggestionBatchResponse:
+    """Suggestions for the fill-up list: the same answer the form gets, per stored fill-up.
+
+    Only this vehicle's liquid fill-ups with no tank figure are asked about;
+    any other id is left out of the answer, as is a fill-up with nothing to
+    offer. Empty while the master switch is off. Never saves anything.
+    """
+    vin = vin.upper().strip()
+    vehicle = await get_vehicle_or_403(vin, current_user, db)
+
+    found = await tank_ethanol_suggestions(db, vehicle.vin, _parse_record_ids(record_ids))
+    return TankEthanolSuggestionBatchResponse(
+        suggestions=[
+            TankEthanolSuggestionItem(record_id=record_id, suggestion=suggestion)
+            for record_id, suggestion in found.items()
+        ]
     )
 
 

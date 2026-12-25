@@ -1043,6 +1043,48 @@ class ObcSuggestionResponse(BaseModel):
     )
 
 
+class TankEthanolReading(BaseModel):
+    """The tank's ethanol share LiveLink read after a fill-up (OBD PID 0x52).
+
+    Only ever offered: nothing is saved until the user takes it.
+    """
+
+    ethanol_pct: int = Field(
+        description="Median of up to five readings past the re-learn, whole percent, half up"
+    )
+    first_read_at: datetime = Field(description="The first reading used, naive UTC")
+    minutes_after_fill: int | None = Field(
+        description="Whole minutes from the fill-up to first_read_at; null for a fill with no time"
+    )
+    reading_count: int = Field(description="How many readings the median took, 1 to 5")
+    param_key: str = Field(description="Telemetry key of the first reading used")
+    same_day_as_fill: bool = Field(
+        description="Whether first_read_at falls on the fill-up's date, household time"
+    )
+
+
+class TankEthanolSuggestionResponse(BaseModel):
+    """`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestion`: null when there's nothing to offer."""
+
+    suggestion: TankEthanolReading | None
+
+
+class TankEthanolSuggestionItem(BaseModel):
+    """One stored fill-up's suggestion in the batch answer."""
+
+    record_id: int
+    suggestion: TankEthanolReading
+
+
+class TankEthanolSuggestionBatchResponse(BaseModel):
+    """`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestions`.
+
+    Only the fill-ups that have a suggestion, by id; the rest are left out.
+    """
+
+    suggestions: list[TankEthanolSuggestionItem]
+
+
 class FuelReceiptDraft(BaseModel):
     """Draft fuel fields extracted from a receipt (never persisted automatically)."""
 

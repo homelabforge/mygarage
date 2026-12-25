@@ -25045,6 +25045,114 @@
         "title": "SystemInfoResponse",
         "type": "object"
       },
+      "TankEthanolReading": {
+        "description": "The tank's ethanol share LiveLink read after a fill-up (OBD PID 0x52).\n\nOnly ever offered: nothing is saved until the user takes it.",
+        "properties": {
+          "ethanol_pct": {
+            "description": "Median of up to five readings past the re-learn, whole percent, half up",
+            "title": "Ethanol Pct",
+            "type": "integer"
+          },
+          "first_read_at": {
+            "description": "The first reading used, naive UTC",
+            "format": "date-time",
+            "title": "First Read At",
+            "type": "string"
+          },
+          "minutes_after_fill": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole minutes from the fill-up to first_read_at; null for a fill with no time",
+            "title": "Minutes After Fill"
+          },
+          "param_key": {
+            "description": "Telemetry key of the first reading used",
+            "title": "Param Key",
+            "type": "string"
+          },
+          "reading_count": {
+            "description": "How many readings the median took, 1 to 5",
+            "title": "Reading Count",
+            "type": "integer"
+          },
+          "same_day_as_fill": {
+            "description": "Whether first_read_at falls on the fill-up's date, household time",
+            "title": "Same Day As Fill",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ethanol_pct",
+          "first_read_at",
+          "minutes_after_fill",
+          "reading_count",
+          "param_key",
+          "same_day_as_fill"
+        ],
+        "title": "TankEthanolReading",
+        "type": "object"
+      },
+      "TankEthanolSuggestionBatchResponse": {
+        "description": "`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestions`.\n\nOnly the fill-ups that have a suggestion, by id; the rest are left out.",
+        "properties": {
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/TankEthanolSuggestionItem"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suggestions"
+        ],
+        "title": "TankEthanolSuggestionBatchResponse",
+        "type": "object"
+      },
+      "TankEthanolSuggestionItem": {
+        "description": "One stored fill-up's suggestion in the batch answer.",
+        "properties": {
+          "record_id": {
+            "title": "Record Id",
+            "type": "integer"
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/TankEthanolReading"
+          }
+        },
+        "required": [
+          "record_id",
+          "suggestion"
+        ],
+        "title": "TankEthanolSuggestionItem",
+        "type": "object"
+      },
+      "TankEthanolSuggestionResponse": {
+        "description": "`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestion`: null when there's nothing to offer.",
+        "properties": {
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TankEthanolReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "suggestion"
+        ],
+        "title": "TankEthanolSuggestionResponse",
+        "type": "object"
+      },
       "TaxRecordCreate": {
         "description": "Schema for creating a tax record.",
         "examples": [
@@ -51915,6 +52023,209 @@
           }
         },
         "summary": "Parse Fuel Receipt",
+        "tags": [
+          "Fuel Records"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestion": {
+      "get": {
+        "description": "The tank ethanol figure LiveLink read after this fill-up, for the form to offer.\n\nNull when there's nothing to offer, the master switch is off, or the fill\nis a stored charge or propane bottle. Never cached and never saved.",
+        "operationId": "get_tank_ethanol_suggestion_api_vehicles__vin__fuel_tank_ethanol_suggestion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fill-up's date, the household's day",
+            "in": "query",
+            "name": "fill_date",
+            "required": true,
+            "schema": {
+              "description": "The fill-up's date, the household's day",
+              "format": "date",
+              "title": "Fill Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fill-up's time, household wall clock. Only its clock counts, to the minute; the day is fill_date.",
+            "in": "query",
+            "name": "filled_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The fill-up's time, household wall clock. Only its clock counts, to the minute; the day is fill_date.",
+              "title": "Filled At"
+            }
+          },
+          {
+            "description": "Canonical km, as the save would send it. Places the fill in a same-day stop",
+            "in": "query",
+            "name": "odometer_km",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 99999999.99,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Canonical km, as the save would send it. Places the fill in a same-day stop",
+              "title": "Odometer Km"
+            }
+          },
+          {
+            "description": "As the save would send it",
+            "in": "query",
+            "name": "is_full_tank",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "As the save would send it",
+              "title": "Is Full Tank"
+            }
+          },
+          {
+            "description": "The fill-up being edited, left out of its own bounds. Unset on a create",
+            "in": "query",
+            "name": "record_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The fill-up being edited, left out of its own bounds. Unset on a create",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TankEthanolSuggestionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Get Tank Ethanol Suggestion",
+        "tags": [
+          "Fuel Records"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestions": {
+      "get": {
+        "description": "Suggestions for the fill-up list: the same answer the form gets, per stored fill-up.\n\nOnly this vehicle's liquid fill-ups with no tank figure are asked about;\nany other id is left out of the answer, as is a fill-up with nothing to\noffer. Empty while the master switch is off. Never saves anything.",
+        "operationId": "get_tank_ethanol_suggestions_api_vehicles__vin__fuel_tank_ethanol_suggestions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated fuel record ids, at most 50 distinct. Empty asks about none",
+            "in": "query",
+            "name": "record_ids",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated fuel record ids, at most 50 distinct. Empty asks about none",
+              "title": "Record Ids",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TankEthanolSuggestionBatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "summary": "Get Tank Ethanol Suggestions",
         "tags": [
           "Fuel Records"
         ]

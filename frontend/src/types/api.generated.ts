@@ -5575,6 +5575,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tank Ethanol Suggestion
+         * @description The tank ethanol figure LiveLink read after this fill-up, for the form to offer.
+         *
+         *     Null when there's nothing to offer, the master switch is off, or the fill
+         *     is a stored charge or propane bottle. Never cached and never saved.
+         */
+        get: operations["get_tank_ethanol_suggestion_api_vehicles__vin__fuel_tank_ethanol_suggestion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tank Ethanol Suggestions
+         * @description Suggestions for the fill-up list: the same answer the form gets, per stored fill-up.
+         *
+         *     Only this vehicle's liquid fill-ups with no tank figure are asked about;
+         *     any other id is left out of the answer, as is a fill-up with nothing to
+         *     offer. Empty while the master switch is off. Never saves anything.
+         */
+        get: operations["get_tank_ethanol_suggestions_api_vehicles__vin__fuel_tank_ethanol_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/fuel/{record_id}": {
         parameters: {
             query?: never;
@@ -18656,6 +18703,71 @@ export interface components {
             total_vehicles: number;
             /** Uptime Seconds */
             uptime_seconds: number;
+        };
+        /**
+         * TankEthanolReading
+         * @description The tank's ethanol share LiveLink read after a fill-up (OBD PID 0x52).
+         *
+         *     Only ever offered: nothing is saved until the user takes it.
+         */
+        TankEthanolReading: {
+            /**
+             * Ethanol Pct
+             * @description Median of up to five readings past the re-learn, whole percent, half up
+             */
+            ethanol_pct: number;
+            /**
+             * First Read At
+             * Format: date-time
+             * @description The first reading used, naive UTC
+             */
+            first_read_at: string;
+            /**
+             * Minutes After Fill
+             * @description Whole minutes from the fill-up to first_read_at; null for a fill with no time
+             */
+            minutes_after_fill: number | null;
+            /**
+             * Param Key
+             * @description Telemetry key of the first reading used
+             */
+            param_key: string;
+            /**
+             * Reading Count
+             * @description How many readings the median took, 1 to 5
+             */
+            reading_count: number;
+            /**
+             * Same Day As Fill
+             * @description Whether first_read_at falls on the fill-up's date, household time
+             */
+            same_day_as_fill: boolean;
+        };
+        /**
+         * TankEthanolSuggestionBatchResponse
+         * @description `GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestions`.
+         *
+         *     Only the fill-ups that have a suggestion, by id; the rest are left out.
+         */
+        TankEthanolSuggestionBatchResponse: {
+            /** Suggestions */
+            suggestions: components["schemas"]["TankEthanolSuggestionItem"][];
+        };
+        /**
+         * TankEthanolSuggestionItem
+         * @description One stored fill-up's suggestion in the batch answer.
+         */
+        TankEthanolSuggestionItem: {
+            /** Record Id */
+            record_id: number;
+            suggestion: components["schemas"]["TankEthanolReading"];
+        };
+        /**
+         * TankEthanolSuggestionResponse
+         * @description `GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestion`: null when there's nothing to offer.
+         */
+        TankEthanolSuggestionResponse: {
+            suggestion: components["schemas"]["TankEthanolReading"] | null;
         };
         /**
          * TaxRecordCreate
@@ -32062,6 +32174,82 @@ export interface operations {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large";
                     };
+                };
+            };
+        };
+    };
+    get_tank_ethanol_suggestion_api_vehicles__vin__fuel_tank_ethanol_suggestion_get: {
+        parameters: {
+            query: {
+                /** @description The fill-up's date, the household's day */
+                fill_date: string;
+                /** @description The fill-up's time, household wall clock. Only its clock counts, to the minute; the day is fill_date. */
+                filled_at?: string | null;
+                /** @description Canonical km, as the save would send it. Places the fill in a same-day stop */
+                odometer_km?: number | string | null;
+                /** @description As the save would send it */
+                is_full_tank?: boolean | null;
+                /** @description The fill-up being edited, left out of its own bounds. Unset on a create */
+                record_id?: number | null;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TankEthanolSuggestionResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    get_tank_ethanol_suggestions_api_vehicles__vin__fuel_tank_ethanol_suggestions_get: {
+        parameters: {
+            query: {
+                /** @description Comma-separated fuel record ids, at most 50 distinct. Empty asks about none */
+                record_ids: string;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TankEthanolSuggestionBatchResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };
