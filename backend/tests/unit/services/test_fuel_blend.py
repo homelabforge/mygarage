@@ -7,6 +7,7 @@ fill that closes it.
 
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -500,3 +501,33 @@ def test_a_missed_endpoint_hands_its_stop_on() -> None:
     assert period.start is missed
     assert period.start_stop == (partial, missed)
     assert period_cost(period) == Decimal("48.00")
+
+
+def _top_off_run(count: int) -> list[FuelRecord]:
+    """A full tank, ``count`` top-offs at the next reading, then a tank that burns them all."""
+    return [
+        _fr(1, 1, "10000", "40", full=True),
+        *(_fr(2 + n, 10, "10500", "1", full=True) for n in range(count)),
+        _fr(count + 2, 20, "11000", "40", full=True),
+    ]
+
+
+def _best_of_three(records: list[FuelRecord]) -> tuple[float, list[EconomyPeriod]]:
+    times: list[float] = []
+    periods: list[EconomyPeriod] = []
+    for _ in range(3):
+        began = time.perf_counter()
+        periods = economy_periods(records)
+        times.append(time.perf_counter() - began)
+    return min(times), periods
+
+
+def test_a_run_of_top_offs_costs_linear_time() -> None:
+    # Each top-off used to copy the whole stop before it, so a run of them cost its square.
+    small, _ = _best_of_three(_top_off_run(5000))
+    run = _top_off_run(20000)
+    large, periods = _best_of_three(run)
+
+    assert periods[-1].start_stop == tuple(run[1:-1])
+    # Linear is about 4x for 4x the fills; the copying was past 10x.
+    assert large < 7 * small, (small, large)

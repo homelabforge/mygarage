@@ -423,7 +423,9 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
     """
     results: list[EconomyPeriod] = []
     prev_endpoint: FuelRecord | None = None
-    prev_stop: tuple[FuelRecord, ...] = ()  # the stop prev_endpoint closed
+    # The stop prev_endpoint closed. A list a top-off extends in place, so a run of
+    # them at one reading isn't copied over and over; a period gets it as a tuple.
+    prev_stop: list[FuelRecord] = []
     fills_since: list[FuelRecord] = []  # every fill-up strictly after prev_endpoint
     liters_since = Decimal(0)  # fuel added strictly after prev_endpoint
     towing_since = False  # any fill-up since prev_endpoint marked towing
@@ -441,9 +443,8 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
 
         # Every fill here at this reading, wherever the walk put it, so a readingless
         # partial in between can't split the stop. A top-off keeps the stop before it.
-        stop = tuple(fill for fill in fills_since if fill.odometer_km == record.odometer_km)
-        if prev_endpoint is not None and prev_endpoint.odometer_km == record.odometer_km:
-            stop = prev_stop + stop
+        stop = [fill for fill in fills_since if fill.odometer_km == record.odometer_km]
+        top_off = prev_endpoint is not None and prev_endpoint.odometer_km == record.odometer_km
 
         # `record` is an endpoint; its own liters are already in `liters_since`.
         value = None if missed_since else calculate_l_per_100km(record, prev_endpoint, liters_since)
@@ -461,14 +462,17 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
                     l_per_100km=value,
                     towing=towing_since,
                     start=prev_endpoint,
-                    start_stop=prev_stop,
+                    start_stop=tuple(prev_stop),
                     fills=tuple(fills_since),
                 )
             )
 
         # Out here, not in the if: a missed or void endpoint still starts the next tank.
         prev_endpoint = record
-        prev_stop = stop
+        if top_off:
+            prev_stop.extend(stop)
+        else:
+            prev_stop = stop
         fills_since = []
         liters_since = Decimal(0)
         towing_since = False
