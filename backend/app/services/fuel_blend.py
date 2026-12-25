@@ -109,15 +109,17 @@ def period_cost(period: EconomyPeriod) -> Decimal | None:
     """What the period's litres cost, at the net price per litre of the fuel that made its tank.
 
     That fuel is the start stop plus the during fills. None unless every one of
-    them has a cost (0 counts) and their litres add up to more than 0.
+    them has a cost (0 counts) and litres, and the litres add up to more than 0.
     """
     cost = Decimal(0)
     liters = Decimal(0)
     for fill in (*period.start_stop, *during_fills(period)):
-        if fill.cost is None:
+        # A missed fill-up can carry a cost with no litres; counted as 0 L it would
+        # skew the price per litre, so the period goes unpriced.
+        if fill.cost is None or fill.liters is None:
             return None
         cost += fill.cost
-        liters += fill.liters or Decimal(0)
+        liters += fill.liters
     if liters <= 0:
         return None
     return period.liters * cost / liters

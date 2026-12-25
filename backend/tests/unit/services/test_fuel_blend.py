@@ -353,15 +353,34 @@ def test_a_during_fill_with_no_cost_leaves_the_period_unpriced() -> None:
     assert [period_cost(period) for period in periods] == [None]
 
 
-def test_a_start_stop_with_no_litres_leaves_the_period_unpriced() -> None:
-    """A missed fill-up of unknown size has no price per litre, even for free."""
+@pytest.mark.parametrize("liters", [None, "0"], ids=["unknown-size", "zero-litres"])
+def test_a_start_stop_with_no_litres_leaves_the_period_unpriced(liters: str | None) -> None:
+    """A missed fill-up of unknown or zero size has no price per litre, even for free."""
     periods = economy_periods(
         [
-            _fr(1, 1, "10000", None, full=True, cost="0.00", missed_fillup=True),
+            _fr(1, 1, "10000", liters, full=True, cost="0.00", missed_fillup=True),
             _fr(2, 10, "10500", "40", full=True, cost="60.00"),
         ]
     )
 
+    assert [period_cost(period) for period in periods] == [None]
+
+
+def test_a_priced_fill_with_no_litres_leaves_the_period_unpriced() -> None:
+    """A missed full can carry a cost with no litres. Counting it as 0 L would price
+    the next tank at 80.00 / 20 L, so it goes unpriced instead."""
+    partial = _fr(2, 10, "10500", "20", full=False, cost="30.00")
+    missed = _fr(3, 10, "10500", None, full=True, cost="50.00", missed_fillup=True)
+    periods = economy_periods(
+        [
+            _fr(1, 1, "10000", "40", full=True, cost="40.00"),
+            partial,
+            missed,
+            _fr(4, 20, "11000", "40", full=True, cost="60.00"),
+        ]
+    )
+
+    assert [period.start_stop for period in periods] == [(partial, missed)]
     assert [period_cost(period) for period in periods] == [None]
 
 
