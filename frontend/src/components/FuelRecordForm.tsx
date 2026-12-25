@@ -7,13 +7,7 @@ import { toast } from 'sonner'
 import FormModalWrapper from './FormModalWrapper'
 import AddressBookAutocomplete from './AddressBookAutocomplete'
 import AddressBookQuickAddModal from './AddressBookQuickAddModal'
-import type {
-  FuelRecord,
-  FuelRecordCreate,
-  FuelRecordUpdate,
-  TankEthanolReading,
-  TankEthanolSuggestionResponse,
-} from '../types/fuel'
+import type { FuelRecord, FuelRecordCreate, FuelRecordUpdate, TankEthanolReading } from '../types/fuel'
 import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
@@ -76,6 +70,8 @@ import { Button, Field, Input, NumberInput, Select, Textarea, Checkbox, register
 import { formatDateForInput } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
 import { formatDateTime, formatTime } from '../utils/parseAPITimestamp'
+import { tankGapText } from '../utils/tankEthanolGap'
+import { useTankEthanolSuggestion } from '../hooks/useTankEthanolSuggestion'
 import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInput24'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
@@ -185,12 +181,6 @@ export function splitFilledAt(val: string | null | undefined): { date: string; t
 export function joinFilledAt(date: string, time: string): string {
   if (!date || !time) return ''
   return `${date}T${time}`
-}
-
-/** The reading in a suggestion answer, or null for none, or for any answer without a figure. */
-function readTankSuggestion(data: unknown): TankEthanolReading | null {
-  const suggestion = (data as Partial<TankEthanolSuggestionResponse> | null | undefined)?.suggestion
-  return typeof suggestion?.ethanol_pct === 'number' ? suggestion : null
 }
 
 /**
@@ -780,38 +770,18 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The tank's ethanol box shows on a flex vehicle, or wherever a figure is already
   // stored so it stays visible and clearable (0 counts).
   const showTankEthanol = isFlexFuel || record?.tank_ethanol_pct != null
-  // What LiveLink read after this fill-up. Asked fresh whenever the fill moves, never cached,
-  // and nothing is saved until the user takes it.
-  const [tankSuggestion, setTankSuggestion] = useState<TankEthanolReading | null>(null)
-  // Asked with what the save would send, so the server places the same fill: the time to the
-  // minute on the form's date, the odometer in canonical km through the same origin, and the
-  // full-tank flag (left out, the server would read a partial).
-  const suggestionFilledAt = joinFilledAt(recordDate, normalizeTime(filledTime, timeFormat))
-  const suggestionOdometerKm = canonicalFromUnitField(readNumber(watch('odometer_km')), unitOrigins.odometer_km, u.distance)
-  const suggestionFullTank = watch('is_full_tank')
-  const recordId = record?.id
-  useEffect(() => {
-    // Another fill now, so the old answer goes at once.
-    setTankSuggestion(null)
-    if (!showTankEthanol || !/^\d{4}-\d{2}-\d{2}$/.test(recordDate ?? '')) return
-    const params: Record<string, string | number | boolean> = { fill_date: recordDate, is_full_tank: suggestionFullTank }
-    if (suggestionFilledAt) params.filled_at = suggestionFilledAt
-    if (suggestionOdometerKm != null) params.odometer_km = suggestionOdometerKm
-    if (recordId != null) params.record_id = recordId
-    const controller = new AbortController()
-    api
-      .get<TankEthanolSuggestionResponse>(`/vehicles/${vin}/fuel/tank-ethanol-suggestion`, {
-        params,
-        signal: controller.signal,
-      })
-      .then((response) => {
-        if (!controller.signal.aborted) setTankSuggestion(readTankSuggestion(response.data))
-      })
-      .catch(() => {
-        // Aborted or refused, so there's nothing to offer.
-      })
-    return () => controller.abort()
-  }, [vin, showTankEthanol, recordDate, suggestionFilledAt, suggestionOdometerKm, suggestionFullTank, recordId])
+  // What LiveLink read after this fill-up, asked with what the save would send so the server
+  // places the same fill: the time to the minute on the form's date, the odometer in canonical
+  // km through the same origin, and the full-tank flag.
+  const { suggestion: tankSuggestion, dismiss: dismissTankSuggestion } = useTankEthanolSuggestion({
+    vin,
+    enabled: showTankEthanol,
+    fillDate: recordDate,
+    filledAt: joinFilledAt(recordDate, normalizeTime(filledTime, timeFormat)),
+    odometerKm: canonicalFromUnitField(readNumber(watch('odometer_km')), unitOrigins.odometer_km, u.distance),
+    isFullTank: watch('is_full_tank'),
+    recordId: record?.id,
+  })
   // Nothing to offer once the box already holds it.
   const tankEthanolTyped = readNumber(watch('tank_ethanol_pct'))
   const shownTankSuggestion =
@@ -824,14 +794,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       : formatDateTime(reading.first_read_at, timeFormat)
     const minutes = reading.minutes_after_fill
     if (minutes == null) return t('fuel.tankEthanolSuggestionDateOnly', { pct: reading.ethanol_pct, when })
-    // Minutes, whole hours under two days, then days, so a week-long gap never reads in minutes.
-    const gap =
-      minutes < 60
-        ? t('fuel.tankEthanolGapMinutes', { count: minutes })
-        : minutes < 48 * 60
-          ? t('fuel.tankEthanolGapHours', { count: Math.floor(minutes / 60) })
-          : t('fuel.tankEthanolGapDays', { count: Math.floor(minutes / (24 * 60)) })
-    return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap })
+    return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap: tankGapText(minutes, t) })
   }
 
   const takeTankSuggestion = (reading: TankEthanolReading): void => {
@@ -2241,7 +2204,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                     <Button size="sm" variant="primary" onClick={() => takeTankSuggestion(shownTankSuggestion)} disabled={isSubmitting}>
                       {t('fuel.tankEthanolUse')}
                     </Button>
-                    <Button size="sm" variant="secondary" onClick={() => setTankSuggestion(null)}>{t('fuel.obcSuggestionDismiss')}</Button>
+                    <Button size="sm" variant="secondary" onClick={dismissTankSuggestion}>{t('fuel.obcSuggestionDismiss')}</Button>
                   </div>
                 </div>
               )}

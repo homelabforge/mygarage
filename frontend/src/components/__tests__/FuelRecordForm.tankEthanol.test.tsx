@@ -502,22 +502,6 @@ describe('the LiveLink suggestion', () => {
     expect(message()?.textContent).not.toMatch(/min/)
   })
 
-  // Minutes under an hour, whole hours under 48, days from there on.
-  it.each([
-    [59, '59 min'],
-    [60, '1 h'],
-    [125, '2 h'],
-    [2879, '47 h'],
-    [2880, '2 days'],
-    [10079, '6 days'],
-  ])('a gap of %i minutes reads "%s"', async (minutes, gap) => {
-    ask = answers({ suggestion: reading({ minutes_after_fill: minutes }) })
-    render(<FuelRecordForm {...PROPS} record={record()} />)
-    await editLoaded()
-    await waitFor(() => expect(message()).toBeInTheDocument())
-    expect(message()?.textContent).toMatch(new RegExp(`, ${gap} after this fill-up$`))
-  })
-
   it.each([
     ['the same day', true, formatTime],
     ['a later day', false, formatDateTime],
