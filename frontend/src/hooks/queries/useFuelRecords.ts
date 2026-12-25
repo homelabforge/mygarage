@@ -64,6 +64,34 @@ function invalidateFuelWrite(queryClient: QueryClient, vin: string): void {
   invalidateReadingViews(queryClient, vin)
 }
 
+/** An update's answer, when it's the row it saved. */
+function isSavedRow(saved: unknown, id: number): saved is FuelRecord {
+  return typeof saved === 'object' && saved !== null && (saved as { id?: unknown }).id === id
+}
+
+/**
+ * Puts a saved fill-up into every cached page of the list that holds it, so its row reads
+ * what was saved before the refetch lands. With no record back to show, it waits for the
+ * fuel views' own reads of the save instead (the write's invalidation already started them).
+ */
+export function useShowSavedFuelRecord(vin: string): (recordId: number, saved: unknown) => Promise<void> {
+  const queryClient = useQueryClient()
+  return useCallback(
+    async (recordId: number, saved: unknown) => {
+      if (isSavedRow(saved, recordId)) {
+        queryClient.setQueriesData<FuelRecordListResponse>({ queryKey: ['fuelRecords', vin] }, (old) =>
+          Array.isArray(old?.records)
+            ? { ...old, records: old.records.map((r) => (r.id === recordId ? { ...r, ...saved } : r)) }
+            : old,
+        )
+        return
+      }
+      await queryClient.refetchQueries({ queryKey: ['fuelRecords', vin], type: 'active' }, { cancelRefetch: false })
+    },
+    [queryClient, vin],
+  )
+}
+
 export function useDeleteFuelRecord(vin: string) {
   const queryClient = useQueryClient()
   return useMutation({

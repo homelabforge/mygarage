@@ -23,6 +23,7 @@ import {
   useFuelRecords,
   useDeleteFuelRecord,
   useImportFuelCSV,
+  useShowSavedFuelRecord,
   useTankEthanolSuggestions,
   useUpdateFuelRecord,
 } from '../hooks/queries/useFuelRecords'
@@ -84,6 +85,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   })
   const deleteMutation = useDeleteFuelRecord(vin)
   const updateMutation = useUpdateFuelRecord(vin)
+  const showSaved = useShowSavedFuelRecord(vin)
   // The rows whose chip save is still out. The mutation itself only tracks its latest call,
   // so a second tap would hand the first row its chip back mid-save.
   const [savingIds, setSavingIds] = useState<ReadonlySet<number>>(() => new Set())
@@ -216,10 +218,13 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
 
   // A tap is the consent: it saves this one figure and nothing else. Refused, the chip stays.
   // Each tap gets its own promise, since mutate's onError only fires for the latest call.
+  // The row stays held until the list has the figure: an edit opened before then would seed
+  // the old blank, and its next save would clear the figure again.
   const saveSuggestion = (recordId: number, pct: number): void => {
     setSavingIds((ids) => new Set(ids).add(recordId))
     updateMutation
       .mutateAsync({ id: recordId, tank_ethanol_pct: pct })
+      .then((saved: unknown) => showSaved(recordId, saved))
       .catch((err: unknown) => {
         toast.error(getActionErrorMessage(err, t('fuelList.tankEthanolChipAction')))
       })
@@ -331,12 +336,13 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
               icon={Paperclip}
               aria-label={t('fuelList.attachmentCount', { count: r.attachment_count })}
               title={t('fuelList.attachmentCount', { count: r.attachment_count })}
+              disabled={savingIds.has(r.id)}
               onClick={() => onEditClick(r)}
             >
               <Mono>{r.attachment_count}</Mono>
             </Button>
           )}
-          <IconButton icon={Edit} label={t('common:edit')} variant="ghost" size="sm" onClick={() => onEditClick(r)} />
+          <IconButton icon={Edit} label={t('common:edit')} variant="ghost" size="sm" disabled={savingIds.has(r.id)} onClick={() => onEditClick(r)} />
           <IconButton
             icon={Trash2}
             label={t('common:delete')}

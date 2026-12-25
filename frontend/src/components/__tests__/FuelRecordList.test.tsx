@@ -26,6 +26,8 @@ vi.mock('../../hooks/queries/useFuelRecords', () => ({
   // All three arguments, so a chip case can see which ids it asked about and whether it asked.
   useTankEthanolSuggestions: (vin: string, ids: number[], enabled: boolean) =>
     useTankEthanolSuggestionsMock(vin, ids, enabled),
+  // The list's hold on a saving row ends once this settles; FuelTab.tankEthanolChip.test.tsx runs the real one.
+  useShowSavedFuelRecord: () => () => Promise.resolve(),
 }))
 vi.mock('../../services/api', () => ({
   default: {
