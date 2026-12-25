@@ -22,6 +22,7 @@ from app.models.fuel import FuelRecord
 from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
 from app.models.vehicle import Vehicle
+from app.schemas.fuel import FILL_UP_NEEDS_READING
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -317,7 +318,18 @@ class TestChipSave:
         test_sessionmaker,
     ):
         vin = own_vehicle.vin
-        # No amount and no reading on a full tank: create would refuse it.
+        # No amount and no reading on a full tank: create refuses this shape.
+        r = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            headers=auth_headers,
+            json={"vin": vin, "date": "2026-04-11", "cost": 20.00},
+        )
+        assert r.status_code == 422, r.text
+        assert any(
+            d["loc"] == ["body"] and FILL_UP_NEEDS_READING in d["msg"] for d in r.json()["details"]
+        ), r.text
+
+        # So it only gets in around the API, the way an old import or webhook did.
         legacy = FuelRecord(vin=vin, date=date(2026, 4, 11), cost=Decimal("20.00"))
         db_session.add(legacy)
         await db_session.commit()

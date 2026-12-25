@@ -115,15 +115,27 @@ def _reject_bool(v: object) -> object:
     return v
 
 
-def _validate_tank_ethanol_pct(v: int | None) -> int | None:
-    """The tank's ethanol share after the fill, 0-100.
+def _validate_tank_ethanol_pct(v: object) -> int | None:
+    """The tank's ethanol share after the fill, a whole number from 0 to 100.
 
-    Module-level like ``_validate_octane``: the CSV/JSON importers run it per
-    row after their own int parsing.
+    Module-level like ``_validate_octane``, and a full guard on its own: the
+    CSV/JSON importers hand it whatever they parsed, so it refuses true, false
+    and fractions itself. A whole float like 42.0 reads as 42, the way the API takes it.
     """
-    if v is not None and not (0 <= v <= 100):
+    if v is None:
+        return None
+    _reject_bool(v)
+    # % 1 is non-zero for a fraction and nan for inf or nan, so both stop here.
+    if not isinstance(v, int | float) or v % 1 != 0:
+        raise ValueError("The tank ethanol % has to be a whole number")
+    # Can't fail past that check; the try keeps int()'s own words out of a 422.
+    try:
+        whole = int(v)
+    except ValueError, OverflowError:
+        raise ValueError("The tank ethanol % has to be a whole number") from None
+    if not (0 <= whole <= 100):
         raise ValueError("The tank ethanol % has to be between 0 and 100")
-    return v
+    return whole
 
 
 def _validate_octane_scale(v: str | None) -> str | None:
