@@ -300,6 +300,7 @@ SECTIONS = [
                 "octane_scale",
                 "diesel_grade",
                 "fuel_grade",
+                "tank_ethanol_pct",
                 "is_full_tank",
                 "missed_fillup",
                 "is_hauling",

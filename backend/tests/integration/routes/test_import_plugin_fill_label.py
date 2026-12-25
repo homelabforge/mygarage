@@ -111,7 +111,7 @@ async def _json_export(client: AsyncClient, headers: dict, vin: str, version: st
     r = await client.get(f"/api/export/vehicles/{vin}/json", headers=headers)
     assert r.status_code == 200, r.text
     exported = r.json()
-    assert exported["export_version"] == "10"
+    assert exported["export_version"] == "11"
     return {
         "export_version": version,
         "units": exported["units"],
@@ -145,8 +145,8 @@ async def _csv_export(client: AsyncClient, headers: dict, vin: str, version: str
     r = await client.get(f"/api/export/vehicles/{vin}/fuel/csv?units=metric", headers=headers)
     assert r.status_code == 200, r.text
     header, *rows = r.text.splitlines()
-    assert all(row.startswith("9,") for row in rows)
-    return "\n".join([header, *(f"{version}{row[1:]}" for row in rows)]) + "\n"
+    assert all(row.startswith("10,") for row in rows)
+    return "\n".join([header, *(f"{version},{row.split(',', 1)[1]}" for row in rows)]) + "\n"
 
 
 async def test_an_old_json_export_brings_the_petrol_in_as_petrol(

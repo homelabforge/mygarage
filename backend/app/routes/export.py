@@ -141,8 +141,11 @@ limiter = Limiter(key_func=get_remote_address)
 #   fuel on every new fill-up, so a plug-in's petrol could read electric. An
 #   older file's plug-in fill-ups are relabelled on import the way migration
 #   171 relabelled the stored ones; a newer file restores as written.
-CSV_SCHEMA_VERSION = "9"
-JSON_SCHEMA_VERSION = "10"
+# - CSV "10" / JSON "11": a fill-up's `Tank Ethanol (%)` / `tank_ethanol_pct`,
+#   the tank's ethanol share after the fill (migration 178). An older file
+#   imports it as NULL; it stays out of both duplicate keys.
+CSV_SCHEMA_VERSION = "10"
+JSON_SCHEMA_VERSION = "11"
 EXPORT_UNITS = "metric"
 
 
@@ -719,6 +722,7 @@ async def export_fuel_records_csv(
         "Octane Scale",
         "Diesel Grade",
         "Fuel Grade",
+        "Tank Ethanol (%)",
         "Station ID",
         "Station",
         "Driver ID",
@@ -774,6 +778,8 @@ async def export_fuel_records_csv(
                 record.octane_scale or "",
                 record.diesel_grade or "",
                 record.fuel_grade or "",
+                # `is not None` so an E0 tank goes out as 0, not a blank.
+                record.tank_ethanol_pct if record.tank_ethanol_pct is not None else "",
                 record.station_address_book_id or "",
                 station_names.get(record.id) or "",
                 record.driver_user_id or "",

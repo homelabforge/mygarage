@@ -101,6 +101,7 @@ from app.schemas.fuel import (
     _validate_fuel_grade,
     _validate_octane,
     _validate_octane_scale,
+    _validate_tank_ethanol_pct,
 )
 from app.schemas.hours import HoursRecordCreate
 from app.schemas.odometer import OdometerRecordCreate
@@ -457,6 +458,10 @@ async def import_fuel_csv(
             diesel_grade = _validate_diesel_grade(raw_grade) if raw_grade else None
             # #211 — EN 16942 label (v8 column; absent/blank = NULL).
             fuel_grade = _validate_fuel_grade(row.get("Fuel Grade", ""))
+            # The tank's blend after the fill (CSV "10"; absent/blank = NULL).
+            # Read like Octane, so 42.5, 101 or True fails just this row.
+            raw_ethanol = (row.get("Tank Ethanol (%)") or "").strip()
+            tank_ethanol_pct = _validate_tank_ethanol_pct(int(raw_ethanol)) if raw_ethanol else None
 
             # The fourteen columns the export has written since v4 and this
             # importer dropped (G3a-68). A short row's missing cell is None in
@@ -611,6 +616,7 @@ async def import_fuel_csv(
                 octane_scale=octane_scale,
                 diesel_grade=diesel_grade,
                 fuel_grade=fuel_grade,
+                tank_ethanol_pct=tank_ethanol_pct,
                 outside_temp_c=outside_temp_c,
                 obc_l_per_100km=obc_l_per_100km,
                 obc_avg_speed_kmh=obc_avg_speed_kmh,

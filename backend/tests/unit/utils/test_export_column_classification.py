@@ -53,7 +53,7 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     # The four unit-bearing pairs, which go through `build_csv` ->
     # `apply_unit_set`. These are the ones a miss actually corrupts.
     "export_service_records_csv": 17,
-    "export_fuel_records_csv": 37,
+    "export_fuel_records_csv": 38,
     "export_def_records_csv": 9,
     "export_odometer_records_csv": 3,
     "export_tires_csv": 13,
@@ -153,6 +153,7 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "SOC Start (%)",
         "SOC End (%)",
         "Battery SOH (%)",
+        "Tank Ethanol (%)",
         "Fill Level",
         # Engine hours: dimensionless BY DECISION (R6). Hours is outside the
         # unit system and `adapter_for` raises `KeyError` for it on purpose.
