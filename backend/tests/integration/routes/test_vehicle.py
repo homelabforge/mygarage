@@ -32,25 +32,35 @@ class TestVehicleRoutes:
     async def test_list_vehicles(self, client: AsyncClient, auth_headers, test_vehicle):
         """Test listing user's vehicles.
 
-        ★ `limit=500`, the route's maximum, is load-bearing. The default page is
-        100, the list is ordered newest-first, and this session-scoped database
-        accumulates vehicles from every test file that runs before this one. On
-        the default page the assertion below stops being about scoping and starts
-        being about how many vehicles happen to exist, which is what broke it: it
-        passed on SQLite and failed under PostgreSQL purely on ordering.
+        The fixture car is the oldest in a session database every earlier test file
+        adds cars to, and the list is newest-first, 500 a page at most. A full PG run
+        puts more than 500 ahead of it, so this walks the pages with `skip` until it
+        turns up or we're past `total`.
         """
-        response = await client.get("/api/vehicles?limit=500", headers=auth_headers)
+        found: dict[str, Any] | None = None
+        skip = 0
+        while found is None:
+            response = await client.get(
+                "/api/vehicles", params={"limit": 500, "skip": skip}, headers=auth_headers
+            )
 
-        assert response.status_code == 200
-        data = response.json()
-        # API returns {"vehicles": [...], "total": N}
-        assert "vehicles" in data
-        assert "total" in data
-        assert isinstance(data["vehicles"], list)
-        assert len(data["vehicles"]) >= 1
-        # Should include our test vehicle (identified by VIN, not id)
-        vehicle_vins = [v["vin"] for v in data["vehicles"]]
-        assert test_vehicle["vin"] in vehicle_vins
+            assert response.status_code == 200
+            data = response.json()
+            # API returns {"vehicles": [...], "total": N}
+            assert "vehicles" in data
+            assert "total" in data
+            assert isinstance(data["vehicles"], list)
+            if skip == 0:
+                assert len(data["vehicles"]) >= 1
+            # Should include our test vehicle (identified by VIN, not id)
+            found = next((v for v in data["vehicles"] if v["vin"] == test_vehicle["vin"]), None)
+            skip += len(data["vehicles"])
+            if not data["vehicles"] or skip >= data["total"]:
+                break
+
+        assert found is not None, f"{test_vehicle['vin']} isn't in any of the {skip} listed"
+        for field in ("nickname", "vehicle_type", "year", "make", "model"):
+            assert found[field] == test_vehicle[field], field
 
     async def test_get_vehicle_by_vin(self, client: AsyncClient, auth_headers, test_vehicle):
         """Test retrieving a specific vehicle by VIN."""

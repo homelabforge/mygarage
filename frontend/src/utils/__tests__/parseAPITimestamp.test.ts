@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setActiveDateFormat, setActiveLocale } from '@/constants/i18n'
 import {
   formatAPITimestamp,
+  formatDateTime,
+  formatTime,
   parseAPITimestamp,
   parseAPITimestampMs,
 } from '../parseAPITimestamp'
@@ -76,5 +79,45 @@ describe('formatAPITimestamp', () => {
     expect(formatAPITimestamp('2026-04-19T14:30:00Z', (d) => d.toISOString())).toBe(
       '2026-04-19T14:30:00.000Z',
     )
+  })
+})
+
+describe('formatTime', () => {
+  afterEach(() => {
+    setActiveLocale('en')
+    setActiveDateFormat('mdy')
+  })
+
+  // A local 14:30, so the zone the suite runs in can't move it across noon.
+  const halfTwo = new Date(2026, 2, 1, 14, 30)
+
+  it('follows the language picked in the app, not the browser', () => {
+    setActiveLocale('uk')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 пп')
+    setActiveLocale('ms')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 PTG')
+  })
+
+  it('follows the date format too, as formatDateTime does', () => {
+    setActiveLocale('en')
+    setActiveDateFormat('dmy')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 pm')
+  })
+})
+
+describe('a time zone to read the clock in', () => {
+  // 00:30 on 1 March in Kiritimati (UTC+14); the day before anywhere from UTC west.
+  const stamp = '2026-02-28T10:30:00'
+
+  it('reads the time and the date on that zone, the 12h/24h choice kept', () => {
+    expect(formatTime(stamp, '24h', { timeZone: 'Pacific/Kiritimati' })).toBe('00:30')
+    expect(formatTime(stamp, '12h', { timeZone: 'Pacific/Kiritimati' })).toBe('12:30 AM')
+    expect(formatDateTime(stamp, '24h', { timeZone: 'Pacific/Kiritimati' })).toBe('3/1/2026, 00:30')
+    expect(formatTime(stamp, '24h', { timeZone: 'UTC' })).toBe('10:30')
+  })
+
+  it.each([null, undefined, 'Not/AZone'])('reads the browser zone for %s', (timeZone) => {
+    expect(formatTime(stamp, '24h', { timeZone })).toBe(formatTime(stamp, '24h'))
+    expect(formatDateTime(stamp, '24h', { timeZone })).toBe(formatDateTime(stamp, '24h'))
   })
 })

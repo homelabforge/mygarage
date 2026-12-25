@@ -58,6 +58,7 @@ from app.schemas.fuel import (
     _validate_fuel_grade,
     _validate_octane,
     _validate_octane_scale,
+    _validate_tank_ethanol_pct,
 )
 from app.utils.csv_units import MASS, PRICE_PER_VOLUME, CsvUnitContext
 from app.utils.fill_fuel_type import settled_fuel_type
@@ -303,6 +304,8 @@ def _fuel_record_from_json(
     # without its number, as on the API.
     octane = _validate_octane(_coerce_octane(row.get("octane")))
     octane_scale = _validate_octane_scale(row.get("octane_scale")) if octane is not None else None
+    # JSON "11". A file without the key reads NULL; 42.5, "42" or true fail the row.
+    tank_ethanol_pct = _validate_tank_ethanol_pct(_json_int(row, "tank_ethanol_pct"))
 
     return FuelRecord(
         vin=vin,
@@ -331,6 +334,7 @@ def _fuel_record_from_json(
         fuel_type_used=fuel_type_used,
         octane=octane,
         octane_scale=octane_scale,
+        tank_ethanol_pct=tank_ethanol_pct,
         diesel_grade=_validate_diesel_grade(row.get("diesel_grade")),
         fuel_grade=_validate_fuel_grade(row.get("fuel_grade")),
         is_full_tank=row.get("is_full_tank", True),

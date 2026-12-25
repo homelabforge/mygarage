@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import FormModalWrapper from './FormModalWrapper'
 import AddressBookAutocomplete from './AddressBookAutocomplete'
 import AddressBookQuickAddModal from './AddressBookQuickAddModal'
-import type { FuelRecord, FuelRecordCreate, FuelRecordUpdate } from '../types/fuel'
+import type { FuelRecord, FuelRecordCreate, FuelRecordUpdate, TankEthanolReading } from '../types/fuel'
 import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
@@ -69,13 +69,16 @@ import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, Input, NumberInput, Select, Textarea, Checkbox, registerDecimal } from './ui'
 import { formatDateForInput } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatUtils'
+import { formatDateTime, formatTime } from '../utils/parseAPITimestamp'
+import { tankGapText } from '../utils/tankEthanolGap'
+import { useTankEthanolSuggestion } from '../hooks/useTankEthanolSuggestion'
 import TimeInput24, { normalizeTime, formatTimeForInput } from './common/TimeInput24'
 import { useTimeFormat } from '../hooks/useTimeFormat'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { applyServerErrors, editableAt } from '../utils/apiFormErrors'
 import { actionErrorMessage, detailOr, getActionErrorMessage, isPhotoTooLarge, isReadTimedOut } from '../utils/httpErrorHandler'
 import { withUnitSession } from '../contexts/UnitSession'
-import { getActiveDecimalMark } from '../constants/i18n'
+import { getActiveDecimalMark, getHouseholdTimeZone } from '../constants/i18n'
 import { parseDecimalInput, readTextWith, toDisplayText, toReadersNotation } from '../utils/decimalInput'
 import { INVALID_NUMBER } from '../schemas/shared'
 import { useMarkCarry } from '@/hooks/useMarkCarry'
@@ -151,6 +154,46 @@ function readsAsCharge(fill: ChargeSigns): boolean {
   return CHARGE_FIELDS.some((field) => fill[field] != null) || fill.fuel_type_used === 'electric' || fill.price_basis === 'per_kwh'
 }
 
+type NonLiquidSigns = ChargeSigns & Partial<Record<'propane_liters' | 'tank_size_kg' | 'tank_quantity', number | string | null>>
+
+/**
+ * The server's `is_non_liquid_fill`: no litres, and a charge or a propane bottle (by volume or
+ * a tank pair). The distance walk skips those, so nothing reads their tank ethanol figure.
+ */
+function readsAsNonLiquid(fill: NonLiquidSigns): boolean {
+  if (readNumber(fill.liters)) return false
+  return readsAsCharge(fill) || (readNumber(fill.propane_liters) ?? 0) > 0 || (fill.tank_size_kg != null && fill.tank_quantity != null)
+}
+
+/** What the non-liquid check reads off the form. */
+type EntryFields = Pick<
+  FuelRecordFormData,
+  | 'liters' | 'propane_liters' | 'kwh' | 'soc_start_pct' | 'soc_end_pct' | 'battery_soh_pct'
+  | 'charge_level' | 'charge_location' | 'missed_fillup' | 'fuel_type_used' | 'price_basis'
+>
+
+/**
+ * The form's entry through `readsAsNonLiquid`, as the save sends it: a missed one goes out as
+ * its box says, and an unpicked select's '' is none. A tank pair only comes from the record.
+ */
+function entryIsNonLiquid(entry: EntryFields, missedAs: 'fuel' | 'charge', record: FuelRecord | undefined): boolean {
+  return readsAsNonLiquid({
+    liters: readNumber(entry.liters),
+    propane_liters: readNumber(entry.propane_liters),
+    kwh: readNumber(entry.kwh),
+    soc_start_pct: readNumber(entry.soc_start_pct),
+    soc_end_pct: readNumber(entry.soc_end_pct),
+    battery_soh_pct: readNumber(entry.battery_soh_pct),
+    charge_level: entry.charge_level || undefined,
+    charge_location: entry.charge_location || undefined,
+    ...(entry.missed_fillup
+      ? { fuel_type_used: missedAs === 'charge' ? 'electric' : undefined }
+      : { fuel_type_used: entry.fuel_type_used, price_basis: entry.price_basis }),
+    tank_size_kg: record?.tank_size_kg,
+    tank_quantity: record?.tank_quantity,
+  })
+}
+
 /**
  * Which grade boxes a fuel shows (#164, #211): octane for petrol and E85, the clear-vs-dyed
  * diesel grade unless the profile says it isn't a thing there, and the EN 16942 label where a
@@ -215,6 +258,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const parseReceiptMutation = useParseFuelReceipt(vin)
   const [vehicleFuelType, setVehicleFuelType] = useState<string>('')
   const [vehicleFuelTypeSecondary, setVehicleFuelTypeSecondary] = useState<string>('')
+  // The server's flex answer (either fuel is E85). Off until the vehicle says so, and when it doesn't.
+  const [isFlexFuel, setIsFlexFuel] = useState(false)
   // Until the vehicle GET settles the boxes on screen are a guess (litres for everyone).
   // A failed GET settles it too, so the default layout stands.
   const [vehicleLoaded, setVehicleLoaded] = useState(false)
@@ -349,6 +394,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // A new one starts on the fill-up. An edit starts where the server reads it, and says so
   // before the vehicle loads too. After that a car with one box misses its own energy.
   const [missedKind, setMissedKind] = useState<'fuel' | 'charge'>(() => (record && readsAsCharge(record) ? 'charge' : 'fuel'))
+  const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
+  // The tank's ethanol box shows on a flex vehicle's fill-ups, or wherever a figure is already
+  // stored so it stays visible and clearable (0 counts). Not on a charge or a propane bottle.
+  const tankBoxShows = useCallback((entry: EntryFields): boolean =>
+    (isFlexFuel && !entryIsNonLiquid(entry, shownKind, record)) || record?.tank_ethanol_pct != null, [isFlexFuel, shownKind, record])
   // Set once someone picks the fuel by hand or a receipt does; until then a new one follows the boxes.
   const fuelPickedRef = useRef(false)
   // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
@@ -379,8 +429,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const result = await zod({ ...values, octane: undefined, octane_scale: undefined, diesel_grade: undefined, fuel_grade: undefined }, context, options)
       return Object.keys(result.errors).length ? result : { values: { ...(result.values as FuelRecordFormData), ...grades }, errors: {} }
     }
-    if (record) return validate
-    return (values, context, options) => {
+    const checked: Resolver<FuelRecordFormData> = record ? validate : (values, context, options) => {
       // Same for a grade box the fuel doesn't show: one kept while a plug-in's fuel follows the
       // boxes, or the last fill-up's octane on a fuel without one, isn't checked or sent. Before
       // the vehicle loads, or after it failed to, every grade counts, as every amount does there.
@@ -402,7 +451,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         options
       )
     }
-  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind, vehicleLoaded, vehicleFailed, vehicleFuelType, countryProfile])
+    // A hidden tank box isn't checked, on an edit too: a bad number left in it would block a
+    // charge's save with nothing on screen to fix. The save leaves its key out.
+    return (values, context, options) =>
+      checked(tankBoxShows(values) ? values : { ...values, tank_ethanol_pct: undefined }, context, options)
+  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind, vehicleLoaded, vehicleFailed, vehicleFuelType, countryProfile, tankBoxShows])
 
   /**
    * The canonical origin of each unit-bearing field this form seeds.
@@ -528,6 +581,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       // B4 — an edit keeps the stored pair; a legacy null stays null until the
       // person picks a scale. A new fill-up gets the profile's in an effect.
       octane_scale: isOctaneScale(record?.octane_scale) ? record.octane_scale : undefined,
+      tank_ethanol_pct: readNumber(record?.tank_ethanol_pct),
       diesel_grade: (record as { diesel_grade?: 'onroad' | 'offroad' | null })?.diesel_grade ?? undefined,
       // #211 — only a label the vocabulary knows; anything else is left
       // blank rather than failing validation on a field the user never saw.
@@ -597,6 +651,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         // Store fuel_type for conditional rendering
         setVehicleFuelType(vehicleData.fuel_type || '')
         setVehicleFuelTypeSecondary(vehicleData.fuel_type_secondary || '')
+        setIsFlexFuel(vehicleData.is_flex_fuel === true)
         setVehicleRegistrationCountry(vehicleData.registration_country ?? null)
         // Task 13 — usage-dimension fields, for odometer/engine-hours field visibility.
         setVehicleUsageUnit(vehicleData.usage_unit || 'distance')
@@ -1095,7 +1150,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
 
   const missed = watch('missed_fillup')
-  const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
   // Until a missed box is touched here, an edit saves the record as it was stored.
   const missedTouchedRef = useRef(false)
   const liquidFuel = fuels.find((fuel) => isFuelType(fuel) && !fuel.includes('electric')) as FuelRecordFormData['fuel_type_used']
@@ -1109,6 +1163,56 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // grades hide rather than say another one. What they hold comes back on an untick.
   const showFuelUsed = isMultiFuel && !missed
   const gradesShown = !(missed && takesBoth && missedKind === 'charge')
+
+  // The tank box, by the rule the resolver checks it by.
+  const entry: EntryFields = {
+    liters: watch('liters'),
+    propane_liters: watch('propane_liters'),
+    kwh: watch('kwh'),
+    soc_start_pct: watch('soc_start_pct'),
+    soc_end_pct: watch('soc_end_pct'),
+    battery_soh_pct: watch('battery_soh_pct'),
+    charge_level: watch('charge_level'),
+    charge_location: watch('charge_location'),
+    missed_fillup: missed,
+    fuel_type_used: watch('fuel_type_used'),
+    price_basis: watch('price_basis'),
+  }
+  const nonLiquidEntry = entryIsNonLiquid(entry, shownKind, record)
+  const showTankEthanol = tankBoxShows(entry)
+  // What LiveLink read after this fill-up, asked with what the save would send so the server
+  // places the same fill: the time to the minute on the form's date, the odometer in canonical
+  // km through the same origin, and the full-tank flag.
+  const { suggestion: tankSuggestion, dismiss: dismissTankSuggestion } = useTankEthanolSuggestion({
+    vin,
+    // A stored figure on a charge shows to be cleared, never to be filled.
+    enabled: showTankEthanol && !nonLiquidEntry,
+    fillDate: recordDate,
+    filledAt: joinFilledAt(recordDate, normalizeTime(filledTime, timeFormat)),
+    odometerKm: canonicalFromUnitField(readNumber(watch('odometer_km')), unitOrigins.odometer_km, u.distance),
+    isFullTank: watch('is_full_tank'),
+    recordId: record?.id,
+  })
+  // Nothing to offer once the box already holds it.
+  const tankEthanolTyped = readNumber(watch('tank_ethanol_pct'))
+  const shownTankSuggestion =
+    tankSuggestion != null && tankEthanolTyped !== tankSuggestion.ethanol_pct ? tankSuggestion : null
+
+  /** The offer in words: a clock time on the fill's own day, the date too otherwise. */
+  const tankSuggestionText = (reading: TankEthanolReading): string => {
+    // The server's "same day" is the household's, so the clock and date read there too.
+    const zoned = { timeZone: getHouseholdTimeZone() }
+    const when = reading.same_day_as_fill
+      ? formatTime(reading.first_read_at, timeFormat, zoned)
+      : formatDateTime(reading.first_read_at, timeFormat, zoned)
+    const minutes = reading.minutes_after_fill
+    if (minutes == null) return t('fuel.tankEthanolSuggestionDateOnly', { pct: reading.ethanol_pct, when })
+    return t('fuel.tankEthanolSuggestion', { pct: reading.ethanol_pct, when, gap: tankGapText(minutes, t) })
+  }
+
+  const takeTankSuggestion = (reading: TankEthanolReading): void => {
+    setValue('tank_ethanol_pct', reading.ethanol_pct, { shouldDirty: true, shouldValidate: true })
+  }
 
   // Once the vehicle loads, those early edits play out as they would have after it, and a
   // cost typed after the last one that totals stays.
@@ -1313,6 +1417,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         octane_scale: !dropGrades && data.octane != null ? (data.octane_scale ?? null) : null,
         diesel_grade: dropGrades ? null : (data.diesel_grade ?? null),
         fuel_grade: dropGrades ? null : (data.fuel_grade ?? null),
+        // Only while the box shows: hidden, the key stays out so an edit keeps what's stored.
+        ...(showTankEthanol ? { tank_ethanol_pct: data.tank_ethanol_pct ?? cleared } : {}),
         is_full_tank: data.is_full_tank,
         missed_fillup: data.missed_fillup,
         is_hauling: data.is_hauling,
@@ -1405,6 +1511,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         ...(showOctane && gradesShown ? [] : ['octane', 'octane_scale']),
         ...(showDieselGrade && gradesShown ? [] : ['diesel_grade']),
         ...(showPlainGradeSelect && gradesShown ? [] : ['fuel_grade']),
+        ...(showTankEthanol ? [] : ['tank_ethanol_pct']),
       ])
       const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, ([
         'date',
@@ -1428,6 +1535,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         'octane_scale',
         'diesel_grade',
         'fuel_grade',
+        'tank_ethanol_pct',
         'driver_name_freetext',
         'payment_method',
         'trip_type',
@@ -2140,6 +2248,28 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                     ]}
                   />
                 </Field>
+              )}
+            </div>
+          )}
+
+          {/* The tank's blend after this fill-up, with what LiveLink read, if anything. */}
+          {showTankEthanol && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field id="tank_ethanol_pct" label={t('fuel.tankEthanol')} error={errors.tank_ethanol_pct} hint={t('fuel.tankEthanolHint')}>
+                  <NumberInput id="tank_ethanol_pct" {...registerDecimal(register, 'tank_ethanol_pct')} invalid={!!errors.tank_ethanol_pct} disabled={isSubmitting} />
+                </Field>
+              </div>
+              {shownTankSuggestion != null && (
+                <div className="rounded-md border border-(--accent-line) bg-(--accent-soft) p-2 flex items-center justify-between gap-2">
+                  <p className="text-xs text-text">{tankSuggestionText(shownTankSuggestion)}</p>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="primary" onClick={() => takeTankSuggestion(shownTankSuggestion)} disabled={isSubmitting}>
+                      {t('fuel.tankEthanolUse')}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={dismissTankSuggestion}>{t('fuel.obcSuggestionDismiss')}</Button>
+                  </div>
+                </div>
               )}
             </div>
           )}

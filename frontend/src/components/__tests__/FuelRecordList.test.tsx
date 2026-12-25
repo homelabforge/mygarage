@@ -2,26 +2,38 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, within, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { FuelRecord } from '../../types/fuel'
+import type { FuelRecord, TankEthanolReading } from '../../types/fuel'
 
 // Query hooks + api mocked so this stays a unit test (no QueryClient/network).
 const useFuelRecordsMock = vi.fn()
 const useDeleteFuelRecordMock = vi.fn()
 const useImportFuelCSVMock = vi.fn()
+const useUpdateFuelRecordMock = vi.fn()
+const useTankEthanolSuggestionsMock = vi.fn()
 const apiGetMock = vi.fn()
 const apiPostMock = vi.fn()
+const apiPutMock = vi.fn()
 const deleteMutate = vi.fn()
+const updateMutateAsync = vi.fn()
 
 vi.mock('../../hooks/queries/useFuelRecords', () => ({
   useFuelRecords: () => useFuelRecordsMock(),
   useDeleteFuelRecord: () => useDeleteFuelRecordMock(),
   // The vin is forwarded so the import cases can hand this to the real hook.
   useImportFuelCSV: (vin: string) => useImportFuelCSVMock(vin),
+  // The vin is forwarded so the chip race case can hand this to the real hook.
+  useUpdateFuelRecord: (vin: string) => useUpdateFuelRecordMock(vin),
+  // All three arguments, so a chip case can see which ids it asked about and whether it asked.
+  useTankEthanolSuggestions: (vin: string, ids: number[], enabled: boolean) =>
+    useTankEthanolSuggestionsMock(vin, ids, enabled),
+  // The list's hold on a saving row ends once this settles; FuelTab.tankEthanolChip.test.tsx runs the real one.
+  useShowSavedFuelRecord: () => () => Promise.resolve(),
 }))
 vi.mock('../../services/api', () => ({
   default: {
     get: (...a: unknown[]) => apiGetMock(...a),
     post: (...a: unknown[]) => apiPostMock(...a),
+    put: (...a: unknown[]) => apiPutMock(...a),
   },
 }))
 // Mutable so the unit-aware volume-header test (B7) can toggle metric/imperial;
@@ -60,41 +72,48 @@ vi.mock('../../hooks/useUnitPreference', async () => {
 // from gal, or from a dropped {{unit}} entirely. This override retains `options.unit`
 // for the volume-header assertions below and is otherwise behaviour-identical to the
 // global mock (bare key, no unit) so the other 11 tests in this file stay green.
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    // `value` as well as `unit`: fix round 1 routed the volume-total and
-    // avg-cost captions through `t()` with an interpolated NUMBER, and a mock
-    // that dropped it would render the same key for 10.4 gal and 47.3 L.
-    // `format` for the import options drawer's title, so a dropped or wrong
-    // format name shows. `message` (with `errors`) for the import error toast,
-    // which wraps the summary line and the row errors in one key. `warnings`
-    // stands in when there are no errors, for the import warnings toast.
-    t: (
-      key: string,
-      options?: {
-        unit?: string
-        value?: string
-        format?: string
-        message?: string
-        errors?: string | number
-        warnings?: string
-        count?: number
+vi.mock('react-i18next', async () => {
+  // The tank ethanol keys read the shipped English, so a chip case sees "E40 from
+  // LiveLink" and the toast's real action phrase rather than a key.
+  const { enT } = await import('@/__tests__/i18nEn')
+  const en = enT('vehicles', { strict: true })
+  return {
+    useTranslation: () => ({
+      // `value` as well as `unit`: fix round 1 routed the volume-total and
+      // avg-cost captions through `t()` with an interpolated NUMBER, and a mock
+      // that dropped it would render the same key for 10.4 gal and 47.3 L.
+      // `format` for the import options drawer's title, so a dropped or wrong
+      // format name shows. `message` (with `errors`) for the import error toast,
+      // which wraps the summary line and the row errors in one key. `warnings`
+      // stands in when there are no errors, for the import warnings toast.
+      t: (
+        key: string,
+        options?: {
+          unit?: string
+          value?: string
+          format?: string
+          message?: string
+          errors?: string | number
+          warnings?: string
+          count?: number
+        },
+      ) => {
+        // The import lists' separator reads as the English it ships as.
+        if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
+        if (key.startsWith('fuelList.tankEthanol')) return en(key, options)
+        if (options?.message !== undefined) {
+          return `${key} (${options.message} | ${options.errors ?? options.warnings})`
+        }
+        // count too, so the import lists' "+N more" shows its N.
+        const echoed = options?.unit ?? options?.value ?? options?.format ?? options?.count
+        return echoed !== undefined ? `${key} (${echoed})` : key
       },
-    ) => {
-      // The import lists' separator reads as the English it ships as.
-      if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
-      if (options?.message !== undefined) {
-        return `${key} (${options.message} | ${options.errors ?? options.warnings})`
-      }
-      // count too, so the import lists' "+N more" shows its N.
-      const echoed = options?.unit ?? options?.value ?? options?.format ?? options?.count
-      return echoed !== undefined ? `${key} (${echoed})` : key
-    },
-    i18n: { language: 'en', changeLanguage: () => Promise.resolve() },
-  }),
-  Trans: ({ children }: { children: React.ReactNode }) => children,
-  initReactI18next: { type: '3rdParty', init: () => {} },
-}))
+      i18n: { language: 'en', changeLanguage: () => Promise.resolve() },
+    }),
+    Trans: ({ children }: { children: React.ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
 // NOTE: the component imports formatCurrency from utils/formatUtils (NOT from this
 // hook), so the REAL formatter runs: formatCurrency(43.75) → "$43.75" and
 // formatCurrency(0) → "-" (NEVER "$0.00"). Assertions use the real output; the old
@@ -151,6 +170,9 @@ beforeEach(() => {
   })
   useDeleteFuelRecordMock.mockReturnValue({ mutate: deleteMutate, isPending: false, variables: undefined })
   useImportFuelCSVMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
+  useUpdateFuelRecordMock.mockReturnValue({ mutateAsync: updateMutateAsync, isPending: false, variables: undefined })
+  updateMutateAsync.mockResolvedValue({})
+  useTankEthanolSuggestionsMock.mockReturnValue(new Map())
   apiGetMock.mockResolvedValue({ data: { fuel_type: 'gasoline' } })
 })
 
@@ -943,4 +965,234 @@ describe('FuelRecordList: third-party imports ask for units and decimals (G5a-82
       expect(apiPostMock).not.toHaveBeenCalled()
     },
   )
+})
+
+describe('FuelRecordList: tank ethanol column and the LiveLink chip (ethanol blend)', () => {
+  const VIN = DEFAULT_PROPS.vin
+  // Page order newest first, ids NOT ascending, so the batch's sort shows.
+  const A = { ...record, id: 21, date: '2026-03-01', notes: null, tank_ethanol_pct: null } as unknown as FuelRecord
+  const B = { ...record, id: 15, date: '2026-02-01', notes: null, tank_ethanol_pct: 42 } as unknown as FuelRecord
+  const C = { ...record, id: 9, date: '2026-01-01', notes: null, tank_ethanol_pct: null } as unknown as FuelRecord
+
+  function reading(ethanol_pct: number): TankEthanolReading {
+    return {
+      ethanol_pct,
+      first_read_at: '2026-03-02T15:20:00',
+      minutes_after_fill: null,
+      reading_count: 5,
+      param_key: '52-EthanolFuel',
+      same_day_as_fill: false,
+    }
+  }
+
+  function showRows(rows: FuelRecord[]): void {
+    useFuelRecordsMock.mockReturnValue({
+      data: { records: rows, total: rows.length, average_l_per_100km: null },
+      isLoading: false,
+      error: null,
+    })
+  }
+
+  function vehicleAnswers(vehicle: Record<string, unknown>): void {
+    apiGetMock.mockResolvedValue({ data: { fuel_type: 'e85', ...vehicle } })
+  }
+
+  /** Renders the list and lets the vehicle fetch land. */
+  async function renderList(): Promise<void> {
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith(`/vehicles/${VIN}`))
+    await act(async () => {})
+  }
+
+  const tankHeader = (): HTMLElement | null => within(table()).queryByRole('columnheader', { name: 'Tank E%' })
+
+  /** The Tank E% cell of the nth row on the page. */
+  function tankCell(row: number): HTMLElement {
+    const headers = within(table()).getAllByRole('columnheader')
+    const column = headers.findIndex((header) => header.textContent === 'Tank E%')
+    expect(column).toBeGreaterThanOrEqual(0)
+    return within(within(table()).getAllByRole('row')[row + 1]).getAllByRole('cell')[column]
+  }
+
+  const chips = (): HTMLElement[] => within(table()).queryAllByRole('button', { name: /from LiveLink/ })
+
+  describe('the column', () => {
+    it('stays away on a non-flex vehicle while no loaded record has a reading', async () => {
+      vehicleAnswers({ is_flex_fuel: false })
+      showRows([A, C])
+      await renderList()
+      expect(tankHeader()).not.toBeInTheDocument()
+    })
+
+    it('shows on a non-flex vehicle once a loaded record has a reading, 0 included', async () => {
+      vehicleAnswers({ is_flex_fuel: false })
+      showRows([A, { ...C, tank_ethanol_pct: 0 } as unknown as FuelRecord])
+      await renderList()
+      expect(tankHeader()).toBeInTheDocument()
+      expect(tankCell(0)).toHaveTextContent(/^-$/)
+      expect(tankCell(1)).toHaveTextContent(/^0$/)
+      // A stored 0 is a figure, so that row is never put up for a suggestion.
+      expect(useTankEthanolSuggestionsMock).toHaveBeenLastCalledWith(VIN, [A.id], false)
+    })
+  })
+
+  describe('the chip', () => {
+    it('a flex row with no figure and a suggestion gets the chip; a stored figure and a bare row do not', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)]]))
+      await renderList()
+
+      // Asked once the vehicle says flex, about the null rows only, ascending.
+      expect(useTankEthanolSuggestionsMock).toHaveBeenLastCalledWith(VIN, [C.id, A.id], true)
+      const chip = within(tankCell(0)).getByRole('button', {
+        name: "Save E40 from LiveLink as this fill-up's tank ethanol",
+      })
+      expect(chip).toHaveTextContent(/^E40 from LiveLink$/)
+      expect(chip).toHaveAttribute('title', "Save E40 from LiveLink as this fill-up's tank ethanol")
+      expect(tankCell(1)).toHaveTextContent(/^42$/)
+      expect(tankCell(2)).toHaveTextContent(/^-$/)
+      expect(chips()).toHaveLength(1)
+    })
+
+    it('a suggestion of 0 is a chip too', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(0)]]))
+      await renderList()
+      expect(within(tankCell(0)).getByRole('button', { name: /from LiveLink/ })).toHaveTextContent(/^E0 from LiveLink$/)
+    })
+
+    it('shows the column on a flex vehicle for a chip alone', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[C.id, reading(40)]]))
+      await renderList()
+      expect(tankHeader()).toBeInTheDocument()
+      expect(tankCell(0)).toHaveTextContent(/^-$/)
+      expect(within(tankCell(1)).getByRole('button', { name: /from LiveLink/ })).toHaveTextContent('E40 from LiveLink')
+    })
+
+    it.each([
+      ['answers is_flex_fuel: false', { is_flex_fuel: false }],
+      ['leaves is_flex_fuel out', {}],
+    ])('a vehicle that %s never asks and shows no chip, even with a suggestion in hand', async (_case, vehicle) => {
+      vehicleAnswers(vehicle)
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
+      await renderList()
+
+      expect(useTankEthanolSuggestionsMock).toHaveBeenLastCalledWith(VIN, [C.id, A.id], false)
+      expect(useTankEthanolSuggestionsMock).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), true)
+      expect(chips()).toHaveLength(0)
+      // B's own figure still shows, and the rows it would have offered stay bare.
+      expect(tankCell(0)).toHaveTextContent(/^-$/)
+      expect(tankCell(1)).toHaveTextContent(/^42$/)
+    })
+
+    it('no column on a non-flex vehicle with no figure, even with a suggestion in hand', async () => {
+      vehicleAnswers({ is_flex_fuel: false })
+      showRows([A, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)]]))
+      await renderList()
+      expect(tankHeader()).not.toBeInTheDocument()
+    })
+
+    it('no column on a flex vehicle with no figure and nothing suggested', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, C])
+      await renderList()
+      expect(useTankEthanolSuggestionsMock).toHaveBeenLastCalledWith(VIN, [C.id, A.id], true)
+      expect(tankHeader()).not.toBeInTheDocument()
+    })
+
+    it('a suggestion for a row that already has a figure leaves the figure and no chip', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[B.id, reading(40)]]))
+      await renderList()
+      expect(tankCell(1)).toHaveTextContent(/^42$/)
+      expect(chips()).toHaveLength(0)
+    })
+  })
+
+  describe('a tap', () => {
+    const chipIn = (row: number): HTMLElement => within(tankCell(row)).getByRole('button', { name: /from LiveLink/ })
+
+    it('saves that figure alone, through the update', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
+      await renderList()
+
+      fireEvent.click(chipIn(0))
+      await act(async () => {})
+
+      expect(updateMutateAsync).toHaveBeenCalledTimes(1)
+      // One argument: no per-call callbacks, which TanStack only runs for the latest call.
+      expect(updateMutateAsync.mock.calls[0]).toHaveLength(1)
+      const [sent] = updateMutateAsync.mock.calls[0] as [Record<string, unknown>]
+      // Exactly these two keys: anything else in the body would be a second edit.
+      expect(Object.keys(sent).sort()).toEqual(['id', 'tank_ethanol_pct'])
+      expect(sent.id).toBe(A.id)
+      expect(sent.tank_ethanol_pct).toBe(40)
+    })
+
+    it('a refused save says so with the action, and the chip stays', async () => {
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)]]))
+      updateMutateAsync.mockRejectedValueOnce(new Error('boom'))
+      await renderList()
+
+      fireEvent.click(chipIn(0))
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('save the tank ethanol figure')
+      await waitFor(() => expect(chipIn(0)).toBeEnabled())
+    })
+
+    // The real update hook: two quick taps share one mutation, and TanStack tracks only the latest.
+    it('two quick taps each hold their own chip, and a refused first one still says so', async () => {
+      const actual = await vi.importActual<typeof import('../../hooks/queries/useFuelRecords')>(
+        '../../hooks/queries/useFuelRecords',
+      )
+      useUpdateFuelRecordMock.mockImplementation((vin: string) => actual.useUpdateFuelRecord(vin))
+      const settles: { resolve: () => void; reject: (err: Error) => void }[] = []
+      apiPutMock.mockImplementation(
+        () => new Promise((resolve, reject) => settles.push({ resolve: () => resolve({ data: {} }), reject })),
+      )
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+      render(
+        <QueryClientProvider client={client}>
+          <FuelRecordList {...DEFAULT_PROPS} />
+        </QueryClientProvider>,
+        { wrapper: withConfirm },
+      )
+      await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith(`/vehicles/${VIN}`))
+      await act(async () => {})
+
+      fireEvent.click(chipIn(0))
+      await waitFor(() => expect(chipIn(0)).toBeDisabled())
+      fireEvent.click(chipIn(2))
+      await waitFor(() => expect(chipIn(2)).toBeDisabled())
+      expect(apiPutMock).toHaveBeenCalledTimes(2)
+      // A's save is still out, so A still holds.
+      expect(chipIn(0)).toBeDisabled()
+
+      // A fails after C was tapped: its toast still shows and its chip comes back.
+      await act(async () => settles[0].reject(new Error('boom')))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('save the tank ethanol figure')
+      await waitFor(() => expect(chipIn(0)).toBeEnabled())
+      expect(chipIn(2)).toBeDisabled()
+
+      await act(async () => settles[1].resolve())
+      await waitFor(() => expect(chipIn(2)).toBeEnabled())
+      expect(toast.error).toHaveBeenCalledTimes(1)
+    })
+  })
 })

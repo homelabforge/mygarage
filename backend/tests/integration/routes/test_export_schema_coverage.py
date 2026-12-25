@@ -108,6 +108,7 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Octane Scale": "octane_scale",
             "Diesel Grade": "diesel_grade",
             "Fuel Grade": "fuel_grade",
+            "Tank Ethanol (%)": "tank_ethanol_pct",
             "Station ID": "station_address_book_id",
             "Station": "station_name_freetext",
             "Driver ID": "driver_user_id",

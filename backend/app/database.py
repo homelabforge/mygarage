@@ -229,6 +229,8 @@ async def init_db():
     await require_trailer_brake_axles()
     # Nor without the inspection engine's columns: every reminder read embeds its rule.
     await require_inspection_columns()
+    # Nor without the tank blend column: every fuel read selects it.
+    await require_tank_ethanol_column()
 
 
 async def require_timestamp_repair() -> None:
@@ -387,7 +389,39 @@ async def require_inspection_columns() -> None:
     Raises:
         RuntimeError: a column is missing, or its table can't be read.
     """
-    tables = list(dict.fromkeys(table for table, _column, _stem in _INSPECTION_COLUMNS))
+    await _require_columns(_INSPECTION_COLUMNS, "the inspection engine's columns")
+
+
+#: The tank blend column every fuel read selects: (table, column, the migration that adds it).
+_TANK_ETHANOL_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("fuel_records", "tank_ethanol_pct", "178_add_tank_ethanol"),
+)
+
+
+async def require_tank_ethanol_column() -> None:
+    """Refuse to start unless ``fuel_records.tank_ethanol_pct`` exists.
+
+    The model maps it and every fuel read selects it, so without it every
+    fill-up request is a 500. 178 is FATAL, but a non-FATAL failure before it
+    stops the run and startup goes on, so this checks the column itself, which
+    also survives a renumber at merge. Checked on both dialects.
+
+    Raises:
+        RuntimeError: the column is missing, or its table can't be read.
+    """
+    await _require_columns(_TANK_ETHANOL_COLUMNS, "the tank blend column")
+
+
+async def _require_columns(spec: tuple[tuple[str, str, str], ...], purpose: str) -> None:
+    """Raise unless every (table, column, stem) in ``spec`` exists, in order.
+
+    ``purpose`` names what's being checked in the can't-read message. The first
+    missing column wins, so list them in migration order.
+
+    Raises:
+        RuntimeError: a column is missing, or its table can't be read.
+    """
+    tables = list(dict.fromkeys(table for table, _column, _stem in spec))
 
     def columns(sync_conn: Connection) -> dict[str, set[str]]:
         found = inspect(sync_conn)
@@ -398,10 +432,9 @@ async def require_inspection_columns() -> None:
             found = await conn.run_sync(columns)
     except Exception as e:
         raise RuntimeError(
-            f"Couldn't check {', '.join(tables)} for the inspection engine's columns, "
-            f"so startup stops: {e}"
+            f"Couldn't check {', '.join(tables)} for {purpose}, so startup stops: {e}"
         ) from e
-    for table, column, stem in _INSPECTION_COLUMNS:
+    for table, column, stem in spec:
         if column not in found[table]:
             raise RuntimeError(
                 f"{table}.{column} is missing, so startup stops. Migration {stem} adds it, "

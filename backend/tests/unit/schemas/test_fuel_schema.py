@@ -22,6 +22,7 @@ from app.schemas.fuel import (
     OBC_DURATION_FORMAT,
     FuelRecordCreate,
     FuelRecordUpdate,
+    _validate_tank_ethanol_pct,
 )
 
 VIN = "1HGBH41JXMN109186"
@@ -281,3 +282,38 @@ def test_input_refuses_a_word_outside_the_vocabulary(build, field, value):
     """
     with pytest.raises(ValidationError, match=field):
         build(**{field: value})
+
+
+# ---------------------------------------------------------------------------
+# Tank ethanol %: the shared guard the imports call directly
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("raw", [True, False])
+def test_tank_ethanol_guard_refuses_true_and_false(raw: bool) -> None:
+    """The JSON import's coerce reads true as 1, so the guard can't lean on the before-validator."""
+    with pytest.raises(ValueError, match="not true or false"):
+        _validate_tank_ethanol_pct(raw)
+
+
+@pytest.mark.parametrize("raw", [42.5, float("inf"), float("nan"), "42"])
+def test_tank_ethanol_guard_refuses_what_isnt_a_whole_number(raw: object) -> None:
+    with pytest.raises(ValueError, match="whole number"):
+        _validate_tank_ethanol_pct(raw)
+
+
+def test_tank_ethanol_guard_reads_a_whole_float_as_its_int() -> None:
+    """42.0 lands as 42, as it does through the API."""
+    result = _validate_tank_ethanol_pct(42.0)
+    assert result == 42 and type(result) is int
+
+
+@pytest.mark.parametrize("raw", [0, 42, 100, None])
+def test_tank_ethanol_guard_passes_the_range_and_none(raw: int | None) -> None:
+    assert _validate_tank_ethanol_pct(raw) == raw
+
+
+@pytest.mark.parametrize("raw", [-1, 101, 101.0])
+def test_tank_ethanol_guard_refuses_past_the_range(raw: float) -> None:
+    with pytest.raises(ValueError, match="between 0 and 100"):
+        _validate_tank_ethanol_pct(raw)

@@ -3,10 +3,10 @@ import { cleanup, waitFor } from '@testing-library/react'
 import { silenceConsoleError } from './actWarningGuard'
 
 /** The analytics page's side fetches, by the word its failure log uses. */
-export type SideFetch = 'vendor' | 'seasonal' | 'tire'
+export type SideFetch = 'vendor' | 'seasonal' | 'tire' | 'fuel blend'
 
-/** What one mount of the page fetches on the side. */
-export const FULL_PAGE_LOAD = ['vendor', 'seasonal', 'tire'] as const satisfies readonly SideFetch[]
+/** What one mount of the page fetches on the side, on a motorized vehicle. */
+export const FULL_PAGE_LOAD = ['vendor', 'seasonal', 'tire', 'fuel blend'] as const satisfies readonly SideFetch[]
 
 /** Any other line a test expects the page to log, spelled out in full. */
 export interface OtherLine {
@@ -55,8 +55,8 @@ export function silenceSideFetchLogs(): (...expected: Array<SideFetch | OtherLin
     }
   })
 
-  // The tire line also marks the end of TireAnalyticsSection's own load, which
-  // only starts once the page has rendered.
+  // The tire and fuel blend lines also mark the end of those sections' own
+  // loads, which only start once the page has rendered.
   return async (...expected) => {
     const want = expected.map((e) => (typeof e === 'string' ? `Failed to fetch ${e} analytics:` : e.other)).sort()
     // Counted inside the check, so a line logged while waitFor settles stays unchecked.

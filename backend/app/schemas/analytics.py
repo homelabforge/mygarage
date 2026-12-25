@@ -631,3 +631,49 @@ class TireAnalyticsSummary(BaseModel):
     #: neither, and its tires can't always say so through their statuses.
     tracks_distance: bool = True
     tracks_hours: bool = False
+
+
+class FuelBlendBand(BaseModel):
+    """One ethanol band's full tanks, summed (metric canonical).
+
+    A tank lands in the band of the blend it burned, which is the tank after
+    the fill that started it, never the fill that closed it. The figures are
+    null while the band has no tank.
+    """
+
+    #: Inclusive bounds, in percent ethanol.
+    min_pct: int
+    max_pct: int
+    period_count: int
+    distance_km: Decimal
+    liters: Decimal
+    #: Litres-weighted mean of the readings, rounded to 0.1.
+    mean_ethanol_pct: Decimal | None
+    l_per_100km: Decimal | None
+    #: An estimate: the litres scaled to petrol's energy (AFDC figures, straight volume mix).
+    energy_adjusted_l_per_100km: Decimal | None
+    #: Tanks whose start stop and during fills all carry a cost and litres.
+    priced_period_count: int
+    #: Priced cost over priced distance only, unrounded.
+    cost_per_km: Decimal | None
+
+
+class FuelBlendSummary(BaseModel):
+    """Fuel economy by ethanol blend for one vehicle, from the tank blend on its fill-ups.
+
+    `show` is false for a trailer whatever it carries; otherwise it's true on a
+    flex vehicle or once any fill-up has a reading. Towing and implausible
+    tanks go in no band and count as `excluded`, as the vehicle average leaves
+    them out.
+    """
+
+    show: bool
+    is_flex: bool
+    #: Fill-ups with a tank blend from 0 to 100. A stored figure outside that isn't one.
+    reading_count: int
+    #: Always all four bands, lowest first.
+    bands: list[FuelBlendBand]
+    untagged_no_reading: int
+    #: Tanks whose start and during fills span more than one band.
+    untagged_mixed: int
+    excluded: int

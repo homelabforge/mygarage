@@ -38,7 +38,7 @@ import VehicleHero from '../VehicleHero'
 
 const VEHICLE = {
   vin: 'TEST12345678901234', nickname: 'Test Car', vehicle_type: 'Car',
-  year: 2024, make: 'Toyota', model: 'Camry', archived_visible: true,
+  year: 2024, make: 'Toyota', model: 'Camry', archived_visible: true, is_flex_fuel: false,
 } as Vehicle
 
 const STATS: VehicleDetailStats = makeDetailStats({

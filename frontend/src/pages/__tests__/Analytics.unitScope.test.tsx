@@ -160,7 +160,7 @@ function baseAnalytics(overrides: Partial<VehicleAnalytics> = {}): VehicleAnalyt
   } satisfies VehicleAnalytics
 }
 
-/** Answers the analytics request; vendors, seasonal and tires fail, which the page shrugs off. */
+/** Answers the analytics request; vendors, seasonal, tires and fuel blends fail, which the page shrugs off. */
 function respondWith(analytics: VehicleAnalytics): void {
   mockedApiGet.mockImplementation((url: string) => {
     if (url === `/analytics/vehicles/${analytics.vin}`) return Promise.resolve({ data: analytics })
@@ -325,8 +325,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     expect(screen.queryByText(KM_LINE)).not.toBeInTheDocument()
     expect(screen.queryByText(/vehicle\.distanceDriven \(1,000 km\)/)).not.toBeInTheDocument()
 
-    // A's page asked for its vendors and seasonal before the switch, and never got to tires.
-    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire')
+    // A's page asked for its vendors and seasonal before the switch, and never got to tires or fuel blends.
+    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire', 'fuel blend')
   })
 
   it('a late answer for a page we already left sets neither the unit nor the cache', async () => {
@@ -361,8 +361,8 @@ describe('Analytics: the vehicle unit comes from the analytics response', () => 
     // The second A's snapshot stays.
     expect(readCachedAnalytics('1', 'V1')?.distance_unit).not.toBe('mi')
 
-    // The first A page never got to tires; B and the second A both did.
-    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire', 'vendor', 'seasonal', 'tire')
+    // The first A page never got to tires or fuel blends; B and the second A both did.
+    await sideFetchesFailed('vendor', 'seasonal', 'vendor', 'seasonal', 'tire', 'fuel blend', 'vendor', 'seasonal', 'tire', 'fuel blend')
   })
 })
 
@@ -402,8 +402,8 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
 
-    // Two pages, and the offline one stops at the error panel before any tires.
-    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'vendor', 'seasonal')
+    // Two pages, and the offline one stops at the error panel before any tires or fuel blends.
+    await sideFetchesFailed('vendor', 'seasonal', 'tire', 'fuel blend', 'vendor', 'seasonal')
   })
 
   it('an old copy keyed by VIN alone is never read', async () => {
@@ -417,7 +417,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     expect(await screen.findByText(new RegExp(ERROR_PANEL))).toBeInTheDocument()
     expect(screen.queryByText(MI_LINE)).not.toBeInTheDocument()
 
-    // The error panel, so no tire section to load.
+    // The error panel, so no tire or fuel blend section to load.
     await sideFetchesFailed('vendor', 'seasonal')
   })
 
@@ -456,7 +456,7 @@ describe('Analytics: the offline copy belongs to one account', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('vehicle.offlineCached')).not.toBeInTheDocument()
 
-    // The page stays up through the range change, so the tire section loads once.
+    // The page stays up through the range change, so the tire and fuel blend sections load once.
     await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 

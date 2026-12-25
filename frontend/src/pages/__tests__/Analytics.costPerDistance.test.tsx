@@ -207,6 +207,7 @@ function mockAnalyticsResponse(analytics: VehicleAnalytics): void {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
     if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+    if (url.endsWith('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
     return Promise.resolve({ data: analytics })
   })
 }
@@ -221,7 +222,7 @@ function renderAnalytics(): ReturnType<typeof render> {
   )
 }
 
-// The fixture fails all three side fetches, and each test checks the page logged them.
+// The fixture fails all four side fetches, and each test checks the page logged them.
 const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => {

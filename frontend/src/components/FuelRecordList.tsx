@@ -1,8 +1,8 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Fuel, Plus, Edit, Trash2, TrendingUp, Search, Download, Upload, Truck, Gauge, ChevronLeft, ChevronRight, Paperclip } from 'lucide-react'
 import { toast } from 'sonner'
-import type { FuelRecord } from '../types/fuel'
+import type { FuelRecord, TankEthanolReading } from '../types/fuel'
 import type { Vehicle } from '../types/vehicle'
 import { formatDateForDisplay } from '../utils/dateUtils'
 import { formatCurrency, RATE_DIGITS } from '../utils/formatUtils'
@@ -19,7 +19,14 @@ import {
 } from '../utils/unitFormat'
 import { formatPricePerUnit } from '../utils/decimalSafe'
 import { getUsageTracking } from '../utils/usageTracking'
-import { useFuelRecords, useDeleteFuelRecord, useImportFuelCSV } from '../hooks/queries/useFuelRecords'
+import {
+  useFuelRecords,
+  useDeleteFuelRecord,
+  useImportFuelCSV,
+  useShowSavedFuelRecord,
+  useTankEthanolSuggestions,
+  useUpdateFuelRecord,
+} from '../hooks/queries/useFuelRecords'
 import { useCsvImportHandler } from '../hooks/useCsvImportHandler'
 import { useDownloadExport } from '../hooks/useDownloadExport'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
@@ -42,6 +49,8 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   const [searchQuery, setSearchQuery] = useState('')
   const [includeHauling, setIncludeHauling] = useState(false)
   const [vehicleFuelType, setVehicleFuelType] = useState<string>('')
+  // Off until the vehicle says flex, so a non-flex car never asks LiveLink for chips.
+  const [isFlexFuel, setIsFlexFuel] = useState(false)
   // Task 13 — which usage dimension(s) this vehicle tracks, driving mileage
   // vs. fuel-rate column + stat visibility below. Defaults mirror
   // getUsageTracking's own distance-primary default so the table doesn't
@@ -75,6 +84,11 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     limit: PAGE_SIZE,
   })
   const deleteMutation = useDeleteFuelRecord(vin)
+  const updateMutation = useUpdateFuelRecord(vin)
+  const showSaved = useShowSavedFuelRecord(vin)
+  // The rows whose chip save is still out. The mutation itself only tracks its latest call,
+  // so a second tap would hand the first row its chip back mid-save.
+  const [savingIds, setSavingIds] = useState<ReadonlySet<number>>(() => new Set())
   const importMutation = useImportFuelCSV(vin)
   const { fileInputRef, openPicker, clearPicker, post } = useCsvImportHandler({
     send: (formData, callbacks) => importMutation.mutate({ formData, format: importFormat }, callbacks),
@@ -90,6 +104,12 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   })
 
   const records = useMemo(() => data?.records ?? [], [data?.records])
+  // The page's fill-ups with no tank figure, ascending so the ask's key holds still.
+  const recordIds = useMemo(
+    () => records.filter((r) => r.tank_ethanol_pct == null).map((r) => r.id).sort((a, b) => a - b),
+    [records],
+  )
+  const suggestions = useTankEthanolSuggestions(vin, recordIds, isFlexFuel)
   const totalRecords = data?.total ?? records.length
   const totalPages = Math.max(1, Math.ceil(totalRecords / PAGE_SIZE))
   const canPrev = page > 0
@@ -120,6 +140,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
         const response = await api.get(`/vehicles/${vin}`)
         const vehicleData: Vehicle = response.data
         setVehicleFuelType(vehicleData.fuel_type || '')
+        setIsFlexFuel(vehicleData.is_flex_fuel === true)
         setVehicleUsageUnit(vehicleData.usage_unit || 'distance')
         setVehicleSecondaryUsageEnabled(!!vehicleData.secondary_usage_enabled)
       } catch {
@@ -195,6 +216,27 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     })
   }
 
+  // A tap is the consent: it saves this one figure and nothing else. Refused, the chip stays.
+  // Each tap gets its own promise, since mutate's onError only fires for the latest call.
+  // The row stays held until the list has the figure: an edit opened before then would seed
+  // the old blank, and its next save would clear the figure again.
+  const saveSuggestion = (recordId: number, pct: number): void => {
+    setSavingIds((ids) => new Set(ids).add(recordId))
+    updateMutation
+      .mutateAsync({ id: recordId, tank_ethanol_pct: pct })
+      .then((saved: unknown) => showSaved(recordId, saved))
+      .catch((err: unknown) => {
+        toast.error(getActionErrorMessage(err, t('fuelList.tankEthanolChipAction')))
+      })
+      .finally(() => {
+        setSavingIds((ids) => {
+          const next = new Set(ids)
+          next.delete(recordId)
+          return next
+        })
+      })
+  }
+
   const formatDate = (dateString: string) => {
     return formatDateForDisplay(dateString)
   }
@@ -207,6 +249,11 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   const showOctaneColumn = records.some((r) => r.octane != null)
   // #211 — likewise for the EN 16942 pump label (E10, B7, XTL…).
   const showFuelGradeColumn = records.some((r) => !!r.fuel_grade)
+  // What LiveLink read for a row, offered only on a flex car and only where no figure is stored.
+  const chipFor = (r: FuelRecord): TankEthanolReading | undefined =>
+    isFlexFuel && r.tank_ethanol_pct == null ? suggestions.get(r.id) : undefined
+  // Like octane: only when a loaded record has a figure (0 counts), or LiveLink has one to offer.
+  const showTankEthanolColumn = records.some((r) => r.tank_ethanol_pct != null) || (isFlexFuel && suggestions.size > 0)
 
   const columns: DataTableColumn<FuelRecord>[] = [
     { id: 'date', header: t('fuelList.date'), mono: true, render: (r) => formatDate(r.date) },
@@ -229,6 +276,27 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
       // B4 — "95 RON" / "91 AKI"; a legacy fill-up with no scale shows the number alone.
       render: (r: FuelRecord) =>
         r.octane != null ? (r.octane_scale ? `${r.octane} ${r.octane_scale}` : String(r.octane)) : '-',
+    }] : []),
+    ...(showTankEthanolColumn ? [{
+      id: 'tank_ethanol', header: t('fuelList.tankEthanol'), align: 'right' as const, mono: true,
+      render: (r: FuelRecord): ReactNode => {
+        if (r.tank_ethanol_pct != null) return String(r.tank_ethanol_pct)
+        const chip = chipFor(r)
+        if (chip == null) return '-'
+        const label = t('fuelList.tankEthanolChipLabel', { pct: chip.ethanol_pct })
+        return (
+          <Button
+            variant="accentTint"
+            size="sm"
+            aria-label={label}
+            title={label}
+            disabled={savingIds.has(r.id)}
+            onClick={() => saveSuggestion(r.id, chip.ethanol_pct)}
+          >
+            {t('fuelList.tankEthanolChip', { pct: chip.ethanol_pct })}
+          </Button>
+        )
+      },
     }] : []),
     // B8: generic truthful header. The row value already respects every price_basis
     // via formatPricePerUnit(…, r.price_basis), so a volume-only "Price/L" heading would
@@ -268,12 +336,13 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
               icon={Paperclip}
               aria-label={t('fuelList.attachmentCount', { count: r.attachment_count })}
               title={t('fuelList.attachmentCount', { count: r.attachment_count })}
+              disabled={savingIds.has(r.id)}
               onClick={() => onEditClick(r)}
             >
               <Mono>{r.attachment_count}</Mono>
             </Button>
           )}
-          <IconButton icon={Edit} label={t('common:edit')} variant="ghost" size="sm" onClick={() => onEditClick(r)} />
+          <IconButton icon={Edit} label={t('common:edit')} variant="ghost" size="sm" disabled={savingIds.has(r.id)} onClick={() => onEditClick(r)} />
           <IconButton
             icon={Trash2}
             label={t('common:delete')}

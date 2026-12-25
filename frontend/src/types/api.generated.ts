@@ -187,6 +187,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/vehicles/{vin}/fuel-blends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fuel Blend Analytics
+         * @description Fuel economy by ethanol blend: each full tank in the band of the blend it burned.
+         *
+         *     Read-only. Its own endpoint, like tires, so the vehicle analytics payload
+         *     stays as it was and a failure here can't break the page. The PDF report
+         *     and the widget leave it out.
+         */
+        get: operations["get_fuel_blend_analytics_api_analytics_vehicles__vin__fuel_blends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/vehicles/{vin}/seasonal": {
         parameters: {
             query?: never;
@@ -5545,6 +5569,53 @@ export interface paths {
          *     ``read_timed_out``.
          */
         post: operations["parse_fuel_receipt_api_vehicles__vin__fuel_parse_receipt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tank Ethanol Suggestion
+         * @description The tank ethanol figure LiveLink read after this fill-up, for the form to offer.
+         *
+         *     Null when there's nothing to offer, the master switch is off, or the fill
+         *     is a stored charge or propane bottle. Never cached and never saved.
+         */
+        get: operations["get_tank_ethanol_suggestion_api_vehicles__vin__fuel_tank_ethanol_suggestion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vehicles/{vin}/fuel/tank-ethanol-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tank Ethanol Suggestions
+         * @description Suggestions for the fill-up list: the same answer the form gets, per stored fill-up.
+         *
+         *     Only this vehicle's liquid fill-ups with no tank figure are asked about;
+         *     any other id is left out of the answer, as is a fill-up with nothing to
+         *     offer. Empty while the master switch is off. Never saves anything.
+         */
+        get: operations["get_tank_ethanol_suggestions_api_vehicles__vin__fuel_tank_ethanol_suggestions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11772,6 +11843,61 @@ export interface components {
             vin: string;
         };
         /**
+         * FuelBlendBand
+         * @description One ethanol band's full tanks, summed (metric canonical).
+         *
+         *     A tank lands in the band of the blend it burned, which is the tank after
+         *     the fill that started it, never the fill that closed it. The figures are
+         *     null while the band has no tank.
+         */
+        FuelBlendBand: {
+            /** Cost Per Km */
+            cost_per_km: string | null;
+            /** Distance Km */
+            distance_km: string;
+            /** Energy Adjusted L Per 100Km */
+            energy_adjusted_l_per_100km: string | null;
+            /** L Per 100Km */
+            l_per_100km: string | null;
+            /** Liters */
+            liters: string;
+            /** Max Pct */
+            max_pct: number;
+            /** Mean Ethanol Pct */
+            mean_ethanol_pct: string | null;
+            /** Min Pct */
+            min_pct: number;
+            /** Period Count */
+            period_count: number;
+            /** Priced Period Count */
+            priced_period_count: number;
+        };
+        /**
+         * FuelBlendSummary
+         * @description Fuel economy by ethanol blend for one vehicle, from the tank blend on its fill-ups.
+         *
+         *     `show` is false for a trailer whatever it carries; otherwise it's true on a
+         *     flex vehicle or once any fill-up has a reading. Towing and implausible
+         *     tanks go in no band and count as `excluded`, as the vehicle average leaves
+         *     them out.
+         */
+        FuelBlendSummary: {
+            /** Bands */
+            bands: components["schemas"]["FuelBlendBand"][];
+            /** Excluded */
+            excluded: number;
+            /** Is Flex */
+            is_flex: boolean;
+            /** Reading Count */
+            reading_count: number;
+            /** Show */
+            show: boolean;
+            /** Untagged Mixed */
+            untagged_mixed: number;
+            /** Untagged No Reading */
+            untagged_no_reading: number;
+        };
+        /**
          * FuelEconomyDataPoint
          * @description Single fuel economy data point (metric canonical).
          */
@@ -12153,6 +12279,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12438,6 +12569,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12599,6 +12735,11 @@ export interface components {
             station_address_book_id?: number | null;
             /** Station Name Freetext */
             station_name_freetext?: string | null;
+            /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
             /**
              * Tank Quantity
              * @description Number of propane tanks
@@ -18564,6 +18705,71 @@ export interface components {
             uptime_seconds: number;
         };
         /**
+         * TankEthanolReading
+         * @description The tank's ethanol share LiveLink read after a fill-up (OBD PID 0x52).
+         *
+         *     Only ever offered: nothing is saved until the user takes it.
+         */
+        TankEthanolReading: {
+            /**
+             * Ethanol Pct
+             * @description Median of up to five readings past the re-learn, whole percent, half up
+             */
+            ethanol_pct: number;
+            /**
+             * First Read At
+             * Format: date-time
+             * @description The first reading used, naive UTC
+             */
+            first_read_at: string;
+            /**
+             * Minutes After Fill
+             * @description Whole minutes from the fill-up to first_read_at; null for a fill with no time
+             */
+            minutes_after_fill: number | null;
+            /**
+             * Param Key
+             * @description Telemetry key of the first reading used
+             */
+            param_key: string;
+            /**
+             * Reading Count
+             * @description How many readings the median took, 1 to 5
+             */
+            reading_count: number;
+            /**
+             * Same Day As Fill
+             * @description Whether first_read_at falls on the fill-up's date, household time
+             */
+            same_day_as_fill: boolean;
+        };
+        /**
+         * TankEthanolSuggestionBatchResponse
+         * @description `GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestions`.
+         *
+         *     Only the fill-ups that have a suggestion, by id; the rest are left out.
+         */
+        TankEthanolSuggestionBatchResponse: {
+            /** Suggestions */
+            suggestions: components["schemas"]["TankEthanolSuggestionItem"][];
+        };
+        /**
+         * TankEthanolSuggestionItem
+         * @description One stored fill-up's suggestion in the batch answer.
+         */
+        TankEthanolSuggestionItem: {
+            /** Record Id */
+            record_id: number;
+            suggestion: components["schemas"]["TankEthanolReading"];
+        };
+        /**
+         * TankEthanolSuggestionResponse
+         * @description `GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestion`: null when there's nothing to offer.
+         */
+        TankEthanolSuggestionResponse: {
+            suggestion: components["schemas"]["TankEthanolReading"] | null;
+        };
+        /**
          * TaxRecordCreate
          * @description Schema for creating a tax record.
          * @example {
@@ -21788,6 +21994,11 @@ export interface components {
             /** Interior Color */
             interior_color?: string | null;
             /**
+             * Is Flex Fuel
+             * @description Whether either fuel slot is E85, legacy spellings too; fill-ups then offer the tank blend.
+             */
+            readonly is_flex_fuel: boolean;
+            /**
              * Lez Class
              * @description Low-emission-zone class set by hand (Crit'Air 0-5, Umweltplakette 2-4); overrides the class computed from the fuel and the Euro class
              */
@@ -23895,6 +24106,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    get_fuel_blend_analytics_api_analytics_vehicles__vin__fuel_blends_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FuelBlendSummary"];
                 };
             };
             /** @description Validation error, or a request the server refused */
@@ -31932,6 +32174,82 @@ export interface operations {
                         /** @enum {string} */
                         detail: "read_timed_out" | "photo_too_large";
                     };
+                };
+            };
+        };
+    };
+    get_tank_ethanol_suggestion_api_vehicles__vin__fuel_tank_ethanol_suggestion_get: {
+        parameters: {
+            query: {
+                /** @description The fill-up's date, the household's day */
+                fill_date: string;
+                /** @description The fill-up's time, household wall clock. Only its clock counts, to the minute; the day is fill_date. */
+                filled_at?: string | null;
+                /** @description Canonical km, as the save would send it. Places the fill in a same-day stop */
+                odometer_km?: number | string | null;
+                /** @description As the save would send it */
+                is_full_tank?: boolean | null;
+                /** @description The fill-up being edited, left out of its own bounds. Unset on a create */
+                record_id?: number | null;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TankEthanolSuggestionResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    get_tank_ethanol_suggestions_api_vehicles__vin__fuel_tank_ethanol_suggestions_get: {
+        parameters: {
+            query: {
+                /** @description Comma-separated fuel record ids, at most 50 distinct. Empty asks about none */
+                record_ids: string;
+            };
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TankEthanolSuggestionBatchResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
                 };
             };
         };

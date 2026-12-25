@@ -264,6 +264,10 @@ class EconomyPeriod:
 
     ``towing`` is set when the closing fill-up or any partial fill-up within the
     tank is marked towing: that fuel was burned towing, so the whole tank was.
+
+    A stop is an endpoint plus every fill since the endpoint before it at the
+    same odometer reading. After a top-off (two full tanks at one reading) the
+    second stop takes in the first.
     """
 
     record: FuelRecord
@@ -273,6 +277,12 @@ class EconomyPeriod:
     distance_km: Decimal
     l_per_100km: Decimal
     towing: bool
+    #: The endpoint before this one. This period burned the tank it left.
+    start: FuelRecord
+    #: The stop that made that tank, ``start`` last.
+    start_stop: tuple[FuelRecord, ...]
+    #: Every fill walked since ``start``, the closing fill last.
+    fills: tuple[FuelRecord, ...]
 
     @property
     def plausible(self) -> bool:
@@ -405,16 +415,24 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
     unknown) voids that tank's figure; a missed endpoint still anchors the next
     tank.
 
+    Each period also carries its start, the stop that made its tank and the
+    fills walked inside it; economy by blend reads those (``fuel_blend``).
+
     Returns one period per endpoint that produced a valid figure, in odometer
     order.
     """
     results: list[EconomyPeriod] = []
     prev_endpoint: FuelRecord | None = None
+    # The stop prev_endpoint closed. A list a top-off extends in place, so a run of
+    # them at one reading isn't copied over and over; a period gets it as a tuple.
+    prev_stop: list[FuelRecord] = []
+    fills_since: list[FuelRecord] = []  # every fill-up strictly after prev_endpoint
     liters_since = Decimal(0)  # fuel added strictly after prev_endpoint
     towing_since = False  # any fill-up since prev_endpoint marked towing
     missed_since = False  # any fill-up since prev_endpoint marked missed
 
     for record in economy_sequence(records, "odometer_km"):
+        fills_since.append(record)
         if record.liters is not None:
             liters_since += record.liters
         towing_since = towing_since or bool(record.is_hauling)
@@ -422,6 +440,11 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
 
         if record.odometer_km is None or not record.is_full_tank:
             continue
+
+        # Every fill here at this reading, wherever the walk put it, so a readingless
+        # partial in between can't split the stop. A top-off keeps the stop before it.
+        stop = [fill for fill in fills_since if fill.odometer_km == record.odometer_km]
+        top_off = prev_endpoint is not None and prev_endpoint.odometer_km == record.odometer_km
 
         # `record` is an endpoint; its own liters are already in `liters_since`.
         value = None if missed_since else calculate_l_per_100km(record, prev_endpoint, liters_since)
@@ -438,10 +461,19 @@ def economy_periods(records: Iterable[FuelRecord]) -> list[EconomyPeriod]:
                     distance_km=record.odometer_km - prev_endpoint.odometer_km,
                     l_per_100km=value,
                     towing=towing_since,
+                    start=prev_endpoint,
+                    start_stop=tuple(prev_stop),
+                    fills=tuple(fills_since),
                 )
             )
 
+        # Out here, not in the if: a missed or void endpoint still starts the next tank.
         prev_endpoint = record
+        if top_off:
+            prev_stop.extend(stop)
+        else:
+            prev_stop = stop
+        fills_since = []
         liters_since = Decimal(0)
         towing_since = False
         missed_since = False
@@ -713,7 +745,7 @@ def average_hours_economy(
     return average_l_per_hr, average_cost_per_hr
 
 
-async def _vehicle_fill_ups(db: AsyncSession, vin: str) -> list[FuelRecord]:
+async def vehicle_fill_ups(db: AsyncSession, vin: str) -> list[FuelRecord]:
     """Every fuel record for the VIN, no axis filter and no order promised.
 
     The accumulators order them themselves and need the ones with no reading
@@ -736,7 +768,7 @@ async def calculate_average_l_per_100km(
 
     Total fuel over total distance, per :func:`average_l_per_100km`.
     """
-    periods = economy_periods(await _vehicle_fill_ups(db, vin))
+    periods = economy_periods(await vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_l_per_100km(periods)
@@ -781,7 +813,7 @@ async def calculate_average_hours_economy(
     )
     if len(hours_tanks.scalars().all()) < 2:
         return None, None
-    periods = hours_economy_periods(await _vehicle_fill_ups(db, vin))
+    periods = hours_economy_periods(await vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_hours_economy(periods)
@@ -814,7 +846,7 @@ class FuelRecordService:
         """
         if record.odometer_km is None or not record.is_full_tank:
             return None
-        for period in economy_periods(await _vehicle_fill_ups(self.db, vin)):
+        for period in economy_periods(await vehicle_fill_ups(self.db, vin)):
             if period.record.id == record.id:
                 return period.l_per_100km
         return None
@@ -828,7 +860,7 @@ class FuelRecordService:
         """
         if record.engine_hours is None or not record.is_full_tank:
             return None
-        for period in hours_economy_periods(await _vehicle_fill_ups(self.db, vin)):
+        for period in hours_economy_periods(await vehicle_fill_ups(self.db, vin)):
             if period.record.id == record.id:
                 return period.l_per_hr
         return None
@@ -869,7 +901,7 @@ class FuelRecordService:
             # odometer or not (#337). Towing tanks keep their figures here: the
             # per-record display shows one for each full fill-up. The averages
             # come from the same periods, so the list loads the history once.
-            fill_ups = await _vehicle_fill_ups(self.db, vin)
+            fill_ups = await vehicle_fill_ups(self.db, vin)
             periods = economy_periods(fill_ups)
             hours_periods = hours_economy_periods(fill_ups)
             economy_by_id = {period.record.id: period.l_per_100km for period in periods}
@@ -1140,6 +1172,7 @@ class FuelRecordService:
             if not record:
                 raise HTTPException(status_code=404, detail=f"Fuel record {record_id} not found")
             old_reading = (record.date, record.odometer_km)
+            old_hours = (record.date, record.engine_hours)
 
             update_data = record_data.model_dump(exclude_unset=True)
             # Only a changed driver is checked, so a fill-up keeps its driver
@@ -1243,7 +1276,13 @@ class FuelRecordService:
             # ---- Single outer transaction begins ----
             await self.db.flush()  # apply field changes inside the same tx
 
-            if record.date and record.odometer_km:
+            # Only an edit that moves a reading touches the reading rows. A note or the
+            # chip's tank figure re-synced a fill whose row a same-day sibling had taken,
+            # and that wrote it a second row.
+            moved_odometer = (record.date, record.odometer_km) != old_reading
+            moved_hours = (record.date, record.engine_hours) != old_hours
+
+            if moved_odometer and record.date and record.odometer_km:
                 try:
                     await sync_odometer_from_record(
                         db=self.db,
@@ -1268,10 +1307,10 @@ class FuelRecordService:
                 # deletes its row.
                 await remove_synced_odometer(self.db, vin, "fuel", record.id)
 
-            # Engine-hours sync. Runs unconditionally (not gated on a non-null
-            # reading) so clearing engine_hours to null deletes the synced row;
-            # located by source identity, composed into the same transaction.
-            if record.date:
+            # Engine-hours sync. Not gated on a non-null reading, so clearing
+            # engine_hours to null deletes the synced row; located by source
+            # identity, composed into the same transaction.
+            if moved_hours and record.date:
                 try:
                     await sync_hours_from_record(
                         db=self.db,
@@ -1311,7 +1350,7 @@ class FuelRecordService:
                         sanitize_for_log(e),
                     )
                     raise
-            elif (record.date, record.odometer_km) != old_reading:
+            elif moved_odometer:
                 # The form doesn't send a DEF level, but the fill-up's DEF record
                 # still has to move with it.
                 await follow_fuel_edit(self.db, vin, record.id, record.date, record.odometer_km)

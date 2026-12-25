@@ -158,7 +158,7 @@ async def test_the_service_csv_export_numbers_each_visit_and_splits_the_notes(
     assert rows[0] == _V8_REFS_HEADER.split(",")
     assert rows[1:] == [
         [
-            "9",
+            "10",
             "metric",
             "1",
             "2026-07-01",
@@ -179,7 +179,7 @@ async def test_the_service_csv_export_numbers_each_visit_and_splits_the_notes(
             "visit note",
         ],
         [
-            "9",
+            "10",
             "metric",
             "1",
             "2026-07-01",
@@ -200,7 +200,7 @@ async def test_the_service_csv_export_numbers_each_visit_and_splits_the_notes(
             "visit note",
         ],
         [
-            "9",
+            "10",
             "metric",
             "2",
             "2026-06-01",

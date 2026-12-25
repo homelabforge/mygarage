@@ -154,7 +154,7 @@ async def test_a_csv_with_zeros_reimports_into_its_vehicle_as_duplicates(
     )
     assert exported.status_code == 200, exported.text
     (row,) = list(csv.DictReader(io.StringIO(exported.text)))
-    assert row["units_version"] == "9"
+    assert row["units_version"] == "10"
 
     r = await client.post(
         f"/api/import/vehicles/{vin}/{pair}/csv",

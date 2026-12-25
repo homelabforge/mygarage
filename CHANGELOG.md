@@ -21,6 +21,8 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A password or email change on an account with two-factor authentication asks for a current TOTP or recovery code. Account security, available to every signed-in person, can also sign out every other browser session and change their own password.
 - Linking an SSO identity to an account with a confirmed factor asks for a TOTP or recovery code and signs out that account's other sessions.
 - The sign-in code step has its own rate limit, `MYGARAGE_RATE_LIMIT_LOGIN_CODE` (default 10 a minute), kept above the five wrong codes that lock two-factor for 15 minutes.
+- Fill-ups on a flex fuel vehicle can record the tank ethanol %, with a LiveLink suggestion in the fuel form and a one-tap LiveLink chip in the fill-up list.
+- The Analytics page shows fuel economy by ethanol blend.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
@@ -36,6 +38,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Saving a profile preference is no longer throttled as a password check.
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
 - Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
+- CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol %. Older files still import.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
@@ -89,6 +92,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - An inspection reminder the app pauses from this release on comes back once the vehicle has a schedule again; one you dismissed stays dismissed until an edit of yours turns it back on (the reminder itself, the vehicle's country, dates or X.1, the auto-schedule preference) or you unarchive the vehicle.
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
 - Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.
+- Times of day in the LiveLink tabs and family cards follow the app's language instead of the browser's.
+- Editing a fill-up without changing its date or readings, its notes say, no longer adds a second odometer reading when another fill-up shares its day.
+- Exports list a day's fill-ups in the order they were logged, so restoring a backup keeps the fuel economy of same-day fill-ups.
 
 ## [3.12.1] - 2026-12-15
 

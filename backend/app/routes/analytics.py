@@ -5,7 +5,7 @@ import logging
 from collections import defaultdict
 from datetime import date as date_type
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 logger = logging.getLogger(__name__)
 
 from app.config import settings
+from app.constants.fuel import is_flex_vehicle
 from app.database import get_db
 from app.models import (
     DEFRecord,
@@ -40,6 +41,8 @@ from app.schemas.analytics import (
     CategoryChange,
     CostAnalysis,
     CostProjection,
+    FuelBlendBand,
+    FuelBlendSummary,
     FuelEconomyDataPoint,
     FuelEconomyTrend,
     FuelEfficiencyAlert,
@@ -70,7 +73,13 @@ from app.services import analytics_service
 from app.services.analytics_service.tires import tire_readiness
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
 from app.services.def_service import DEFRecordService
-from app.services.fuel_service import L_PER_100KM_PLACES, calculate_average_hours_economy
+from app.services.fuel_blend import BlendBand, blend_breakdown, tank_reading
+from app.services.fuel_service import (
+    L_PER_100KM_PLACES,
+    calculate_average_hours_economy,
+    economy_periods,
+    vehicle_fill_ups,
+)
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.odometer_service import latest_odometer_km_and_date
 from app.services.service_visit_service import service_visit_cost_load_options
@@ -1773,6 +1782,60 @@ async def get_tire_analytics(
         has_usage_record=current is not None,
         tracks_distance=listed.tracks_distance,
         tracks_hours=listed.tracks_hours,
+    )
+
+
+#: The blend mean goes out to a tenth of a percent; the unrounded one is noise.
+_MEAN_ETHANOL_GRAIN = Decimal("0.1")
+
+
+def _fuel_blend_band(band: BlendBand) -> FuelBlendBand:
+    mean = band.mean_ethanol_pct
+    return FuelBlendBand(
+        min_pct=band.min_pct,
+        max_pct=band.max_pct,
+        period_count=band.period_count,
+        distance_km=band.distance_km,
+        liters=band.liters,
+        mean_ethanol_pct=(
+            None if mean is None else mean.quantize(_MEAN_ETHANOL_GRAIN, rounding=ROUND_HALF_UP)
+        ),
+        l_per_100km=band.l_per_100km,
+        energy_adjusted_l_per_100km=band.energy_adjusted_l_per_100km,
+        priced_period_count=band.priced_period_count,
+        # Left unrounded, like the other analytics cost per km; the page formats it.
+        cost_per_km=band.cost_per_km,
+    )
+
+
+@router.get("/vehicles/{vin}/fuel-blends", response_model=FuelBlendSummary)
+async def get_fuel_blend_analytics(
+    vin: str,
+    db: AsyncSession = Depends(get_db),
+    user: User | None = Depends(require_auth),
+) -> FuelBlendSummary:
+    """Fuel economy by ethanol blend: each full tank in the band of the blend it burned.
+
+    Read-only. Its own endpoint, like tires, so the vehicle analytics payload
+    stays as it was and a failure here can't break the page. The PDF report
+    and the widget leave it out.
+    """
+    vehicle = await get_vehicle_or_403(vin, user, db)
+    # The stored VIN, not whatever the path said.
+    fill_ups = await vehicle_fill_ups(db, vehicle.vin)
+    breakdown = blend_breakdown(economy_periods(fill_ups))
+    is_flex = is_flex_vehicle(vehicle.fuel_type, vehicle.fuel_type_secondary)
+    reading_count = sum(1 for fill in fill_ups if tank_reading(fill) is not None)
+    # A trailer has no engine to compare, whatever its readings say.
+    motorized = vehicle.vehicle_type not in NON_MOTORIZED_VEHICLE_TYPES
+    return FuelBlendSummary(
+        show=motorized and (is_flex or reading_count > 0),
+        is_flex=is_flex,
+        reading_count=reading_count,
+        bands=[_fuel_blend_band(band) for band in breakdown.bands],
+        untagged_no_reading=breakdown.untagged_no_reading,
+        untagged_mixed=breakdown.untagged_mixed,
+        excluded=breakdown.excluded,
     )
 
 

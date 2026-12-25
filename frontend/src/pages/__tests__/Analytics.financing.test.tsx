@@ -226,6 +226,7 @@ function respondWith(analytics: VehicleAnalytics): void {
     if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
     if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
     if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+    if (url.endsWith('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
     return Promise.resolve({ data: analytics })
   })
 }
@@ -468,6 +469,7 @@ describe('Analytics: chart tooltips and series use the theme tokens', () => {
         })
       }
       if (url.includes('/tires')) return Promise.reject(new Error('no tires'))
+      if (url.includes('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
       return Promise.resolve({ data: EVERY_CHART })
     })
   }
@@ -504,8 +506,8 @@ describe('Analytics: chart tooltips and series use the theme tokens', () => {
     // and the muted lines survive as the token class (not just dropped)
     expect(hosts.filter((h) => h.querySelector('.text-text-mute')).length).toBeGreaterThanOrEqual(8)
 
-    // Vendors and seasonal answer here; only the tires fail.
-    await sideFetchesFailed('tire')
+    // Vendors and seasonal answer here; only the tires and fuel blends fail.
+    await sideFetchesFailed('tire', 'fuel blend')
   })
 
   it('colours the stacked monthly bars by category, Service on Maintenance blue', async () => {
@@ -522,15 +524,17 @@ describe('Analytics: chart tooltips and series use the theme tokens', () => {
       'vehicle.categorySpotRental': 'var(--color-chart-4)',
     })
 
-    // Vendors and seasonal answer here; only the tires fail.
-    await sideFetchesFailed('tire')
+    // Vendors and seasonal answer here; only the tires and fuel blends fail.
+    await sideFetchesFailed('tire', 'fuel blend')
   })
 })
 
 describe('Analytics: stacked segments get a 2px gap in their panel colour', () => {
   it('strokes the monthly stack with the card surface and the spot-rental stack with the page bg', async () => {
     mockedApiGet.mockImplementation((url: string) => {
-      if (url.endsWith('/vendors') || url.endsWith('/seasonal') || url.includes('/tires')) return Promise.reject(new Error('n/a'))
+      if (url.endsWith('/vendors') || url.endsWith('/seasonal') || url.includes('/tires') || url.includes('/fuel-blends')) {
+        return Promise.reject(new Error('n/a'))
+      }
       return Promise.resolve({
         data: {
           ...WITH_FINANCING,

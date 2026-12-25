@@ -105,6 +105,39 @@ def _validate_octane(v: int | None) -> int | None:
     return v
 
 
+def _reject_bool(v: object) -> object:
+    """Refuse true and false, which Pydantic's lax int parsing reads as 1 and 0.
+
+    A before-validator, so "42" and 42.0 still reach Pydantic's own parsing.
+    """
+    if isinstance(v, bool):
+        raise ValueError("That has to be a number, not true or false")
+    return v
+
+
+def _validate_tank_ethanol_pct(v: object) -> int | None:
+    """The tank's ethanol share after the fill, a whole number from 0 to 100.
+
+    Module-level like ``_validate_octane``, and a full guard on its own: the
+    CSV/JSON importers hand it whatever they parsed, so it refuses true, false
+    and fractions itself. A whole float like 42.0 reads as 42, the way the API takes it.
+    """
+    if v is None:
+        return None
+    _reject_bool(v)
+    # % 1 is non-zero for a fraction and nan for inf or nan, so both stop here.
+    if not isinstance(v, int | float) or v % 1 != 0:
+        raise ValueError("The tank ethanol % has to be a whole number")
+    # Can't fail past that check; the try keeps int()'s own words out of a 422.
+    try:
+        whole = int(v)
+    except ValueError, OverflowError:
+        raise ValueError("The tank ethanol % has to be a whole number") from None
+    if not (0 <= whole <= 100):
+        raise ValueError("The tank ethanol % has to be between 0 and 100")
+    return whole
+
+
 def _validate_octane_scale(v: str | None) -> str | None:
     """'RON' | 'AKI', case-insensitive; blank clears.
 
@@ -348,6 +381,10 @@ class FuelRecordBase(BaseModel):
         description="The scale `octane` was read on: 'RON' or 'AKI'; null when unknown",
         max_length=3,
     )
+    tank_ethanol_pct: int | None = Field(
+        default=None,
+        description="The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+    )
     diesel_grade: str | None = Field(
         default=None,
         description="Diesel grade: 'onroad' (clear) or 'offroad' (dyed/farm)",
@@ -483,6 +520,16 @@ class FuelRecordCreate(FuelRecordBase):
     @classmethod
     def _check_octane_scale_create(cls, v: str | None) -> str | None:
         return _validate_octane_scale(v)
+
+    @field_validator("tank_ethanol_pct", mode="before")
+    @classmethod
+    def _no_bool_tank_ethanol_create(cls, v: object) -> object:
+        return _reject_bool(v)
+
+    @field_validator("tank_ethanol_pct")
+    @classmethod
+    def _check_tank_ethanol_create(cls, v: int | None) -> int | None:
+        return _validate_tank_ethanol_pct(v)
 
     @field_validator("diesel_grade")
     @classmethod
@@ -650,6 +697,11 @@ class FuelRecordUpdate(BaseModel):
         description="The scale `octane` was read on: 'RON' or 'AKI'; null when unknown",
         max_length=3,
     )
+    # Nullable, so an explicit null clears it like the octane.
+    tank_ethanol_pct: int | None = Field(
+        default=None,
+        description="The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+    )
     diesel_grade: str | None = Field(
         default=None,
         description="Diesel grade: 'onroad' (clear) or 'offroad' (dyed/farm)",
@@ -729,6 +781,16 @@ class FuelRecordUpdate(BaseModel):
     @classmethod
     def _check_octane_scale_update(cls, v: str | None) -> str | None:
         return _validate_octane_scale(v)
+
+    @field_validator("tank_ethanol_pct", mode="before")
+    @classmethod
+    def _no_bool_tank_ethanol_update(cls, v: object) -> object:
+        return _reject_bool(v)
+
+    @field_validator("tank_ethanol_pct")
+    @classmethod
+    def _check_tank_ethanol_update(cls, v: int | None) -> int | None:
+        return _validate_tank_ethanol_pct(v)
 
     @field_validator("diesel_grade")
     @classmethod
@@ -979,6 +1041,48 @@ class ObcSuggestionResponse(BaseModel):
     obc_trip_duration_s: int | None = Field(
         default=None, description="Suggested trip duration (seconds)"
     )
+
+
+class TankEthanolReading(BaseModel):
+    """The tank's ethanol share LiveLink read after a fill-up (OBD PID 0x52).
+
+    Only ever offered: nothing is saved until the user takes it.
+    """
+
+    ethanol_pct: int = Field(
+        description="Median of up to five readings past the re-learn, whole percent, half up"
+    )
+    first_read_at: datetime = Field(description="The first reading used, naive UTC")
+    minutes_after_fill: int | None = Field(
+        description="Whole minutes from the fill-up to first_read_at; null for a fill with no time"
+    )
+    reading_count: int = Field(description="How many readings the median took, 1 to 5")
+    param_key: str = Field(description="Telemetry key of the first reading used")
+    same_day_as_fill: bool = Field(
+        description="Whether first_read_at falls on the fill-up's date, household time"
+    )
+
+
+class TankEthanolSuggestionResponse(BaseModel):
+    """`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestion`: null when there's nothing to offer."""
+
+    suggestion: TankEthanolReading | None
+
+
+class TankEthanolSuggestionItem(BaseModel):
+    """One stored fill-up's suggestion in the batch answer."""
+
+    record_id: int
+    suggestion: TankEthanolReading
+
+
+class TankEthanolSuggestionBatchResponse(BaseModel):
+    """`GET /api/vehicles/{vin}/fuel/tank-ethanol-suggestions`.
+
+    Only the fill-ups that have a suggestion, by id; the rest are left out.
+    """
+
+    suggestions: list[TankEthanolSuggestionItem]
 
 
 class FuelReceiptDraft(BaseModel):

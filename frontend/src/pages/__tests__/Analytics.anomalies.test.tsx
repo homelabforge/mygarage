@@ -137,11 +137,12 @@ function renderPage(): void {
   )
 }
 
-/** Fails the three side fetches, which the page logs and carries on from. Null for any other path. */
+/** Fails the four side fetches, which the page logs and carries on from. Null for any other path. */
 function failSideFetch(url: string): Promise<never> | null {
   if (url.endsWith('/vendors')) return Promise.reject(new Error('no vendors'))
   if (url.endsWith('/seasonal')) return Promise.reject(new Error('no seasonal'))
   if (url.endsWith('/tires')) return Promise.reject(new Error('no tires'))
+  if (url.endsWith('/fuel-blends')) return Promise.reject(new Error('no fuel blends'))
   return null
 }
 
@@ -173,7 +174,7 @@ function anomalyListOf(sentence: RegExp): Element | null {
   return screen.getByText(sentence).closest('[aria-busy]')
 }
 
-// The fixture fails all three side fetches, and each test checks the page logged them.
+// The fixture fails all four side fetches, and each test checks the page logged them.
 const sideFetchesFailed = silenceSideFetchLogs()
 
 beforeEach(() => vi.clearAllMocks())
@@ -273,7 +274,7 @@ describe('Analytics: changing the anomalies window', () => {
     expect(list).toHaveAttribute('aria-busy', 'false')
     expect(status).toBeEmptyDOMElement()
 
-    // One tire line: the tire section never remounted.
+    // One tire line and one fuel blend line: neither section remounted.
     await sideFetchesFailed(...FULL_PAGE_LOAD)
   })
 
