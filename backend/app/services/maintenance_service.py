@@ -954,17 +954,18 @@ async def untyped_candidates(
     return out
 
 
+def another_type(work_type: str | None, tracked_type: str | None) -> bool:
+    """Whether work recorded as `work_type` is another type than `tracked_type`.
+
+    Both have to say: untyped work, or an untyped tracker, is never another type.
+    """
+    return work_type is not None and tracked_type is not None and work_type != tracked_type
+
+
 def of_another_type(rule: MaintenanceRule, maintenance_type: str | None) -> bool:
     """Whether work recorded as `maintenance_type` is another type than `rule`
-    tracks now, so it isn't the rule's history (the rule was retyped since).
-
-    Both have to say: untyped work, or an untyped rule, is never another type.
-    """
-    return (
-        maintenance_type is not None
-        and rule.maintenance_type is not None
-        and maintenance_type != rule.maintenance_type
-    )
+    tracks now, so it isn't the rule's history (the rule was retyped since)."""
+    return another_type(maintenance_type, rule.maintenance_type)
 
 
 async def _latest_completion(db: AsyncSession, rule: MaintenanceRule) -> Anchor | None:
@@ -1061,10 +1062,7 @@ async def _as_reconciled(
     if found is None:
         return own
     fresh, line_item = found
-    other = line_item.maintenance_type
-    if other is not None and maintenance_type is not None and other != maintenance_type:
-        return None
-    return fresh
+    return None if another_type(line_item.maintenance_type, maintenance_type) else fresh
 
 
 def _counts_from(own: Anchor, newest: Anchor | None) -> date:
