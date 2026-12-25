@@ -117,6 +117,27 @@ describe('the LiveLink chip in the fill-up list (ethanol blend)', () => {
     expect(result.current.has(4)).toBe(false)
   })
 
+  it('asks for a page past the route cap in chunks of 50 and merges them under one key', async () => {
+    // Every id the request names answers, so a dropped chunk shows as a missing id.
+    vi.mocked(api.get).mockImplementation(async (_url, config) => {
+      const ids = String((config as { params: { record_ids: string } }).params.record_ids).split(',').map(Number)
+      return { data: { suggestions: ids.map((id) => ({ record_id: id, suggestion: reading(id % 100) })) } }
+    })
+    const ids = Array.from({ length: 51 }, (_, n) => 1000 + n)
+    const { Wrap, qc } = wrapper()
+    const { result } = renderHook(() => useTankEthanolSuggestions(VIN, ids, true), { wrapper: Wrap })
+
+    await waitFor(() => expect(result.current.size).toBe(51))
+    const asked = vi.mocked(api.get).mock.calls.map(
+      ([, config]) => (config as { params: { record_ids: string } }).params.record_ids.split(',').map(Number),
+    )
+    expect(asked.map((chunk) => chunk.length)).toEqual([50, 1])
+    expect(asked.flat()).toEqual(ids)
+    expect(result.current.get(1000)?.ethanol_pct).toBe(0)
+    expect(result.current.get(1050)?.ethanol_pct).toBe(50)
+    expect(qc.getQueryCache().findAll({ queryKey: ['fuelRecords', VIN, 'tankEthanolSuggestions'] })).toHaveLength(1)
+  })
+
   it('asks again after any fuel write, since it sits under the fuel records key', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { suggestions: [{ record_id: 3, suggestion: reading(40) }] } })
     const { Wrap, qc } = wrapper()

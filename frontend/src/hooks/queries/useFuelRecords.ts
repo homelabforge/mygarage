@@ -113,6 +113,9 @@ export function useUpdateFuelRecord(vin: string) {
 /** One shared empty answer, so an idle or failed ask hands out the same Map every render. */
 const NO_SUGGESTIONS: ReadonlyMap<number, TankEthanolReading> = new Map()
 
+/** Mirrors SUGGESTION_BATCH_MAX in the backend's tank_ethanol_suggestion.py: the batch route 422s past it. */
+const SUGGESTION_BATCH_MAX = 50
+
 /**
  * What LiveLink read for each of these fill-ups, keyed by record id, for the
  * list's chips. Never cached: a remount asks the server again, and any fuel
@@ -127,11 +130,22 @@ export function useTankEthanolSuggestions(
   const { data, isError } = useQuery({
     queryKey: ['fuelRecords', vin, 'tankEthanolSuggestions', recordIds],
     queryFn: async ({ signal }) => {
-      const { data } = await api.get<TankEthanolSuggestionBatchResponse>(
-        `/vehicles/${vin}/fuel/tank-ethanol-suggestions`,
-        { params: { record_ids: recordIds.join(',') }, signal },
+      // A page can outgrow the route's cap, so ask in chunks, all at once, and merge them.
+      const chunks: number[][] = []
+      for (let start = 0; start < recordIds.length; start += SUGGESTION_BATCH_MAX) {
+        chunks.push(recordIds.slice(start, start + SUGGESTION_BATCH_MAX))
+      }
+      const answers = await Promise.all(
+        chunks.map(async (chunk) => {
+          const { data } = await api.get<TankEthanolSuggestionBatchResponse>(
+            `/vehicles/${vin}/fuel/tank-ethanol-suggestions`,
+            { params: { record_ids: chunk.join(',') }, signal },
+          )
+          const items: unknown = (data as { suggestions?: unknown } | undefined)?.suggestions
+          return Array.isArray(items) ? (items as unknown[]) : []
+        }),
       )
-      return data
+      return { suggestions: answers.flat() }
     },
     enabled: enabled && recordIds.length > 0,
     staleTime: 0,
