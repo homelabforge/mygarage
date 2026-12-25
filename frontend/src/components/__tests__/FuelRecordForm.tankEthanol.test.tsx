@@ -15,6 +15,7 @@ import type { FuelRecord, TankEthanolReading } from '../../types/fuel'
 import { formatDateTime, formatTime } from '../../utils/parseAPITimestamp'
 import FuelRecordForm from '../FuelRecordForm'
 import { fillReadingAndAmount } from '../../__tests__/fuelForm'
+import { validationError } from '../../__tests__/serverErrors'
 
 vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
 
@@ -131,6 +132,8 @@ const submitButton = (): HTMLButtonElement =>
   document.querySelector('button[form="fuel-record-form"]') as HTMLButtonElement
 const message = (): HTMLElement | null => screen.queryByText(/^LiveLink read about/)
 const useButton = (): HTMLElement | null => screen.queryByRole('button', { name: 'Use' })
+const boxError = (): HTMLElement | null => document.getElementById('tank_ethanol_pct-error')
+const banner = (): HTMLElement | null => screen.queryByText(/^Failed to save the fuel record\./)
 
 type SuggestionCall = { params: Record<string, unknown>; signal?: AbortSignal }
 const suggestionCalls = (): SuggestionCall[] =>
@@ -253,6 +256,31 @@ describe('what the save sends', () => {
     expect(putBody().tank_ethanol_pct).toBeNull()
   })
 
+  it('a 422 on the figure lands under the box, not in the banner', async () => {
+    mockedApiPut.mockRejectedValueOnce(validationError({ tank_ethanol_pct: 'That blend is not on file' }))
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    await answerLanded()
+
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(boxError()).not.toBeNull())
+    expect(boxError()).toHaveTextContent('That blend is not on file')
+    expect(banner()).toBeNull()
+  })
+
+  it('a 422 on the figure while the box is hidden goes to the banner', async () => {
+    vehicle = mockVehicle({ is_flex_fuel: false })
+    mockedApiPut.mockRejectedValueOnce(validationError({ tank_ethanol_pct: 'That blend is not on file' }))
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    expect(box()).not.toBeInTheDocument()
+
+    fireEvent.submit(drawerForm())
+    // No box to put it under, so it can't land on nothing.
+    await waitFor(() => expect(banner()).not.toBeNull())
+    expect(boxError()).toBeNull()
+  })
+
   it.each([
     ['101', 'Ethanol must be between 0 and 100%'],
     ['-1', 'Ethanol must be between 0 and 100%'],
@@ -357,6 +385,25 @@ describe('the LiveLink suggestion', () => {
     expect(message()).not.toBeInTheDocument()
 
     await act(async () => second.resolve({ suggestion: reading({ ethanol_pct: 40 }) }))
+    await waitFor(() => expect(message()).toHaveTextContent(/^LiveLink read about E40 from /))
+  })
+
+  it('a date-only fill asks again for a new date, and drops the old offer at once', async () => {
+    ask = answers({ suggestion: reading({ minutes_after_fill: null, first_read_at: '2026-03-01T15:20:00' }) })
+    render(<FuelRecordForm {...PROPS} record={record({ filled_at: null })} />)
+    await editLoaded()
+    await waitFor(() => expect(message()).toHaveTextContent(/^LiveLink read about E42 from /))
+    expect(lastParams().fill_date).toBe('2026-03-01')
+
+    const second = deferred()
+    ask = () => second.promise
+    fireEvent.change(field('date'), { target: { value: '2026-03-02' } })
+
+    await waitFor(() => expect(lastParams().fill_date).toBe('2026-03-02'))
+    expect(lastParams()).not.toHaveProperty('filled_at')
+    expect(message()).not.toBeInTheDocument()
+
+    await act(async () => second.resolve({ suggestion: reading({ ethanol_pct: 40, minutes_after_fill: null }) }))
     await waitFor(() => expect(message()).toHaveTextContent(/^LiveLink read about E40 from /))
   })
 
