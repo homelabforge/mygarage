@@ -165,6 +165,35 @@ function readsAsNonLiquid(fill: NonLiquidSigns): boolean {
   return readsAsCharge(fill) || (readNumber(fill.propane_liters) ?? 0) > 0 || (fill.tank_size_kg != null && fill.tank_quantity != null)
 }
 
+/** What the non-liquid check reads off the form. */
+type EntryFields = Pick<
+  FuelRecordFormData,
+  | 'liters' | 'propane_liters' | 'kwh' | 'soc_start_pct' | 'soc_end_pct' | 'battery_soh_pct'
+  | 'charge_level' | 'charge_location' | 'missed_fillup' | 'fuel_type_used' | 'price_basis'
+>
+
+/**
+ * The form's entry through `readsAsNonLiquid`, as the save sends it: a missed one goes out as
+ * its box says, and an unpicked select's '' is none. A tank pair only comes from the record.
+ */
+function entryIsNonLiquid(entry: EntryFields, missedAs: 'fuel' | 'charge', record: FuelRecord | undefined): boolean {
+  return readsAsNonLiquid({
+    liters: readNumber(entry.liters),
+    propane_liters: readNumber(entry.propane_liters),
+    kwh: readNumber(entry.kwh),
+    soc_start_pct: readNumber(entry.soc_start_pct),
+    soc_end_pct: readNumber(entry.soc_end_pct),
+    battery_soh_pct: readNumber(entry.battery_soh_pct),
+    charge_level: entry.charge_level || undefined,
+    charge_location: entry.charge_location || undefined,
+    ...(entry.missed_fillup
+      ? { fuel_type_used: missedAs === 'charge' ? 'electric' : undefined }
+      : { fuel_type_used: entry.fuel_type_used, price_basis: entry.price_basis }),
+    tank_size_kg: record?.tank_size_kg,
+    tank_quantity: record?.tank_quantity,
+  })
+}
+
 /**
  * Which grade boxes a fuel shows (#164, #211): octane for petrol and E85, the clear-vs-dyed
  * diesel grade unless the profile says it isn't a thing there, and the EN 16942 label where a
@@ -365,6 +394,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // A new one starts on the fill-up. An edit starts where the server reads it, and says so
   // before the vehicle loads too. After that a car with one box misses its own energy.
   const [missedKind, setMissedKind] = useState<'fuel' | 'charge'>(() => (record && readsAsCharge(record) ? 'charge' : 'fuel'))
+  const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
+  // The tank's ethanol box shows on a flex vehicle's fill-ups, or wherever a figure is already
+  // stored so it stays visible and clearable (0 counts). Not on a charge or a propane bottle.
+  const tankBoxShows = useCallback((entry: EntryFields): boolean =>
+    (isFlexFuel && !entryIsNonLiquid(entry, shownKind, record)) || record?.tank_ethanol_pct != null, [isFlexFuel, shownKind, record])
   // Set once someone picks the fuel by hand or a receipt does; until then a new one follows the boxes.
   const fuelPickedRef = useRef(false)
   // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
@@ -395,8 +429,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const result = await zod({ ...values, octane: undefined, octane_scale: undefined, diesel_grade: undefined, fuel_grade: undefined }, context, options)
       return Object.keys(result.errors).length ? result : { values: { ...(result.values as FuelRecordFormData), ...grades }, errors: {} }
     }
-    if (record) return validate
-    return (values, context, options) => {
+    const checked: Resolver<FuelRecordFormData> = record ? validate : (values, context, options) => {
       // Same for a grade box the fuel doesn't show: one kept while a plug-in's fuel follows the
       // boxes, or the last fill-up's octane on a fuel without one, isn't checked or sent. Before
       // the vehicle loads, or after it failed to, every grade counts, as every amount does there.
@@ -418,7 +451,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         options
       )
     }
-  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind, vehicleLoaded, vehicleFailed, vehicleFuelType, countryProfile])
+    // A hidden tank box isn't checked, on an edit too: a bad number left in it would block a
+    // charge's save with nothing on screen to fix. The save leaves its key out.
+    return (values, context, options) =>
+      checked(tankBoxShows(values) ? values : { ...values, tank_ethanol_pct: undefined }, context, options)
+  }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind, vehicleLoaded, vehicleFailed, vehicleFuelType, countryProfile, tankBoxShows])
 
   /**
    * The canonical origin of each unit-bearing field this form seeds.
@@ -1113,7 +1150,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useOnUserEdit(subscribe, ['liters', 'kwh', 'propane_liters', 'missed_fillup', 'price_basis'], () => clearErrors('price_basis'))
 
   const missed = watch('missed_fillup')
-  const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
   // Until a missed box is touched here, an edit saves the record as it was stored.
   const missedTouchedRef = useRef(false)
   const liquidFuel = fuels.find((fuel) => isFuelType(fuel) && !fuel.includes('electric')) as FuelRecordFormData['fuel_type_used']
@@ -1128,26 +1164,22 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const showFuelUsed = isMultiFuel && !missed
   const gradesShown = !(missed && takesBoth && missedKind === 'charge')
 
-  // The tank's ethanol box shows on a flex vehicle's fill-ups, or wherever a figure is already
-  // stored so it stays visible and clearable (0 counts). Not on a charge or a propane bottle,
-  // read as the save sends it: a missed entry goes out as its box says.
-  const nonLiquidEntry = readsAsNonLiquid({
-    liters: readNumber(watch('liters')),
-    propane_liters: readNumber(watch('propane_liters')),
-    kwh: readNumber(watch('kwh')),
-    soc_start_pct: readNumber(watch('soc_start_pct')),
-    soc_end_pct: readNumber(watch('soc_end_pct')),
-    battery_soh_pct: readNumber(watch('battery_soh_pct')),
-    // An unpicked select holds ''.
-    charge_level: watch('charge_level') || undefined,
-    charge_location: watch('charge_location') || undefined,
-    ...(missed
-      ? { fuel_type_used: shownKind === 'charge' ? 'electric' : undefined }
-      : { fuel_type_used: watch('fuel_type_used'), price_basis: watch('price_basis') }),
-    tank_size_kg: record?.tank_size_kg,
-    tank_quantity: record?.tank_quantity,
-  })
-  const showTankEthanol = (isFlexFuel && !nonLiquidEntry) || record?.tank_ethanol_pct != null
+  // The tank box, by the rule the resolver checks it by.
+  const entry: EntryFields = {
+    liters: watch('liters'),
+    propane_liters: watch('propane_liters'),
+    kwh: watch('kwh'),
+    soc_start_pct: watch('soc_start_pct'),
+    soc_end_pct: watch('soc_end_pct'),
+    battery_soh_pct: watch('battery_soh_pct'),
+    charge_level: watch('charge_level'),
+    charge_location: watch('charge_location'),
+    missed_fillup: missed,
+    fuel_type_used: watch('fuel_type_used'),
+    price_basis: watch('price_basis'),
+  }
+  const nonLiquidEntry = entryIsNonLiquid(entry, shownKind, record)
+  const showTankEthanol = tankBoxShows(entry)
   // What LiveLink read after this fill-up, asked with what the save would send so the server
   // places the same fill: the time to the minute on the form's date, the odometer in canonical
   // km through the same origin, and the full-tank flag.

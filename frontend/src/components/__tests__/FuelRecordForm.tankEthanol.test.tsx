@@ -351,6 +351,87 @@ describe('a charge or a propane bottle', () => {
   })
 })
 
+describe('a bad figure left in the box when it hides', () => {
+  const PLUGS_IN = { is_flex_fuel: true, fuel_type_secondary: 'electric' }
+  const TAKES_PROPANE = { is_flex_fuel: true, fuel_type: 'propane', fuel_type_secondary: 'e85' }
+  const OUT_OF_RANGE = 'Ethanol must be between 0 and 100%'
+
+  it.each([
+    ['a charge', PLUGS_IN, 'kwh'],
+    ['a propane bottle', TAKES_PROPANE, 'propane_liters'],
+  ] as const)('a new fill-up typed to 101 and then made %s saves, without the key', async (_kind, fuels, amount) => {
+    vehicle = mockVehicle(fuels)
+    render(<FuelRecordForm {...PROPS} />)
+    await waitFor(() => expect(box()).toBeInTheDocument())
+
+    fireEvent.change(box()!, { target: { value: '101' } })
+    fireEvent.change(field(amount), { target: { value: '20' } })
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalledTimes(1))
+    expect(Object.keys(postBody())).not.toContain('tank_ethanol_pct')
+  })
+
+  it('a new fill-up typed to 101 and then ticked as a missed charge saves, without the key', async () => {
+    vehicle = mockVehicle(PLUGS_IN)
+    render(<FuelRecordForm {...PROPS} />)
+    await waitFor(() => expect(box()).toBeInTheDocument())
+
+    fireEvent.change(box()!, { target: { value: '101' } })
+    fireEvent.click(screen.getByLabelText('Missed Charging Session'))
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalledTimes(1))
+    expect(Object.keys(postBody())).not.toContain('tank_ethanol_pct')
+  })
+
+  it.each([
+    ['a charge', PLUGS_IN, 'kwh'],
+    ['a propane bottle', TAKES_PROPANE, 'propane_liters'],
+  ] as const)('an edit typed to 101 and then made %s saves, without the key', async (_kind, fuels, amount) => {
+    vehicle = mockVehicle(fuels)
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    await answerLanded()
+
+    fireEvent.change(box()!, { target: { value: '101' } })
+    fireEvent.change(field('liters'), { target: { value: '' } })
+    fireEvent.change(field(amount), { target: { value: '20' } })
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(mockedApiPut).toHaveBeenCalledTimes(1))
+    expect(Object.keys(putBody())).not.toContain('tank_ethanol_pct')
+  })
+
+  it('brought back by litres, the box still holds the 101 and says why', async () => {
+    vehicle = mockVehicle(PLUGS_IN)
+    render(<FuelRecordForm {...PROPS} />)
+    await waitFor(() => expect(box()).toBeInTheDocument())
+
+    fireEvent.change(box()!, { target: { value: '101' } })
+    fireEvent.change(field('kwh'), { target: { value: '20' } })
+    await waitFor(() => expect(box()).not.toBeInTheDocument())
+    fireEvent.change(field('liters'), { target: { value: '30' } })
+    await waitFor(() => expect(box()?.value).toBe('101'))
+    fireEvent.change(field('odometer_km'), { target: { value: '1000' } })
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText(OUT_OF_RANGE)).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it('a stored figure on a charge still shows, so a bad one typed there still says why', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: null, kwh: '30', tank_ethanol_pct: 40 })} />)
+    await editLoaded()
+
+    fireEvent.change(box()!, { target: { value: '101' } })
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText(OUT_OF_RANGE)).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
+
 describe('what the save sends', () => {
   it('a typed 42 goes out on a new fill-up', async () => {
     render(<FuelRecordForm {...PROPS} />)
