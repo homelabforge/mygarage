@@ -10,6 +10,9 @@ export type FuelRecord = components['schemas']['FuelRecordResponse']
 export type FuelRecordCreate = components['schemas']['FuelRecordCreate']
 export type FuelRecordUpdate = components['schemas']['FuelRecordUpdate']
 export type FuelRecordListResponse = components['schemas']['FuelRecordListResponse']
+export type TankEthanolReading = components['schemas']['TankEthanolReading']
+export type TankEthanolSuggestionResponse = components['schemas']['TankEthanolSuggestionResponse']
+export type TankEthanolSuggestionBatchResponse = components['schemas']['TankEthanolSuggestionBatchResponse']
 
 // ============================================================================
 // Section B: Hand-maintained frontend-only types

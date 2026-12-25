@@ -135,6 +135,15 @@ export const makeFuelRecordSchema = (
       integerKey: 'common:validation.fuel.octaneInvalid',
     }),
     octane_scale: optionalEnum(OCTANE_SCALE_VALUES),
+    // The tank's blend after this fill-up, a whole percent: the API's 0 to 100 band.
+    tank_ethanol_pct: makeNumericField(t, {
+      min: 0,
+      max: 100,
+      negativeKey: 'common:validation.fuel.tankEthanolRange',
+      tooLargeKey: 'common:validation.fuel.tankEthanolRange',
+      invalidKey: 'common:validation.fuel.tankEthanolInvalid',
+      integerKey: 'common:validation.fuel.tankEthanolInvalid',
+    }),
     diesel_grade: optionalEnum(DIESEL_GRADE_VALUES),
     // #211 — the EN 16942 pump label; the backend upper-cases and validates
     // the same vocabulary.
