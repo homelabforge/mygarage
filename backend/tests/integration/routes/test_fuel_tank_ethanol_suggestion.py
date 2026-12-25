@@ -31,7 +31,7 @@ from app.models.settings import Setting
 from app.models.vehicle import Vehicle
 from app.models.vehicle_telemetry import VehicleTelemetry, VehicleTelemetryLatest
 from app.services.sd_log_parser import SdRow
-from app.services.tank_ethanol_suggestion import load_suggestion_context
+from app.services.tank_ethanol_suggestion import KEY_GROUP_MAX, load_suggestion_context
 from app.services.telemetry_service import TelemetryService
 from app.services.torque_service import TorqueService
 
@@ -1431,6 +1431,67 @@ async def test_a_full_batch_reads_telemetry_twice_a_fill_whatever_the_keys(
     assert sorted(found) == sorted(fill.id for fill in fills if fill.id is not None)
     assert {item["ethanol_pct"] for item in found.values()} == {42}
     assert len(telemetry_reads) <= 2 * len(fills), len(telemetry_reads)
+
+
+async def test_more_keys_than_one_statement_holds_are_all_read(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    test_engine: AsyncEngine,
+) -> None:
+    # SQLite refuses a UNION ALL past 500 members, and each key is one.
+    vin = own_vehicle.vin
+    keys = [f"ETHANOL_{n:03d}" for n in range(501)]
+    (fill,) = await _seed(db_session, _fill(vin, D, "10:00"))
+    params = as_edit(fill)
+    # The last key's group anchors at 10:01 and its 10:11 reading goes in first.
+    await _readings(
+        db_session,
+        vin,
+        [(at(D, "10:01"), 10.0), (at(D, "10:11"), 30.0), (at(D, "10:20"), 60.0)],
+        key=keys[500],
+    )
+    await _readings(
+        db_session,
+        vin,
+        [(at(D, "10:05"), 10.0), (at(D, "10:11"), 31.0), (at(D, "10:14"), 33.0)]
+        + every_minute(at(D, "10:16"), 3, 80.0),
+        key=keys[0],
+    )
+    # The last key of the second group, so a group can't drop its end.
+    await _readings(db_session, vin, [(at(D, "10:12"), 32.0)], key=keys[199])
+    await _readings(db_session, vin, [(at(D, "10:15"), 34.0)], key=keys[250])
+    read = {keys[0], keys[199], keys[250], keys[500]}
+    db_session.add_all(
+        VehicleTelemetryLatest(vin=vin, param_key=key, value=0.0, timestamp=at(D, "09:00"))
+        for key in keys
+        if key not in read
+    )
+    await db_session.commit()
+
+    telemetry_reads: list[str] = []
+
+    def count(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if re.search(r"\bvehicle_telemetry\b", statement):
+            telemetry_reads.append(statement)
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", count)
+    try:
+        single = await _single(client, auth_headers, vin, params)
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", count)
+
+    # Anchored at 10:01 on the last group, then 30 (lower id) and 31 at 10:11, 32, 33
+    # and 34 from four groups: 32 over five. The first group alone would anchor at
+    # 10:05, and a merge that skipped the id would start on ETHANOL_000.
+    expected = reading(32, at(D, "10:11"), 5, after=11, key=keys[500])
+    assert single == expected
+    assert await _batch(client, auth_headers, vin, str(fill.id)) == {fill.id: expected}
+    # One statement per group for the anchor and one for the samples.
+    groups = -(-len(keys) // KEY_GROUP_MAX)
+    assert len(telemetry_reads) == 2 * groups, len(telemetry_reads)
 
 
 @pytest.mark.parametrize("bad", ["abc", "0", "-3", "1.5", "2147483648", ""])

@@ -45,6 +45,9 @@ BOUNDING_DAYS_AFTER = 8
 SUGGESTION_BATCH_MAX = 50
 #: The fuel_records.id INTEGER range. A bigger id reaches PG's driver as a 500.
 RECORD_ID_MAX = 2**31 - 1
+#: Most keys one telemetry statement reads. Each key is a UNION ALL member, and
+#: SQLite refuses a compound past 500 of them.
+KEY_GROUP_MAX = 100
 
 #: The odometer column's scale; a stop is compared at it.
 _ODOMETER_GRAIN = Decimal("0.01")
@@ -261,6 +264,11 @@ def _stacked[*Columns](queries: Iterable[Select[*Columns]]) -> Subquery:
     return union_all(*members).subquery()
 
 
+def _key_groups(keys: Sequence[str]) -> list[Sequence[str]]:
+    """The keys in runs of at most ``KEY_GROUP_MAX``, one statement each."""
+    return [keys[at : at + KEY_GROUP_MAX] for at in range(0, len(keys), KEY_GROUP_MAX)]
+
+
 async def _anchor(
     db: AsyncSession, vin: str, keys: Sequence[str], start: datetime, end: datetime
 ) -> datetime | None:
@@ -269,16 +277,21 @@ async def _anchor(
     Each key's first reading on its own, then the earliest of those. An IN over two
     keys would sort the whole window first.
     """
-    firsts = _stacked(
-        select(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-        .where(*_key_before(vin, key, end), VehicleTelemetry.timestamp >= start)
-        .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-        .limit(1)
-        for key in keys
-    )
-    return await db.scalar(
-        select(firsts.c.timestamp).order_by(firsts.c.timestamp, firsts.c.id).limit(1)
-    )
+    earliest: list[datetime] = []
+    for group in _key_groups(keys):
+        firsts = _stacked(
+            select(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+            .where(*_key_before(vin, key, end), VehicleTelemetry.timestamp >= start)
+            .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+            .limit(1)
+            for key in group
+        )
+        first = await db.scalar(
+            select(firsts.c.timestamp).order_by(firsts.c.timestamp, firsts.c.id).limit(1)
+        )
+        if first is not None:
+            earliest.append(first)
+    return min(earliest, default=None)
 
 
 async def _samples(
@@ -288,29 +301,34 @@ async def _samples(
 
     Each key's first few, merged by (timestamp, id) as one query would order them.
     """
-    firsts = _stacked(
-        select(
-            VehicleTelemetry.timestamp,
-            VehicleTelemetry.id,
-            VehicleTelemetry.value,
-            VehicleTelemetry.param_key,
+    found: list[Row[datetime, int, float, str]] = []
+    for group in _key_groups(keys):
+        firsts = _stacked(
+            select(
+                VehicleTelemetry.timestamp,
+                VehicleTelemetry.id,
+                VehicleTelemetry.value,
+                VehicleTelemetry.param_key,
+            )
+            .where(
+                *_key_before(vin, key, end),
+                VehicleTelemetry.timestamp >= since,
+                VehicleTelemetry.value >= _LOWEST_PCT,
+                VehicleTelemetry.value <= _HIGHEST_PCT,
+            )
+            .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+            .limit(SAMPLE_COUNT)
+            for key in group
         )
-        .where(
-            *_key_before(vin, key, end),
-            VehicleTelemetry.timestamp >= since,
-            VehicleTelemetry.value >= _LOWEST_PCT,
-            VehicleTelemetry.value <= _HIGHEST_PCT,
+        rows = await db.execute(
+            select(firsts.c.timestamp, firsts.c.id, firsts.c.value, firsts.c.param_key)
+            .order_by(firsts.c.timestamp, firsts.c.id)
+            .limit(SAMPLE_COUNT)
         )
-        .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-        .limit(SAMPLE_COUNT)
-        for key in keys
-    )
-    rows = await db.execute(
-        select(firsts.c.timestamp, firsts.c.id, firsts.c.value, firsts.c.param_key)
-        .order_by(firsts.c.timestamp, firsts.c.id)
-        .limit(SAMPLE_COUNT)
-    )
-    return list(rows.all())
+        found += rows.all()
+    # Each group is in order already; this puts the groups together the same way.
+    found.sort(key=lambda row: (row.timestamp, row.id))
+    return found[:SAMPLE_COUNT]
 
 
 async def suggest_for_fill(
