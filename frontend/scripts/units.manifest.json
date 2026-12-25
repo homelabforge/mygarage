@@ -1510,7 +1510,7 @@
     {
       "path": "src/components/FuelBlendSection.tsx",
       "disposition": "audited",
-      "digest": "9d430d7132f73d0cdd8462d230ff4b88c81393c303a0b35a0e0c69f531cf48d2",
+      "digest": "284972d29ce9cd341854bc6a795d0ba2f097e2b2b34c1e94fab458cbf62673d6",
       "reason": "audited: a READ-ONLY unit-bearing surface (economy by ethanol blend, 2026-12-25 ethanol blend Task 8), and every figure it renders goes through the reader's adapters. Distance through u.distance.formatPrimary, which is the vehicle-scoped unit, so a km vehicle on a US account reads km. Litres through u.volume.formatPrimary. L/100km and the energy-adjusted L/100km through u.consumption.format, the account's consumption unit, since the vehicle scope only moves distance and speed. Cost per distance goes through formatCostPerSingleDistanceUnit fed useAccountUnitPreference().units, and its column label through singleDistanceUnitLabel on the same set, so the label and the value read one unit and follow the account, like the page's cost card (#172 D3). The tank count, the mean blend (formatAtPrecision, the active locale) and the untagged counts are dimensionless; only the non-zero counts show, each with its own plural, joined by Intl.ListFormat on getActiveLocale(), and the line is gone when all three are zero. Nothing is converted by hand and nothing is submitted. Pinned in components/__tests__/FuelBlendSection.test.tsx with the real unit hooks: a US account reads 7.7778 L/100km as 30.2 MPG and 1609.344 km as 1,000 mi; on a km vehicle the distance reads 1,609 km while cost stays $0.188 per mi; the mirror (metric account, mi vehicle) reads 1,000 mi, 7.78 L/100km, 125.17 L and $0.117 per km.",
       "tests": [
         "components/__tests__/FuelBlendSection.test.tsx"

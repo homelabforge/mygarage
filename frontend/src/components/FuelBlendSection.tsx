@@ -38,7 +38,6 @@ function useFuelBlendAnalytics(vin: string): { data: FuelBlendSummary | null } {
   const [data, setData] = useState<FuelBlendSummary | null>(null)
 
   useEffect(() => {
-    if (!vin) return
     let cancelled = false
     api
       .get<FuelBlendSummary>(`/analytics/vehicles/${vin}/fuel-blends`)

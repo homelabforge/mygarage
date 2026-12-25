@@ -232,12 +232,17 @@ describe('FuelBlendSection: the band rows', () => {
     expect(screen.getByRole('columnheader', { name: 'Cost per km' })).toBeInTheDocument()
   })
 
-  it('shows a zero cost as a figure and a missing one as N/A', async () => {
+  it('shows a zero cost or mean as a figure and a missing one as N/A', async () => {
     await renderAnswered(
-      summary({}, { 0: { ...LOW, cost_per_km: '0' }, 51: { ...E85, cost_per_km: null, energy_adjusted_l_per_100km: null } }),
+      summary({}, {
+        0: { ...LOW, cost_per_km: '0', mean_ethanol_pct: '0.0' },
+        51: { ...E85, cost_per_km: null, energy_adjusted_l_per_100km: null },
+      }),
     )
 
     expect(within(blendRow('E0 to E15')).getByText('$0.000')).toBeInTheDocument()
+    // Straight gasoline is a real mean, not a missing one.
+    expect(within(blendRow('E0 to E15')).getByText('mean E0.0')).toBeInTheDocument()
     expect(within(blendRow('E51 to E100')).getAllByText('N/A')).toHaveLength(2)
   })
 
