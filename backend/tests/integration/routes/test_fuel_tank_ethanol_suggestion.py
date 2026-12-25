@@ -954,6 +954,37 @@ async def test_two_devices_with_different_ethanol_keys_are_both_read(
     )
 
 
+async def test_two_keys_merge_by_time_then_id(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+) -> None:
+    vin = own_vehicle.vin
+    # K52 goes in first, so at 10:11 its id is the lower one, though its key sorts last.
+    await _readings(
+        db_session,
+        vin,
+        [(at(D, "10:01"), 10.0), (at(D, "10:11"), 30.0), (at(D, "10:13"), 31.0)]
+        + [(at(D, "10:16"), 32.0)],
+        key="K52",
+        device=OTHER_DEVICE,
+    )
+    await _readings(
+        db_session,
+        vin,
+        [(at(D, "10:05"), 10.0), (at(D, "10:11"), 50.0), (at(D, "10:14"), 51.0)]
+        + [(at(D, "10:15"), 52.0), (at(D, "10:17"), 53.0)],
+    )
+
+    # K52 anchors at 10:01. Then 30 and 50 at 10:11 (id order), 31, 51, 52: 50 over five.
+    # Anchored on the first key alone it would start at 10:15; by time alone, at 50.
+    assert await _single(client, auth_headers, vin, ask(D, "10:00")) == reading(
+        50, at(D, "10:11"), 5, after=11, key="K52"
+    )
+
+
 # --- 9. Time zones ---
 
 
@@ -1398,6 +1429,96 @@ async def test_a_date_at_the_end_of_the_calendar_offers_nothing(
     await _household(db_session, keep_rows, zone)
 
     assert await _single(client, auth_headers, armed, params) is None
+
+
+@pytest.mark.parametrize(
+    ("zone", "day", "clock"),
+    [
+        pytest.param("UTC", date(9999, 12, 31), None, id="last-day"),
+        pytest.param("America/Chicago", date(9999, 12, 31), "23:00", id="past-the-end-in-utc"),
+        pytest.param("Asia/Tokyo", date(1, 1, 1), "00:30", id="before-year-one-in-utc"),
+    ],
+)
+async def test_a_record_at_the_calendars_edge_leaves_the_rest_of_the_page_alone(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    keep_rows: Keep,
+    zone: str,
+    day: date,
+    clock: str | None,
+) -> None:
+    vin = own_vehicle.vin
+    await _household(db_session, keep_rows, zone)
+    normal, edge = await _seed(
+        db_session, _fill(vin, D, "10:00", odo="10500"), _fill(vin, day, clock, odo="10900")
+    )
+    normal_id, edge_id = normal.id, edge.id
+    normal_params, edge_params = as_edit(normal), as_edit(edge)
+    await _readings(db_session, vin, NEXT_MORNING)
+
+    expected = await _single(client, auth_headers, vin, normal_params)
+    assert expected is not None
+    assert await _single(client, auth_headers, vin, edge_params) is None
+    # The edge record can't be placed in time, and that's its own business.
+    assert await _batch(client, auth_headers, vin, f"{normal_id},{edge_id}") == {
+        normal_id: expected
+    }
+
+
+@pytest.mark.parametrize(
+    ("zone", "day", "clock", "readings", "expected"),
+    [
+        # Anchored at 23:55, the re-learn would run into year 10000.
+        pytest.param(
+            "UTC",
+            date(9999, 12, 24),
+            "23:59",
+            [(datetime(9999, 12, 31, 23, 55), 10.0)],
+            None,
+            id="relearn-past-the-end",
+        ),
+        # 22:00 UTC is already 10000-01-01 in Tokyo, and still not the fill's day.
+        pytest.param(
+            "Asia/Tokyo",
+            date(9999, 12, 25),
+            "08:00",
+            [
+                (datetime(9999, 12, 31, 12, 0), 10.0),
+                (datetime(9999, 12, 31, 22, 0), 42.0),
+                (datetime(9999, 12, 31, 22, 1), 42.0),
+            ],
+            reading(42, datetime(9999, 12, 31, 22, 0), 2, after=10020, same_day=False),
+            id="household-day-past-the-end",
+        ),
+    ],
+)
+async def test_a_fill_in_the_calendars_last_week_answers_on_both_routes(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    keep_rows: Keep,
+    zone: str,
+    day: date,
+    clock: str,
+    readings: list[Reading],
+    expected: dict[str, Any] | None,
+) -> None:
+    vin = own_vehicle.vin
+    await _household(db_session, keep_rows, zone)
+    (fill,) = await _seed(db_session, _fill(vin, day, clock, odo="10500"))
+    record_id, params = fill.id, as_edit(fill)
+    # A device with a wrong clock can stamp readings this late.
+    await _readings(db_session, vin, readings)
+
+    assert await _single(client, auth_headers, vin, params) == expected
+    assert await _batch(client, auth_headers, vin, str(record_id)) == (
+        {} if expected is None else {record_id: expected}
+    )
 
 
 # --- 15. The date range the bounding fills are read over ---

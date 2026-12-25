@@ -18,8 +18,9 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.fuel import FuelRecord
@@ -29,7 +30,6 @@ from app.services.fuel_service import non_liquid_fill_clause
 from app.services.livelink_service import LiveLinkService
 from app.utils.ethanol_keys import is_ethanol_param_key
 from app.utils.household_time import (
-    household_date,
     household_day_utc_bounds,
     household_wall_clock_to_utc,
 )
@@ -79,6 +79,21 @@ class SuggestionContext:
     fills: tuple[FillPoint, ...]
 
 
+#: What the window rules read of a stored fill-up, in FillPoint's order.
+_FILL_COLUMNS = (
+    FuelRecord.id,
+    FuelRecord.date,
+    FuelRecord.filled_at,
+    FuelRecord.odometer_km,
+    FuelRecord.is_full_tank,
+)
+
+
+def _fill_point(row: Row[*tuple[Any, ...]]) -> FillPoint:
+    """A stored fill-up, read through ``_FILL_COLUMNS``."""
+    return FillPoint(row.id, row.date, row.filled_at, row.odometer_km, row.is_full_tank)
+
+
 async def _ethanol_keys(db: AsyncSession, vin: str) -> tuple[str, ...]:
     """The VIN's ethanol keys, none while the master switch is off.
 
@@ -107,23 +122,14 @@ async def _bounding_fills(
     room = date.max - last
     until = last + timedelta(days=min(BOUNDING_DAYS_AFTER, room.days))
     rows = await db.execute(
-        select(
-            FuelRecord.id,
-            FuelRecord.date,
-            FuelRecord.filled_at,
-            FuelRecord.odometer_km,
-            FuelRecord.is_full_tank,
-        ).where(
+        select(*_FILL_COLUMNS).where(
             FuelRecord.vin == vin,
             ~non_liquid_fill_clause(),
             FuelRecord.date >= min(fill_dates),
             FuelRecord.date <= until,
         )
     )
-    return tuple(
-        FillPoint(row.id, row.date, row.filled_at, row.odometer_km, row.is_full_tank)
-        for row in rows
-    )
+    return tuple(_fill_point(row) for row in rows)
 
 
 async def load_suggestion_context(
@@ -189,6 +195,10 @@ def _window(ctx: SuggestionContext, fill: FillPoint) -> tuple[datetime, datetime
         for other in ctx.fills:
             if other.id == fill.id:
                 continue
+            # The single route only loads this day to 8 days on, so skip the rest. The
+            # batch's longer list then can't trip over some far-off date.
+            if not 0 <= (other.date - fill.date).days <= BOUNDING_DAYS_AFTER:
+                continue
             if _same_stop(fill, other):
                 if _stop_order(other) > _stop_order(fill):
                     # The stop's last fill owns the readings after it.
@@ -219,6 +229,67 @@ def _median_pct(values: Sequence[float]) -> int:
     return int(median.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+def _key_before(vin: str, key: str, end: datetime) -> tuple[ColumnElement[bool], ...]:
+    """One key's readings before ``end``: what idx_telemetry_param_time walks in order."""
+    return (
+        VehicleTelemetry.vin == vin,
+        VehicleTelemetry.param_key == key,
+        VehicleTelemetry.timestamp < end,
+    )
+
+
+async def _anchor(
+    db: AsyncSession, vin: str, keys: Sequence[str], start: datetime, end: datetime
+) -> datetime | None:
+    """The first reading in [start, end) on any key, whatever its value: the engine ran.
+
+    One query per key, so each reads the index in order. An IN over two keys
+    would sort the whole window first.
+    """
+    found: list[datetime] = []
+    for key in keys:
+        stamp = await db.scalar(
+            select(VehicleTelemetry.timestamp)
+            .where(*_key_before(vin, key, end), VehicleTelemetry.timestamp >= start)
+            .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+            .limit(1)
+        )
+        if stamp is not None:
+            found.append(stamp)
+    return min(found, default=None)
+
+
+async def _samples(
+    db: AsyncSession, vin: str, keys: Sequence[str], since: datetime, end: datetime
+) -> list[Row[datetime, int, float, str]]:
+    """The first ``SAMPLE_COUNT`` readings from 0 to 100 in [since, end), over every key.
+
+    Each key's first few, merged by (timestamp, id) as one query would order them.
+    """
+    rows: list[Row[datetime, int, float, str]] = []
+    for key in keys:
+        rows += (
+            await db.execute(
+                select(
+                    VehicleTelemetry.timestamp,
+                    VehicleTelemetry.id,
+                    VehicleTelemetry.value,
+                    VehicleTelemetry.param_key,
+                )
+                .where(
+                    *_key_before(vin, key, end),
+                    VehicleTelemetry.timestamp >= since,
+                    VehicleTelemetry.value >= _LOWEST_PCT,
+                    VehicleTelemetry.value <= _HIGHEST_PCT,
+                )
+                .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
+                .limit(SAMPLE_COUNT)
+            )
+        ).all()
+    rows.sort(key=lambda row: (row.timestamp, row.id))
+    return rows[:SAMPLE_COUNT]
+
+
 async def suggest_for_fill(
     db: AsyncSession, vin: str, ctx: SuggestionContext, fill: FillPoint
 ) -> TankEthanolReading | None:
@@ -227,33 +298,13 @@ async def suggest_for_fill(
     if window is None:
         return None
     start, end = window
-    in_window = (
-        VehicleTelemetry.vin == vin,
-        VehicleTelemetry.param_key.in_(ctx.keys),
-        VehicleTelemetry.timestamp < end,
-    )
-    # Whatever its value: any reading proves the engine ran.
-    anchor = await db.scalar(
-        select(VehicleTelemetry.timestamp)
-        .where(*in_window, VehicleTelemetry.timestamp >= start)
-        .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-        .limit(1)
-    )
+    anchor = await _anchor(db, vin, ctx.keys, start, end)
     if anchor is None:
         return None
-    samples = (
-        await db.execute(
-            select(VehicleTelemetry.timestamp, VehicleTelemetry.value, VehicleTelemetry.param_key)
-            .where(
-                *in_window,
-                VehicleTelemetry.timestamp >= anchor + RELEARN,
-                VehicleTelemetry.value >= _LOWEST_PCT,
-                VehicleTelemetry.value <= _HIGHEST_PCT,
-            )
-            .order_by(VehicleTelemetry.timestamp, VehicleTelemetry.id)
-            .limit(SAMPLE_COUNT)
-        )
-    ).all()
+    if end - anchor <= RELEARN:
+        # The re-learn runs to the window's end, so there's nothing left to read.
+        return None
+    samples = await _samples(db, vin, ctx.keys, anchor + RELEARN, end)
     if not samples:
         return None
     first = samples[0]
@@ -265,7 +316,9 @@ async def suggest_for_fill(
         ),
         reading_count=len(samples),
         param_key=first.param_key,
-        same_day_as_fill=household_date(first.timestamp) == fill.date,
+        # Nothing read is before the fill's own day, so it's that day until the day ends.
+        # Kept in UTC: on the household clock a late reading can pass year 9999.
+        same_day_as_fill=first.timestamp < household_day_utc_bounds(fill.date)[1],
     )
 
 
@@ -307,13 +360,7 @@ async def tank_ethanol_suggestions(
         return {}
     rows = (
         await db.execute(
-            select(
-                FuelRecord.id,
-                FuelRecord.date,
-                FuelRecord.filled_at,
-                FuelRecord.odometer_km,
-                FuelRecord.is_full_tank,
-            )
+            select(*_FILL_COLUMNS)
             .where(
                 FuelRecord.vin == vin,
                 FuelRecord.id.in_(sorted(record_ids)),
@@ -325,10 +372,7 @@ async def tank_ethanol_suggestions(
     ).all()
     if not rows:
         return {}
-    fills = [
-        FillPoint(row.id, row.date, row.filled_at, row.odometer_km, row.is_full_tank)
-        for row in rows
-    ]
+    fills = [_fill_point(row) for row in rows]
     ctx = SuggestionContext(keys, await _bounding_fills(db, vin, [fill.date for fill in fills]))
     found: dict[int, TankEthanolReading] = {}
     for fill in fills:
