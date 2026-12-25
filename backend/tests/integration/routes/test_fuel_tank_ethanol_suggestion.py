@@ -1547,6 +1547,64 @@ async def test_a_fill_in_the_calendars_first_or_last_week_answers_on_both_routes
     )
 
 
+@pytest.mark.parametrize(("zone", "offset"), [("UTC", 0), ("America/Chicago", 6)])
+async def test_a_date_only_fill_on_the_last_day_still_ends_a_window_a_week_before(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    keep_rows: Keep,
+    zone: str,
+    offset: int,
+) -> None:
+    # Only its start counts as a neighbour; the end of 9999-12-31 is past the calendar.
+    vin = own_vehicle.vin
+    await _household(db_session, keep_rows, zone)
+    day = date(9999, 12, 24)
+    fill, last = await _seed(
+        db_session,
+        _fill(vin, day, "10:00", odo="10500"),
+        _fill(vin, date(9999, 12, 31), odo="11000"),
+    )
+    params, fill_id, record_ids = as_edit(fill), fill.id, f"{fill.id},{last.id}"
+    # The household clock as UTC: Chicago is six hours behind in December.
+    shift = timedelta(hours=offset)
+    drive = [(at(day, "10:02"), 10.0), *every_minute(at(day, "10:13"), 5, 42.0)]
+    await _readings(db_session, vin, [(stamp + shift, value) for stamp, value in drive])
+
+    expected = reading(42, at(day, "10:13") + shift, 5, after=13)
+    assert await _single(client, auth_headers, vin, params) == expected
+    assert await _batch(client, auth_headers, vin, record_ids) == {fill_id: expected}
+
+
+async def test_a_date_only_neighbour_starts_at_the_households_midnight_not_utcs(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+    keep_rows: Keep,
+) -> None:
+    # 19:30 in Chicago is past midnight UTC, so a UTC midnight would end the window first.
+    vin = own_vehicle.vin
+    await _household(db_session, keep_rows, "America/Chicago")
+    fill, after = await _seed(
+        db_session,
+        _fill(vin, D, "19:30", odo="10500"),
+        _fill(vin, NEXT, odo="11000"),
+    )
+    params, fill_id, record_ids = as_edit(fill), fill.id, f"{fill.id},{after.id}"
+    # Chicago is five hours behind UTC in September.
+    shift = timedelta(hours=5)
+    drive = [(at(D, "19:32"), 10.0), *every_minute(at(D, "19:43"), 5, 42.0)]
+    await _readings(db_session, vin, [(stamp + shift, value) for stamp, value in drive])
+
+    expected = reading(42, at(D, "19:43") + shift, 5, after=13)
+    assert await _single(client, auth_headers, vin, params) == expected
+    assert await _batch(client, auth_headers, vin, record_ids) == {fill_id: expected}
+
+
 # --- 15. The date range the bounding fills are read over ---
 
 

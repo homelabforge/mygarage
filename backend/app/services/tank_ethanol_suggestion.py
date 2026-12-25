@@ -29,10 +29,7 @@ from app.schemas.fuel import TankEthanolReading
 from app.services.fuel_service import non_liquid_fill_clause
 from app.services.livelink_service import LiveLinkService
 from app.utils.ethanol_keys import is_ethanol_param_key
-from app.utils.household_time import (
-    household_day_utc_bounds,
-    household_wall_clock_to_utc,
-)
+from app.utils.household_time import household_wall_clock_to_utc
 
 #: The drive away from the pump: readings this soon after the first one are skipped.
 RELEARN = timedelta(minutes=10)
@@ -165,11 +162,19 @@ def _day_end(day: date) -> datetime:
     return household_wall_clock_to_utc(datetime.combine(day + timedelta(days=1), time.min))
 
 
+def _day_start(day: date) -> datetime:
+    """When a household day starts, in naive UTC.
+
+    Only the start: the end of 9999-12-31 is past the calendar.
+    """
+    return household_wall_clock_to_utc(datetime.combine(day, time.min))
+
+
 def _start(fill: FillPoint) -> datetime:
     """When a fill starts as a neighbour: its time, or the start of its day."""
     if fill.filled_at is not None:
         return _instant(fill.date, fill.filled_at)
-    return household_day_utc_bounds(fill.date)[0]
+    return _day_start(fill.date)
 
 
 def _same_stop(a: FillPoint, b: FillPoint) -> bool:
