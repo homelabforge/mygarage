@@ -84,6 +84,9 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   })
   const deleteMutation = useDeleteFuelRecord(vin)
   const updateMutation = useUpdateFuelRecord(vin)
+  // The rows whose chip save is still out. The mutation itself only tracks its latest call,
+  // so a second tap would hand the first row its chip back mid-save.
+  const [savingIds, setSavingIds] = useState<ReadonlySet<number>>(() => new Set())
   const importMutation = useImportFuelCSV(vin)
   const { fileInputRef, openPicker, clearPicker, post } = useCsvImportHandler({
     send: (formData, callbacks) => importMutation.mutate({ formData, format: importFormat }, callbacks),
@@ -212,12 +215,21 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
   }
 
   // A tap is the consent: it saves this one figure and nothing else. Refused, the chip stays.
+  // Each tap gets its own promise, since mutate's onError only fires for the latest call.
   const saveSuggestion = (recordId: number, pct: number): void => {
-    updateMutation.mutate({ id: recordId, tank_ethanol_pct: pct }, {
-      onError: (err) => {
+    setSavingIds((ids) => new Set(ids).add(recordId))
+    updateMutation
+      .mutateAsync({ id: recordId, tank_ethanol_pct: pct })
+      .catch((err: unknown) => {
         toast.error(getActionErrorMessage(err, t('fuelList.tankEthanolChipAction')))
-      },
-    })
+      })
+      .finally(() => {
+        setSavingIds((ids) => {
+          const next = new Set(ids)
+          next.delete(recordId)
+          return next
+        })
+      })
   }
 
   const formatDate = (dateString: string) => {
@@ -273,7 +285,7 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
             size="sm"
             aria-label={label}
             title={label}
-            disabled={updateMutation.isPending && updateMutation.variables?.id === r.id}
+            disabled={savingIds.has(r.id)}
             onClick={() => saveSuggestion(r.id, chip.ethanol_pct)}
           >
             {t('fuelList.tankEthanolChip', { pct: chip.ethanol_pct })}

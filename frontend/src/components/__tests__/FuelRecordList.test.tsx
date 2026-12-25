@@ -12,15 +12,17 @@ const useUpdateFuelRecordMock = vi.fn()
 const useTankEthanolSuggestionsMock = vi.fn()
 const apiGetMock = vi.fn()
 const apiPostMock = vi.fn()
+const apiPutMock = vi.fn()
 const deleteMutate = vi.fn()
-const updateMutate = vi.fn()
+const updateMutateAsync = vi.fn()
 
 vi.mock('../../hooks/queries/useFuelRecords', () => ({
   useFuelRecords: () => useFuelRecordsMock(),
   useDeleteFuelRecord: () => useDeleteFuelRecordMock(),
   // The vin is forwarded so the import cases can hand this to the real hook.
   useImportFuelCSV: (vin: string) => useImportFuelCSVMock(vin),
-  useUpdateFuelRecord: () => useUpdateFuelRecordMock(),
+  // The vin is forwarded so the chip race case can hand this to the real hook.
+  useUpdateFuelRecord: (vin: string) => useUpdateFuelRecordMock(vin),
   // All three arguments, so a chip case can see which ids it asked about and whether it asked.
   useTankEthanolSuggestions: (vin: string, ids: number[], enabled: boolean) =>
     useTankEthanolSuggestionsMock(vin, ids, enabled),
@@ -29,6 +31,7 @@ vi.mock('../../services/api', () => ({
   default: {
     get: (...a: unknown[]) => apiGetMock(...a),
     post: (...a: unknown[]) => apiPostMock(...a),
+    put: (...a: unknown[]) => apiPutMock(...a),
   },
 }))
 // Mutable so the unit-aware volume-header test (B7) can toggle metric/imperial;
@@ -165,7 +168,8 @@ beforeEach(() => {
   })
   useDeleteFuelRecordMock.mockReturnValue({ mutate: deleteMutate, isPending: false, variables: undefined })
   useImportFuelCSVMock.mockReturnValue({ mutate: vi.fn(), isPending: false })
-  useUpdateFuelRecordMock.mockReturnValue({ mutate: updateMutate, isPending: false, variables: undefined })
+  useUpdateFuelRecordMock.mockReturnValue({ mutateAsync: updateMutateAsync, isPending: false, variables: undefined })
+  updateMutateAsync.mockResolvedValue({})
   useTankEthanolSuggestionsMock.mockReturnValue(new Map())
   apiGetMock.mockResolvedValue({ data: { fuel_type: 'gasoline' } })
 })
@@ -1111,51 +1115,82 @@ describe('FuelRecordList: tank ethanol column and the LiveLink chip (ethanol ble
   })
 
   describe('a tap', () => {
+    const chipIn = (row: number): HTMLElement => within(tankCell(row)).getByRole('button', { name: /from LiveLink/ })
+
     it('saves that figure alone, through the update', async () => {
       vehicleAnswers({ is_flex_fuel: true })
       showRows([A, B, C])
       useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
       await renderList()
 
-      fireEvent.click(within(tankCell(0)).getByRole('button', { name: /from LiveLink/ }))
+      fireEvent.click(chipIn(0))
+      await act(async () => {})
 
-      expect(updateMutate).toHaveBeenCalledTimes(1)
-      const [sent, callbacks] = updateMutate.mock.calls[0] as [Record<string, unknown>, { onError?: unknown }]
+      expect(updateMutateAsync).toHaveBeenCalledTimes(1)
+      // One argument: no per-call callbacks, which TanStack only runs for the latest call.
+      expect(updateMutateAsync.mock.calls[0]).toHaveLength(1)
+      const [sent] = updateMutateAsync.mock.calls[0] as [Record<string, unknown>]
       // Exactly these two keys: anything else in the body would be a second edit.
       expect(Object.keys(sent).sort()).toEqual(['id', 'tank_ethanol_pct'])
       expect(sent.id).toBe(A.id)
       expect(sent.tank_ethanol_pct).toBe(40)
-      expect(typeof callbacks.onError).toBe('function')
-    })
-
-    it("holds a row's chip while its own save is out, and only that row's", async () => {
-      vehicleAnswers({ is_flex_fuel: true })
-      showRows([A, B, C])
-      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
-      useUpdateFuelRecordMock.mockReturnValue({
-        mutate: updateMutate,
-        isPending: true,
-        variables: { id: A.id, tank_ethanol_pct: 40 },
-      })
-      await renderList()
-
-      expect(within(tankCell(0)).getByRole('button', { name: /from LiveLink/ })).toBeDisabled()
-      expect(within(tankCell(2)).getByRole('button', { name: /from LiveLink/ })).toBeEnabled()
     })
 
     it('a refused save says so with the action, and the chip stays', async () => {
       vehicleAnswers({ is_flex_fuel: true })
       showRows([A, B, C])
       useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)]]))
+      updateMutateAsync.mockRejectedValueOnce(new Error('boom'))
       await renderList()
 
-      fireEvent.click(within(tankCell(0)).getByRole('button', { name: /from LiveLink/ }))
-      const callbacks = updateMutate.mock.calls[0][1] as { onError: (err: unknown) => void }
-      act(() => callbacks.onError(new Error('boom')))
+      fireEvent.click(chipIn(0))
 
-      expect(toast.error).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
       expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('save the tank ethanol figure')
-      expect(within(tankCell(0)).getByRole('button', { name: /from LiveLink/ })).toBeEnabled()
+      await waitFor(() => expect(chipIn(0)).toBeEnabled())
+    })
+
+    // The real update hook: two quick taps share one mutation, and TanStack tracks only the latest.
+    it('two quick taps each hold their own chip, and a refused first one still says so', async () => {
+      const actual = await vi.importActual<typeof import('../../hooks/queries/useFuelRecords')>(
+        '../../hooks/queries/useFuelRecords',
+      )
+      useUpdateFuelRecordMock.mockImplementation((vin: string) => actual.useUpdateFuelRecord(vin))
+      const settles: { resolve: () => void; reject: (err: Error) => void }[] = []
+      apiPutMock.mockImplementation(
+        () => new Promise((resolve, reject) => settles.push({ resolve: () => resolve({ data: {} }), reject })),
+      )
+      vehicleAnswers({ is_flex_fuel: true })
+      showRows([A, B, C])
+      useTankEthanolSuggestionsMock.mockReturnValue(new Map([[A.id, reading(40)], [C.id, reading(41)]]))
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+      render(
+        <QueryClientProvider client={client}>
+          <FuelRecordList {...DEFAULT_PROPS} />
+        </QueryClientProvider>,
+        { wrapper: withConfirm },
+      )
+      await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith(`/vehicles/${VIN}`))
+      await act(async () => {})
+
+      fireEvent.click(chipIn(0))
+      await waitFor(() => expect(chipIn(0)).toBeDisabled())
+      fireEvent.click(chipIn(2))
+      await waitFor(() => expect(chipIn(2)).toBeDisabled())
+      expect(apiPutMock).toHaveBeenCalledTimes(2)
+      // A's save is still out, so A still holds.
+      expect(chipIn(0)).toBeDisabled()
+
+      // A fails after C was tapped: its toast still shows and its chip comes back.
+      await act(async () => settles[0].reject(new Error('boom')))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('save the tank ethanol figure')
+      await waitFor(() => expect(chipIn(0)).toBeEnabled())
+      expect(chipIn(2)).toBeDisabled()
+
+      await act(async () => settles[1].resolve())
+      await waitFor(() => expect(chipIn(2)).toBeEnabled())
+      expect(toast.error).toHaveBeenCalledTimes(1)
     })
   })
 })
