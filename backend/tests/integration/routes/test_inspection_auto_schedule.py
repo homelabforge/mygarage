@@ -5549,19 +5549,21 @@ class TestOwnership:
         ]
         assert now["due_date"] == mine
 
-    @pytest.mark.parametrize("state", ["pending", "done"])
-    async def test_an_off_engine_put_making_a_loose_reminder_repeat_reads_its_own_age(
+    @pytest.mark.parametrize("state", ["newer", "own", "own_newer", "baseline", "done"])
+    async def test_an_off_engine_put_making_a_loose_reminder_repeat_reads_the_age_it_counts_from(
         self, client, auth_headers, db_session, test_user, state
     ):
-        # Round 4 F-1: a one-off inspection reminder off the APK at six, made
-        # repeating with the engine off. It counts from its own anchor, so the
-        # cycle is the one at six (two years), not at the newer APK at seven.
-        # A done one is history: the rule's new reminder counts from the newest.
+        # F-1 (rounds 4 and 7): a one-off inspection reminder off the APK at six,
+        # made repeating with the engine off. The cycle is the one at the event
+        # the next reconcile leaves it counting from: the newer APK at seven
+        # (yearly), else its own (two years at six, yearly once seven), and any
+        # real event over a placeholder baseline. A done one is history.
         first = _today() - relativedelta(years=7, months=3)
         vin = await _vehicle(
             client, auth_headers, country="NL", first_registration=first, fuel_type="gasoline"
         )
         at_six = first + relativedelta(years=6, months=1)
+        at_seven = first + relativedelta(years=7, months=1)
         r = await client.post(
             f"/api/vehicles/{vin}/service-visits",
             headers=auth_headers,
@@ -5584,19 +5586,27 @@ class TestOwnership:
             },
         )
         assert r.status_code == 201, r.text
-        await _inspection_visit(
-            client, auth_headers, vin, on=first + relativedelta(years=7, months=1)
-        )
+        if state in ("newer", "done"):
+            await _inspection_visit(client, auth_headers, vin, on=at_seven)
         (pending,) = await _pending(client, auth_headers, vin)
         rule_id = pending["rule"]["id"]
         stored = pending["rule"]["interval_months"]
-        assert stored == 12
+        assert stored == (12 if state in ("newer", "done") else 24)
         (loose,) = [
             x
             for x in await _reminders(client, auth_headers, vin, "pending")
             if x["rule_id"] is None and x["maintenance_type"] == INSPECTION_TYPE
         ]
         assert (loose["anchor_kind"], loose["anchor_date"]) == ("service", at_six.isoformat())
+        if state in ("own_newer", "baseline"):
+            # A row counting from today: marked done in a pack, or a placeholder.
+            kind = "completion" if state == "own_newer" else "baseline"
+            await db_session.execute(
+                update(Reminder)
+                .where(Reminder.id == loose["id"])
+                .values(anchor_kind=kind, anchor_date=_today(), line_item_id=None)
+            )
+            await db_session.commit()
         if state == "done":
             r = await client.post(
                 f"/api/vehicles/{vin}/reminders/{loose['id']}/done", headers=auth_headers
@@ -5619,8 +5629,27 @@ class TestOwnership:
             assert r.json()["status"] == "done"
             assert (rule.source, rule.is_active, rule.interval_months) == ("manual", True, 12)
             return
-        assert r.json()["due_date"] == (at_six + relativedelta(months=24)).isoformat()
-        assert (rule.source, rule.is_active, rule.interval_months) == ("manual", True, 24)
+        # The next reconcile keeps the cycle the PUT read (fix 7).
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        counts_from, months = {
+            "newer": (at_seven, 12),
+            "own": (at_six, 24),
+            "own_newer": (_today(), 12),
+            "baseline": (at_six, 24),
+        }[state]
+        (after,) = [
+            x
+            for x in await _reminders(client, auth_headers, vin, "pending")
+            if x["rule_id"] == rule_id
+        ]
+        assert (after["anchor_date"], after["due_date"]) == (
+            counts_from.isoformat(),
+            (counts_from + relativedelta(months=months)).isoformat(),
+        )
+        rule = await _rule_row(db_session, rule_id)
+        assert (rule.source, rule.is_active, rule.interval_months) == ("manual", True, months)
+        assert (after["id"] == loose["id"]) is (state != "newer")
 
     async def test_an_off_engine_pack_on_an_anchorless_reminder_reads_its_due_dates_age(
         self, client, auth_headers, db_session, test_user

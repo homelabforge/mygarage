@@ -74,7 +74,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Turning off repeat on the automatic inspection reminder with a due date of your own makes it yours, so nothing moves that date back.
 - A reminder pack, a new reminder, a service follow-up or a merge with the automatic inspection reminder's own interval leaves it automatic, and a last done date or service given with it counts as an inspection.
 - Switching the automatic inspection reminder back on while the vehicle lacks a first registration date, a country with inspection rules or a schedule for its type now says what to add, also with automatic scheduling off or the vehicle archived.
-- Switching the automatic inspection reminder back on with automatic scheduling off, or on an archived vehicle, makes it yours on the regular cycle, counted from a date or service you give with it, from where a one-off reminder you make repeat already counts, or else from the newest inspection on record.
+- Switching the automatic inspection reminder back on with automatic scheduling off, or on an archived vehicle, makes it yours on the regular cycle, counted from a date or service you give with it, from a one-off reminder's own start or a newer inspection when you make it repeat, or else from the newest inspection on record.
 - A reminder pack that skips the inspection reminder for missing vehicle data says what is missing.
 - A reminder pack can't count one service for two of its items, and its preview says why.
 - A reminder pack's preview shows where the automatic inspection reminder will count from, and no longer hides an unlabelled service behind ones other reminders use.

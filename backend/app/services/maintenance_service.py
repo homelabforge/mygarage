@@ -1047,6 +1047,16 @@ async def best_anchor(db: AsyncSession, rule: MaintenanceRule) -> Anchor | None:
     return best
 
 
+def _counts_from(own: Anchor, newest: Anchor | None) -> date:
+    """The date a pending reminder anchored on `own` counts from once
+    `reconcile_rule` has seen the rule's newest event, the same pick as a
+    pack's `effective`: a newer event completes it, and any real event
+    replaces a placeholder baseline."""
+    if newest is not None and (newest.date > own.date or own.kind == "baseline"):
+        return newest.date
+    return own.date
+
+
 async def _fill_readings(
     db: AsyncSession,
     vin: str,
@@ -1862,9 +1872,17 @@ async def update_reminder_recurrence(
         retarget = True
         # Whether the type's rule was on before the sync first could rebuild
         # its reminder: X1's reminder is real, X2's goes with the rollback.
-        was_on = reminder.maintenance_type is not None and any(
-            r.is_active for r in await rules_of_type(db, reminder.vin, reminder.maintenance_type)
+        siblings = (
+            await rules_of_type(db, reminder.vin, reminder.maintenance_type)
+            if reminder.maintenance_type is not None
+            else []
         )
+        was_on = any(r.is_active for r in siblings)
+        # An off engine's cycle is read at the event the next cycle counts from:
+        # this row's own, or the rule's newer one the next reconcile completes
+        # it with (F-1, fix 7). A done row is history.
+        own = anchor_of(reminder) if reminder.status == ACTIVE_STATUS else None
+        newest = await best_anchor(db, siblings[0]) if own is not None and siblings else None
         resolution = await ensure_rule(
             db,
             reminder.vin,
@@ -1874,9 +1892,7 @@ async def update_reminder_recurrence(
             intervals=data.recurrence,
             source="manual",
             notes=reminder.notes,
-            # An off engine's cycle is read at the event this row counts from,
-            # like a pack's adopted keeper. A done row is history (F-1).
-            start=reminder.anchor_date if reminder.status == ACTIVE_STATUS else None,
+            start=_counts_from(own, newest) if own is not None else None,
         )
         rule = resolution.rule
         other = await _pending_reminder(db, rule.id)
