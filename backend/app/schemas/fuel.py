@@ -105,6 +105,27 @@ def _validate_octane(v: int | None) -> int | None:
     return v
 
 
+def _reject_bool(v: object) -> object:
+    """Refuse true and false, which Pydantic's lax int parsing reads as 1 and 0.
+
+    A before-validator, so "42" and 42.0 still reach Pydantic's own parsing.
+    """
+    if isinstance(v, bool):
+        raise ValueError("That has to be a number, not true or false")
+    return v
+
+
+def _validate_tank_ethanol_pct(v: int | None) -> int | None:
+    """The tank's ethanol share after the fill, 0-100.
+
+    Module-level like ``_validate_octane``: the CSV/JSON importers run it per
+    row after their own int parsing.
+    """
+    if v is not None and not (0 <= v <= 100):
+        raise ValueError("The tank ethanol % has to be between 0 and 100")
+    return v
+
+
 def _validate_octane_scale(v: str | None) -> str | None:
     """'RON' | 'AKI', case-insensitive; blank clears.
 
@@ -348,6 +369,10 @@ class FuelRecordBase(BaseModel):
         description="The scale `octane` was read on: 'RON' or 'AKI'; null when unknown",
         max_length=3,
     )
+    tank_ethanol_pct: int | None = Field(
+        default=None,
+        description="The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+    )
     diesel_grade: str | None = Field(
         default=None,
         description="Diesel grade: 'onroad' (clear) or 'offroad' (dyed/farm)",
@@ -483,6 +508,16 @@ class FuelRecordCreate(FuelRecordBase):
     @classmethod
     def _check_octane_scale_create(cls, v: str | None) -> str | None:
         return _validate_octane_scale(v)
+
+    @field_validator("tank_ethanol_pct", mode="before")
+    @classmethod
+    def _no_bool_tank_ethanol_create(cls, v: object) -> object:
+        return _reject_bool(v)
+
+    @field_validator("tank_ethanol_pct")
+    @classmethod
+    def _check_tank_ethanol_create(cls, v: int | None) -> int | None:
+        return _validate_tank_ethanol_pct(v)
 
     @field_validator("diesel_grade")
     @classmethod
@@ -650,6 +685,11 @@ class FuelRecordUpdate(BaseModel):
         description="The scale `octane` was read on: 'RON' or 'AKI'; null when unknown",
         max_length=3,
     )
+    # Nullable, so an explicit null clears it like the octane.
+    tank_ethanol_pct: int | None = Field(
+        default=None,
+        description="The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+    )
     diesel_grade: str | None = Field(
         default=None,
         description="Diesel grade: 'onroad' (clear) or 'offroad' (dyed/farm)",
@@ -729,6 +769,16 @@ class FuelRecordUpdate(BaseModel):
     @classmethod
     def _check_octane_scale_update(cls, v: str | None) -> str | None:
         return _validate_octane_scale(v)
+
+    @field_validator("tank_ethanol_pct", mode="before")
+    @classmethod
+    def _no_bool_tank_ethanol_update(cls, v: object) -> object:
+        return _reject_bool(v)
+
+    @field_validator("tank_ethanol_pct")
+    @classmethod
+    def _check_tank_ethanol_update(cls, v: int | None) -> int | None:
+        return _validate_tank_ethanol_pct(v)
 
     @field_validator("diesel_grade")
     @classmethod

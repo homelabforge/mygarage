@@ -80,8 +80,8 @@ const EVENTS = [
   },
 ]
 const VEHICLES = [
-  { vin: Q_KEY, nickname: 'Kubota', identifier_type: 'serial', identifier: 'KBT-77', has_vin: false },
-  { vin: '1FTFW1E50NFA00001', nickname: 'F-150', identifier_type: 'vin', identifier: null, has_vin: true },
+  { vin: Q_KEY, nickname: 'Kubota', identifier_type: 'serial', identifier: 'KBT-77', has_vin: false, is_flex_fuel: false },
+  { vin: '1FTFW1E50NFA00001', nickname: 'F-150', identifier_type: 'vin', identifier: null, has_vin: true, is_flex_fuel: false },
 ]
 
 beforeEach(() => {

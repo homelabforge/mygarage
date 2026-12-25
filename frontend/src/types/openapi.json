@@ -9267,6 +9267,18 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+            "title": "Tank Ethanol Pct"
+          },
           "tank_quantity": {
             "anyOf": [
               {
@@ -9858,6 +9870,18 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+            "title": "Tank Ethanol Pct"
+          },
           "tank_quantity": {
             "anyOf": [
               {
@@ -10424,6 +10448,18 @@
               }
             ],
             "title": "Station Name Freetext"
+          },
+          "tank_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle",
+            "title": "Tank Ethanol Pct"
           },
           "tank_quantity": {
             "anyOf": [
@@ -32924,6 +32960,12 @@
             ],
             "title": "Interior Color"
           },
+          "is_flex_fuel": {
+            "description": "Whether either fuel slot is E85, legacy spellings too; fill-ups then offer the tank blend.",
+            "readOnly": true,
+            "title": "Is Flex Fuel",
+            "type": "boolean"
+          },
           "lez_class": {
             "anyOf": [
               {
@@ -33516,6 +33558,7 @@
           "vin",
           "created_at",
           "has_vin",
+          "is_flex_fuel",
           "effective_wheel_layout",
           "default_wheel_layout",
           "brakes_tracked"

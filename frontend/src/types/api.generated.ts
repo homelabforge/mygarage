@@ -12153,6 +12153,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12438,6 +12443,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12599,6 +12609,11 @@ export interface components {
             station_address_book_id?: number | null;
             /** Station Name Freetext */
             station_name_freetext?: string | null;
+            /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol share AFTER this fill-up, 0 to 100; accepted on any vehicle
+             */
+            tank_ethanol_pct?: number | null;
             /**
              * Tank Quantity
              * @description Number of propane tanks
@@ -21787,6 +21802,11 @@ export interface components {
             inspection_due_date?: string | null;
             /** Interior Color */
             interior_color?: string | null;
+            /**
+             * Is Flex Fuel
+             * @description Whether either fuel slot is E85, legacy spellings too; fill-ups then offer the tank blend.
+             */
+            readonly is_flex_fuel: boolean;
             /**
              * Lez Class
              * @description Low-emission-zone class set by hand (Crit'Air 0-5, Umweltplakette 2-4); overrides the class computed from the fuel and the Euro class

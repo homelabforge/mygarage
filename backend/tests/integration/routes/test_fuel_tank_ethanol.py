@@ -1,0 +1,358 @@
+"""Tank ethanol % on fill-ups, and the vehicle's flex flag.
+
+`tank_ethanol_pct` is the tank's blend AFTER the fill, a whole number from 0
+to 100, taken on any vehicle. Pydantic's lax int parsing reads `true` as 1, so
+a before-validator refuses booleans and an after-validator does the range.
+`is_flex_fuel` on the vehicle is what tells the form to offer the box.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.def_record import DEFRecord
+from app.models.fuel import FuelRecord
+from app.models.hours import HoursRecord
+from app.models.odometer import OdometerRecord
+from app.models.vehicle import Vehicle
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+_FIELD = "tank_ethanol_pct"
+
+
+async def _create(client: AsyncClient, headers: dict, vin: str, **fields: Any) -> Response:
+    payload = {
+        "vin": vin,
+        "date": "2026-05-01",
+        "liters": 40.0,
+        "cost": 45.00,
+        "is_full_tank": True,
+        **fields,
+    }
+    return await client.post(f"/api/vehicles/{vin}/fuel", headers=headers, json=payload)
+
+
+async def _put(
+    client: AsyncClient, headers: dict, vin: str, record_id: int, body: dict[str, Any]
+) -> Response:
+    return await client.put(f"/api/vehicles/{vin}/fuel/{record_id}", headers=headers, json=body)
+
+
+async def _stored(sessionmaker: async_sessionmaker[AsyncSession], record_id: int) -> FuelRecord:
+    """The row as another connection reads it, past the request session's identity map."""
+    async with sessionmaker() as fresh:
+        row = await fresh.get(FuelRecord, record_id)
+        assert row is not None
+        return row
+
+
+def _columns(row: Any) -> dict[str, Any]:
+    return {c.key: getattr(row, c.key) for c in type(row).__table__.columns}
+
+
+def _names_the_field(r: Response) -> bool:
+    return any(d["loc"][-1] == _FIELD for d in r.json()["details"])
+
+
+@pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary=None)
+class TestCreate:
+    async def test_whole_numbers_round_trip_on_a_gasoline_only_car(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        for odometer, pct in ((1000, 0), (1500, 42), (2000, 100)):
+            r = await _create(client, auth_headers, vin, odometer_km=odometer, **{_FIELD: pct})
+            assert r.status_code == 201, r.text
+            assert r.json()[_FIELD] == pct
+            assert (await _stored(test_sessionmaker, r.json()["id"])).tank_ethanol_pct == pct
+
+    async def test_a_numeric_string_and_a_whole_float_store_the_integer(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        for odometer, sent in ((3000, "42"), (3500, 42.0)):
+            r = await _create(client, auth_headers, vin, odometer_km=odometer, **{_FIELD: sent})
+            assert r.status_code == 201, (sent, r.text)
+            assert r.json()[_FIELD] == 42
+            stored = (await _stored(test_sessionmaker, r.json()["id"])).tank_ethanol_pct
+            assert stored == 42 and type(stored) is int
+
+    async def test_out_of_range_fractions_words_and_booleans_are_422(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, db_session: AsyncSession
+    ):
+        vin = own_vehicle.vin
+        for bad in (101, "101", 101.0, -1, 42.5, "abc", True, False):
+            r = await _create(client, auth_headers, vin, odometer_km=4000, **{_FIELD: bad})
+            assert r.status_code == 422, (bad, r.text)
+            assert _names_the_field(r), (bad, r.text)
+        await db_session.rollback()
+        rows = (await db_session.scalars(select(FuelRecord).where(FuelRecord.vin == vin))).all()
+        assert rows == []
+
+
+@pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+class TestUpdate:
+    async def test_null_clears_it(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        record = (await _create(client, auth_headers, vin, odometer_km=5000, **{_FIELD: 42})).json()
+
+        r = await _put(client, auth_headers, vin, record["id"], {_FIELD: None})
+
+        assert r.status_code == 200, r.text
+        assert r.json()[_FIELD] is None
+        assert (await _stored(test_sessionmaker, record["id"])).tank_ethanol_pct is None
+
+    async def test_an_update_without_it_keeps_it(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        record = (await _create(client, auth_headers, vin, odometer_km=5100, **{_FIELD: 42})).json()
+
+        r = await _put(client, auth_headers, vin, record["id"], {"notes": "receipt found"})
+
+        assert r.status_code == 200, r.text
+        assert r.json()[_FIELD] == 42
+        assert (await _stored(test_sessionmaker, record["id"])).tank_ethanol_pct == 42
+
+    async def test_a_boolean_or_out_of_range_update_is_422_and_keeps_it(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        record = (await _create(client, auth_headers, vin, odometer_km=5200, **{_FIELD: 42})).json()
+
+        for bad in (True, False, 101, -1, 42.5):
+            r = await _put(client, auth_headers, vin, record["id"], {_FIELD: bad})
+            assert r.status_code == 422, (bad, r.text)
+            assert _names_the_field(r), (bad, r.text)
+
+        assert (await _stored(test_sessionmaker, record["id"])).tank_ethanol_pct == 42
+
+    async def test_a_missed_fill_up_takes_it(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        vin = own_vehicle.vin
+        r = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            headers=auth_headers,
+            json={"vin": vin, "date": "2026-05-02", "odometer_km": 5300, "missed_fillup": True},
+        )
+        assert r.status_code == 201, r.text
+        record = r.json()
+
+        r = await _put(client, auth_headers, vin, record["id"], {_FIELD: 70})
+
+        assert r.status_code == 200, r.text
+        assert r.json()[_FIELD] == 70
+        assert (await _stored(test_sessionmaker, record["id"])).tank_ethanol_pct == 70
+
+    async def test_the_list_carries_it(self, client: AsyncClient, auth_headers, own_vehicle):
+        vin = own_vehicle.vin
+        record = (await _create(client, auth_headers, vin, odometer_km=5400, **{_FIELD: 42})).json()
+
+        r = await client.get(f"/api/vehicles/{vin}/fuel", headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        mine = [x for x in r.json()["records"] if x["id"] == record["id"]]
+        assert len(mine) == 1 and mine[0][_FIELD] == 42
+
+
+class TestVehicleFlexFlag:
+    @pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary="flexfuel")
+    async def test_a_legacy_flexfuel_secondary_reads_as_flex(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    ):
+        # Written through the ORM, so the schema never normalized it.
+        async with test_sessionmaker() as fresh:
+            stored = await fresh.get(Vehicle, own_vehicle.vin)
+            assert stored is not None and stored.fuel_type_secondary == "flexfuel"
+
+        r = await client.get(f"/api/vehicles/{own_vehicle.vin}", headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["is_flex_fuel"] is True
+
+    @pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary=None)
+    async def test_a_gasoline_car_is_not_flex(
+        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle
+    ):
+        r = await client.get(f"/api/vehicles/{own_vehicle.vin}", headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["is_flex_fuel"] is False
+
+
+# What the chip-save test fills, so it can check none of them came back empty.
+_FILLED = (
+    "filled_at",
+    "odometer_km",
+    "engine_hours",
+    "liters",
+    "cost",
+    "rebate",
+    "price_per_unit",
+    "price_basis",
+    "fuel_type_used",
+    "octane",
+    "octane_scale",
+    "diesel_grade",
+    "fuel_grade",
+    "is_hauling",
+    "notes",
+    "station_name_freetext",
+    "driver_user_id",
+    "payment_method",
+    "trip_type",
+    "outside_temp_c",
+    "obc_l_per_100km",
+    "obc_avg_speed_kmh",
+    "obc_trip_duration_s",
+)
+
+
+async def _synced(sessionmaker: async_sessionmaker[AsyncSession], record_id: int) -> dict:
+    """The odometer row, hours row and DEF record the fill-up wrote, as columns."""
+    async with sessionmaker() as fresh:
+        odometer = (
+            await fresh.scalars(
+                select(OdometerRecord).where(OdometerRecord.fuel_record_id == record_id)
+            )
+        ).all()
+        hours = (
+            await fresh.scalars(select(HoursRecord).where(HoursRecord.fuel_record_id == record_id))
+        ).all()
+        def_records = (
+            await fresh.scalars(
+                select(DEFRecord).where(DEFRecord.origin_fuel_record_id == record_id)
+            )
+        ).all()
+    return {
+        "odometer": [_columns(r) for r in odometer],
+        "hours": [_columns(r) for r in hours],
+        "def": [_columns(r) for r in def_records],
+    }
+
+
+@pytest.mark.own_vehicle(fuel_type="diesel", fuel_type_secondary=None)
+class TestChipSave:
+    """The list chip PUTs the figure alone; nothing else on the fill-up may move."""
+
+    async def test_it_changes_only_the_tank_figure(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        test_user,
+        test_sessionmaker,
+    ):
+        vin = own_vehicle.vin
+        r = await client.post(
+            f"/api/vehicles/{vin}/fuel",
+            headers=auth_headers,
+            json={
+                "vin": vin,
+                "date": "2026-04-10",
+                "filled_at": "2026-04-10T08:15:00",
+                "odometer_km": 81234.5,
+                "engine_hours": 1234.5,
+                "liters": 52.345,
+                "cost": 71.20,
+                "rebate": 2.10,
+                "price_per_unit": 1.399,
+                "price_basis": "per_volume",
+                "fuel_type_used": "diesel",
+                "octane": 95,
+                "octane_scale": "RON",
+                "diesel_grade": "onroad",
+                "fuel_grade": "B7",
+                "is_full_tank": True,
+                "is_hauling": True,
+                "notes": "towing the boat",
+                "station_name_freetext": "Corner Shell",
+                "one_time_visit": True,
+                "driver_user_id": test_user["id"],
+                "payment_method": "credit",
+                "trip_type": "business",
+                "outside_temp_c": 21.5,
+                "obc_l_per_100km": 9.8,
+                "obc_avg_speed_kmh": 64.2,
+                "obc_trip_duration_s": 5400,
+                "def_fill_level": 0.75,
+            },
+        )
+        assert r.status_code == 201, r.text
+        record_id = r.json()["id"]
+
+        before = _columns(await _stored(test_sessionmaker, record_id))
+        assert [name for name in _FILLED if before[name] is None] == []
+        assert before[_FIELD] is None
+        synced_before = await _synced(test_sessionmaker, record_id)
+        assert [len(rows) for rows in synced_before.values()] == [1, 1, 1], synced_before
+
+        r = await _put(client, auth_headers, vin, record_id, {_FIELD: 42})
+
+        assert r.status_code == 200, r.text
+        assert r.json()[_FIELD] == 42
+        after = _columns(await _stored(test_sessionmaker, record_id))
+        assert after.pop(_FIELD) == 42
+        before.pop(_FIELD)
+        assert after == before
+        assert await _synced(test_sessionmaker, record_id) == synced_before
+
+    async def test_a_fill_up_short_of_the_create_rule_takes_it(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+        test_sessionmaker,
+    ):
+        vin = own_vehicle.vin
+        # No amount and no reading on a full tank: create would refuse it.
+        legacy = FuelRecord(vin=vin, date=date(2026, 4, 11), cost=Decimal("20.00"))
+        db_session.add(legacy)
+        await db_session.commit()
+        record_id = legacy.id
+
+        r = await _put(client, auth_headers, vin, record_id, {_FIELD: 42})
+
+        assert r.status_code == 200, r.text
+        assert (await _stored(test_sessionmaker, record_id)).tank_ethanol_pct == 42
+
+    async def test_a_read_share_cannot_set_it(
+        self,
+        client: AsyncClient,
+        owned_vehicle: Vehicle,
+        reader_headers,
+        writer_headers,
+        db_session: AsyncSession,
+        test_sessionmaker,
+    ):
+        # Read now: the 403 rolls the shared session back, which expires the fixture's row.
+        vin = owned_vehicle.vin
+        record = FuelRecord(vin=vin, date=date(2026, 4, 12), liters=Decimal("30"))
+        db_session.add(record)
+        await db_session.commit()
+        record_id = record.id
+        try:
+            r = await _put(client, reader_headers, vin, record_id, {_FIELD: 42})
+            assert r.status_code == 403, r.text
+            assert (await _stored(test_sessionmaker, record_id)).tank_ethanol_pct is None
+
+            # Control: the same PUT from a write share lands.
+            r = await _put(client, writer_headers, vin, record_id, {_FIELD: 42})
+            assert r.status_code == 200, r.text
+            assert (await _stored(test_sessionmaker, record_id)).tank_ethanol_pct == 42
+        finally:
+            await db_session.rollback()
+            await db_session.execute(delete(FuelRecord).where(FuelRecord.id == record_id))
+            await db_session.commit()

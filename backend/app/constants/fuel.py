@@ -335,6 +335,18 @@ def is_diesel_vehicle(fuel_type: str | None, fuel_type_secondary: str | None = N
     )
 
 
+def is_flex_vehicle(fuel_type: str | None, fuel_type_secondary: str | None = None) -> bool:
+    """True when either fuel slot normalizes to E85.
+
+    Normalizes like ``is_diesel_vehicle``, so a legacy "Flex Fuel" or
+    "flexfuel" still counts. The fuel form offers the tank ethanol box off this.
+    """
+    return FuelTypeEnum.E85 in (
+        normalize_fuel_type(fuel_type),
+        normalize_fuel_type(fuel_type_secondary),
+    )
+
+
 def has_def_capacity(
     value: Decimal | float | int | None,
 ) -> TypeIs[Decimal | float | int]:

@@ -45,6 +45,7 @@ const vehicle: Vehicle = {
   vin: 'TEST12345678901234',
   identifier_type: 'vin',
   has_vin: true,
+  is_flex_fuel: false,
   nickname: 'Test Truck',
   vehicle_type: 'Truck',
   usage_unit: 'distance',

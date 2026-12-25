@@ -59,7 +59,9 @@ import { answerConfirm } from '../../__tests__/confirmHelpers'
 // for the link lets that load land inside the test.
 const vehicleLoaded = (): Promise<HTMLElement> => screen.findByText('recallList.viewOnCarComplaints')
 
-const VEHICLE = { vin: 'V1', year: 2020, make: 'Honda', model: 'Civic', vehicle_type: 'Car' } as Vehicle
+const VEHICLE = {
+  vin: 'V1', year: 2020, make: 'Honda', model: 'Civic', vehicle_type: 'Car', is_flex_fuel: false,
+} as Vehicle
 
 /** Serves `public` as /settings/public (or fails it), the vehicle, and a 403 from /settings. */
 function serve(publicSettings: { key: string; value: string }[] | Error = []): void {

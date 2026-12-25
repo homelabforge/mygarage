@@ -22,6 +22,7 @@ const withVin = {
   identifier_type: 'vin',
   identifier: null,
   has_vin: true,
+  is_flex_fuel: false,
   year: 2022,
 } as unknown as Vehicle
 
@@ -31,6 +32,7 @@ const qKeyed = {
   identifier_type: 'serial',
   identifier: 'KBT-1',
   has_vin: false,
+  is_flex_fuel: false,
   year: 2019,
 } as unknown as Vehicle
 

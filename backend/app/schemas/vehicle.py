@@ -17,7 +17,7 @@ from pydantic import (
 
 from app.constants import wheel_layouts
 from app.constants.countries import UNKNOWN_COUNTRY, is_country_code, normalize_country_code
-from app.constants.fuel import UNKNOWN_FUEL_TYPE, normalize_fuel_type
+from app.constants.fuel import UNKNOWN_FUEL_TYPE, is_flex_vehicle, normalize_fuel_type
 from app.constants.units import DistanceUnit
 from app.constants.wheel_layouts import TRAILER_TYPES, StoredWheelLayoutId, WheelLayoutId
 from app.schemas._figures import to_stored_tenth
@@ -658,6 +658,12 @@ class VehicleResponse(VehicleBase):
     def has_vin(self) -> bool:
         """Whether `vin` is a real VIN (decode, recalls and VIN display apply)."""
         return self.identifier_type == "vin"
+
+    @computed_field
+    @property
+    def is_flex_fuel(self) -> bool:
+        """Whether either fuel slot is E85, legacy spellings too; fill-ups then offer the tank blend."""
+        return is_flex_vehicle(self.fuel_type, self.fuel_type_secondary)
 
     wheel_layout: LenientWheelLayout = Field(default=None, description=_WHEEL_LAYOUT_DESCRIPTION)
     # Read off the vehicle's trailer_details copies to work out the three
