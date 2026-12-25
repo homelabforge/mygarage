@@ -166,7 +166,8 @@ describe('FuelBlendSection: when it shows', () => {
 
     expect(screen.getByRole('heading', { name: 'Economy by ethanol blend' })).toBeInTheDocument()
     expect(screen.getByText('No tanks to compare yet. Add the tank ethanol % on fill-ups.')).toBeInTheDocument()
-    expect(screen.getByText('4 tanks without a reading, 2 with mixed blends, 1 towing or out of range')).toBeInTheDocument()
+    // Plural forms, joined by the locale's list format.
+    expect(screen.getByText('4 tanks without a reading, 2 with mixed blends, and 1 towing or out of range')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })
@@ -200,10 +201,11 @@ describe('FuelBlendSection: the band rows', () => {
 
     expect(screen.getByRole('columnheader', { name: 'Cost per mi' })).toBeInTheDocument()
     // The estimate is marked on its column and explained under the table.
-    const hint = 'Estimate: litres scaled to gasoline energy content'
+    // Unit-free, so it reads right beside MPG.
+    const hint = 'Estimate: scaled to gasoline energy content'
     expect(screen.getByText(hint)).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Energy adjusted (estimate)' })).toHaveAccessibleDescription(hint)
-    expect(screen.getByText('1 tanks without a reading, 0 with mixed blends, 0 towing or out of range')).toBeInTheDocument()
+    expect(screen.getByText('1 tank without a reading')).toBeInTheDocument()
   })
 
   it('keeps cost per distance in the account units when the vehicle reads km', async () => {
@@ -244,6 +246,49 @@ describe('FuelBlendSection: the band rows', () => {
     await renderAnswered(summary({}, { 51: E85 }))
 
     expect(within(blendRow('E51 to E100')).getByText('mean E74,3')).toBeInTheDocument()
+  })
+})
+
+describe('FuelBlendSection: the untagged line', () => {
+  /** The footer line, found by any of its three pieces. Null when it isn't there. */
+  function untaggedLine(): HTMLElement | null {
+    return screen.queryByText(/without a reading|mixed blend|towing or out of range/)
+  }
+
+  it('says one reading-less tank in the singular, and nothing about the zero counts', async () => {
+    await renderAnswered(summary({ untagged_no_reading: 1 }, { 51: E85 }))
+
+    expect(untaggedLine()).toHaveTextContent(/^1 tank without a reading$/)
+  })
+
+  it('joins only the non-zero counts, singular where the count is one', async () => {
+    await renderAnswered(summary({ untagged_mixed: 1, excluded: 1 }, { 51: E85 }))
+
+    expect(untaggedLine()).toHaveTextContent(/^1 with a mixed blend and 1 towing or out of range$/)
+  })
+
+  it('hides the line when all three counts are 0', async () => {
+    const { container } = await renderAnswered(summary({}, { 51: E85 }))
+
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(untaggedLine()).not.toBeInTheDocument()
+    // No empty paragraph left behind to pad the card either.
+    expect(container.querySelector('p:empty')).toBeNull()
+  })
+
+  it('hides it in the empty state too', async () => {
+    const { container } = await renderAnswered(summary())
+
+    expect(screen.getByText('No tanks to compare yet. Add the tank ethanol % on fill-ups.')).toBeInTheDocument()
+    expect(untaggedLine()).not.toBeInTheDocument()
+    expect(container.querySelector('p:empty')).toBeNull()
+  })
+
+  it("joins the pieces in the app's language, not the browser's", async () => {
+    setActiveLocale('de')
+    await renderAnswered(summary({ untagged_no_reading: 4, untagged_mixed: 2 }, { 51: E85 }))
+
+    expect(untaggedLine()).toHaveTextContent(/^4 tanks without a reading und 2 with mixed blends$/)
   })
 })
 

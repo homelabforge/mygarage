@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { Fuel } from 'lucide-react'
 
 import api from '@/services/api'
+import { getActiveLocale } from '@/constants/i18n'
 import type { components } from '@/types/api.generated'
 import { useAccountUnitPreference } from '../hooks/useUnitPreference'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
@@ -82,6 +83,12 @@ export default function FuelBlendSection({ vin }: FuelBlendSectionProps): ReactE
     return mean === null ? null : t('vehicle.fuelBlend.meanBlend', { pct: formatAtPrecision(mean, 1) })
   }
   const rows = data.bands.filter((band) => band.period_count > 0)
+  // Just the counts that aren't zero, each with its own plural.
+  const untagged = [
+    data.untagged_no_reading > 0 ? t('vehicle.fuelBlend.untaggedNoReading', { count: data.untagged_no_reading }) : null,
+    data.untagged_mixed > 0 ? t('vehicle.fuelBlend.untaggedMixed', { count: data.untagged_mixed }) : null,
+    data.excluded > 0 ? t('vehicle.fuelBlend.untaggedExcluded', { count: data.excluded }) : null,
+  ].filter((piece): piece is string => piece !== null)
   const cell = 'py-2 px-4 text-right text-garage-text'
   const head = 'py-2 px-4 text-right font-medium'
 
@@ -149,13 +156,12 @@ export default function FuelBlendSection({ vin }: FuelBlendSectionProps): ReactE
         </>
       )}
 
-      <p className="mt-2 text-sm text-garage-text-muted">
-        {t('vehicle.fuelBlend.untagged', {
-          noReading: data.untagged_no_reading,
-          mixed: data.untagged_mixed,
-          excluded: data.excluded,
-        })}
-      </p>
+      {/* Joined the way the app's language writes a list ("a, b, and c"), not the browser's. */}
+      {untagged.length > 0 && (
+        <p className="mt-2 text-sm text-garage-text-muted">
+          {new Intl.ListFormat(getActiveLocale(), { type: 'conjunction' }).format(untagged)}
+        </p>
+      )}
     </div>
   )
 }
