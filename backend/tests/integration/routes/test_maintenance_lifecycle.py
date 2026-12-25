@@ -2694,12 +2694,15 @@ class TestT13EdgeCasePins:
         item = next(i for i in preview["items"] if i["key"] == "oil_filter")
         assert item["keep_reminder_id"] == first["id"]
         assert (item["newer_service"] or {}).get("line_item_id") == line_item["id"]
+        # The anchor is that service, so it's history, not the reminder (fix 7).
         anchor = item["anchor"] or {}
-        assert (anchor.get("date"), anchor.get("line_item_id"), anchor.get("note")) == (
-            later,
-            line_item["id"],
-            None,
-        )
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            anchor.get("line_item_id"),
+            anchor.get("origin"),
+            anchor.get("note"),
+        ) == ("service", later, line_item["id"], "history", None)
         assert _km(anchor["odometer_km"]) == _km(later_km)
         # And apply does what the newer service line says.
         await _apply(client, auth_headers, vin, "oil_and_filter", anchors)

@@ -2655,8 +2655,10 @@ async def _plan_item(
                 # A pass marked done since: no service to name (F-4).
                 origin = "completion"
                 note = "a newer completion completes this reminder and starts the next cycle"
-            # A newer service says so itself, and a reminder note beside it would
-            # say the reminder keeps its own start (fix 5).
+            else:
+                # The anchor is that service, not the reminder's start (fix 7). It
+                # says so itself, so no note beside it (fix 5).
+                origin = "history"
             new_start = newer = True
         elif (
             current.kind == "baseline"

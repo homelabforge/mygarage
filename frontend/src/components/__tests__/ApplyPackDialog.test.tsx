@@ -173,10 +173,11 @@ describe('ApplyPackDialog', () => {
 
   it('has en copy for every anchor origin it can name', () => {
     // The t mock echoes keys, so a missing en note would pass the tests above.
+    // A Record over the union: a new origin fails tsc until it's pinned here.
     type Origin = NonNullable<ApplyPackPreview['items'][number]['anchor']>['origin']
-    const origins: Origin[] = ['reminder', 'history', 'baseline', 'registration', 'completion']
+    const origins: Record<Origin, true> = { reminder: true, history: true, baseline: true, registration: true, completion: true }
     const notes: Record<string, unknown> = vehiclesEn.applyPack.notes
-    for (const origin of origins) expect(notes[origin], origin).toEqual(expect.stringMatching(/\S/))
+    for (const origin of Object.keys(origins)) expect(notes[origin], origin).toEqual(expect.stringMatching(/\S/))
   })
 
   it('applies with NO anchors when the proposal is kept', async () => {
