@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setActiveDateFormat, setActiveLocale } from '@/constants/i18n'
 import {
   formatAPITimestamp,
+  formatTime,
   parseAPITimestamp,
   parseAPITimestampMs,
 } from '../parseAPITimestamp'
@@ -76,5 +78,28 @@ describe('formatAPITimestamp', () => {
     expect(formatAPITimestamp('2026-04-19T14:30:00Z', (d) => d.toISOString())).toBe(
       '2026-04-19T14:30:00.000Z',
     )
+  })
+})
+
+describe('formatTime', () => {
+  afterEach(() => {
+    setActiveLocale('en')
+    setActiveDateFormat('mdy')
+  })
+
+  // A local 14:30, so the zone the suite runs in can't move it across noon.
+  const halfTwo = new Date(2026, 2, 1, 14, 30)
+
+  it('follows the language picked in the app, not the browser', () => {
+    setActiveLocale('uk')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 пп')
+    setActiveLocale('ms')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 PTG')
+  })
+
+  it('follows the date format too, as formatDateTime does', () => {
+    setActiveLocale('en')
+    setActiveDateFormat('dmy')
+    expect(formatTime(halfTwo, '12h')).toBe('2:30 pm')
   })
 })

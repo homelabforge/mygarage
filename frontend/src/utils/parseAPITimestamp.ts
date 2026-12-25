@@ -82,7 +82,8 @@ export function formatTime(
 ): string {
   const d = toDate(value)
   if (!d) return fallback
-  return d.toLocaleTimeString(undefined, {
+  // The app's language and date format, not the browser's, same as formatDateTime.
+  return d.toLocaleTimeString(getActiveDateLocale(), {
     hour: timeFormat === '12h' ? 'numeric' : '2-digit',
     minute: '2-digit',
     ...(opts.seconds ? { second: '2-digit' } : {}),
