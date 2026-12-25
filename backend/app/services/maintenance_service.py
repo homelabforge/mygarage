@@ -1047,6 +1047,26 @@ async def best_anchor(db: AsyncSession, rule: MaintenanceRule) -> Anchor | None:
     return best
 
 
+async def _as_reconciled(
+    db: AsyncSession, vin: str, maintenance_type: str | None, own: Anchor
+) -> Anchor | None:
+    """A reminder's anchor as `reconcile_rule`'s step 0 leaves it: a service
+    re-read from its visit, or None when that service is gone or is another
+    type's work (`of_another_type`), so it counts from the rule's newest event."""
+    if own.kind != "service":
+        return own
+    if own.line_item_id is None:
+        return None
+    found = await _anchor_from_line_item(db, vin, own.line_item_id)
+    if found is None:
+        return own
+    fresh, line_item = found
+    other = line_item.maintenance_type
+    if other is not None and maintenance_type is not None and other != maintenance_type:
+        return None
+    return fresh
+
+
 def _counts_from(own: Anchor, newest: Anchor | None) -> date:
     """The date a pending reminder anchored on `own` counts from once
     `reconcile_rule` has seen the rule's newest event, the same pick as a
@@ -1882,6 +1902,9 @@ async def update_reminder_recurrence(
         # this row's own, or the rule's newer one the next reconcile completes
         # it with (F-1, fix 7). A done row is history.
         own = anchor_of(reminder) if reminder.status == ACTIVE_STATUS else None
+        if own is not None:
+            # A service retyped away in this edit is step 0's to replace (fix 8).
+            own = await _as_reconciled(db, reminder.vin, reminder.maintenance_type, own)
         newest = await best_anchor(db, siblings[0]) if own is not None and siblings else None
         resolution = await ensure_rule(
             db,
@@ -1943,6 +1966,11 @@ async def update_reminder_recurrence(
                 raise HTTPException(status_code=422, detail=NO_DUE_TARGET)
         return
     current = anchor_of(reminder)
+    if current is not None and retarget:
+        # Where the next reconcile's step 0 would leave it, so it has nothing to move (fix 8).
+        current = await _as_reconciled(db, reminder.vin, rule.maintenance_type, current)
+        if current is None:
+            reminder.line_item_id = None
     if current is None and retarget:
         current = await best_anchor(db, rule) or await baseline_anchor(
             db, reminder.vin, household_today()
@@ -2606,6 +2634,9 @@ async def _plan_item(
     # so nothing completes it on the way (R1-M1).
     kept_by_engine = engine_plan is not None and plan.adopted
     current = anchor_of(pending) if pending is not None and not kept_by_engine else None
+    if current is not None:
+        # A keeper retyped from another type's service: apply's reconcile replaces it (fix 8).
+        current = await _as_reconciled(db, vin, maintenance_type, current)
     newest = history[0] if history else None
     if choice is not None and choice.anchor is not None and choice.line_item is not None:
         # A chosen line item counts as typed history for this plan.
