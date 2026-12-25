@@ -638,7 +638,7 @@ class FuelBlendBand(BaseModel):
 
     A tank lands in the band of the blend it burned, which is the tank after
     the fill that started it, never the fill that closed it. The figures are
-    None while the band has no tank.
+    null while the band has no tank.
     """
 
     #: Inclusive bounds, in percent ethanol.

@@ -64,6 +64,17 @@ class FuelBlendBreakdown:
     excluded: int
 
 
+def tank_reading(fill: FuelRecord) -> tuple[int, tuple[int, int]] | None:
+    """A fill's tank blend and its band, or None when it has no reading.
+
+    A stored value outside 0 to 100 got in around the API, so it isn't one.
+    """
+    pct = fill.tank_ethanol_pct
+    if pct is None or (band := band_for(pct)) is None:
+        return None
+    return pct, band
+
+
 def during_fills(period: EconomyPeriod) -> list[FuelRecord]:
     """Fills that went in while driving: everything before the close that isn't at its stop.
 
@@ -81,13 +92,12 @@ def _classify(
     bands: set[tuple[int, int]] = set()
     missing = False
     for fill in (period.start, *during_fills(period)):
-        pct = fill.tank_ethanol_pct
-        # A stored value outside 0 to 100 counts as no reading.
-        if pct is None or (band := band_for(pct)) is None:
+        if (reading := tank_reading(fill)) is None:
             missing = True
-        else:
-            known.append(pct)
-            bands.add(band)
+            continue
+        pct, band = reading
+        known.append(pct)
+        bands.add(band)
     # Two bands are a fact even with a reading missing, so mixed goes first.
     if len(bands) > 1:
         return "mixed"

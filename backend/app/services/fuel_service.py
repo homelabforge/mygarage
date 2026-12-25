@@ -741,7 +741,7 @@ def average_hours_economy(
     return average_l_per_hr, average_cost_per_hr
 
 
-async def _vehicle_fill_ups(db: AsyncSession, vin: str) -> list[FuelRecord]:
+async def vehicle_fill_ups(db: AsyncSession, vin: str) -> list[FuelRecord]:
     """Every fuel record for the VIN, no axis filter and no order promised.
 
     The accumulators order them themselves and need the ones with no reading
@@ -764,7 +764,7 @@ async def calculate_average_l_per_100km(
 
     Total fuel over total distance, per :func:`average_l_per_100km`.
     """
-    periods = economy_periods(await _vehicle_fill_ups(db, vin))
+    periods = economy_periods(await vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_l_per_100km(periods)
@@ -809,7 +809,7 @@ async def calculate_average_hours_economy(
     )
     if len(hours_tanks.scalars().all()) < 2:
         return None, None
-    periods = hours_economy_periods(await _vehicle_fill_ups(db, vin))
+    periods = hours_economy_periods(await vehicle_fill_ups(db, vin))
     if exclude_hauling:
         periods = [period for period in periods if not period.towing]
     return average_hours_economy(periods)
@@ -842,7 +842,7 @@ class FuelRecordService:
         """
         if record.odometer_km is None or not record.is_full_tank:
             return None
-        for period in economy_periods(await _vehicle_fill_ups(self.db, vin)):
+        for period in economy_periods(await vehicle_fill_ups(self.db, vin)):
             if period.record.id == record.id:
                 return period.l_per_100km
         return None
@@ -856,7 +856,7 @@ class FuelRecordService:
         """
         if record.engine_hours is None or not record.is_full_tank:
             return None
-        for period in hours_economy_periods(await _vehicle_fill_ups(self.db, vin)):
+        for period in hours_economy_periods(await vehicle_fill_ups(self.db, vin)):
             if period.record.id == record.id:
                 return period.l_per_hr
         return None
@@ -897,7 +897,7 @@ class FuelRecordService:
             # odometer or not (#337). Towing tanks keep their figures here: the
             # per-record display shows one for each full fill-up. The averages
             # come from the same periods, so the list loads the history once.
-            fill_ups = await _vehicle_fill_ups(self.db, vin)
+            fill_ups = await vehicle_fill_ups(self.db, vin)
             periods = economy_periods(fill_ups)
             hours_periods = hours_economy_periods(fill_ups)
             economy_by_id = {period.record.id: period.l_per_100km for period in periods}

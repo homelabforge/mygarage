@@ -8290,7 +8290,7 @@
         "type": "object"
       },
       "FuelBlendBand": {
-        "description": "One ethanol band's full tanks, summed (metric canonical).\n\nA tank lands in the band of the blend it burned, which is the tank after\nthe fill that started it, never the fill that closed it. The figures are\nNone while the band has no tank.",
+        "description": "One ethanol band's full tanks, summed (metric canonical).\n\nA tank lands in the band of the blend it burned, which is the tank after\nthe fill that started it, never the fill that closed it. The figures are\nnull while the band has no tank.",
         "properties": {
           "cost_per_km": {
             "anyOf": [

@@ -19,7 +19,6 @@ from sqlalchemy.orm import selectinload
 logger = logging.getLogger(__name__)
 
 from app.config import settings
-from app.constants.ethanol import band_for
 from app.constants.fuel import is_flex_vehicle
 from app.database import get_db
 from app.models import (
@@ -74,12 +73,12 @@ from app.services import analytics_service
 from app.services.analytics_service.tires import tire_readiness
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
 from app.services.def_service import DEFRecordService
-from app.services.fuel_blend import BlendBand, blend_breakdown
+from app.services.fuel_blend import BlendBand, blend_breakdown, tank_reading
 from app.services.fuel_service import (
     L_PER_100KM_PLACES,
-    _vehicle_fill_ups,
     calculate_average_hours_economy,
     economy_periods,
+    vehicle_fill_ups,
 )
 from app.services.hours_service import latest_engine_hours_and_date
 from app.services.odometer_service import latest_odometer_km_and_date
@@ -1823,15 +1822,10 @@ async def get_fuel_blend_analytics(
     """
     vehicle = await get_vehicle_or_403(vin, user, db)
     # The stored VIN, not whatever the path said.
-    fill_ups = await _vehicle_fill_ups(db, vehicle.vin)
+    fill_ups = await vehicle_fill_ups(db, vehicle.vin)
     breakdown = blend_breakdown(economy_periods(fill_ups))
     is_flex = is_flex_vehicle(vehicle.fuel_type, vehicle.fuel_type_secondary)
-    # A stored figure outside 0 to 100 got in around the API and isn't a reading.
-    reading_count = sum(
-        1
-        for fill in fill_ups
-        if fill.tank_ethanol_pct is not None and band_for(fill.tank_ethanol_pct) is not None
-    )
+    reading_count = sum(1 for fill in fill_ups if tank_reading(fill) is not None)
     # A trailer has no engine to compare, whatever its readings say.
     motorized = vehicle.vehicle_type not in NON_MOTORIZED_VEHICLE_TYPES
     return FuelBlendSummary(

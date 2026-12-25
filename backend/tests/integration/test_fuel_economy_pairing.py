@@ -769,13 +769,13 @@ async def test_the_hours_average_loads_no_history_without_two_hours_tanks(
     )
     await db_session.commit()
     loads: list[str] = []
-    real_load = fuel_service._vehicle_fill_ups
+    real_load = fuel_service.vehicle_fill_ups
 
     async def counted(db: AsyncSession, for_vin: str) -> list[FuelRecord]:
         loads.append(for_vin)
         return await real_load(db, for_vin)
 
-    monkeypatch.setattr(fuel_service, "_vehicle_fill_ups", counted)
+    monkeypatch.setattr(fuel_service, "vehicle_fill_ups", counted)
 
     assert await calculate_average_hours_economy(db_session, vin) == (None, None)
     assert loads == []

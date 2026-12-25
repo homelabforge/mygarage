@@ -97,14 +97,33 @@ def _empty(lo: int, hi: int) -> dict[str, Any]:
 # --- 1. A flex car with no readings yet ---
 
 
-@pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+def _fuels(primary: str, secondary: str | None) -> Any:
+    """A case whose own_vehicle has these two fuel slots."""
+    return pytest.param(
+        primary,
+        secondary,
+        marks=pytest.mark.own_vehicle(fuel_type=primary, fuel_type_secondary=secondary),
+        id=f"{primary}+{secondary}",
+    )
+
+
+# E85 in either slot makes it flex.
+@pytest.mark.parametrize(
+    ("fuel_type", "fuel_type_secondary"), [_fuels("e85", None), _fuels("gasoline", "e85")]
+)
 async def test_a_flex_car_with_no_readings_shows_four_empty_bands_and_its_counts(
     client: AsyncClient,
     auth_headers: dict[str, str],
     own_vehicle: Vehicle,
     db_session: AsyncSession,
+    fuel_type: str,
+    fuel_type_secondary: str | None,
 ) -> None:
     """Two tanks with no reading and a towing one: the empty state's counts."""
+    assert (own_vehicle.fuel_type, own_vehicle.fuel_type_secondary) == (
+        fuel_type,
+        fuel_type_secondary,
+    )
     vin = own_vehicle.vin
     await _seed(
         db_session,
