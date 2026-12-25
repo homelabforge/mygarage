@@ -26,7 +26,7 @@ import { useApplyPack, usePackPreview } from '../hooks/useReminders'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { formatDateForDisplay } from '../utils/dateUtils'
-import { getActionErrorMessage } from '../utils/httpErrorHandler'
+import { detailOr, getActionErrorMessage } from '../utils/httpErrorHandler'
 import { readNumber } from '../utils/decimalSafe'
 import type { AnchorChoices, IntervalOverrides } from '../services/reminderService'
 import type {
@@ -36,6 +36,14 @@ import type {
   RecurrenceDraft,
 } from '../types/reminder'
 import { withUnitSession } from '../contexts/UnitSession'
+
+// Why the backend skipped an item. The inspection ones say what the vehicle still needs.
+const SKIP_REASON_KEYS: Record<NonNullable<PackItemPlan['skip_code']>, string> = {
+  two_rules: 'applyPack.skipTwoRules',
+  no_profile: 'applyPack.skipNoProfile',
+  no_schedule: 'applyPack.skipNoSchedule',
+  no_first_registration_date: 'applyPack.skipNoFirstRegistration',
+}
 
 /**
  * The item's planned intervals as a recurrence draft.
@@ -97,6 +105,11 @@ function ApplyPackDialog({ vin, packId, packName, onClose, onApplied }: ApplyPac
   // Applying against a plan that has not caught up is how a skip reason gets
   // ignored, so the button waits for both the debounce and the refetch.
   const planIsStale = settling || isFetching
+  // A refused choice (one service for two items) leaves no plan, so keep the
+  // last good one up: its pickers are how the owner undoes it. Apply still waits.
+  const [lastPlan, setLastPlan] = useState(preview)
+  if (preview && preview !== lastPlan) setLastPlan(preview)
+  const shownPlan = preview ?? (previewError ? lastPlan : undefined)
 
   const fmtDate = (value: string | null | undefined) =>
     value ? formatDateForDisplay(value, undefined, dateLocale) : null
@@ -173,7 +186,7 @@ function ApplyPackDialog({ vin, packId, packName, onClose, onApplied }: ApplyPac
           </Chip>
         </div>
         {item.rule_action === 'skip' ? (
-          <p className="text-xs text-warning">{t('applyPack.skipTwoRules')}</p>
+          <p className="text-xs text-warning">{t(SKIP_REASON_KEYS[item.skip_code ?? 'two_rules'])}</p>
         ) : (
           <>
             {item.anchor?.origin === 'history' && item.anchor.kind === 'service' && (
@@ -285,8 +298,12 @@ function ApplyPackDialog({ vin, packId, packName, onClose, onApplied }: ApplyPac
         {!isLoading && planIsStale && (
           <p className="text-sm text-text-mute">{t('applyPack.recalculating')}</p>
         )}
-        {previewError && <p role="alert" className="text-sm text-danger">{t('applyPack.previewFailed')}</p>}
-        {preview && <ul className="space-y-3">{preview.items.map(renderItem)}</ul>}
+        {previewError && (
+          <p role="alert" className="text-sm text-danger">
+            {detailOr(previewError, t('applyPack.previewFailed'))}
+          </p>
+        )}
+        {shownPlan && <ul className="space-y-3">{shownPlan.items.map(renderItem)}</ul>}
       </div>
     </FormModalWrapper>
   )

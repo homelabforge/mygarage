@@ -9,13 +9,14 @@ disagree with the reminder it generated. Migration 028 kept `last_performed_*`
 on the schedule item and 049 dropped the table; this does not repeat that.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -72,6 +73,12 @@ class MaintenanceRule(Base):
     # move, the UI shows "can be done from" and the scheduler notifies once
     # when the window opens. NULL means no window.
     lead_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The inspection engine's signed day offset on the due date (migration 176).
+    # Only counts while the reminder's anchor is on due_offset_anchor_date.
+    due_offset_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_offset_anchor_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Why the engine paused this rule; NULL when the owner stopped it (migration 176).
+    inspection_pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # 'pack', 'manual', 'service', or 'inspection' for the rule the country
     # profile engine keeps up to date (`inspection_schedule_service`).
     source: Mapped[str] = mapped_column(String(20), nullable=False)

@@ -48,7 +48,7 @@ concatenated instead: the baseline's citations come first, then the country's.
 |---|---|
 | `names` | Proper names shown as-is in every UI language: `inspection`, `registration_certificate`, `lez`… |
 | `currency` | ISO 4217 code |
-| `inspection` | `name`, `lead_window_months` (how early the test may be done), `retest_window_months` (after a failed test), and `schedules` |
+| `inspection` | `name`, `lead_window_months` or `lead_window_days` (how early the test may be done, counted in calendar months or days), `retest_window_months` or `retest_window_days` (the re-test window after a failed test: 1 to 3 calendar months, or 1 to 120 days), `retest_from` (`newest_failure` or `first_failure`, which failure the re-test counts from), `cycle_start` (`test_date`, `carry_over` or `anniversary`; the last two need a lead window), `age_on` (`test_date`, or `cycle_start` with `carry_over`), the `carry_over` flags `first_test_carries_over`, `first_cycle_on_grid` and `early_test_keeps_expiry`, and `schedules` |
 | `fuel` | `octane_scale` (`RON` or `AKI`), `diesel_dyed_distinction` (US clear vs dyed diesel), `grades` (pump names mapped to EN 16942 labels, see below) |
 | `taxes` | `types` in the order the form offers them, `names` for the national proper names |
 | `lez` | low-emission-zone `scheme` (`critair`, `umweltplakette`, `lez_registration`, `ztl`, `dgt_label`), `name`, `url` |
@@ -74,15 +74,61 @@ A schedule applies to the listed `vehicle_types` (and, optionally,
 - the next due date is the previous one plus `every_years` of the first step
   whose `until_age_years` is null or above the vehicle's age at the previous
   due date;
-- after a recorded test, the cycle's length comes from the vehicle's age on
-  the test date, and the next test is due that long after it.
+- after a recorded test, `cycle_start` says where the next cycle starts:
+  - `test_date` (the default): on the test date, with the cycle for the
+    vehicle's age that day;
+  - `carry_over` (NL, ES, LU): a test inside the lead window before the
+    expiry it answers counts on from that expiry; a late test, or one before
+    the window, counts from its own date;
+  - `anniversary` (PT): on the next anniversary of the first registration
+    whose window hasn't opened yet, early test or late. A 29 February car
+    keeps the 29th in leap years;
+- `age_on: cycle_start` (only with `carry_over`) reads the age that picks the
+  cycle at the expiry the test carries over to, not on the test date;
+- `first_test_carries_over` (only with `carry_over`) carries a first test done
+  in the window before the first due date, or on it, over to that date (NL);
+- `first_cycle_on_grid` (only with `carry_over`) keeps the first cycle on the
+  grid (LU): a test before the first due date's window is due again on that
+  date and doesn't count as a known expiry, and a late first test with nothing
+  known runs to the second due date, or a full cycle at that date's cadence
+  when that's later;
+- `early_test_keeps_expiry` (only with `carry_over`) never lets a test before
+  a known expiry's window end before that expiry (LU). It counts the cycle at
+  the second due date's cadence until that date with `first_cycle_on_grid`;
+- carrying over needs the expiry the test answered. The app knows it from X.1
+  when that's before the earliest date the test could give and less than a
+  cycle behind it, from the first due date with `first_test_carries_over`, or
+  from a passed test logged before whose own expiry no unlogged test could
+  move.
+  Without that flag an X.1 on or before the first due date is no certificate
+  to carry over to (LU, ES), though it still sets the baseline's due date. A
+  failed test logged before says nothing about it;
+- with none of those, a passed test counts from its own date, so it's never
+  later than the law. In Spain a birthday inside the window where the cycle
+  drops can make it earlier;
+- a failed test never moves the expiry. With a retest window the re-test is
+  due that long after the newest failure, or with `retest_from:
+  first_failure` after the first one since the last pass, until a failure
+  past that deadline starts a new run. Without a window it stays due on the
+  expiry, or the first failed day when nothing says what that was;
+- the reminder a failed test leaves carries the re-test flag (`retest`,
+  migration 177). Marked done without a service record, the re-test passes
+  that day, so ticking it off on the failed day schedules no second re-test;
+- with nothing to schedule (the vehicle archived or sold, automatic reminders
+  off, no profile, no schedule for its type and fuel, no first registration
+  date) the engine switches its rule off, dismisses its reminder and stores
+  why in `inspection_pause_reason` (migration 176). The next sync that finds
+  the reason gone switches it back on. A rule off with no reason is the
+  owner's stop, which a routine sync leaves alone.
 
 Write `until_age_years` as the age on the day of the test. The Netherlands'
 "fewer than seven years at the test" is `7`. A law that switches at the test
 on the Nth anniversary, which may be done a little early, is `N-1`:
 Luxembourg's second test is `5`, and Portugal's yearly tests from the eighth
-anniversary are `7`. Don't do that on a guess: Spain stays `10`
-because its decree doesn't say which day counts.
+anniversary are `7`. Don't do that on a guess. Spain's decree doesn't say
+which day counts, so it stays `10` and reads the age at the expiry instead
+(`age_on: cycle_start`): an ITV in the 30 days before the 10th birthday
+carries over to it and goes yearly, as owners are told.
 
 Examples:
 
@@ -93,10 +139,13 @@ Examples:
 | Netherlands, petrol | `4`, every `2` until `7`, every `1` until `30`, then every `2` | 4, 6, 8, 9, 10… |
 | Spain | `4`, every `2` until `10`, then every `1` | 4, 6, 8, 10, 11… |
 
-A recorded test starts the next cycle on the test date. Where the law carries
-an early test over to the old due date (NL, ES, LU) or keeps fixed
-anniversaries (PT), the reminder can come early, and each early test pulls it
-a bit further forward.
+A logged pass only sets a known expiry when no unlogged test could change
+it: one that started from an X.1, the first Dutch APK date, Luxembourg's first
+cycle or Portugal's anniversaries (a Luxembourg test before the first window
+sets none), a Spanish first ITV by its due date, or, outside Luxembourg, a
+pass before the window of every expiry it could have answered. From there the
+reminder keeps the law's dates. Without one each pass counts from its own
+date, so it can come early, by up to the lead window, but never late.
 
 The `note` is shown next to the computed date: use it for regional rules and
 exemptions the schedule cannot express (Belgium's regions, for instance).

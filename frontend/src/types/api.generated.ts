@@ -9007,7 +9007,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "reminder" | "history" | "baseline";
+            origin: "reminder" | "history" | "baseline" | "registration" | "completion";
         };
         /**
          * AnchorSpec
@@ -13187,8 +13187,41 @@ export interface components {
              */
             unread_count: number;
         };
-        /** InspectionRules */
+        /**
+         * InspectionRules
+         * @description How a country's periodic inspection is timed: the windows around the
+         *     due date, what a failed test leaves, and where the next cycle starts.
+         */
         InspectionRules: {
+            /**
+             * Age On
+             * @default test_date
+             * @enum {string}
+             */
+            age_on: "test_date" | "cycle_start";
+            /**
+             * Cycle Start
+             * @default test_date
+             * @enum {string}
+             */
+            cycle_start: "test_date" | "carry_over" | "anniversary";
+            /**
+             * Early Test Keeps Expiry
+             * @default false
+             */
+            early_test_keeps_expiry: boolean;
+            /**
+             * First Cycle On Grid
+             * @default false
+             */
+            first_cycle_on_grid: boolean;
+            /**
+             * First Test Carries Over
+             * @default false
+             */
+            first_test_carries_over: boolean;
+            /** Lead Window Days */
+            lead_window_days?: number | null;
             /**
              * Lead Window Months
              * @default 0
@@ -13196,6 +13229,14 @@ export interface components {
             lead_window_months: number;
             /** Name */
             name: string;
+            /**
+             * Retest From
+             * @default newest_failure
+             * @enum {string}
+             */
+            retest_from: "newest_failure" | "first_failure";
+            /** Retest Window Days */
+            retest_window_days?: number | null;
             /** Retest Window Months */
             retest_window_months?: number | null;
             /** Schedules */
@@ -14542,6 +14583,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Due Offset Anchor Date */
+            due_offset_anchor_date?: string | null;
+            /** Due Offset Days */
+            due_offset_days?: number | null;
             /** Id */
             id: number;
             /** Interval Days */
@@ -14578,6 +14623,10 @@ export interface components {
          * @description The rule a reminder is derived from, embedded in the reminder response.
          */
         MaintenanceRuleSummary: {
+            /** Due Offset Anchor Date */
+            due_offset_anchor_date?: string | null;
+            /** Due Offset Days */
+            due_offset_days?: number | null;
             /** Id */
             id: number;
             /** Interval Days */
@@ -15600,6 +15649,8 @@ export interface components {
             rule_action: "create" | "reuse" | "reactivate" | "skip";
             /** Rule Id */
             rule_id?: number | null;
+            /** Skip Code */
+            skip_code?: ("two_rules" | "no_profile" | "no_schedule" | "no_first_registration_date") | null;
             /** Skip Reason */
             skip_reason?: string | null;
             /** Supersede Reminder Ids */
@@ -16651,6 +16702,11 @@ export interface components {
             projected_usage_date?: string | null;
             /** Reminder Type */
             reminder_type: string;
+            /**
+             * Retest
+             * @default false
+             */
+            retest: boolean;
             rule?: components["schemas"]["MaintenanceRuleSummary"] | null;
             /** Rule Id */
             rule_id?: number | null;

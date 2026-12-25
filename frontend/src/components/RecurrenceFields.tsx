@@ -161,7 +161,8 @@ export default function RecurrenceFields({
   )
 }
 
-/** The rule's intervals as one short line: "8,000 km / 6 mo". */
+/** The rule's intervals as one short line: "8,000 km / 6 mo". The keys say their
+ * namespace, as callers hand over their own t (Save as pack's is 'vehicles'). */
 export function describeRecurrence(
   rule: { interval_km?: number | string | null; interval_months?: number | null; interval_days?: number | null; interval_hours?: number | string | null } | null | undefined,
   format: (km: number) => string,
@@ -171,10 +172,10 @@ export function describeRecurrence(
   const parts: string[] = []
   const km = rule.interval_km != null ? Number(rule.interval_km) : null
   if (km != null && !Number.isNaN(km)) parts.push(format(km))
-  if (rule.interval_months) parts.push(t('recurrence.monthsShort', { count: rule.interval_months }))
-  if (rule.interval_days) parts.push(t('recurrence.daysShort', { count: rule.interval_days }))
+  if (rule.interval_months) parts.push(t('forms:recurrence.monthsShort', { count: rule.interval_months }))
+  if (rule.interval_days) parts.push(t('forms:recurrence.daysShort', { count: rule.interval_days }))
   const hours = rule.interval_hours != null ? Number(rule.interval_hours) : null
-  if (hours != null && !Number.isNaN(hours)) parts.push(t('recurrence.hoursShort', { count: hours }))
+  if (hours != null && !Number.isNaN(hours)) parts.push(t('forms:recurrence.hoursShort', { count: hours }))
   return parts.length ? parts.join(' / ') : null
 }
 

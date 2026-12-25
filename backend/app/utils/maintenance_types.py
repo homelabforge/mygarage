@@ -27,6 +27,9 @@ from dataclasses import dataclass
 
 #: A code a pack, a rule or a request may carry: lowercase snake_case, 2..50.
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,49}$")
+#: The inspection's code: what the inspection engine schedules, and the only
+#: type whose lead days open a window.
+STATE_INSPECTION = "state_inspection"
 
 
 @dataclass(frozen=True)

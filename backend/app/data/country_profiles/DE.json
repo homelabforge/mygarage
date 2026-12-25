@@ -11,6 +11,7 @@
     "name": "Hauptuntersuchung (HU)",
     "lead_window_months": 0,
     "retest_window_months": 1,
+    "retest_from": "first_failure",
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],

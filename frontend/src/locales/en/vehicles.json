@@ -1148,6 +1148,8 @@
     "inspectionFromRegistration": "Scheduled from the first registration date, by the country's cadence. Log an inspection to count from the real date.",
     "inspectionFromLast": "Counted from the last inspection you logged, by the country's cadence.",
     "inspectionRetest": "The last inspection failed: a re-test is due within the country's retest window.",
+    "inspectionKeptDate": "Kept on the date the country's rules set, not counted from the day of the last inspection.",
+    "inspectionFailedKeptDate": "The last inspection failed: the earlier due date still stands until a test is passed.",
     "inspectionWindowOpen": "Can be done from {{date}}",
     "inspectionNeedsDate": "Add the vehicle's first registration date to schedule its {{name}} automatically."
   },
@@ -2247,6 +2249,9 @@
     "keepsExisting": "Already tracked; the existing reminder is kept.",
     "newerService": "A newer service ({{when}}) completes the current reminder and starts the next cycle.",
     "skipTwoRules": "Skipped: this vehicle already has two rules for this item. Edit one of them instead.",
+    "skipNoFirstRegistration": "Skipped: the automatic inspection reminder needs this vehicle's first registration date. Add it to the vehicle, then apply the pack again.",
+    "skipNoProfile": "Skipped: the automatic inspection reminder needs a registration country with inspection rules. Set the vehicle's country, then apply the pack again.",
+    "skipNoSchedule": "Skipped: there's no inspection schedule for this vehicle's type and fuel in its country. Correct the vehicle type or fuel, then apply the pack again.",
     "countFrom": "Count from",
     "choiceProposed": "The proposed service or date above",
     "choiceLineItem": "This service: {{label}}",
@@ -2260,7 +2265,9 @@
     "notes": {
       "reminder": "The existing reminder keeps its own starting point.",
       "history": "Counting from the most recent matching service.",
-      "baseline": "No matching service on record; counting from today."
+      "baseline": "No matching service on record; counting from today.",
+      "registration": "No inspection on record; counting from the first registration date, as the law does.",
+      "completion": "Counting from the most recent time this was marked done."
     },
     "supersedes": "{{count}} other reminders for the same item will be marked superseded.",
     "supersedes_one": "{{count}} other reminder for the same item will be marked superseded.",

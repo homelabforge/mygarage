@@ -37,7 +37,7 @@ from app.services.odometer_service import nearest_odometer
 from app.utils.hours_formatting import format_hours
 from app.utils.household_time import household_date, household_today
 from app.utils.logging_utils import sanitize_for_log
-from app.utils.maintenance_types import classify
+from app.utils.maintenance_types import STATE_INSPECTION, classify
 from app.utils.notification_cooldown import in_cooldown
 from app.utils.render_context import RenderContext, render_context_for_vehicle
 from app.utils.unit_formatting import format_quantity
@@ -745,6 +745,8 @@ async def update_reminder(reminder: Reminder, data: ReminderUpdate, db: AsyncSes
         validate_reminder_state(final_type, final_date, final_km, final_hours)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    # Read before the fields below change: the form re-sends what it loaded.
+    due_changed = _due_values_changed(reminder, data, set_fields)
 
     # reject_null keeps an explicit null title out, so this only narrows.
     if "title" in set_fields and data.title is not None:
@@ -760,8 +762,20 @@ async def update_reminder(reminder: Reminder, data: ReminderUpdate, db: AsyncSes
     if "notes" in set_fields:
         reminder.notes = data.notes
 
-    await update_reminder_recurrence(db, reminder, data)
+    await update_reminder_recurrence(db, reminder, data, due_changed=due_changed)
     return reminder
+
+
+def _due_values_changed(reminder: Reminder, data: ReminderUpdate, set_fields: set[str]) -> bool:
+    """Whether the patch moves a due value off what the reminder stores.
+
+    A target the form loaded and sent back isn't a change: Decimals compare by
+    value, so 12345.6 equals the stored 12345.60.
+    """
+    return any(
+        field in set_fields and getattr(data, field) != getattr(reminder, field)
+        for field in ("due_date", "due_mileage_km", "due_hours")
+    )
 
 
 async def enrich_with_estimate(
@@ -1159,9 +1173,16 @@ async def check_due_reminders(db: AsyncSession) -> None:
 
 
 def window_opens_on(reminder: Reminder) -> date | None:
-    """The first day the work may be done: due date minus the rule's lead days."""
+    """The first day the work may be done: due date minus the rule's lead days.
+
+    None for a re-test, like the list line (F-6): it stays due on the expiry
+    with no window of its own, so the rule's lead days aren't one. Only an
+    inspection has a window: a retyped one keeps its lead days (V2).
+    """
     rule = reminder.rule
-    if rule is None or not rule.lead_days or reminder.due_date is None:
+    if rule is None or not rule.lead_days or reminder.due_date is None or reminder.retest:
+        return None
+    if rule.maintenance_type != STATE_INSPECTION:
         return None
     return reminder.due_date - timedelta(days=rule.lead_days)
 

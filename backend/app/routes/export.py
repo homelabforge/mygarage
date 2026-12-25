@@ -46,6 +46,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_dtc import VehicleDTC
 from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
+from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
 from app.services.fuel_service import resolve_station_names
 from app.services.insurance_service import InsuranceService
@@ -407,10 +408,7 @@ def _rule_reminder_json(
     row["completed_odometer_km"] = _json_value(visit.odometer_km)
     row["completed_hours"] = _json_value(visit.engine_hours)
     # The reminder's own type is checked first, so it wins when it already rules this out.
-    own = reminder.maintenance_type
-    ruled_out = (
-        own is not None and rule.maintenance_type is not None and own != rule.maintenance_type
-    )
+    ruled_out = maintenance_service.of_another_type(rule, reminder.maintenance_type)
     if not ruled_out and item.maintenance_type is not None:
         row["maintenance_type"] = item.maintenance_type
     return row

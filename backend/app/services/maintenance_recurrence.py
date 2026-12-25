@@ -93,6 +93,26 @@ def add_interval(start: date, months: int | None, days: int | None) -> date:
     return result
 
 
+def pair_fits(
+    rule: HasIntervals, anchor_date: date, offset_days: int, lead_days: int | None
+) -> bool:
+    """Whether a kept due offset bound to `anchor_date` lands on a real date.
+
+    The due date (anchor plus interval plus offset) and the day its lead window
+    opens both have to fit in a `date`. A pair that doesn't would overflow
+    every reconcile that reads it, so the importer refuses it and `write_pair`
+    never stores one.
+    """
+    try:
+        due = add_interval(anchor_date, rule.interval_months, rule.interval_days)
+        due += timedelta(days=offset_days)
+        due -= timedelta(days=lead_days or 0)
+    except OverflowError, ValueError:
+        # timedelta past date.max overflows; relativedelta past year 9999 is a ValueError.
+        return False
+    return True
+
+
 def reminder_type_for(
     due_date: date | None, due_mileage_km: Decimal | None, due_hours: Decimal | None
 ) -> str | None:
@@ -114,17 +134,25 @@ def reminder_type_for(
     return None
 
 
-def next_thresholds(rule: HasIntervals, anchor: Anchor) -> Thresholds | None:
+def next_thresholds(
+    rule: HasIntervals, anchor: Anchor, *, offset_days: int = 0
+) -> Thresholds | None:
     """The thresholds `rule` produces from `anchor`, or `None` if it produces none.
 
     A usage interval whose anchor lacks that reading is dropped, not guessed:
     a rule of 8,000 km anchored on a visit with no odometer yields only its
     date threshold. When nothing remains (a mileage-only rule on such a visit)
     there is no reminder to write, and the caller reports why.
+
+    `offset_days` moves the date threshold only, and only when the rule has a
+    time interval: it's the inspection engine's kept date (#211), which the
+    caller passes only for the anchor it belongs to.
     """
     due_date: date | None = None
     if has_time_interval(rule):
         due_date = add_interval(anchor.date, rule.interval_months, rule.interval_days)
+        if offset_days:
+            due_date += timedelta(days=offset_days)
 
     due_mileage_km: Decimal | None = None
     if rule.interval_km is not None and anchor.odometer_km is not None:

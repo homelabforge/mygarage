@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -20,7 +21,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import NO_VALUE, Mapped, mapped_column, relationship, validates
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func
 
 from app.database import Base
 from app.models._types import ScaledNumeric
@@ -111,6 +112,13 @@ class Reminder(Base):
     completed_hours: Mapped[Decimal | None] = mapped_column(ScaledNumeric(10, 1), nullable=True)
     completed_line_item_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("service_line_items.id", ondelete="SET NULL"), nullable=True
+    )
+    # The inspection engine's re-test reminder (#211, migration 177). Done with
+    # the flag still on, it was ticked off without a service record, which
+    # still counts as the pass. A Python default too, so an insert never leans
+    # on the table's own default (models/supply.py does the same).
+    retest: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
     # Set when duplicate reconciliation folded this reminder into another one
     # (status becomes 'dismissed'; the vocabulary is unchanged on purpose).

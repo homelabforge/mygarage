@@ -250,10 +250,8 @@ async def delete_reminder(
     await get_vehicle_or_403(vin, current_user, db, require_write=True)
     await lock_vehicle_for_write(db, vin)
     reminder = await reminder_service._get_reminder_or_404(reminder_id, vin, db)
-    # Deleting the reminder a rule produced stops the repeat, or the next
-    # reconcile would recreate it.
-    await maintenance_service.stop_repeating(db, reminder)
-    await db.delete(reminder)
+    # Stops the repeat, or the next reconcile would recreate it.
+    await maintenance_service.delete_reminder(db, reminder)
     await db.commit()
     return None
 
@@ -299,9 +297,8 @@ async def mark_done(
             ReminderCompleteRequest(completed_date=household_today(), mode="mark_only"),
         )
         return result.reminder
-    reminder.status = "done"
-    await db.commit()
-    await db.refresh(reminder)
+    # A dismissed automatic inspection reminder logs a pass (K3); any other row just reads done.
+    reminder = await maintenance_service.mark_done_without_completion(db, vin, reminder_id)
     return await reminder_service.enrich_with_estimate(reminder, db)
 
 

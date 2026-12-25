@@ -12,19 +12,46 @@ date on its own. The cadence comes from the country profile
 - nothing on record: the reminder counts from the last theoretical due date
   (or the first registration) and is due on the next one;
 - a service record typed `state_inspection` (« Contrôle technique », « TÜV »,
-  « APK »… are recognised) completes it and the next one counts from that
-  date; a line item marked failed schedules the re-test within the country's
-  retest window;
-- the rule carries `lead_days` (France: 180): the reminder says « can be done
-  from », and the scheduler sends one notification when that window opens.
+  « APK »… are recognised) completes it and the next one counts from it by
+  the country's rules; a line item marked failed schedules the re-test within
+  the country's retest window, or keeps the due date where the country has
+  none;
+- the rule carries `lead_days` (France: six calendar months): the reminder
+  says « can be done from », and the scheduler sends one notification when
+  that window opens.
   The due-soon status keeps its 30-day horizon.
 
 The engine writes one rule of type `state_inspection` with
 `source='inspection'` per vehicle and never touches a rule a person made
-(an existing manual rule of the type is adopted). Dismissing the reminder
+(with one of the type already there, it stands down). Renaming the reminder
+keeps it the engine's under the new name; changing its interval or type makes
+it the person's, a retype keeping the date it showed. Dismissing the reminder
 stops it, like any recurring reminder; changing the country, the first
 registration date or the preference turns it back on. It pauses for
-archived or sold vehicles and for countries without a profile.
+archived or sold vehicles and for countries without a profile, and comes
+back on its own once that's no longer so.
+
+Switching it back on yourself (the reminder, the rule, a new reminder, a
+pack, a service's follow-up or a merge, with its own interval) lets the
+engine schedule it first. With the preference off or the vehicle archived
+it becomes yours on the country's regular cycle, counted from a date or
+service you give with it, from a one-off reminder's own start or a newer
+inspection when it's made to repeat, or else from the newest inspection on
+record.
+Without a first registration date, a country with a profile or a schedule
+for the vehicle's type there's no cycle to count,
+so it is refused with what to add, preference off or not (a pack skips it
+and says why, a follow-up adds no reminder). With the engine on, a last
+done date given with it is logged as a passed inspection the engine counts
+from: it must come after the newest inspection on record and can't be in
+the future. A service picked instead is read as the inspection it records,
+passed or failed, and is refused if it's another type's work or another
+reminder's. Marking a dismissed inspection reminder done while the automatic
+one is stopped logs an inspection that day; while it runs, an older dismissed
+one just reads done, and so does one retyped to another type at any time. A
+pack can't count one service for two of its items. Only a `state_inspection` rule with
+`source='inspection'` is the engine's; a rule of another type keeps neither
+the automatic label nor an inspection window.
 
 Off switch: Quick Settings → « Schedule the periodic technical inspection
 automatically » (per person, `PUT /api/auth/me {"inspection_auto_schedule":

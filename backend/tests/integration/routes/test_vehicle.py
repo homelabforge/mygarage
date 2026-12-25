@@ -935,7 +935,7 @@ class TestAFailedInspectionSyncKeepsTheSave:
         tried: list[str] = []
         real_pause = inspection_schedule_service.pause_vehicle
 
-        async def pause(db: AsyncSession, vin: str, *, reason: Any = None) -> object:
+        async def pause(db: AsyncSession, vin: str, *, reason: Any) -> object:
             tried.append(vin)
             if vin in failing:
                 raise RuntimeError("the inspection pause fell over")

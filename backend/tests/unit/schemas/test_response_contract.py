@@ -617,6 +617,15 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         _COUNTRY_PROFILE_LOADER,
         "shipped data, validated on load",
     ),
+    ("InspectionRules", "cycle_start"): (
+        _COUNTRY_PROFILE_LOADER,
+        "shipped data, validated on load",
+    ),
+    ("InspectionRules", "age_on"): (_COUNTRY_PROFILE_LOADER, "shipped data, validated on load"),
+    ("InspectionRules", "retest_from"): (
+        _COUNTRY_PROFILE_LOADER,
+        "shipped data, validated on load",
+    ),
     ("AnomalyAlert", "severity"): (
         "app.routes.analytics.build_anomalies_from_monthly_df",
         "a ternary of two constants",
@@ -711,6 +720,10 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ("PackItemPlan", "rule_action"): (
         "app.services.maintenance_service._plan_item",
         "every branch sets a constant",
+    ),
+    ("PackItemPlan", "skip_code"): (
+        "app.services.maintenance_service._plan_item",
+        "two rules, or the engine's own data-gap reason (`_DATA_GAP_REASONS`)",
     ),
     ("PolicyHistoryEntry", "status"): (
         "app.services.insurance_service.InsuranceService.history",

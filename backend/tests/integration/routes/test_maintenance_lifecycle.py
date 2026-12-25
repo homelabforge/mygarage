@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -37,6 +37,7 @@ from app.services import maintenance_service
 from app.services.reminder_pack_service import builtin_pack
 from app.utils.household_time import household_today
 from tests.integration.routes._category_breakdown import category_breakdown
+from tests.integration.routes.test_inspection_auto_schedule import _pair
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -270,6 +271,114 @@ class TestCPackWithActiveReminder:
         # No anchor on record: it keeps its own due date until the first service.
         assert oil["anchor_kind"] is None
         assert oil["due_date"] == "2027-01-01"
+
+    @pytest.mark.parametrize("months", [6, 12])
+    async def test_a_new_repeat_onto_an_adopted_reminder_counts_from_today(
+        self, client, auth_headers, months
+    ):
+        # N-1: the adopted one-off has no anchor, and the pack's rule nothing
+        # to count from. A new repeat starts it from today, as switching its
+        # repeat on would, rather than refusing it.
+        vin = await _vehicle(client, auth_headers)
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        assert (await _oil(client, auth_headers, vin))["anchor_kind"] is None
+
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": months},
+            },
+        )
+        assert r.status_code == 201, r.text
+        today = household_today()
+        assert (r.json()["id"], r.json()["anchor_kind"], r.json()["anchor_date"]) == (
+            loose.json()["id"],
+            "baseline",
+            today.isoformat(),
+        )
+        assert r.json()["due_date"] == (today + relativedelta(months=months)).isoformat()
+
+    async def test_a_done_one_off_made_repeating_leaves_the_rules_name(self, client, auth_headers):
+        # N-3: a done row is history, so starting a repeat from it switches the
+        # stopped rule of its type back on under the rule's own name.
+        vin = await _vehicle(client, auth_headers)
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        pack = await _oil(client, auth_headers, vin)
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders/{pack['id']}/dismiss", headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        assert loose.json()["rule_id"] is None
+        done = await _complete(
+            client,
+            auth_headers,
+            vin,
+            loose.json()["id"],
+            {"completed_date": household_today().isoformat()},
+        )
+        assert done.status_code == 200, done.text
+
+        r = await client.put(
+            f"/api/vehicles/{vin}/reminders/{loose.json()['id']}",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "notes": None,
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": 6},
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert (r.json()["status"], r.json()["rule_id"]) == ("done", pack["rule_id"])
+        oil = await _oil(client, auth_headers, vin)
+        assert (oil["rule_id"], oil["title"]) == (pack["rule_id"], pack["title"])
+        r = await client.get(f"/api/vehicles/{vin}/maintenance-rules", headers=auth_headers)
+        (rule,) = [x for x in r.json() if x["id"] == pack["rule_id"]]
+        assert (rule["title"], rule["is_active"]) == (pack["title"], True)
+
+    async def test_a_new_distance_repeat_onto_an_adopted_reminder_with_no_reading_is_refused(
+        self, client, auth_headers
+    ):
+        # A baseline with no odometer gives a distance interval nothing to count from.
+        vin = await _vehicle(client, auth_headers)
+        loose = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={"title": "Oil Change", "reminder_type": "date", "due_date": "2027-01-01"},
+        )
+        assert loose.status_code == 201, loose.text
+        await _apply(client, auth_headers, vin, "oil_and_filter")
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=auth_headers,
+            json={
+                "title": "Oil Change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_km": 8000},
+            },
+        )
+        assert r.status_code == 422, r.text
+        oil = await _oil(client, auth_headers, vin)
+        assert (oil["id"], oil["anchor_kind"], oil["due_date"]) == (
+            loose.json()["id"],
+            None,
+            "2027-01-01",
+        )
 
 
 # ============================================================================
@@ -2557,6 +2666,152 @@ class TestT13EdgeCasePins:
         item = next(i for i in preview["items"] if i["key"] == "oil_filter")
         assert item["newer_service"] is None
 
+    @pytest.mark.parametrize("reading", ["on_the_visit", "nearest_record"])
+    async def test_pack_preview_lets_a_newer_service_decide_the_anchor_alone(
+        self, client, auth_headers, reading
+    ):
+        # Fix 5: a newer service picked for the pack completes the reminder, so
+        # the preview has no note that'd make the dialog say the reminder keeps
+        # its own start next to the newer service line. Nor a reading's note.
+        vin = await _vehicle(client, auth_headers)
+        await _rule_from_report(client, auth_headers, vin)
+        first = await _oil(client, auth_headers, vin)
+        later, later_km = "2026-09-01", SERVICE_KM + 3000
+        if reading == "nearest_record":
+            await _odometer(client, auth_headers, vin, later, later_km)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=later,
+            odometer_km=later_km if reading == "on_the_visit" else None,
+            items=[{"description": "Shop visit"}],
+        )
+        (line_item,) = visit["line_items"]
+        assert line_item["maintenance_type"] is None
+        anchors = {"oil_filter": {"line_item_id": line_item["id"]}}
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter", anchors)
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == first["id"]
+        assert (item["newer_service"] or {}).get("line_item_id") == line_item["id"]
+        # The anchor is that service, so it's history, not the reminder (fix 7).
+        anchor = item["anchor"] or {}
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            anchor.get("line_item_id"),
+            anchor.get("origin"),
+            anchor.get("note"),
+        ) == ("service", later, line_item["id"], "history", None)
+        assert _km(anchor["odometer_km"]) == _km(later_km)
+        # And apply does what the newer service line says.
+        await _apply(client, auth_headers, vin, "oil_and_filter", anchors)
+        done = [
+            x
+            for x in _of_type(await _all(client, auth_headers, vin), "engine_oil_filter")
+            if x["status"] == "done"
+        ]
+        assert [x["id"] for x in done] == [first["id"]]
+        successor = await _oil(client, auth_headers, vin)
+        assert (successor["anchor_date"], successor["line_item_id"]) == (later, line_item["id"])
+
+    async def test_pack_preview_counts_a_done_today_pick_from_today(self, client, auth_headers):
+        # Fix 6: done today moves the reminder's start to today on apply, so
+        # the preview names the completion, never the reminder's own start.
+        vin = await _vehicle(client, auth_headers)
+        await _rule_from_report(client, auth_headers, vin)
+        first = await _oil(client, auth_headers, vin)
+        assert (first["anchor_kind"], first["anchor_date"]) == ("service", SERVICE_DATE)
+        anchors = {"oil_filter": {"done_today": True}}
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter", anchors)
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == first["id"]
+        today = household_today().isoformat()
+        anchor = item["anchor"] or {}
+        assert (
+            anchor.get("kind"),
+            anchor.get("date"),
+            anchor.get("origin"),
+            anchor.get("note"),
+        ) == (
+            "completion",
+            today,
+            "completion",
+            "treated as done today at the current readings",
+        )
+        # And apply counts the reminder from today, not from its own start.
+        await _apply(client, auth_headers, vin, "oil_and_filter", anchors)
+        after = await _oil(client, auth_headers, vin)
+        assert (after["anchor_kind"], after["anchor_date"]) == ("completion", today)
+
+    async def test_pack_preview_counts_a_keeper_whose_service_is_gone_from_today(
+        self, client, auth_headers
+    ):
+        # Fix 9: an oil follow-up whose line item was deleted, nothing else on
+        # record. Apply's reconcile re-anchors it on today's baseline, so the
+        # preview does too instead of keeping the old due date.
+        vin = await _vehicle(client, auth_headers)
+        visit = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on=SERVICE_DATE,
+            odometer_km=None,
+            items=[
+                {
+                    "description": "Oil and filter change",
+                    "maintenance_type": "engine_oil_filter",
+                    "reminder": {
+                        "title": "Oil change",
+                        "reminder_type": "date",
+                        "due_date": (household_today() + timedelta(days=30)).isoformat(),
+                    },
+                },
+                {"description": "Wiper blades"},
+            ],
+        )
+        r = await client.delete(
+            f"/api/vehicles/{vin}/service-visits/{visit['id']}"
+            f"/line-items/{visit['line_items'][0]['id']}",
+            headers=auth_headers,
+        )
+        assert r.status_code == 204, r.text
+        keeper = await _oil(client, auth_headers, vin)
+        assert (keeper["rule_id"], keeper["anchor_kind"], keeper["line_item_id"]) == (
+            None,
+            "service",
+            None,
+        )
+        preview = await _preview(client, auth_headers, vin, "oil_and_filter")
+        item = next(i for i in preview["items"] if i["key"] == "oil_filter")
+        assert item["keep_reminder_id"] == keeper["id"]
+        applied = next(
+            x
+            for x in await _apply(client, auth_headers, vin, "oil_and_filter")
+            if x["id"] == keeper["id"]
+        )
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        after = await _oil(client, auth_headers, vin)
+        today = household_today().isoformat()
+        anchor = item["anchor"] or {}
+        assert (anchor.get("kind"), anchor.get("date"), anchor.get("origin"), item["due_date"]) == (
+            "baseline",
+            today,
+            "baseline",
+            applied["due_date"],
+        )
+        assert (applied["anchor_kind"], applied["anchor_date"], applied["due_date"]) == (
+            after["anchor_kind"],
+            after["anchor_date"],
+            after["due_date"],
+        )
+        assert (after["id"], after["anchor_kind"], after["anchor_date"]) == (
+            keeper["id"],
+            "baseline",
+            today,
+        )
+
 
 # ============================================================================
 #  V. A pack reads the vehicle's current readings once
@@ -2658,3 +2913,208 @@ class TestVPackReadsCurrentReadingsOnce:
         }
         km = sum(1 for s in statements if _CURRENT_KM_SQL.match(s))
         assert (km, len(statements) - km) == (1, 1), statements
+
+
+# ============================================================================
+#  W. The inspection engine's kept due offset (#211, F-1)
+# ============================================================================
+
+
+class TestWAnchorBoundOffset:
+    """The rule's kept due offset counts only on the anchor date it's bound to (#211)."""
+
+    D = "2026-06-13"
+
+    @staticmethod
+    async def _oil_reminder(client: AsyncClient, headers: dict, vin: str) -> dict:
+        r = await client.post(
+            f"/api/vehicles/{vin}/reminders",
+            headers=headers,
+            json={
+                "title": "Oil change",
+                "maintenance_type": "engine_oil_filter",
+                "recurrence": {"interval_months": 12},
+            },
+        )
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    @staticmethod
+    async def _oil_visit(client: AsyncClient, headers: dict, vin: str, on: str) -> int:
+        """A visit with one oil line item on `on`; returns the line item id."""
+        visit = await _visit(
+            client,
+            headers,
+            vin,
+            on=on,
+            odometer_km=None,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        (item,) = visit["line_items"]
+        return item["id"]
+
+    @classmethod
+    async def _visited(cls, client: AsyncClient, headers: dict) -> tuple[str, int, dict]:
+        """A 12-month oil reminder anchored on a visit on D, due a year later."""
+        vin = await _vehicle(client, headers)
+        line_item_id = await cls._oil_visit(client, headers, vin, cls.D)
+        created = await cls._oil_reminder(client, headers, vin)
+        assert (created["anchor_kind"], created["anchor_date"]) == ("service", cls.D)
+        assert created["line_item_id"] == line_item_id
+        assert created["due_date"] == "2027-06-13"
+        return vin, line_item_id, created
+
+    @staticmethod
+    async def _bind(db_session, rule_id: int, anchor_date: date, offset: int = -10) -> None:
+        db_session.expire_all()
+        rule = (
+            await db_session.execute(select(MaintenanceRule).where(MaintenanceRule.id == rule_id))
+        ).scalar_one()
+        rule.due_offset_days = offset
+        rule.due_offset_anchor_date = anchor_date
+        await db_session.commit()
+
+    @staticmethod
+    async def _reconciled(client: AsyncClient, headers: dict, vin: str) -> dict:
+        r = await client.post(f"/api/vehicles/{vin}/reminders/reconcile", headers=headers)
+        assert r.status_code == 200, r.text
+        (oil,) = _of_type(r.json(), "engine_oil_filter")
+        return oil
+
+    async def test_an_offset_applies_only_to_its_own_anchor(self, client, auth_headers, db_session):
+        vin, _line_item_id, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert oil["due_date"] == "2027-06-03"
+        assert (oil["rule"]["due_offset_days"], oil["rule"]["due_offset_anchor_date"]) == (
+            -10,
+            "2026-06-13",
+        )
+
+        # Bound to another day: the anchor counts plainly.
+        await self._bind(db_session, rule_id, date(2026, 6, 12))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-13"
+
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
+        r = await _complete(
+            client,
+            auth_headers,
+            vin,
+            oil["id"],
+            {"completed_date": "2026-07-23", "mode": "mark_only"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["next_reminder"]["due_date"] == "2027-07-23"
+        # The rule is the person's, so the completion ends the pair with its cycle.
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_a_new_reminder_on_the_bound_day_gets_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, _line_item_id, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        # No pending reminder left, so the reconcile writes a fresh one on the visit.
+        await db_session.execute(delete(Reminder).where(Reminder.id == created["id"]))
+        await db_session.commit()
+        # SQLite can hand the freed id out again, so the ids prove nothing here.
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert (oil["anchor_kind"], oil["anchor_date"]) == ("service", self.D)
+        assert oil["due_date"] == "2027-06-03"
+
+    async def test_a_legacy_reminder_completed_by_a_service_ends_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin = await _vehicle(client, auth_headers)
+        created = await self._oil_reminder(client, auth_headers, vin)
+        rule_id = created["rule_id"]
+        # A reminder from before anchors existed, made in January.
+        db_session.expire_all()
+        legacy = await db_session.get(Reminder, created["id"])
+        assert legacy is not None
+        legacy.anchor_kind = None
+        legacy.anchor_date = None
+        legacy.created_at = datetime(2026, 1, 5, 9, 0)
+        await db_session.commit()
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+
+        await self._oil_visit(client, auth_headers, vin, self.D)
+        (oil,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        assert oil["id"] != created["id"]
+        assert (oil["anchor_kind"], oil["anchor_date"]) == ("service", self.D)
+        assert oil["due_date"] == "2027-06-13"
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_another_service_of_the_day_ends_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, first_item, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
+
+        # A second oil service the same day is a new event, not the kept one.
+        second_item = await self._oil_visit(client, auth_headers, vin, self.D)
+        assert second_item > first_item
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert oil["id"] == created["id"]
+        assert (oil["anchor_date"], oil["line_item_id"]) == (self.D, second_item)
+        assert oil["due_date"] == "2027-06-13"
+        assert await _pair(db_session, rule_id) == (None, None)
+
+    async def test_a_later_service_ends_the_offset_for_good(self, client, auth_headers, db_session):
+        vin, first_item, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+        assert (await self._reconciled(client, auth_headers, vin))["due_date"] == "2027-06-03"
+
+        later = await _visit(
+            client,
+            auth_headers,
+            vin,
+            on="2026-08-01",
+            odometer_km=None,
+            items=[{"description": "Oil change", "maintenance_type": "engine_oil_filter"}],
+        )
+        (oil,) = _of_type(await _pending(client, auth_headers, vin), "engine_oil_filter")
+        assert (oil["anchor_date"], oil["due_date"]) == ("2026-08-01", "2027-08-01")
+        assert await _pair(db_session, rule_id) == (None, None)
+
+        # The later visit was really on D too: the successor moves onto that
+        # second service of the day, which counts plainly.
+        r = await client.put(
+            f"/api/vehicles/{vin}/service-visits/{later['id']}",
+            headers=auth_headers,
+            json={"date": self.D},
+        )
+        assert r.status_code == 200, r.text
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert oil["line_item_id"] != first_item
+        assert (oil["anchor_date"], oil["due_date"]) == (self.D, "2027-06-13")
+
+    async def test_a_restored_anchor_found_again_keeps_the_offset(
+        self, client, auth_headers, db_session
+    ):
+        vin, line_item_id, created = await self._visited(client, auth_headers)
+        rule_id = created["rule_id"]
+        # What a restore leaves: the line item doesn't travel, and the service
+        # anchor comes back as a completion on its day.
+        db_session.expire_all()
+        restored = await db_session.get(Reminder, created["id"])
+        assert restored is not None
+        restored.anchor_kind = "completion"
+        restored.line_item_id = None
+        await db_session.commit()
+        await self._bind(db_session, rule_id, date(2026, 6, 13))
+
+        oil = await self._reconciled(client, auth_headers, vin)
+        assert (oil["anchor_kind"], oil["anchor_date"], oil["line_item_id"]) == (
+            "service",
+            self.D,
+            line_item_id,
+        )
+        assert oil["due_date"] == "2027-06-03"
+        assert await _pair(db_session, rule_id) == (-10, date(2026, 6, 13))

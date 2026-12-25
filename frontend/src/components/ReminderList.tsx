@@ -209,19 +209,41 @@ export default function ReminderList({ vehicle }: ReminderListProps) {
 
   // #211 — a reminder the country-profile inspection engine keeps: where its
   // date comes from, and the window before the due date it may be done in.
+  // It's the rule that says so, the inspection source AND type: a done row the
+  // engine wrote keeps its old source after a person takes the rule over (R1-M3).
   const isAutomaticInspection = (reminder: Reminder): boolean =>
-    reminder.source === 'inspection' || reminder.rule?.source === 'inspection'
+    reminder.rule?.source === 'inspection' && reminder.rule.maintenance_type === 'state_inspection'
 
-  const automaticInspectionHint = (reminder: Reminder): string => {
-    const months = reminder.rule?.interval_months ?? null
+  // Only the pending row: the rule says how the current cycle counts, and a
+  // done re-test's rule is back on the regular cycle by then (R1-M3).
+  const automaticInspectionHint = (reminder: Reminder): string | undefined => {
+    if (reminder.status !== 'pending') return undefined
+    const rule = reminder.rule
     if (reminder.anchor_kind === 'baseline') return t('reminderList.inspectionFromRegistration')
-    if (months != null && months <= 3) return t('reminderList.inspectionRetest')
+    if (reminder.retest) {
+      // A re-test window comes as days (PT, LU) or months (FR, ES, DE, IT), and
+      // country_profile.py caps retest_window_months at 3, hence the 3 here.
+      // No window means the failure left the old due date standing.
+      const months = rule?.interval_months ?? null
+      if (rule?.interval_days != null || (months != null && months <= 3)) {
+        return t('reminderList.inspectionRetest')
+      }
+      return t('reminderList.inspectionFailedKeptDate')
+    }
+    // The engine only kept the date if its offset belongs to this very inspection.
+    if (rule?.due_offset_days && rule.due_offset_anchor_date === reminder.anchor_date) {
+      return t('reminderList.inspectionKeptDate')
+    }
     return t('reminderList.inspectionFromLast')
   }
 
   const windowOpensOn = (reminder: Reminder): string | null => {
     const leadDays = reminder.rule?.lead_days
-    if (!leadDays || !reminder.due_date || reminder.status !== 'pending') return null
+    // A re-test has no window, and a failure with none is due on the day it
+    // failed, so one counted back from it would open before the test (F-6).
+    if (!leadDays || !reminder.due_date || reminder.status !== 'pending' || reminder.retest) return null
+    // Only an inspection has one; a retyped oil change can keep its lead days.
+    if (reminder.rule?.maintenance_type !== 'state_inspection') return null
     const opens = new Date(`${reminder.due_date}T00:00:00`)
     opens.setDate(opens.getDate() - leadDays)
     const iso = `${opens.getFullYear()}-${String(opens.getMonth() + 1).padStart(2, '0')}-${String(opens.getDate()).padStart(2, '0')}`

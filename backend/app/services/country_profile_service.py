@@ -109,9 +109,34 @@ def available_profile_ids() -> tuple[str, ...]:
     )
 
 
+@cache
+def inspection_names() -> frozenset[str]:
+    """Every name a shipped profile gives its periodic inspection ("APK",
+    "ITV"...): the titles the inspection engine issues.
+
+    A profile that fails to load is logged and skipped, so one broken file
+    can't stop every sync from checking a title.
+    """
+    names: set[str] = set()
+    for profile_id in available_profile_ids():
+        try:
+            profile = load_profile(profile_id)
+        except (OSError, ValueError) as exc:  # JSON, schema and extends errors are ValueErrors
+            logger.error(
+                "Country profile %s.json failed to load, so its inspection name is skipped: %s",
+                profile_id,
+                exc,
+            )
+            continue
+        if profile is not None and profile.inspection is not None:
+            names.add(profile.inspection.name)
+    return frozenset(names)
+
+
 def clear_cache() -> None:
     load_profile.cache_clear()
     available_profile_ids.cache_clear()
+    inspection_names.cache_clear()
 
 
 def profile_id_for_country(country: str | None) -> str | None:

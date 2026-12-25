@@ -111,19 +111,70 @@ class InspectionSchedule(_Strict):
 
 
 class InspectionRules(_Strict):
+    """How a country's periodic inspection is timed: the windows around the
+    due date, what a failed test leaves, and where the next cycle starts."""
+
     name: str
-    #: Months before the deadline from which the inspection may be done (FR: 6).
+    #: Calendar months before the due date from which the inspection may be
+    #: done (FR: 6).
     lead_window_months: int = 0
-    #: Months allowed for a re-test after a failed inspection (FR: 2).
+    #: The same window where the law counts days (ES: 30); not with months.
+    lead_window_days: int | None = None
+    #: Calendar months allowed for a re-test after a failed inspection (FR: 2).
     retest_window_months: int | None = None
+    #: The same in days (LU: 28); not with months.
+    retest_window_days: int | None = None
+    #: Which failure the re-test window counts from: the newest, or the first
+    #: of the run (ES, where a run past its deadline starts again).
+    retest_from: Literal["newest_failure", "first_failure"] = "newest_failure"
+    #: Where a passed test starts the next cycle: its own date, the expiry it
+    #: answered when done inside the window, or the registration's anniversary.
+    cycle_start: Literal["test_date", "carry_over", "anniversary"] = "test_date"
+    #: The age that picks the cadence: on the test date, or on the cycle's
+    #: start (ES reads it at the expiry). `cycle_start` only with carry_over.
+    age_on: Literal["test_date", "cycle_start"] = "test_date"
+    #: The first test carries over to the first theoretical date too (NL).
+    first_test_carries_over: bool = False
+    #: The first cycle stays on the registration grid (LU).
+    first_cycle_on_grid: bool = False
+    #: A test before the window never ends before the current expiry (LU).
+    early_test_keeps_expiry: bool = False
     schedules: list[InspectionSchedule] = Field(..., min_length=1)
 
     @model_validator(mode="after")
     def sane_windows(self) -> InspectionRules:
         if not 0 <= self.lead_window_months <= 12:
             raise ValueError("lead_window_months must be between 0 and 12")
-        if self.retest_window_months is not None and not 1 <= self.retest_window_months <= 12:
-            raise ValueError("retest_window_months must be between 1 and 12")
+        # The reminder hint reads 3 months or less as a re-test window, so keep it there.
+        # Longer windows go in retest_window_days.
+        if self.retest_window_months is not None and not 1 <= self.retest_window_months <= 3:
+            raise ValueError("retest_window_months must be between 1 and 3")
+        for name, days in (
+            ("lead_window_days", self.lead_window_days),
+            ("retest_window_days", self.retest_window_days),
+        ):
+            if days is not None and not 1 <= days <= 120:
+                raise ValueError(f"{name} must be between 1 and 120")
+        if self.lead_window_months and self.lead_window_days is not None:
+            raise ValueError("a lead window is in months or in days, not both")
+        if self.retest_window_months is not None and self.retest_window_days is not None:
+            raise ValueError("a retest window is in months or in days, not both")
+        has_lead = bool(self.lead_window_months) or self.lead_window_days is not None
+        if self.cycle_start != "test_date" and not has_lead:
+            raise ValueError(f"cycle_start {self.cycle_start} needs a lead window")
+        if self.retest_from == "first_failure" and (
+            self.retest_window_months is None and self.retest_window_days is None
+        ):
+            raise ValueError("retest_from first_failure needs a retest window")
+        if self.cycle_start != "carry_over":
+            for name, on in (
+                ("age_on cycle_start", self.age_on == "cycle_start"),
+                ("first_test_carries_over", self.first_test_carries_over),
+                ("first_cycle_on_grid", self.first_cycle_on_grid),
+                ("early_test_keeps_expiry", self.early_test_keeps_expiry),
+            ):
+                if on:
+                    raise ValueError(f"{name} works only with carry_over")
         return self
 
 

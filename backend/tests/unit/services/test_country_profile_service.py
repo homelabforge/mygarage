@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -101,13 +103,16 @@ def test_pt_profile_facts():
     assert pt is not None and pt.inspection is not None
     assert pt.inspection.name == "Inspeção periódica"
     assert pt.inspection.lead_window_months == 3
-    assert pt.inspection.retest_window_months == 1
+    assert pt.inspection.retest_window_months is None
+    assert pt.inspection.retest_window_days == 30
+    assert pt.inspection.cycle_start == "anniversary"
     cars = next(s for s in pt.inspection.schedules if "Car" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in cars.steps] == [4, 2, 1]
     assert cars.steps[1].until_age_years == 7
     assert set(cars.vehicle_types) == {"Car", "SUV", "Electric", "Hybrid", "RV"}
     assert cars.note is not None
     assert "30 dias" in cars.note and "15 dias" in cars.note
+    assert "1 mês" not in cars.note
     truck = next(s for s in pt.inspection.schedules if "Truck" in s.vehicle_types)
     assert [s.first_after_years or s.every_years for s in truck.steps] == [2, 1]
     assert truck.note is not None and "2 anos" in truck.note
@@ -142,6 +147,37 @@ def test_nl_schedules_are_fuel_dependent():
     assert petrol.steps[1].until_age_years == 7
     assert [s.until_age_years for s in petrol.steps[1:]] == [7, 30, None]
     assert [s.until_age_years for s in diesel.steps[1:]] == [30, None]
+    # L11, D7: CNG and hydrogen sit on the gas grid with diesel.
+    assert {"cng", "hydrogen"} <= set(diesel.fuel_types)
+    assert "cng" not in petrol.fuel_types
+    assert "hydrogen" not in petrol.fuel_types
+    # L1 15(2): a first APK in the two months before the duty starts runs from it.
+    assert nl.inspection.first_test_carries_over is True
+
+
+@pytest.mark.parametrize(
+    ("country", "months", "days", "counts_from"),
+    [
+        # L13 11.2: the plazo runs from the first failure since the last pass.
+        ("ES", 2, None, "first_failure"),
+        # D10: France, Germany and Italy count the same way until it's researched.
+        ("FR", 2, None, "first_failure"),
+        ("DE", 1, None, "first_failure"),
+        ("IT", 1, None, "first_failure"),
+        # D2, L7: four weeks from each failed control.
+        ("LU", None, 28, "newest_failure"),
+        # L9: 30 days from each failed inspection.
+        ("PT", None, 30, "newest_failure"),
+    ],
+)
+def test_retest_windows_count_where_each_law_counts_them(
+    country: str, months: int | None, days: int | None, counts_from: str
+):
+    profile = svc.load_profile(country)
+    assert profile is not None and profile.inspection is not None
+    assert profile.inspection.retest_window_months == months
+    assert profile.inspection.retest_window_days == days
+    assert profile.inspection.retest_from == counts_from
 
 
 def test_profile_id_resolution():
@@ -187,6 +223,45 @@ def test_unknown_parent_is_refused(tmp_path: Path, monkeypatch):
         svc.load_profile("AA")
 
 
+def test_inspection_names_skip_a_broken_profile(tmp_path: Path, monkeypatch, caplog):
+    # One bad file mustn't stop every sync from checking a title.
+    shipped = svc.PROFILES_DIR
+    for profile_id in ("EU", "FR", "NL"):
+        (tmp_path / f"{profile_id}.json").write_text(
+            (shipped / f"{profile_id}.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    (tmp_path / "AA.json").write_text("{ not json")
+    (tmp_path / "BB.json").write_text(json.dumps({"country": "BB", "bogus": 1}))
+    (tmp_path / "CC.json").write_text(json.dumps({"country": "CC", "extends": "ZZ"}))
+    monkeypatch.setattr(svc, "PROFILES_DIR", tmp_path)
+    svc.clear_cache()
+    with caplog.at_level("ERROR", logger=svc.__name__):
+        names = svc.inspection_names()
+    assert names == {"Periodic technical inspection", "Contrôle technique", "APK"}
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert [r.getMessage().split()[2] for r in errors] == ["AA.json", "BB.json", "CC.json"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_inspection_names_skip_an_unreadable_profile(tmp_path: Path, monkeypatch, caplog):
+    for profile_id in ("EU", "FR"):
+        (tmp_path / f"{profile_id}.json").write_text(
+            (svc.PROFILES_DIR / f"{profile_id}.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+    unreadable = tmp_path / "AA.json"
+    unreadable.write_text(json.dumps({"country": "AA"}))
+    unreadable.chmod(0)
+    monkeypatch.setattr(svc, "PROFILES_DIR", tmp_path)
+    svc.clear_cache()
+    try:
+        with caplog.at_level("ERROR", logger=svc.__name__):
+            assert svc.inspection_names() == {"Periodic technical inspection", "Contrôle technique"}
+    finally:
+        unreadable.chmod(0o600)
+    assert [r.getMessage().split()[2] for r in caplog.records] == ["AA.json"]
+
+
 @pytest.mark.parametrize("profile_id", ["../etc", "FR\n"])
 def test_bad_profile_id_never_touches_the_filesystem(profile_id: str):
     with pytest.raises(svc.ProfileError):
@@ -212,6 +287,132 @@ def test_schema_refuses_unknown_keys_and_bad_steps():
                 },
             }
         )
+
+
+_ANNIVERSARY = {"cycle_start": "anniversary", "lead_window_months": 3}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        pytest.param(
+            {"lead_window_months": 1, "lead_window_days": 30}, "not both", id="lead-months-and-days"
+        ),
+        pytest.param(
+            {"retest_window_months": 1, "retest_window_days": 30},
+            "not both",
+            id="retest-months-and-days",
+        ),
+        # PT's 15-day repeat needs a fact the app doesn't record (L9).
+        pytest.param({"retest_repeat_window_days": 15}, "Extra inputs", id="repeat-window-unknown"),
+        pytest.param({"cycle_start": "carry_over"}, "needs a lead window", id="carry-over-no-lead"),
+        pytest.param(
+            {"cycle_start": "anniversary"}, "needs a lead window", id="anniversary-no-lead"
+        ),
+        pytest.param(
+            {"age_on": "cycle_start", "cycle_start": "test_date"},
+            "only with carry_over",
+            id="age-on-with-test-date",
+        ),
+        pytest.param(
+            {"age_on": "cycle_start", **_ANNIVERSARY},
+            "only with carry_over",
+            id="age-on-with-anniversary",
+        ),
+        pytest.param(
+            {"first_cycle_on_grid": True}, "only with carry_over", id="grid-with-test-date"
+        ),
+        pytest.param(
+            {"first_test_carries_over": True},
+            "only with carry_over",
+            id="first-test-with-test-date",
+        ),
+        pytest.param(
+            {"early_test_keeps_expiry": True},
+            "only with carry_over",
+            id="early-test-with-test-date",
+        ),
+        pytest.param(
+            {"first_cycle_on_grid": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="grid-with-anniversary",
+        ),
+        pytest.param(
+            {"first_test_carries_over": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="first-test-with-anniversary",
+        ),
+        pytest.param(
+            {"early_test_keeps_expiry": True, **_ANNIVERSARY},
+            "only with carry_over",
+            id="early-test-with-anniversary",
+        ),
+        pytest.param(
+            {"retest_from": "first_failure"}, "needs a retest window", id="first-failure-no-window"
+        ),
+        pytest.param({"lead_window_days": 0}, "between 1 and 120", id="lead-days-0"),
+        pytest.param({"lead_window_days": 121}, "between 1 and 120", id="lead-days-121"),
+        pytest.param({"retest_window_days": 0}, "between 1 and 120", id="retest-days-0"),
+        pytest.param({"retest_window_days": 121}, "between 1 and 120", id="retest-days-121"),
+        pytest.param({"retest_window_months": 0}, "between 1 and 3", id="retest-months-0"),
+        # The reminder hint takes 3 months or less as a re-test window.
+        pytest.param({"retest_window_months": 4}, "between 1 and 3", id="retest-months-4"),
+    ],
+)
+def test_schema_refuses_bad_inspection_windows(overrides: dict[str, object], match: str):
+    # The base validates, so each case fails on its own keys alone.
+    _inspection_profile({})
+    with pytest.raises(ValueError, match=match):
+        _inspection_profile(overrides)
+
+
+def _inspection_profile(overrides: Mapping[str, object]) -> CountryProfile:
+    """A profile whose inspection section is a minimal valid one plus `overrides`."""
+    return CountryProfile.model_validate(
+        {
+            "country": "FR",
+            "inspection": {
+                "name": "x",
+                "schedules": [
+                    {
+                        "vehicle_types": ["Car"],
+                        "steps": [{"first_after_years": 4}, {"every_years": 2}],
+                    }
+                ],
+                **overrides,
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"lead_window_days": 1},
+        {"lead_window_days": 120},
+        {"retest_window_days": 1},
+        {"retest_window_days": 120},
+        {"retest_window_months": 1},
+        {"retest_window_months": 3},
+        {"retest_window_days": 28, "retest_from": "first_failure"},
+        {"cycle_start": "anniversary", "lead_window_months": 3, "retest_window_days": 30},
+        {
+            "cycle_start": "carry_over",
+            "lead_window_days": 56,
+            "age_on": "cycle_start",
+            "first_test_carries_over": True,
+            "first_cycle_on_grid": True,
+            "early_test_keeps_expiry": True,
+            "retest_window_months": 2,
+            "retest_from": "first_failure",
+        },
+    ],
+)
+def test_schema_accepts_the_window_vocabulary(overrides: dict[str, object]):
+    """The bounds are inclusive, and every key works where D-B allows it."""
+    rules = _inspection_profile(overrides).inspection
+    assert rules is not None
+    assert {key: getattr(rules, key) for key in overrides} == overrides
 
 
 def test_recall_lookup_must_be_an_https_url():

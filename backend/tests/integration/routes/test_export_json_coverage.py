@@ -86,6 +86,7 @@ _REMINDER_KEYS = frozenset(
         "completed_date",
         "completed_odometer_km",
         "completed_hours",
+        "retest",
         "created_at",
     }
 )
@@ -509,6 +510,9 @@ SECTIONS = [
                 "interval_hours",
                 "source",
                 "lead_days",
+                "due_offset_days",
+                "due_offset_anchor_date",
+                "inspection_pause_reason",
                 "source_pack_id",
                 "source_pack_key",
                 "notes",

@@ -82,7 +82,17 @@ describe('ReminderList — automatic inspection (#211)', () => {
     unmount()
 
     useRemindersMock.mockReturnValue({
-      data: [{ ...base, anchor_kind: 'service', rule: { ...base.rule, interval_months: 2 } }],
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule, interval_months: 2 } }],
+      isLoading: false,
+    })
+    const second = render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title'))
+      .toBe('reminderList.inspectionRetest')
+    second.unmount()
+
+    // 3 months is the longest window the profile validator lets through, so it still reads as a re-test.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule, interval_months: 3 } }],
       isLoading: false,
     })
     render(<ReminderList vehicle={makeVehicle()} />)
@@ -90,11 +100,95 @@ describe('ReminderList — automatic inspection (#211)', () => {
       .toBe('reminderList.inspectionRetest')
   })
 
+  // The hint off the reminder's chip, for a reminder anchored on a logged inspection.
+  const hintFor = (over: Partial<Reminder>): string | null | undefined => {
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', anchor_date: '2026-04-01', ...over }],
+      isLoading: false,
+    })
+    const { unmount } = render(<ReminderList vehicle={makeVehicle()} />)
+    const title = screen.getByText('reminderList.automaticInspection').closest('span[title]')?.getAttribute('title')
+    unmount()
+    return title
+  }
+
+  it('says the date was kept when the rule carries an offset', () => {
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 30, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionKeptDate')
+    // An offset bound to another anchor is stale, so the date counts from the last inspection.
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 30, due_offset_anchor_date: '2025-04-01' },
+    })).toBe('reminderList.inspectionFromLast')
+    // A zero offset kept nothing, whatever anchor it names.
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: 0, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionFromLast')
+  })
+
+  it('names a re-test counted in days', () => {
+    expect(hintFor({
+      retest: true,
+      rule: { ...base.rule!, interval_months: null, interval_days: 30 },
+    })).toBe('reminderList.inspectionRetest')
+  })
+
+  it('says the old date stands after a failure without a retest window', () => {
+    expect(hintFor({
+      retest: true,
+      rule: { ...base.rule!, interval_months: 12, due_offset_days: -354, due_offset_anchor_date: '2026-04-01' },
+    })).toBe('reminderList.inspectionFailedKeptDate')
+  })
+
+  it('a short manual-looking interval is not a re-test', () => {
+    expect(hintFor({
+      retest: false,
+      rule: { ...base.rule!, interval_months: 2, due_offset_days: null },
+    })).toBe('reminderList.inspectionFromLast')
+  })
+
   it('shows when the window opens: the due date minus the rule lead days', () => {
     render(<ReminderList vehicle={makeVehicle()} />)
     // 2027-03-12 minus 180 days is 2026-09-13, rendered by the date formatter
     // (the test i18n prints a key's interpolated value after a pipe).
     expect(screen.getByText('reminderList.inspectionWindowOpen|Sep 13, 2026')).toBeInTheDocument()
+  })
+
+  it('gives the hint to the pending reminder only, not a done re-test beside it', () => {
+    // R1-M3: a re-test marked done keeps its flag, and its rule is back on the
+    // regular cycle, so a hint read off the rule would claim the old date stands.
+    useRemindersMock.mockReturnValue({
+      data: [
+        {
+          ...base, id: 7, title: 'CT (re-test)', status: 'done', retest: true,
+          anchor_kind: 'service', anchor_date: '2026-10-01', due_date: '2026-12-01',
+          completed_date: '2026-11-20', rule: { ...base.rule!, interval_months: 24 },
+        },
+        {
+          ...base, id: 8, retest: false, anchor_kind: 'completion', anchor_date: '2026-11-20',
+          due_date: '2028-11-20', rule: { ...base.rule!, interval_months: 24 },
+        },
+      ],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    const [done, pending] = screen.getAllByText('reminderList.automaticInspection')
+    expect(done.closest('span[title]')).toBeNull()
+    expect(pending.closest('span[title]')?.getAttribute('title')).toBe('reminderList.inspectionFromLast')
+  })
+
+  it('shows no window on a re-test', () => {
+    // F-6: a failure with no window is due on the failed day, and a window
+    // counted back from it would open before the test even failed.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, anchor_kind: 'service', retest: true, rule: { ...base.rule!, interval_months: 12 } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
   })
 
   it('a reminder a person made has neither the chip nor a window', () => {
@@ -105,6 +199,57 @@ describe('ReminderList — automatic inspection (#211)', () => {
     render(<ReminderList vehicle={makeVehicle()} />)
     expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
     expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
+  })
+
+  it('a stray with the engine\'s source on another type has no chip', () => {
+    // V1: the engine's rule is its source AND the inspection type (EP).
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, maintenance_type: 'oil_change', rule: { ...base.rule, maintenance_type: 'oil_change' } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
+  })
+
+  it('a done or dismissed row on a taken-over rule has no chip', () => {
+    // R1-M3: the rule says whose it is now. The row's own source is history,
+    // the engine's mark from before a person took the rule over.
+    const mine = { ...base.rule!, source: 'manual' }
+    useRemindersMock.mockReturnValue({
+      data: [
+        { ...base, id: 5, status: 'done', completed_date: '2026-11-20', rule: mine },
+        { ...base, id: 6, status: 'dismissed', rule: mine },
+      ],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getAllByText('Contrôle technique')).toHaveLength(2)
+    expect(screen.queryByText('reminderList.automaticInspection')).not.toBeInTheDocument()
+  })
+
+  it('a retyped oil change keeping its lead days shows no window', () => {
+    // V1: a retype keeps the rule's lead days, but only an inspection has a window.
+    useRemindersMock.mockReturnValue({
+      data: [{
+        ...base,
+        source: null,
+        maintenance_type: 'oil_change',
+        rule: { ...base.rule, source: 'manual', maintenance_type: 'oil_change', lead_days: 181 },
+      }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.queryByText(/reminderList\.inspectionWindowOpen/)).not.toBeInTheDocument()
+  })
+
+  it('a taken-over inspection keeps its window', () => {
+    // The window follows the type alone, so the owner's inspection still has one.
+    useRemindersMock.mockReturnValue({
+      data: [{ ...base, source: null, rule: { ...base.rule, source: 'manual', lead_days: 181 } }],
+      isLoading: false,
+    })
+    render(<ReminderList vehicle={makeVehicle()} />)
+    expect(screen.getByText(/reminderList\.inspectionWindowOpen/)).toBeInTheDocument()
   })
 
   it('names a shipped pack from the bundle and a saved pack as typed', () => {

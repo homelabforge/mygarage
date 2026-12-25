@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import refresh_if_expired
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
@@ -21,6 +22,7 @@ from app.schemas.family import (
     VehicleTransferResponse,
 )
 from app.services.auth import acts_as_admin, sign_in_required
+from app.services.inspection_schedule_service import resync_vehicle
 from app.services.insurance_service import InsuranceService
 from app.services.vehicle_lock import lock_vehicle_after_users
 from app.utils.datetime_utils import utc_now
@@ -170,6 +172,14 @@ class TransferService:
 
             await self.db.commit()
             await self.db.refresh(transfer)
+
+            # The new owner's preference and country decide the inspection
+            # reminder now (E11). Not forced, so an owner's stop stays put.
+            await resync_vehicle(self.db, vin)
+            # A rollback there expires what the response reads.
+            for row in (transfer, to_user, from_user, current_user):
+                if row is not None:
+                    await refresh_if_expired(self.db, row)
 
             logger.info(
                 "Vehicle %s transferred from user %s to user %s by admin %s "

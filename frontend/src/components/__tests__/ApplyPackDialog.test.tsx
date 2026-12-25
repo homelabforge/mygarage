@@ -30,6 +30,7 @@ vi.mock('../../hooks/useUnitPreference', async () => {
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import ApplyPackDialog from '../ApplyPackDialog'
+import vehiclesEn from '../../locales/en/vehicles.json'
 
 const preview: ApplyPackPreview = {
   pack_id: 'oil_and_filter',
@@ -88,6 +89,7 @@ const preview: ApplyPackPreview = {
       rule_action: 'skip',
       rule_id: null,
       skip_reason: 'two rules of this type exist on the vehicle',
+      skip_code: 'two_rules',
       keep_reminder_id: null,
       adopted: false,
       supersede_reminder_ids: [],
@@ -128,6 +130,54 @@ describe('ApplyPackDialog', () => {
     expect(screen.getByText(/151,064 km/)).toBeInTheDocument()
     expect(screen.getByText('applyPack.skipTwoRules')).toBeInTheDocument()
     expect(screen.getByText('applyPack.ruleAction.skip')).toBeInTheDocument()
+  })
+
+  it('says what the vehicle still needs when the inspection item is skipped for missing data', () => {
+    // Addendum 8: the actual skip reason, not the two-rules line for every skip.
+    const inspection = {
+      ...preview.items[1],
+      key: 'state_inspection',
+      maintenance_type: 'state_inspection',
+      title: 'State inspection',
+      skip_reason: "The automatic inspection reminder needs the vehicle's first registration date.",
+      skip_code: 'no_first_registration_date' as const,
+    }
+    previewMock.mockReturnValue({
+      data: { ...preview, items: [preview.items[0], inspection] },
+      isLoading: false,
+      error: null,
+    })
+    renderDialog()
+    expect(screen.getByText('applyPack.skipNoFirstRegistration')).toBeInTheDocument()
+    expect(screen.queryByText('applyPack.skipTwoRules')).not.toBeInTheDocument()
+  })
+
+  it('says a reminder marked done since completes the one it adopts', () => {
+    // F-4: a later pass marked done has no service to name, so the note says it.
+    const adopted = {
+      ...preview.items[0],
+      anchor: {
+        kind: 'completion' as const,
+        date: '2026-12-01',
+        odometer_km: null,
+        hours: null,
+        line_item_id: null,
+        origin: 'completion' as const,
+        note: 'a newer completion completes this reminder and starts the next cycle',
+      },
+    }
+    previewMock.mockReturnValue({ data: { ...preview, items: [adopted] }, isLoading: false, error: null })
+    renderDialog()
+    expect(screen.getByText('applyPack.notes.completion')).toBeInTheDocument()
+  })
+
+  it('has en copy for every anchor origin it can name', () => {
+    // The t mock echoes keys, so a missing en note would pass the tests above.
+    // A Record over the union: a new origin fails tsc until it's pinned here.
+    type Origin = NonNullable<ApplyPackPreview['items'][number]['anchor']>['origin']
+    const origins: Record<Origin, true> = { reminder: true, history: true, baseline: true, registration: true, completion: true }
+    const notes: Record<string, unknown> = vehiclesEn.applyPack.notes
+    for (const origin of Object.keys(origins)) expect(notes[origin], origin).toEqual(expect.stringMatching(/\S/))
   })
 
   it('applies with NO anchors when the proposal is kept', async () => {
@@ -174,7 +224,7 @@ describe('ApplyPackDialog', () => {
       items: [{
         ...oil,
         untyped_candidates: [],
-        anchor: { kind: 'completion', date: '2026-09-17', odometer_km: '150000', hours: null, line_item_id: null, origin: 'reminder', note: 'treated as done today at the current readings' },
+        anchor: { kind: 'completion', date: '2026-09-17', odometer_km: '150000', hours: null, line_item_id: null, origin: 'completion', note: 'treated as done today at the current readings' },
       }],
     }
     const proposalPlan: ApplyPackPreview = { ...completionPlan, items: [{ ...oil, untyped_candidates: [] }] }
@@ -187,6 +237,25 @@ describe('ApplyPackDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'reminderList.applyPack' }))
     await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1))
     expect(applyMock.mock.calls[0][0].anchors).toStrictEqual({})
+  })
+
+  it('a refused preview says why and keeps the choices, so the pick can be undone', () => {
+    // R1-H5: one service picked for two items is a 422 from the preview. The
+    // dialog shows the reason and keeps the last plan, or nothing could undo it.
+    const detail = "One service can count for only one of the pack's reminders. Pick it for one of them"
+    const refused = { isAxiosError: true, response: { status: 422, data: { detail } } }
+    previewMock.mockImplementation((_vin: unknown, _pack: unknown, anchors: Record<string, unknown>) =>
+      anchors.oil_filter
+        ? { data: undefined, isLoading: false, error: refused }
+        : { data: preview, isLoading: false, error: null },
+    )
+    renderDialog()
+    fireEvent.click(screen.getByLabelText(/applyPack\.choiceLineItem/))
+    expect(screen.getByRole('alert')).toHaveTextContent(detail)
+    expect(screen.getByRole('button', { name: 'reminderList.applyPack' })).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('applyPack.choiceProposed'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'reminderList.applyPack' })).toBeEnabled()
   })
 
   it('a failed apply shows the error and does not close', async () => {

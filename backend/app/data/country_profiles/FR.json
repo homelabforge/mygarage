@@ -11,6 +11,7 @@
     "name": "Contrôle technique",
     "lead_window_months": 6,
     "retest_window_months": 2,
+    "retest_from": "first_failure",
     "schedules": [
       {
         "vehicle_types": ["Car", "SUV", "Truck", "Electric", "Hybrid", "RV"],

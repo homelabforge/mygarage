@@ -1197,7 +1197,9 @@
             "enum": [
               "reminder",
               "history",
-              "baseline"
+              "baseline",
+              "registration",
+              "completion"
             ],
             "title": "Origin",
             "type": "string"
@@ -11401,7 +11403,53 @@
       },
       "InspectionRules": {
         "additionalProperties": false,
+        "description": "How a country's periodic inspection is timed: the windows around the\ndue date, what a failed test leaves, and where the next cycle starts.",
         "properties": {
+          "age_on": {
+            "default": "test_date",
+            "enum": [
+              "test_date",
+              "cycle_start"
+            ],
+            "title": "Age On",
+            "type": "string"
+          },
+          "cycle_start": {
+            "default": "test_date",
+            "enum": [
+              "test_date",
+              "carry_over",
+              "anniversary"
+            ],
+            "title": "Cycle Start",
+            "type": "string"
+          },
+          "early_test_keeps_expiry": {
+            "default": false,
+            "title": "Early Test Keeps Expiry",
+            "type": "boolean"
+          },
+          "first_cycle_on_grid": {
+            "default": false,
+            "title": "First Cycle On Grid",
+            "type": "boolean"
+          },
+          "first_test_carries_over": {
+            "default": false,
+            "title": "First Test Carries Over",
+            "type": "boolean"
+          },
+          "lead_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Window Days"
+          },
           "lead_window_months": {
             "default": 0,
             "title": "Lead Window Months",
@@ -11410,6 +11458,26 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "retest_from": {
+            "default": "newest_failure",
+            "enum": [
+              "newest_failure",
+              "first_failure"
+            ],
+            "title": "Retest From",
+            "type": "string"
+          },
+          "retest_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retest Window Days"
           },
           "retest_window_months": {
             "anyOf": [
@@ -14517,6 +14585,29 @@
             "title": "Created At",
             "type": "string"
           },
+          "due_offset_anchor_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Anchor Date"
+          },
+          "due_offset_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Days"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -14672,6 +14763,29 @@
       "MaintenanceRuleSummary": {
         "description": "The rule a reminder is derived from, embedded in the reminder response.",
         "properties": {
+          "due_offset_anchor_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Anchor Date"
+          },
+          "due_offset_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Offset Days"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -17125,6 +17239,23 @@
               }
             ],
             "title": "Rule Id"
+          },
+          "skip_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "two_rules",
+                  "no_profile",
+                  "no_schedule",
+                  "no_first_registration_date"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Code"
           },
           "skip_reason": {
             "anyOf": [
@@ -19973,6 +20104,11 @@
           "reminder_type": {
             "title": "Reminder Type",
             "type": "string"
+          },
+          "retest": {
+            "default": false,
+            "title": "Retest",
+            "type": "boolean"
           },
           "rule": {
             "anyOf": [

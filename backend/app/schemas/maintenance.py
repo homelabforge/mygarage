@@ -119,6 +119,10 @@ class MaintenanceRuleSummary(BaseModel):
     #: Days before the due date from which the work may be done (#211); the
     #: inspection engine sets it from the country profile. Null: no window.
     lead_days: int | None = None
+    #: Read-only, the inspection engine's: signed days added to the due date,
+    #: applied only when the reminder's anchor is on `due_offset_anchor_date`.
+    due_offset_days: int | None = None
+    due_offset_anchor_date: date_type | None = None
     source: str
     source_pack_id: str | None
     is_active: bool
@@ -212,8 +216,12 @@ class AnchorProposal(BaseModel):
     hours: Decimal | None
     line_item_id: int | None = None
     #: 'reminder' = the rule's pending reminder already carries this anchor;
-    #: 'history' = the newest typed service; 'baseline' = nothing on record.
-    origin: Literal["reminder", "history", "baseline"]
+    #: 'history' = the newest typed service; 'baseline' = nothing on record;
+    #: 'registration' = nothing on record, and the automatic inspection
+    #: reminder counts from the law's date off the first registration;
+    #: 'completion' = a reminder marked done since, or done today as picked,
+    #: completes the pending one.
+    origin: Literal["reminder", "history", "baseline", "registration", "completion"]
     note: str | None = None
 
 
@@ -244,6 +252,11 @@ class PackItemPlan(BaseModel):
     rule_action: Literal["create", "reuse", "reactivate", "skip"]
     rule_id: int | None = None
     skip_reason: str | None = None
+    #: Why it's skipped, for the dialog to say in the user's language: two rules
+    #: of the type, or what the automatic inspection reminder still needs.
+    skip_code: (
+        Literal["two_rules", "no_profile", "no_schedule", "no_first_registration_date"] | None
+    ) = None
     keep_reminder_id: int | None = None
     adopted: bool = False
     supersede_reminder_ids: list[int] = Field(default_factory=list)

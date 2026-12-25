@@ -149,6 +149,8 @@ async def webhook_complete_reminder(
             ReminderCompleteRequest(completed_date=household_today(), mode="mark_only"),
         )
         return {"id": result.reminder.id, "status": result.reminder.status}
-    reminder.status = "done"
-    await db.commit()
-    return {"id": reminder.id, "status": reminder.status}
+    from app.services.maintenance_service import mark_done_without_completion
+
+    # Same as /done: a dismissed automatic inspection reminder logs a pass (K3).
+    done = await mark_done_without_completion(db, vehicle.vin, reminder.id)
+    return {"id": done.id, "status": done.status}

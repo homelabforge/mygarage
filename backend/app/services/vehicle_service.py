@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 # #211 — vehicle fields the periodic inspection engine reads. The first set
 # may turn the engine on or off for the vehicle, so a change reactivates a
 # paused rule, and so does a corrected X.1 deadline (someone who dismissed a
-# reminder a misread X.1 made overdue); the second only changes the cadence.
+# reminder a misread X.1 made overdue); the second changes the cadence, which
+# wakes the engine's own pause but never the owner's stop.
 _INSPECTION_REACTIVATING_FIELDS = frozenset(
     {"first_registration_date", "registration_country", "sold_date", "inspection_due_date"}
 )
@@ -370,7 +371,8 @@ class VehicleService:
 
             # #211 — the fields the inspection engine reads. A country, a
             # date or a sale may turn it on or off, so those reactivate a
-            # paused rule; a type or fuel change only recomputes the cadence.
+            # paused rule; a type or fuel change recomputes the cadence and
+            # wakes only the engine's own pause, never the owner's stop.
             if update_data.keys() & _INSPECTION_REACTIVATING_FIELDS:
                 await self._resync_inspection(vehicle, force_reactivate=True)
             elif update_data.keys() & _INSPECTION_CADENCE_FIELDS:
