@@ -9,13 +9,15 @@ over its reading, nor overwrites the stored one.
 import csv
 import io
 import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import AddressBookEntry, FuelRecord, Vehicle
@@ -34,29 +36,53 @@ _OBC_MPG_US = "29.40182"
 _NOTES = ["fill 0", "fill 1", "fill 2", "fill 3"]
 
 
-async def _flex(db: AsyncSession, owner_id: Any, vin: str) -> str:
-    db.add(
-        Vehicle(
-            vin=vin,
-            user_id=owner_id,
-            nickname=vin,
-            vehicle_type="Car",
-            year=2020,
-            make="Test",
-            model="Flex",
-            fuel_type="gasoline",
-            fuel_type_secondary="e85",
-        )
-    )
-    await db.commit()
-    return vin
+async def _row_counts(sessions: async_sessionmaker[AsyncSession]) -> tuple[int, int]:
+    async with sessions() as fresh:
+        vehicles = await fresh.scalar(select(func.count()).select_from(Vehicle))
+        entries = await fresh.scalar(select(func.count()).select_from(AddressBookEntry))
+    return vehicles or 0, entries or 0
 
 
-async def _seed(db: AsyncSession, vin: str, station: str) -> int:
+@pytest_asyncio.fixture(autouse=True)
+async def _leaves_no_rows(
+    db_session: AsyncSession, test_sessionmaker: async_sessionmaker[AsyncSession]
+) -> AsyncIterator[None]:
+    """The suite shares one database, so every car and station a test makes here goes again.
+
+    It takes db_session so the tables exist first, and checks after the cars and stations go.
+    """
+    before = await _row_counts(test_sessionmaker)
+    yield
+    assert await _row_counts(test_sessionmaker) == before
+
+
+@pytest_asyncio.fixture
+async def flex_car(new_vehicle: Callable[..., Awaitable[str]]) -> Callable[[], Awaitable[str]]:
+    """A gasoline car with E85 as its second fuel, deleted after the test."""
+
+    async def make() -> str:
+        return await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+
+    return make
+
+
+@pytest_asyncio.fixture
+async def stations(db_session: AsyncSession) -> AsyncIterator[list[int]]:
+    """The stations a test seeds, deleted after it."""
+    made: list[int] = []
+    yield made
+    await db_session.rollback()
+    if made:
+        await db_session.execute(delete(AddressBookEntry).where(AddressBookEntry.id.in_(made)))
+        await db_session.commit()
+
+
+async def _seed(db: AsyncSession, vin: str, station: str, stations: list[int]) -> int:
     """Four fills reading 0, 42, 100 and nothing; returns the station's id."""
     entry = AddressBookEntry(business_name=station)
     db.add(entry)
     await db.flush()
+    stations.append(entry.id)
     for n, (reading, litres) in enumerate(zip(_READINGS, _LITRES, strict=True)):
         db.add(
             FuelRecord(
@@ -141,11 +167,16 @@ def _counts(result: dict) -> tuple[int, int, int]:
 
 
 async def test_a_us_gallon_csv_round_trip_keeps_every_reading_and_its_neighbours(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTCSVSRC000001")
-    station_id = await _seed(db_session, source, "Ethanol CSV Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTCSVDST000001")
+    source = await flex_car()
+    station_id = await _seed(db_session, source, "Ethanol CSV Pump", stations)
+    target = await flex_car()
 
     text = await _export_csv(client, auth_headers, source, "imperial")
     header, rows = _table(text)
@@ -179,11 +210,16 @@ async def test_a_us_gallon_csv_round_trip_keeps_every_reading_and_its_neighbours
 
 
 async def test_a_json_round_trip_keeps_every_reading(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTJSNSRC000001")
-    await _seed(db_session, source, "Ethanol JSON Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTJSNDST000001")
+    source = await flex_car()
+    await _seed(db_session, source, "Ethanol JSON Pump", stations)
+    target = await flex_car()
 
     exported = await _export_json(client, auth_headers, source)
     fills = sorted(exported["fuel_records"], key=lambda row: row["date"])
@@ -200,11 +236,16 @@ async def test_a_json_round_trip_keeps_every_reading(
 
 
 async def test_a_csv_9_with_no_column_imports_null(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTCSV9SRC00001")
-    await _seed(db_session, source, "Ethanol CSV9 Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTCSV9DST00001")
+    source = await flex_car()
+    await _seed(db_session, source, "Ethanol CSV9 Pump", stations)
+    target = await flex_car()
 
     # What a CSV "9" export of these fills looks like: no column, version 9.
     header, rows = _table(await _export_csv(client, auth_headers, source, "metric"))
@@ -224,11 +265,16 @@ async def test_a_csv_9_with_no_column_imports_null(
 
 
 async def test_a_json_10_with_no_key_imports_null(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTJSN10SRC0001")
-    await _seed(db_session, source, "Ethanol JSON10 Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTJSN10DST0001")
+    source = await flex_car()
+    await _seed(db_session, source, "Ethanol JSON10 Pump", stations)
+    target = await flex_car()
 
     exported = await _export_json(client, auth_headers, source)
     old = {
@@ -249,9 +295,9 @@ async def test_a_json_10_with_no_key_imports_null(
 
 
 async def test_a_bad_csv_cell_fails_its_row_only(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient, auth_headers, flex_car, db_session: AsyncSession, test_sessionmaker
 ):
-    vin = await _flex(db_session, test_user["id"], "ETHRTCSVBAD000001")
+    vin = await flex_car()
     body = (
         f"units_version,unit_system,Date,Odometer (km),Volume (L),Full Tank,{_COLUMN}\n"
         "10,metric,2026-11-01,20000,40.000,Yes,42\n"
@@ -273,9 +319,9 @@ async def test_a_bad_csv_cell_fails_its_row_only(
 
 
 async def test_a_bad_json_value_fails_its_row_only(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient, auth_headers, flex_car, db_session: AsyncSession, test_sessionmaker
 ):
-    vin = await _flex(db_session, test_user["id"], "ETHRTJSNBAD000001")
+    vin = await flex_car()
     values: list[Any] = [42, 42.5, 101, "42", True]
     fills: list[dict[str, Any]] = [
         {
@@ -308,11 +354,16 @@ async def test_a_bad_json_value_fails_its_row_only(
 
 
 async def test_a_csv_reimport_skips_every_fill_even_with_a_changed_reading(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTCSVDUPSRC001")
-    await _seed(db_session, source, "Ethanol CSV Dup Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTCSVDUPDST001")
+    source = await flex_car()
+    await _seed(db_session, source, "Ethanol CSV Dup Pump", stations)
+    target = await flex_car()
 
     text = await _export_csv(client, auth_headers, source, "metric")
     assert _counts(await _import_csv(client, auth_headers, target, text.encode())) == (4, 0, 0)
@@ -330,11 +381,16 @@ async def test_a_csv_reimport_skips_every_fill_even_with_a_changed_reading(
 
 
 async def test_a_json_reimport_skips_every_fill_even_with_a_changed_reading(
-    client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, test_sessionmaker
+    client: AsyncClient,
+    auth_headers,
+    flex_car,
+    stations,
+    db_session: AsyncSession,
+    test_sessionmaker,
 ):
-    source = await _flex(db_session, test_user["id"], "ETHRTJSNDUPSRC001")
-    await _seed(db_session, source, "Ethanol JSON Dup Pump")
-    target = await _flex(db_session, test_user["id"], "ETHRTJSNDUPDST001")
+    source = await flex_car()
+    await _seed(db_session, source, "Ethanol JSON Dup Pump", stations)
+    target = await flex_car()
 
     exported = await _export_json(client, auth_headers, source)
     payload = {key: exported[key] for key in ("export_version", "units", "fuel_records")}
@@ -382,9 +438,9 @@ async def _economy(client: AsyncClient, headers: dict, vin: str) -> list[tuple[s
 
 
 async def test_a_same_day_stop_tags_the_next_tank_the_same_after_a_round_trip(
-    client: AsyncClient, auth_headers, db_session: AsyncSession, new_vehicle
+    client: AsyncClient, auth_headers, db_session: AsyncSession, flex_car
 ):
-    source = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    source = await flex_car()
     for day, odometer, litres, cost, reading in _STOP_FILLS:
         db_session.add(
             FuelRecord(
@@ -407,11 +463,11 @@ async def test_a_same_day_stop_tags_the_next_tank_the_same_after_a_round_trip(
     assert [band["period_count"] for band in blends["bands"]] == [2, 0, 0, 0], blends
     assert ("2026-09-05", "35.000", "7.0000") in economy, economy
 
-    csv_target = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    csv_target = await flex_car()
     text = await _export_csv(client, auth_headers, source, "metric")
     assert _counts(await _import_csv(client, auth_headers, csv_target, text.encode())) == (4, 0, 0)
 
-    json_target = await new_vehicle(fuel_type="gasoline", fuel_type_secondary="e85")
+    json_target = await flex_car()
     exported = await _export_json(client, auth_headers, source)
     payload = {key: exported[key] for key in ("export_version", "units", "fuel_records")}
     result = await _import_json(client, auth_headers, json_target, payload)
