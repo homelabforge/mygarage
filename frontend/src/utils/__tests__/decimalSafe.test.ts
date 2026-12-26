@@ -31,8 +31,10 @@ import { makeUnitSet } from '@/__tests__/factories'
 import {
   canonicalFromPriceField,
   formatPricePerUnit,
+  priceFieldDecimals,
   priceOverCanonicalMax,
   seedPriceField,
+  storedPriceBasis,
   toLitersWirePrecision,
   type PriceBasis,
   type PriceFieldOrigin,
@@ -187,6 +189,29 @@ describe('price display and entry — bases with no unit to convert', () => {
     expect(seedPriceField('not a number', UK, 'per_volume').display).toBe('')
     expect(enteredPrice(NaN, UK, 'per_volume')).toBeNull()
     expect(enteredPrice(6, UK, 'per_volume')).toBe(1.31981548979)
+  })
+})
+
+describe('priceFieldDecimals, the places the price box shows', () => {
+  it('is the 3 a converted price is read at, and the stored 4 where nothing converts', () => {
+    expect(priceFieldDecimals(METRIC, 'per_volume')).toBe(4)
+    expect(priceFieldDecimals(US, 'per_volume')).toBe(3)
+    expect(priceFieldDecimals(UK, 'per_volume')).toBe(3)
+    expect(priceFieldDecimals(US, 'per_weight')).toBe(3)
+    expect(priceFieldDecimals(makeUnitSet({ volume: 'gal_uk', mass: 'kg' }), 'per_weight')).toBe(4)
+    expect(priceFieldDecimals(UK, 'per_kwh')).toBe(4)
+    expect(priceFieldDecimals(UK, null)).toBe(4)
+  })
+
+  it.each([
+    // A litre price passes through at its stored 4; a gallon price rounds to 3.
+    ['metric', METRIC, 1.4321, '1.4321'],
+    ['US gallons', US, 0.79757, '3.019'],
+    ['UK gallons', UK, 1.136, '5.164'],
+  ] as const)('%s: matches the places seedPriceField shows', (_set, units, canonical, shown) => {
+    const display = seedPriceField(canonical, units, 'per_volume').display
+    expect(display).toBe(shown)
+    expect(display.split(/[.,]/)[1]?.length).toBe(priceFieldDecimals(units, 'per_volume'))
   })
 })
 
@@ -352,5 +377,20 @@ describe('priceOverCanonicalMax — the cap, in the units the API checks', () =>
       expect(priceOverCanonicalMax(MAX, MAX, US, basis)).toBe(false)
       expect(priceOverCanonicalMax(MAX + 0.001, MAX, US, basis)).toBe(true)
     }
+  })
+})
+
+describe('storedPriceBasis reads a NULL basis the way migration 084 does', () => {
+  it.each([
+    ['a stored basis wins over the amounts', { price_basis: 'per_tank', liters: '17.034', kwh: '10' }, 'per_tank'],
+    ['litres mean per volume', { price_basis: null, liters: '17.034' }, 'per_volume'],
+    ['propane means per volume', { price_basis: null, propane_liters: 20 }, 'per_volume'],
+    ['kWh alone means per kWh', { price_basis: null, kwh: '10.000' }, 'per_kwh'],
+    ['a 0 kWh alone is still a charge', { price_basis: null, kwh: 0 }, 'per_kwh'],
+    ['litres beside kWh stay per volume', { price_basis: null, liters: 30, kwh: 10 }, 'per_volume'],
+    ['no amount leaves it null', { price_basis: null, liters: null, propane_liters: null, kwh: null }, null],
+    ['a missing basis reads like a null one', { kwh: 5 }, 'per_kwh'],
+  ] as const)('%s', (_case, row, basis) => {
+    expect(storedPriceBasis(row)).toBe(basis)
   })
 })

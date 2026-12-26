@@ -22,6 +22,7 @@ from app.models import (
     DEFRecord,
     FinancingRecord,
     FuelRecord,
+    FuelRecordLine,
     HoursRecord,
     InsurancePolicy,
     InsurancePolicyVehicle,
@@ -48,6 +49,7 @@ from app.models.vehicle_dtc import VehicleDTC
 from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
+from app.services.fuel_lines import LINES_MAX
 from app.services.fuel_service import resolve_station_names
 from app.services.insurance_service import InsuranceService
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
@@ -143,7 +145,11 @@ limiter = Limiter(key_func=get_remote_address)
 #   171 relabelled the stored ones; a newer file restores as written.
 # - CSV "10" / JSON "11": a fill-up's `Tank Ethanol (%)` / `tank_ethanol_pct`,
 #   the tank's ethanol share after the fill (migration 178). An older file
-#   imports it as NULL; it stays out of both duplicate keys.
+#   imports it as NULL; it stays out of both duplicate keys. A fill-up's fuels
+#   ride the same versions (migration 179): JSON nests them as `lines` in pump
+#   order, and the CSV adds `Fuel 1` to `Fuel 3` groups (`Type`, `Ethanol (%)`,
+#   `Volume`, `Price Per Unit`, `Cost`) after `Tank Ethanol (%)`. An older file
+#   imports its fill-ups as single fuels.
 CSV_SCHEMA_VERSION = "10"
 JSON_SCHEMA_VERSION = "11"
 EXPORT_UNITS = "metric"
@@ -231,6 +237,23 @@ def _money_cell(value: Decimal | None) -> str:
     return f"{value:.2f}" if value is not None else ""
 
 
+def _fuel_line_cells(lines: Sequence[FuelRecordLine]) -> list[Any]:
+    """A fill-up's Fuel 1 to Fuel 3 groups, in pump order, blank past its last fuel (#344).
+
+    Volume and price go out raw for `build_csv` to convert; 0 ethanol is a reading.
+    """
+    cells: list[Any] = []
+    for position in range(LINES_MAX):
+        if position < len(lines):
+            line = lines[position]
+            ethanol = line.ethanol_pct if line.ethanol_pct is not None else ""
+            cells += [line.fuel_type, ethanol, line.liters, line.price_per_unit]
+            cells.append(_money_cell(line.cost))
+        else:
+            cells += ["", "", None, None, ""]
+    return cells
+
+
 def _json_value(value: Any) -> Any:
     """A column value for the JSON backup: Decimal as a number, dates as ISO text."""
     if isinstance(value, Decimal):
@@ -272,6 +295,9 @@ _LINE_ITEM_JSON_EXCLUDE = frozenset(
 )
 #: Every fuel column travels; the station and driver links go with their names.
 _FUEL_JSON_EXCLUDE = _ALWAYS_EXCLUDED
+#: The fill-up is the parent, and the list's order is the pump order, so a
+#: file can't say two different orders (R15).
+_FUEL_LINE_JSON_EXCLUDE = frozenset({"id", "fuel_record_id", "position"})
 #: The fill-up that wrote a synced DEF row is a fuel row on this instance.
 _DEF_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"origin_fuel_record_id"}
 #: The record that owned the reading here, an id on this instance only; an
@@ -687,6 +713,7 @@ async def export_fuel_records_csv(
     result = await db.execute(
         select(FuelRecord)
         .where(FuelRecord.vin == vin)
+        .options(selectinload(FuelRecord.lines))
         .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     records = result.scalars().all()
@@ -726,6 +753,22 @@ async def export_fuel_records_csv(
         "Diesel Grade",
         "Fuel Grade",
         "Tank Ethanol (%)",
+        # A fill-up's fuels (#344), in pump order; a single fuel leaves all three blank.
+        "Fuel 1 Type",
+        "Fuel 1 Ethanol (%)",
+        "Fuel 1 Volume (L)",
+        "Fuel 1 Price Per Unit (L)",
+        "Fuel 1 Cost",
+        "Fuel 2 Type",
+        "Fuel 2 Ethanol (%)",
+        "Fuel 2 Volume (L)",
+        "Fuel 2 Price Per Unit (L)",
+        "Fuel 2 Cost",
+        "Fuel 3 Type",
+        "Fuel 3 Ethanol (%)",
+        "Fuel 3 Volume (L)",
+        "Fuel 3 Price Per Unit (L)",
+        "Fuel 3 Cost",
         "Station ID",
         "Station",
         "Driver ID",
@@ -783,6 +826,7 @@ async def export_fuel_records_csv(
                 record.fuel_grade or "",
                 # `is not None` so an E0 tank goes out as 0, not a blank.
                 record.tank_ethanol_pct if record.tank_ethanol_pct is not None else "",
+                *_fuel_line_cells(record.lines),
                 record.station_address_book_id or "",
                 station_names.get(record.id) or "",
                 record.driver_user_id or "",
@@ -1480,10 +1524,11 @@ async def export_vehicle_json(
     )
     service_visits = service_result.scalars().all()
 
-    # Same-day fill-ups in id order, as the CSV has them.
+    # Same-day fill-ups in id order, as the CSV has them. The lines come in pump order.
     fuel_result = await db.execute(
         select(FuelRecord)
         .where(FuelRecord.vin == vin)
+        .options(selectinload(FuelRecord.lines))
         .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     fuel_records = fuel_result.scalars().all()
@@ -1768,6 +1813,8 @@ async def export_vehicle_json(
                 "driver_username": driver_usernames.get(r.driver_user_id)
                 if r.driver_user_id
                 else None,
+                # [] for a single fuel, so every row says how many it had.
+                "lines": [_json_columns(line, _FUEL_LINE_JSON_EXCLUDE) for line in r.lines],
             }
             for r in fuel_records
         ],

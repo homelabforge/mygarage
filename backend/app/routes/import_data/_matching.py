@@ -13,13 +13,16 @@ from sqlalchemy.sql.base import ExecutableOption
 
 from app.models import (
     FuelRecord,
+    FuelRecordLine,
     Tire,
 )
-from app.models._types import ScaledNumeric
+from app.models._types import scaled_type
 from app.routes.import_data._common import _RowError, parse_decimal
 from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
+    FUEL_LINE_PRICES,
+    FUEL_LINE_VOLUMES,
     MASS,
     MIN_TREAD,
     PRESSURE,
@@ -243,10 +246,7 @@ class _DuplicateMatcher:
 
 def _column_step(column: InstrumentedAttribute[Any]) -> Decimal:
     """One step at `column`'s scale, read off its ScaledNumeric type."""
-    column_type = column.type
-    if not isinstance(column_type, ScaledNumeric):
-        raise TypeError(f"{column} is not a ScaledNumeric column")
-    return Decimal(1).scaleb(-column_type.scale)
+    return Decimal(1).scaleb(-scaled_type(column.type, of=str(column)).scale)
 
 
 #: The step of the column each converted quantity lands in, read off the model
@@ -264,6 +264,9 @@ _COLUMN_SCALE: Mapping[str, Decimal] = {
     TREAD_DEPTH: _column_step(Tire.tread_depth_mm),
     MIN_TREAD: _column_step(Tire.min_tread_mm),
     PRESSURE: _column_step(Tire.pressure_kpa),
+    # A fill-up's fuels (#344): every group lands in the one line table.
+    **dict.fromkeys(FUEL_LINE_VOLUMES, _column_step(FuelRecordLine.liters)),
+    **dict.fromkeys(FUEL_LINE_PRICES, _column_step(FuelRecordLine.price_per_unit)),
 }
 
 

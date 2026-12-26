@@ -90,6 +90,8 @@ MONEY_COLUMNS: dict[str, tuple[int, int]] = {
     "def_records.cost": MONEY_TYPE,
     "def_records.price_per_unit": UNIT_PRICE_TYPE,
     "financing_records.amount": MONEY_TYPE,
+    "fuel_record_lines.cost": MONEY_TYPE,
+    "fuel_record_lines.price_per_unit": UNIT_PRICE_TYPE,
     "fuel_records.cost": MONEY_TYPE,
     "fuel_records.price_per_unit": UNIT_PRICE_TYPE,
     "fuel_records.rebate": MONEY_TYPE,

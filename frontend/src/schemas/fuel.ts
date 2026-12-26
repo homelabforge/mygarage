@@ -14,7 +14,11 @@ import {
   makeOptionalEngineHoursSchema,
   makeNotesSchema,
   makeNumericField,
+  UNIT_PRICE_MAX,
+  VOLUME_MAX,
 } from './shared'
+import { priceOverCanonicalMax } from '@/utils/decimalSafe'
+import { lineGross, rebateOverGross, sumCents } from '@/utils/fuelLineMoney'
 import {
   FUEL_GRADE_VALUES,
   FUEL_TYPE_VALUES,
@@ -77,6 +81,78 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
     .optional()
     .transform((v) => (v === '' || v === undefined ? undefined : v))
 
+/** The fuels a line can be, as the API's FuelLineIn takes them. */
+export const FUEL_LINE_TYPES = ['gasoline', 'e85'] as const
+
+/** What the form knows about its lines that their values don't say. */
+export interface FuelLineState {
+  /** Whether the user can change the lines at all. Read-only ones aren't theirs to fix. */
+  editable: boolean
+  /** A line's stored litres while its volume box still reads what it was seeded with. */
+  keptLitres: (index: number, liters: unknown) => number | undefined
+}
+
+const EDITABLE_LINES: FuelLineState = { editable: true, keptLitres: () => undefined }
+
+/** The top volume box's stored litres while it still reads what it was seeded with. */
+export type KeptVolume = (liters: unknown) => number | undefined
+
+const NO_KEPT_VOLUME: KeptVolume = () => undefined
+
+/** The top volume's cap, read as stored while the box is untouched, as a line's is. */
+const checkVolumeCap = (t: TFunction, ctx: z.RefinementCtx, liters: unknown, kept: KeptVolume): void => {
+  const volume = kept(liters) ?? liters
+  if (typeof volume === 'number' && volume > VOLUME_MAX) {
+    ctx.addIssue({ code: 'custom', path: ['liters'], message: t('common:validation.volume.tooLarge') })
+  }
+}
+
+/** Something typed in the box. A value that failed its own check still counts, so it keeps that message. */
+const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== ''
+
+/**
+ * What a fill-up with 2 or 3 fuels needs from each line, and the rebate check
+ * against their gross. One fuel never reaches here, since the form sends no lines then.
+ */
+const checkFuelLines = (
+  t: TFunction,
+  ctx: z.RefinementCtx,
+  lines: ReadonlyArray<Record<string, unknown>> | undefined,
+  rebate: unknown,
+  units: UnitSet,
+  state: FuelLineState,
+): void => {
+  if (!lines || lines.length < 2) return
+  const gross: number[] = []
+  lines.forEach((line, index) => {
+    const total = lineGross(line)
+    if (total !== undefined) gross.push(total)
+    // Read-only lines only count toward the rebate check.
+    if (!state.editable) return
+    const issue = (name: string, key: string): void => {
+      ctx.addIssue({ code: 'custom', path: ['lines', index, name], message: t(key) })
+    }
+    const { fuel_type: fuel, liters, price_per_unit: price, cost } = line
+    if (!filled(fuel)) issue('fuel_type', 'common:validation.fuel.lineFuelRequired')
+    if (!filled(liters)) issue('liters', 'common:validation.fuel.lineVolumeRequired')
+    else {
+      // An untouched volume is checked as stored, since the rounding that shows it can read a tiny
+      // one as 0 or 9999.998 L as 10000. A typed one is checked as typed.
+      const volume = state.keptLitres(index, liters) ?? liters
+      if (volume === 0) issue('liters', 'common:validation.fuel.lineVolumePositive')
+      else if (typeof volume === 'number' && volume > VOLUME_MAX) issue('liters', 'common:validation.volume.tooLarge')
+    }
+    if (!filled(price) && !filled(cost)) issue('price_per_unit', 'common:validation.fuel.linePriceOrTotal')
+    // A line is always per volume, so its cap is the per-litre one.
+    if (typeof price === 'number' && priceOverCanonicalMax(price, UNIT_PRICE_MAX, units, 'per_volume')) {
+      issue('price_per_unit', 'common:validation.price.tooLarge')
+    }
+  })
+  if (typeof rebate === 'number' && rebateOverGross(sumCents(gross), rebate)) {
+    ctx.addIssue({ code: 'custom', path: ['rebate'], message: t('common:validation.fuel.rebateOverFuels') })
+  }
+}
+
 /** The API's outside temperature range, in Celsius (backend app/schemas/fuel.py). */
 const OUTSIDE_TEMP_MIN_C = -60
 const OUTSIDE_TEMP_MAX_C = 70
@@ -85,14 +161,17 @@ export const makeFuelRecordSchema = (
   t: TFunction,
   units: UnitSet,
   temperature: QuantityFormat,
-  distance: QuantityFormat
+  distance: QuantityFormat,
+  lineState: () => FuelLineState = () => EDITABLE_LINES,
+  keptVolume: () => KeptVolume = () => NO_KEPT_VOLUME,
 ) =>
   z.object({
     date: makeDateSchema(t),
     filled_at: z.string().optional(),
     odometer_km: makeOptionalOdometerSchema(t, distance),
     engine_hours: makeOptionalEngineHoursSchema(t),
-    liters: makeOptionalVolumeSchema(t),
+    // Capped in checkVolumeCap, where an untouched box can be read as stored.
+    liters: makeOptionalVolumeSchema(t, Number.POSITIVE_INFINITY),
     propane_liters: makeOptionalVolumeSchema(t),
     kwh: makeOptionalKwhSchema(t),
     // Same 0–100% pattern as def_fill_level (NumberInput / registerDecimal).
@@ -233,8 +312,30 @@ export const makeFuelRecordSchema = (
       })
       .optional()
       .or(z.literal('')),
+    // Fuel lines (#344): 2 or 3 of them on a flex fuel fill-up, none on any other.
+    lines: z
+      .array(
+        z.object({
+          fuel_type: optionalEnum(FUEL_LINE_TYPES),
+          ethanol_pct: makeNumericField(t, {
+            min: 0,
+            max: 100,
+            negativeKey: 'common:validation.fuel.tankEthanolRange',
+            tooLargeKey: 'common:validation.fuel.tankEthanolRange',
+            invalidKey: 'common:validation.fuel.tankEthanolInvalid',
+            integerKey: 'common:validation.fuel.tankEthanolInvalid',
+          }),
+          // Capped in checkFuelLines, where an untouched line can be read as stored.
+          liters: makeOptionalVolumeSchema(t, Number.POSITIVE_INFINITY),
+          price_per_unit: makeOptionalPricePerUnitSchema(t),
+          cost: makeOptionalCurrencySchema(t),
+        })
+      )
+      .optional(),
   })
+  .superRefine((data, ctx) => checkVolumeCap(t, ctx, data.liters, keptVolume()))
   .superRefine((data, ctx) => checkUnitPriceCap(t, ctx, data.price_per_unit, units, data.price_basis))
+  .superRefine((data, ctx) => checkFuelLines(t, ctx, data.lines, data.rebate, units, lineState()))
 
 // Export both input and output types for Zod v4 zodResolver compatibility
 // z.input = what the form supplies (unknown for coerce fields)

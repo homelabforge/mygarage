@@ -79,6 +79,7 @@ function storedRecord(): FuelRecord {
     is_hauling: false,
     missed_fillup: false,
     attachment_count: server.attachments.length,
+    lines: [],
   } as unknown as FuelRecord
 }
 

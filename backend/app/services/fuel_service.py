@@ -13,18 +13,21 @@ from datetime import date as date_type
 from datetime import time
 from decimal import Decimal
 from itertools import accumulate
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import AddressBookEntry
 from app.models.fuel import FuelRecord
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.schemas.fuel import (
     READING_AND_AMOUNT_FIELDS,
+    FuelLineOut,
     FuelRecordCreate,
     FuelRecordResponse,
     FuelRecordUpdate,
@@ -32,6 +35,21 @@ from app.schemas.fuel import (
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
+from app.services.fuel_lines import (
+    INCOMPATIBLE_FIELDS,
+    FuelLinesError,
+    LineUpdate,
+    LineValues,
+    build_lines,
+    check_compatible,
+    conflict_error,
+    derive_parent,
+    derived_conflicts,
+    require_flex,
+    resolve_line_update,
+    settle_lines,
+    stored_line_values,
+)
 from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
@@ -115,12 +133,17 @@ def _fuel_response(
     station_name: str | None,
     attachment_count: int,
 ) -> FuelRecordResponse:
-    """Assemble a response from an ORM row plus its derived fields."""
+    """Assemble a response from an ORM row plus its derived fields.
+
+    The row's lines have to be loaded: reading them raises if they weren't, so
+    a missed selectinload fails loudly instead of answering an empty list.
+    """
     record_dict = record.__dict__.copy()
     record_dict["l_per_100km"] = l_per_100km
     record_dict["l_per_hr"] = l_per_hr
     record_dict["station_name"] = station_name
     record_dict["attachment_count"] = attachment_count
+    record_dict["lines"] = [FuelLineOut.model_validate(line) for line in record.lines]
     return FuelRecordResponse(**record_dict)
 
 
@@ -836,6 +859,74 @@ class FuelRecordService:
         if await self.db.get(User, driver_user_id) is None:
             raise HTTPException(status_code=422, detail="driver_user_id: no such user")
 
+    async def _vehicle_under_lock(self, vin: str) -> Vehicle:
+        """The vehicle as committed, read again once the driverless lock is held (R3).
+
+        `lock_vehicle_for_write` refreshes nothing, so the copy read before the
+        wait could say e85 or diesel when the row no longer does. The flex and
+        DEF gates judge this one.
+        """
+        vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
+        if vehicle is None:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        return vehicle
+
+    @staticmethod
+    def _settle_line_update(
+        record: FuelRecord,
+        record_data: FuelRecordUpdate,
+        update_data: dict[str, Any],
+        vehicle: Vehicle,
+    ) -> LineUpdate:
+        """Which of R9's cases an edit is, with the fill-up's own fields made to match.
+
+        Every line check runs here, before anything is written, so a refused edit
+        leaves the record and its lines as they were. Set and Keep put the lines'
+        totals in `update_data`; Collapse takes them from the request.
+        """
+        stored = stored_line_values(record.lines)
+        try:
+            line_update = resolve_line_update(
+                stored, record_data.lines, "lines" in record_data.model_fields_set
+            )
+            rebate = update_data.get("rebate", record.rebate)
+            if line_update.kind == "set":
+                require_flex(vehicle.fuel_type, vehicle.fuel_type_secondary)
+                # All nine from the lines, over whatever was sent. A form total in
+                # gallons can't be compared (F3-1).
+                update_data.update(derive_parent(line_update.lines, rebate).as_columns())
+            elif line_update.kind == "keep":
+                derived = derive_parent(stored, rebate)
+                conflicts = derived_conflicts(update_data, derived)
+                if conflicts:
+                    raise conflict_error(conflicts[0])
+                # Worked out again, so a rebate edit moves the cost.
+                update_data.update(derived.as_columns())
+            elif line_update.kind == "collapse":
+                # The stored e85 only labelled the blend. Kept, it would price the
+                # fuel that's left into the station's E85 average (F4-2).
+                update_data.setdefault("fuel_type_used", None)
+            if line_update.kind in ("set", "keep"):
+                check_compatible(
+                    {
+                        name: update_data.get(name, getattr(record, name))
+                        for name in INCOMPATIBLE_FIELDS
+                    }
+                )
+        except FuelLinesError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        return line_update
+
+    async def _reload_with_lines(self, record_id: int) -> FuelRecord:
+        """The record as committed with its lines loaded, on the instance the session holds."""
+        result = await self.db.execute(
+            select(FuelRecord)
+            .where(FuelRecord.id == record_id)
+            .options(selectinload(FuelRecord.lines))
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one()
+
     async def _economy_for(self, vin: str, record: FuelRecord) -> Decimal | None:
         """L/100km for a single just-written/read full-tank record.
 
@@ -893,6 +984,7 @@ class FuelRecordService:
                 .order_by(FuelRecord.date.desc())
                 .offset(skip)
                 .limit(limit)
+                .options(selectinload(FuelRecord.lines))
             )
             records = result.scalars().all()
 
@@ -954,7 +1046,10 @@ class FuelRecordService:
         await get_vehicle_or_403(vin, current_user, self.db)
 
         result = await self.db.execute(
-            select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
+            select(FuelRecord)
+            .where(FuelRecord.id == record_id)
+            .where(FuelRecord.vin == vin)
+            .options(selectinload(FuelRecord.lines))
         )
         record = result.scalar_one_or_none()
 
@@ -986,6 +1081,7 @@ class FuelRecordService:
                 # The odometer sync's claim reads the day first, so no other write
                 # to this vehicle may land in between.
                 await lock_vehicle_for_write(self.db, vin)
+                vehicle = await self._vehicle_under_lock(vin)
             else:
                 # A driver is a key share on a user at the commit, and an account
                 # delete holds that user and then wants V, so the users go first.
@@ -996,6 +1092,8 @@ class FuelRecordService:
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             record_dict = record_data.model_dump()
+            # The lines go in as rows of their own, from the validated models below.
+            record_dict.pop("lines", None)
             record_dict["vin"] = vin
             # Before the station resolve, which can add an address book row.
             await self._ensure_driver_exists(record_dict.get("driver_user_id"))
@@ -1006,6 +1104,18 @@ class FuelRecordService:
             # no fuel record row behind (the bypass surface this closes).
             if def_fill_level is not None:
                 ensure_def_capable(vehicle)
+            # Lines likewise, before the station resolve can add an address book
+            # row. The fill-up's own amounts come from them, whatever was sent.
+            settled: tuple[LineValues, ...] = ()
+            if record_data.lines:
+                try:
+                    require_flex(vehicle.fuel_type, vehicle.fuel_type_secondary)
+                    settled = settle_lines(record_data.lines)
+                    check_compatible(record_dict)
+                    parent = derive_parent(settled, record_dict.get("rebate"))
+                except FuelLinesError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
+                record_dict.update(parent.as_columns())
             # Pop the one_time_visit form-only flag — not a column on fuel_records
             one_time_visit = bool(record_dict.pop("one_time_visit", False))
             station_id_in = record_dict.pop("station_address_book_id", None)
@@ -1037,8 +1147,8 @@ class FuelRecordService:
             record_dict["station_address_book_id"] = station_id
             record_dict["station_name_freetext"] = station_freetext
 
-            # 2. Insert fuel record.
-            record = FuelRecord(**record_dict)
+            # 2. Insert fuel record, and its lines with it.
+            record = FuelRecord(**record_dict, lines=build_lines(settled))
             self.db.add(record)
             await self.db.flush()  # populate record.id without committing
 
@@ -1106,7 +1216,7 @@ class FuelRecordService:
 
             # 5. Single commit closes the outer transaction.
             await self.db.commit()
-            await self.db.refresh(record)
+            record = await self._reload_with_lines(record.id)
 
             value = await self._economy_for(vin, record)
             hours_value = await self._hours_economy_for(vin, record)
@@ -1157,6 +1267,7 @@ class FuelRecordService:
             if driver_user_id is None:
                 # A moved or lowered reading hands its day back, which reads the day.
                 await lock_vehicle_for_write(self.db, vin)
+                vehicle = await self._vehicle_under_lock(vin)
             else:
                 # As on create: the users, V, then the gate again.
                 vehicle = await lock_vehicle_after_users(
@@ -1165,7 +1276,10 @@ class FuelRecordService:
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             result = await self.db.execute(
-                select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
+                select(FuelRecord)
+                .where(FuelRecord.id == record_id)
+                .where(FuelRecord.vin == vin)
+                .options(selectinload(FuelRecord.lines))
             )
             record = result.scalar_one_or_none()
 
@@ -1175,6 +1289,9 @@ class FuelRecordService:
             old_hours = (record.date, record.engine_hours)
 
             update_data = record_data.model_dump(exclude_unset=True)
+            # The lines are rows of their own, written after the field loop. Left
+            # in, the loop would set dicts on the relationship (F4-3).
+            update_data.pop("lines", None)
             # Only a changed driver is checked, so a fill-up keeps its driver
             # through an unrelated edit (S13).
             if (
@@ -1182,12 +1299,14 @@ class FuelRecordService:
                 and update_data["driver_user_id"] != record.driver_user_id
             ):
                 await self._ensure_driver_exists(update_data["driver_user_id"])
+            line_update = self._settle_line_update(record, record_data, update_data, vehicle)
             # An edit can't leave a fill-up create would refuse, e.g. an emptied
             # propane refill that no list shows any more. Only an edit that
             # CHANGES one of the rule's fields is held to it: the forms send them
             # all on every save, and a webhook or pre-rule fill-up that already
-            # falls short must still take a station or notes edit.
-            changes_the_rule = any(
+            # falls short must still take a station or notes edit. New lines or
+            # none at all make it a new fill-up as far as the rule goes (R9).
+            changes_the_rule = line_update.kind in ("set", "collapse") or any(
                 update_data[field] != getattr(record, field)
                 for field in READING_AND_AMOUNT_FIELDS & record_data.model_fields_set
             )
@@ -1274,6 +1393,14 @@ class FuelRecordService:
                 record.octane_scale = None
 
             # ---- Single outer transaction begins ----
+            # The old lines go in a flush of their own first, or the new ones'
+            # positions meet the unique index (R10).
+            if line_update.kind == "set":
+                record.lines.clear()
+                await self.db.flush()
+                record.lines.extend(build_lines(line_update.lines))
+            elif line_update.kind == "collapse":
+                record.lines.clear()
             await self.db.flush()  # apply field changes inside the same tx
 
             # Only an edit that moves a reading touches the reading rows. A note or the
@@ -1356,7 +1483,7 @@ class FuelRecordService:
                 await follow_fuel_edit(self.db, vin, record.id, record.date, record.odometer_km)
 
             await self.db.commit()
-            await self.db.refresh(record)
+            record = await self._reload_with_lines(record.id)
 
             value = await self._economy_for(vin, record)
             hours_value = await self._hours_economy_for(vin, record)

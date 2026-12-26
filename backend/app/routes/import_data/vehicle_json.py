@@ -62,12 +62,14 @@ from app.routes.import_data._families import run_family
 from app.routes.import_data._fuel import (
     _DRIVER_KEPT_AS_TEXT,
     _STATION_KEPT_AS_TEXT,
+    _all_same,
     _def_record_from_json,
     _fuel_record_from_json,
     _json_def_key,
     _json_fuel_key,
     _portable_driver,
     _portable_station,
+    _same_fuel_lines,
     _same_fuel_type,
     _same_settled_fuel_type,
 )
@@ -154,6 +156,7 @@ from app.schemas.service_visit import (
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth
 from app.services.brake_service import BrakeService
+from app.services.fuel_lines import build_lines
 from app.services.insurance_service import InsuranceService
 from app.services.reminder_service import start_readings
 from app.services.service_visit_service import drop_stray_links
@@ -975,7 +978,7 @@ async def _import_fuel_records(run: _ImportRun) -> None:
             date = _json_row_date(record_data)
             # v3 uses "odometer_km"/"liters"; legacy v2 uses "mileage"/"gallons"
             # in imperial, converted by the helpers above. A 0 is a figure.
-            record = _fuel_record_from_json(
+            record, lines = _fuel_record_from_json(
                 vin,
                 date,
                 record_data,
@@ -998,6 +1001,13 @@ async def _import_fuel_records(run: _ImportRun) -> None:
             driver_id = _json_int(record_data, "driver_user_id")
             driver_username = _json_text(record_data, "driver_username")
             driver_freetext = _json_text(record_data, "driver_name_freetext")
+            # A lined row's label is its lines', never relabelled, so it's compared as
+            # the record holds it. Settling the file's own word would miss a hand edit.
+            same_fuel_type = (
+                _same_settled_fuel_type(record_data, run.label_fuels)
+                if run.label_fuels is not None and not lines
+                else _same_fuel_type(record_data, record)
+            )
 
             if (
                 skip_duplicates
@@ -1011,10 +1021,14 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                         converted=is_legacy_v2,
                         last_id=matcher.last_id(FuelRecord),
                         zero_was_null=zero_was_null,
+                        lined=bool(lines),
                     ),
-                    same=_same_settled_fuel_type(record_data, run.label_fuels)
-                    if run.label_fuels is not None
-                    else _same_fuel_type(record_data, record),
+                    # A row with a lines key, even [], is told apart by its fuels too (R15).
+                    options=(selectinload(FuelRecord.lines),) if lines is not None else (),
+                    same=_all_same(
+                        same_fuel_type,
+                        _same_fuel_lines(lines) if lines is not None else None,
+                    ),
                 )
                 is not None
             ):
@@ -1035,6 +1049,9 @@ async def _import_fuel_records(run: _ImportRun) -> None:
             # has the record's id, and a row the database rejects rolls back
             # alone instead of failing the whole upload at the final commit.
             async with db.begin_nested():
+                # On the transient record, so nothing loads, and inside the savepoint (R10).
+                if lines:
+                    record.lines = build_lines(lines)
                 db.add(record)
                 await db.flush()
             readings.add(

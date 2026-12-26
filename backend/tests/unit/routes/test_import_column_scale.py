@@ -14,6 +14,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from app.models import (
     DEFRecord,
     FuelRecord,
+    FuelRecordLine,
     HoursRecord,
     OdometerRecord,
     Reminder,
@@ -26,6 +27,8 @@ from app.routes.import_data import _COLUMN_SCALE, _column_step, _same_figure
 from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
+    FUEL_LINE_PRICES,
+    FUEL_LINE_VOLUMES,
     MASS,
     MIN_TREAD,
     PRESSURE,
@@ -60,6 +63,13 @@ _LANDS_IN: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
     TREAD_DEPTH: (Tire.tread_depth_mm,),
     MIN_TREAD: (Tire.min_tread_mm,),
     PRESSURE: (Tire.pressure_kpa,),
+    # A fill-up's fuels (#344): each Fuel group's volume and price lands on its line.
+    FUEL_LINE_VOLUMES[0]: (FuelRecordLine.liters,),
+    FUEL_LINE_VOLUMES[1]: (FuelRecordLine.liters,),
+    FUEL_LINE_VOLUMES[2]: (FuelRecordLine.liters,),
+    FUEL_LINE_PRICES[0]: (FuelRecordLine.price_per_unit,),
+    FUEL_LINE_PRICES[1]: (FuelRecordLine.price_per_unit,),
+    FUEL_LINE_PRICES[2]: (FuelRecordLine.price_per_unit,),
 }
 
 

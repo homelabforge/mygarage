@@ -573,12 +573,22 @@ describe('the binary conversion surface', () => {
     // units-livelink took `priceToDisplay` private too. The list columns go
     // through `formatPricePerUnit`, which hands back a formatted string, not a
     // number anybody could feed into a write.
+    //
+    // Fuel lines (#344) added `priceFieldDecimals`, the places the price box
+    // shows. It hands back a count of digits, not a price, so there's nothing
+    // in it to post.
+    //
+    // The final review's follow-up added `storedPriceBasis`, migration 084's
+    // reading of a NULL basis. It hands back a basis name, not a number, so it
+    // converts nothing.
     expect(decimalSafeExports()).toEqual([
       'canonicalFromPriceField',
       'formatPricePerUnit',
+      'priceFieldDecimals',
       'priceOverCanonicalMax',
       'readNumber',
       'seedPriceField',
+      'storedPriceBasis',
       'toLitersWirePrecision',
     ])
   })

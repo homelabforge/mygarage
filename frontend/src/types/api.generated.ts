@@ -11984,6 +11984,72 @@ export interface components {
             octane?: number | null;
         };
         /**
+         * FuelLineIn
+         * @description One fuel pumped at a fill-up, metric like the top fields (#344).
+         *
+         *     The fill-up's own volume, price and total are worked out from its lines
+         *     (services/fuel_lines), so a line only needs its price or its total.
+         */
+        FuelLineIn: {
+            /**
+             * Cost
+             * @description This pump's total before any rebate; worked out from the price when left out
+             */
+            cost?: number | string | null;
+            /**
+             * Ethanol Pct
+             * @description The pump's ethanol share, 0 to 100, as its label reads (E10 is 10); null when unknown
+             */
+            ethanol_pct?: number | null;
+            /**
+             * Fuel Type
+             * @description The fuel this pump gave
+             * @enum {string}
+             */
+            fuel_type: "gasoline" | "e85";
+            /**
+             * Liters
+             * @description Litres from this pump
+             */
+            liters: number | string;
+            /**
+             * Price Per Unit
+             * @description Price per litre at this pump; worked out from the total when left out
+             */
+            price_per_unit?: number | string | null;
+        };
+        /**
+         * FuelLineOut
+         * @description One stored fuel line. No bounds or rules, so whatever a row holds still reads.
+         */
+        FuelLineOut: {
+            /**
+             * Cost
+             * @description This pump's total before any rebate
+             */
+            cost: string;
+            /**
+             * Ethanol Pct
+             * @description The pump's ethanol share, 0 to 100; null when unknown
+             */
+            ethanol_pct: number | null;
+            /**
+             * Fuel Type
+             * @description The fuel this pump gave: gasoline or e85
+             */
+            fuel_type: string;
+            /**
+             * Liters
+             * @description Litres from this pump
+             */
+            liters: string;
+            /**
+             * Price Per Unit
+             * @description Price per litre at this pump
+             */
+            price_per_unit: string;
+        };
+        /**
          * FuelPriceResponse
          * @description One pump price at one station.
          */
@@ -12177,6 +12243,11 @@ export interface components {
              */
             kwh?: number | string | null;
             /**
+             * Lines
+             * @description Two or three fuels pumped at this stop, in pump order. The fill-up's volume, price and total are worked out from them.
+             */
+            lines?: components["schemas"]["FuelLineIn"][] | null;
+            /**
              * Liters
              * @description Fuel amount in liters
              */
@@ -12357,6 +12428,7 @@ export interface components {
          *       "is_full_tank": true,
          *       "is_hauling": false,
          *       "l_per_100km": "7.24",
+         *       "lines": [],
          *       "liters": "39.747",
          *       "missed_fillup": false,
          *       "odometer_km": 72420.33,
@@ -12467,6 +12539,11 @@ export interface components {
              * @description Calculated fuel rate (L/hr) over the full-tank interval's engine-hours delta; null for pure-distance vehicles or un-anchorable records
              */
             l_per_hr?: string | null;
+            /**
+             * Lines
+             * @description The fill-up's fuels in pump order; empty for a single fuel
+             */
+            lines: components["schemas"]["FuelLineOut"][];
             /**
              * Liters
              * @description Fuel amount in liters
@@ -12665,6 +12742,11 @@ export interface components {
              * @description Energy amount in kilowatt-hours
              */
             kwh?: number | string | null;
+            /**
+             * Lines
+             * @description Replace the fuels: a different list replaces them, the same list or none keeps them, [] or null turns the fill-up back into a single fuel.
+             */
+            lines?: components["schemas"]["FuelLineIn"][] | null;
             /**
              * Liters
              * @description Fuel amount in liters

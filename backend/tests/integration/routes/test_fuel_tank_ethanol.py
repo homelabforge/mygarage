@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.def_record import DEFRecord
@@ -23,6 +23,7 @@ from app.models.hours import HoursRecord
 from app.models.odometer import OdometerRecord
 from app.models.vehicle import Vehicle
 from app.schemas.fuel import FILL_UP_NEEDS_READING
+from tests._fuel_lines import TWO_FUEL_LINES, Line, row_lines, stored_fill, two_fuel_lines
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -384,6 +385,23 @@ async def _vin_rows(sessionmaker: async_sessionmaker[AsyncSession], vin: str) ->
     return found
 
 
+_REPLACEMENT = [
+    {"fuel_type": "gasoline", "ethanol_pct": 0, "liters": "25.000", "cost": "30.00"},
+    {"fuel_type": "e85", "ethanol_pct": 85, "liters": "15.000", "price_per_unit": "1.1000"},
+]
+_REPLACEMENT_STORED: list[Line] = [
+    ("gasoline", 0, Decimal("25.000"), Decimal("1.2000"), Decimal("30.00")),
+    ("e85", 85, Decimal("15.000"), Decimal("1.1000"), Decimal("16.50")),
+]
+_COLLAPSE = {
+    "lines": [],
+    "liters": 30,
+    "price_per_unit": 1.0,
+    "cost": 30.0,
+    "fuel_type_used": "e85",
+}
+
+
 @pytest.mark.own_vehicle(fuel_type="diesel", fuel_type_secondary="e85")
 class TestAnEditThatMovesNoReading:
     """Two fills on one day: the second one's create takes the first one's odometer row.
@@ -392,7 +410,9 @@ class TestAnEditThatMovesNoReading:
     form sending everything back unchanged) must leave every reading row alone.
     """
 
-    async def _two_fills(self, client: AsyncClient, headers: dict, vin: str) -> tuple[int, int]:
+    async def _two_fills(
+        self, client: AsyncClient, headers: dict, vin: str, **first_fields: Any
+    ) -> tuple[int, int]:
         first = await _create(
             client,
             headers,
@@ -401,6 +421,7 @@ class TestAnEditThatMovesNoReading:
             odometer_km=50000,
             engine_hours=1000,
             def_fill_level=0.5,
+            **first_fields,
         )
         assert first.status_code == 201, first.text
         second = await _create(
@@ -446,12 +467,97 @@ class TestAnEditThatMovesNoReading:
         assert r.status_code == 200, r.text
         assert await _vin_rows(test_sessionmaker, vin) == before
 
-    async def test_a_moved_reading_still_syncs(
-        self, client: AsyncClient, auth_headers, own_vehicle: Vehicle, test_sessionmaker
+    @pytest.mark.parametrize(
+        ("body", "lines"),
+        [
+            pytest.param({"lines": _REPLACEMENT}, _REPLACEMENT_STORED, id="replace-the-lines"),
+            pytest.param({_FIELD: 42}, TWO_FUEL_LINES, id="tank-figure-keeps-them"),
+            pytest.param(_COLLAPSE, [], id="collapse"),
+        ],
+    )
+    async def test_a_fuel_lines_edit_moves_no_reading_row(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        test_sessionmaker,
+        body: dict[str, Any],
+        lines: list[Line],
     ):
-        # Control: a new odometer on the first fill gets it a row of its own again.
+        """Lines change litres, prices and totals, which no reading row carries (R14, #344).
+
+        The lines half is red before the update knew lines; the tank figure case guards Keep.
+        """
         vin = own_vehicle.vin
-        first_id, _ = await self._two_fills(client, auth_headers, vin)
+        first_id, second_id = await self._two_fills(
+            client, auth_headers, vin, lines=two_fuel_lines()
+        )
+        assert row_lines(await stored_fill(test_sessionmaker, first_id)) == TWO_FUEL_LINES
+        before = await _vin_rows(test_sessionmaker, vin)
+        assert [row["fuel_record_id"] for row in before["odometer"]] == [second_id], before
+        assert [row["fuel_record_id"] for row in before["hours"]] == [first_id, second_id]
+        assert [row["origin_fuel_record_id"] for row in before["def"]] == [first_id], before
+
+        r = await _put(client, auth_headers, vin, first_id, body)
+
+        assert r.status_code == 200, r.text
+        assert await _vin_rows(test_sessionmaker, vin) == before
+        assert row_lines(await stored_fill(test_sessionmaker, first_id)) == lines
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({"lines": _REPLACEMENT}, id="replace-the-lines"),
+            pytest.param(_COLLAPSE, id="collapse"),
+        ],
+    )
+    async def test_rows_changed_by_hand_stay_through_a_fuel_lines_edit(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+        test_sessionmaker,
+        body: dict[str, Any],
+    ):
+        """Only a resync could undo these: it brings a deleted hours row back, and pulls a
+        moved DEF record back onto the fill-up's odometer. A regression guard: it passed
+        before the update knew lines, and fails if a lines edit ever resyncs."""
+        vin = own_vehicle.vin
+        first_id, second_id = await self._two_fills(
+            client, auth_headers, vin, lines=two_fuel_lines()
+        )
+        await db_session.execute(delete(HoursRecord).where(HoursRecord.fuel_record_id == first_id))
+        await db_session.execute(
+            update(DEFRecord)
+            .where(DEFRecord.origin_fuel_record_id == first_id)
+            .values(odometer_km=Decimal("49990"))
+        )
+        await db_session.commit()
+        before = await _vin_rows(test_sessionmaker, vin)
+        assert [row["fuel_record_id"] for row in before["hours"]] == [second_id], before
+        assert [row["odometer_km"] for row in before["def"]] == [Decimal("49990")], before
+
+        r = await _put(client, auth_headers, vin, first_id, body)
+
+        assert r.status_code == 200, r.text
+        assert await _vin_rows(test_sessionmaker, vin) == before
+
+    @pytest.mark.parametrize(
+        "first_fields", [{}, {"lines": two_fuel_lines()}], ids=["single", "lined"]
+    )
+    async def test_a_moved_reading_still_syncs(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        own_vehicle: Vehicle,
+        test_sessionmaker,
+        first_fields: dict[str, Any],
+    ):
+        # Control: a new odometer on the first fill gets it a row of its own again. The
+        # lined case is a regression guard; it passed before the update knew lines.
+        vin = own_vehicle.vin
+        first_id, _ = await self._two_fills(client, auth_headers, vin, **first_fields)
 
         r = await _put(client, auth_headers, vin, first_id, {"odometer_km": 50050})
 

@@ -244,10 +244,14 @@ export const makeOptionalCurrencySchema = (t: TFunction) =>
     invalidKey: 'common:validation.amount.invalid',
   })
 
-export const makeOptionalVolumeSchema = (t: TFunction) =>
+/** The API's volume bound, in litres (a Numeric(7, 3) column). */
+export const VOLUME_MAX = 9999.999
+
+/** A volume box, capped as typed unless a caller checks the cap itself, as fuel lines do. */
+export const makeOptionalVolumeSchema = (t: TFunction, max: number = VOLUME_MAX) =>
   makeNumericField(t, {
     min: 0,
-    max: 9999.999,
+    max,
     negativeKey: 'common:validation.volume.negative',
     tooLargeKey: 'common:validation.volume.tooLarge',
     invalidKey: 'common:validation.volume.invalid',

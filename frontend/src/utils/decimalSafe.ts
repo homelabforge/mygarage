@@ -72,6 +72,9 @@ export const LITERS_WIRE_DECIMALS = 3
  */
 const PRICE_DISPLAY_DECIMALS = 3
 
+/** Decimal places a canonical price is stored at: the price columns are `Numeric(13, 4)`. */
+const PRICE_STORED_DECIMALS = 4
+
 /**
  * Normalise a converted value for the wire.
  *
@@ -140,6 +143,24 @@ export function toLitersWirePrecision(liters: number | null | undefined): number
 export type PriceBasis = 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank'
 
 /**
+ * The basis a stored fuel price is read under. A NULL one goes the way migration 084 reads it:
+ * litres or propane mean per volume, kWh alone means per kWh. Storage is metric, so that's per litre or per kWh.
+ *
+ * @param row The stored record's basis and amounts.
+ * @returns The stored basis, else 084's, else null when there's no amount to go on.
+ */
+export function storedPriceBasis(row: {
+  price_basis?: string | null
+  liters?: number | string | null
+  propane_liters?: number | string | null
+  kwh?: number | string | null
+}): PriceBasis | string | null {
+  if (row.price_basis != null) return row.price_basis
+  if (readNumber(row.liters) !== undefined || readNumber(row.propane_liters) !== undefined) return 'per_volume'
+  return readNumber(row.kwh) !== undefined ? 'per_kwh' : null
+}
+
+/**
  * How many canonical units one of the client's typed units contains, for the
  * denominator a price basis names.
  *
@@ -198,6 +219,21 @@ function priceToDisplay(
   // here would rewrite it on a save the user never made an edit in.
   if (factor === null || factor === 1) return num
   return parseFloat((num * factor).toFixed(PRICE_DISPLAY_DECIMALS))
+}
+
+/**
+ * The decimal places the price box shows a canonical price at: the 3 it reads a
+ * converted price at, or the stored 4 where nothing converts, since `seedPriceField`
+ * passes that one through unrounded. For a figure shown beside the box, so it reads
+ * no finer than the box does.
+ *
+ * @param units The client's resolved unit set.
+ * @param basis The basis the price is quoted under.
+ * @returns The places to format the price at.
+ */
+export function priceFieldDecimals(units: UnitSet, basis: PriceBasis | string | null | undefined): number {
+  const factor = canonicalPerTypedUnit(units, basis)
+  return factor === null || factor === 1 ? PRICE_STORED_DECIMALS : PRICE_DISPLAY_DECIMALS
 }
 
 /**

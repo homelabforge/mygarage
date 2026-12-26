@@ -27,7 +27,7 @@ from app.schemas.service_visit import (
 from app.schemas.tax import TaxType
 from app.utils.csv_safe import unquote_csv_cell
 from app.utils.csv_units import (
-    PRICE_PER_VOLUME,
+    PRICE_PER_VOLUME_QUANTITIES,
     CsvUnitContext,
     QuantitySpec,
     build_csv_unit_context,
@@ -237,7 +237,7 @@ def _unit_column(units: CsvUnitContext, quantity: str) -> _FileColumn | None:
     token = units.token(quantity)
     if header is None or not token:
         return None
-    if quantity == PRICE_PER_VOLUME:
+    if quantity in PRICE_PER_VOLUME_QUANTITIES:
         # Per gallon is per litre times the litres in a gallon.
         factor = volume_factor(token)
         return _FileColumn(header, lambda value: value * factor)

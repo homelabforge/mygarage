@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models._types import ScaledNumeric
+from app.models._types import ScaledNumeric, scaled_type
 from app.models.fuel import FuelRecord
 from app.services import llm_client
 from app.services.settings_service import SettingsService
@@ -105,10 +105,7 @@ _UNIT_ALIASES = {
 
 def _column_type(name: str) -> ScaledNumeric:
     """The FuelRecord column's type, so the draft rounds to what a save would store."""
-    col_type = FuelRecord.__table__.c[name].type
-    if not isinstance(col_type, ScaledNumeric):
-        raise TypeError(f"FuelRecord.{name} is not a ScaledNumeric column")
-    return col_type
+    return scaled_type(FuelRecord.__table__.c[name].type, of=f"FuelRecord.{name}")
 
 
 _ODOMETER_COL = _column_type("odometer_km")

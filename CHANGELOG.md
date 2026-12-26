@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them: the rest of the API now needs a signed-in session cookie, and widget API keys only cover the widget endpoints.
 
-Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
+Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
 ### Added
 - Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly, due on the registration day and month, with a re-test 30 days after a failed inspection), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
@@ -23,6 +23,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - The sign-in code step has its own rate limit, `MYGARAGE_RATE_LIMIT_LOGIN_CODE` (default 10 a minute), kept above the five wrong codes that lock two-factor for 15 minutes.
 - Fill-ups on a flex fuel vehicle can record the tank ethanol %, with a LiveLink suggestion in the fuel form and a one-tap LiveLink chip in the fill-up list.
 - The Analytics page shows fuel economy by ethanol blend.
+- A fill-up on a flex fuel vehicle can hold two or three fuels, each with its own volume, price and pump ethanol %.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
@@ -38,7 +39,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Saving a profile preference is no longer throttled as a password check.
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
 - Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
-- CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol %. Older files still import.
+- CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
@@ -93,8 +94,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
 - Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.
 - Times of day in the LiveLink tabs and family cards follow the app's language instead of the browser's.
-- Editing a fill-up without changing its date or readings, its notes say, no longer adds a second odometer reading when another fill-up shares its day.
+- Editing a fill-up's notes or other details, without changing its date or readings, no longer adds a second odometer reading when another fill-up shares its day.
 - Exports list a day's fill-ups in the order they were logged, so restoring a backup keeps the fuel economy of same-day fill-ups.
+- Saving a fill-up in gallons no longer stores a price kept without a unit at about a quarter of its value, and the fill-up list shows such prices per gallon.
 
 ## [3.12.1] - 2026-12-15
 

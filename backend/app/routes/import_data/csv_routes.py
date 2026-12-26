@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy import String, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, selectinload
 
 from app.config import settings
 from app.constants.fuel import (
@@ -62,16 +62,23 @@ from app.routes.import_data._fuel import (
     _DRIVER_KEPT_AS_TEXT,
     _STATION_KEPT_AS_TEXT,
     _csv_fuel_price,
+    _fuel_line,
+    _lined_parent,
     _local_datetime,
     _portable_driver,
     _portable_station,
+    _same_fuel_lines,
     _trip_seconds,
 )
 from app.routes.import_data._insurance import _import_insurance_row, _merge_converted
 from app.routes.import_data._matching import (
+    _COLUMN_SCALE,
+    _MONEY_STEP,
+    _at_scale,
     _canonical_cell,
     _converted_value_matches,
     _DuplicateMatcher,
+    _finite,
     _label_was_car,
     _matches,
     _money_matches,
@@ -96,11 +103,13 @@ from app.schemas.def_record import DEFRecordCreate
 from app.schemas.fuel import (
     CHARGE_LEVEL_VALUES,
     CHARGE_LOCATION_VALUES,
+    FuelLineIn,
     FuelRecordCreate,
     _validate_diesel_grade,
     _validate_fuel_grade,
     _validate_octane,
     _validate_octane_scale,
+    _validate_pump_ethanol_pct,
     _validate_tank_ethanol_pct,
 )
 from app.schemas.hours import HoursRecordCreate
@@ -110,6 +119,14 @@ from app.schemas.tire import TireCreate
 from app.schemas.warranty import WarrantyRecordCreate
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.fuel_lines import (
+    LINE_FUEL_TYPES,
+    LINES_MAX,
+    FuelLinesError,
+    LineValues,
+    build_lines,
+    settle_lines,
+)
 from app.services.insurance_service import InsuranceService
 from app.services.tire_service import add_stored_tire
 from app.services.tire_set_service import add_tire_set
@@ -120,6 +137,10 @@ from app.utils.csv_units import (
     DEF_PRICE,
     DISTANCE,
     FUEL_CONSUMPTION,
+    FUEL_LINE_PRICE_SPECS,
+    FUEL_LINE_PRICES,
+    FUEL_LINE_VOLUME_SPECS,
+    FUEL_LINE_VOLUMES,
     FUEL_PRICE,
     FUEL_PROPANE_VOLUME,
     FUEL_SPEED,
@@ -306,6 +327,104 @@ def _csv_driver_ids(rows: Sequence[Mapping[str, Any]]) -> list[int]:
     return ids
 
 
+#: What a row whose own Volume or Total Cost disagrees with its fuels says (R16).
+_TOTALS_FROM_FUELS = (
+    "This fill-up's volume and total came from its fuels, not from the file's Volume and Total Cost"
+)
+#: Each Fuel group's columns that have no unit, as (type, ethanol, cost), groups 1 to 3 (#344).
+_FUEL_LINE_TEXT_HEADERS = tuple(
+    (f"Fuel {n} Type", f"Fuel {n} Ethanol (%)", f"Fuel {n} Cost") for n in range(1, LINES_MAX + 1)
+)
+
+
+def _file_has_fuel_lines(units: CsvUnitContext, rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the header holds any Fuel group column, in any unit (R16, Codex 1 R1-H4).
+
+    Then every row is told apart by its fuels too, one with no group filled
+    included, so a single fuel never matches a stored fill-up that had several.
+    """
+    if any(units.column(q) is not None for q in (*FUEL_LINE_VOLUMES, *FUEL_LINE_PRICES)):
+        return True
+    # Every row holds every header, blank or not.
+    return bool(rows) and any(h in rows[0] for group in _FUEL_LINE_TEXT_HEADERS for h in group)
+
+
+def _csv_fuel_line(units: CsvUnitContext, row: Mapping[str, Any], n: int) -> FuelLineIn:
+    """The row's Fuel group `n` as a line, in litres and per litre whatever units its headers say."""
+    type_header, ethanol_header, cost_header = _FUEL_LINE_TEXT_HEADERS[n - 1]
+    volume, price = FUEL_LINE_VOLUMES[n - 1], FUEL_LINE_PRICES[n - 1]
+    raw_type = (row.get(type_header) or "").strip()
+    if not raw_type:
+        raise _RowError(f"Fuel {n} needs a fuel type")
+    fuel_type = normalize_fuel_type(raw_type)
+    if fuel_type is None or fuel_type.value not in LINE_FUEL_TYPES:
+        raise _RowError(f"Fuel {n} has to be gasoline or E85")
+    # Read like Octane. A cell int() can't read goes on as typed, and the
+    # validator says it's no whole number.
+    raw_ethanol = (row.get(ethanol_header) or "").strip()
+    ethanol: object = None
+    if raw_ethanol:
+        try:
+            ethanol = int(raw_ethanol)
+        except ValueError:
+            ethanol = raw_ethanol
+    try:
+        ethanol_pct = _validate_pump_ethanol_pct(ethanol)
+    except ValueError as e:
+        raise _RowError(f"Fuel {n}: ethanol_pct: {e}") from e
+    liters = _unit_figure(units, row, volume, f"Fuel {n} Volume")
+    price_per_unit = _unit_figure(units, row, price, f"Fuel {n} Price Per Unit")
+    try:
+        cost = parse_decimal(row.get(cost_header) or "")
+    except ValueError as e:
+        raise _RowError(f"{cost_header} is not a number") from e
+    # Refused in the file's own unit and before rounding, as the fill-up's figures are.
+    with _bounds_in_file_terms(
+        row,
+        liters=_unit_column(units, volume),
+        price_per_unit=_unit_column(units, price),
+        cost=cost_header,
+    ):
+        _within_api_bounds(FuelLineIn, liters=liters, price_per_unit=price_per_unit, cost=cost)
+    values = {
+        "fuel_type": fuel_type.value,
+        "ethanol_pct": ethanol_pct,
+        # At the line's scale even when not converted, so a metric 17.0345 lands
+        # as 17.035 like the fill-up's own Volume does (Fable F-7).
+        "liters": _at_scale(liters, _COLUMN_SCALE[volume]),
+        "price_per_unit": _at_scale(price_per_unit, _COLUMN_SCALE[price]),
+        "cost": cost,
+    }
+    return _fuel_line(values, n)
+
+
+def _csv_fuel_lines(
+    units: CsvUnitContext, row: Mapping[str, Any]
+) -> tuple[tuple[LineValues, ...], tuple[int, ...]]:
+    """The row's filled Fuel groups as settled lines, and the file's number for each (R16).
+
+    A group is filled when any of its five cells is. They're read in file
+    order, so groups 1 and 3 make two lines, and an error names the file's
+    group. No group filled is a single fuel: ((), ()).
+    """
+    lines: list[FuelLineIn] = []
+    groups: list[int] = []
+    for n, headers in enumerate(_FUEL_LINE_TEXT_HEADERS, start=1):
+        unit_headers = (
+            units.column(FUEL_LINE_VOLUMES[n - 1]),
+            units.column(FUEL_LINE_PRICES[n - 1]),
+        )
+        cells = [row.get(header) for header in (*headers, *unit_headers) if header is not None]
+        if all(_is_blank(cell) for cell in cells):
+            continue
+        lines.append(_csv_fuel_line(units, row, n))
+        groups.append(n)
+    try:
+        return settle_lines(lines, numbers=groups), tuple(groups)
+    except FuelLinesError as e:
+        raise _RowError(str(e)) from e
+
+
 @router.post("/vehicles/{vin}/fuel/csv")
 @limiter.limit(settings.rate_limit_uploads)
 async def import_fuel_csv(
@@ -338,6 +457,8 @@ async def import_fuel_csv(
             FUEL_SPEED,
             FUEL_PROPANE_VOLUME,
             FUEL_TANK_SIZE,
+            *FUEL_LINE_VOLUME_SPECS,
+            *FUEL_LINE_PRICE_SPECS,
         ),
     )
 
@@ -347,6 +468,7 @@ async def import_fuel_csv(
     # Taken before the first write; see `_converted_value_matches` for why.
     odometer_converted = units.converts(DISTANCE)
     has_volume = units.column(VOLUME) is not None
+    file_has_lines = _file_has_fuel_lines(units, rows)
     # v8 is the first fuel CSV to write a 0 L fill-up as 0, not a blank cell.
     zero_was_blank = _zero_was_blank(units.version, 8)
     # A file from before CSV v9 has the car's fuel on its plug-in fill-ups (migration 171).
@@ -496,6 +618,38 @@ async def import_fuel_csv(
                 "charge_location",
                 CHARGE_LOCATION_VALUES,
             )
+            # A fill-up's fuels (#344). With them, they decide its volume, price,
+            # total and label, and the file's own Volume and Total Cost only warn.
+            lines, line_groups = _csv_fuel_lines(units, row) if file_has_lines else ((), ())
+            totals_from_fuels = False
+            if lines:
+                with _bounds_in_file_terms(row, rebate="Rebate"):
+                    parent = _lined_parent(
+                        lines,
+                        rebate,
+                        {
+                            "kwh": kwh,
+                            "propane_liters": propane_liters,
+                            "tank_size_kg": tank_size_kg,
+                            "tank_quantity": tank_quantity,
+                            "soc_start_pct": soc_start_pct,
+                            "soc_end_pct": soc_end_pct,
+                            "charge_level": charge_level,
+                            "charge_location": charge_location,
+                            "battery_soh_pct": battery_soh_pct,
+                            "missed_fillup": missed_fillup,
+                        },
+                    )
+                # The fuels decide the total, but a cell that's no number still fails
+                # the row, as a Volume does. sNaN can't even be compared.
+                _finite("Total Cost" if "Total Cost" in row else "Cost", cost)
+                totals_from_fuels = (
+                    liters is not None and _at_scale(liters, _COLUMN_SCALE[VOLUME]) != parent.liters
+                ) or (cost is not None and _at_scale(cost, _MONEY_STEP) != parent.cost)
+                liters, price_per_unit, cost = parent.liters, parent.price_per_unit, parent.cost
+                price_basis, fuel_type_used = parent.price_basis, parent.fuel_type_used
+                octane, octane_scale = parent.octane, parent.octane_scale
+                diesel_grade, fuel_grade = parent.diesel_grade, parent.fuel_grade
             # After every read, so each figure it names has been read (R1-F1).
             with _bounds_in_file_terms(
                 row,
@@ -553,14 +707,21 @@ async def import_fuel_csv(
                 ]
                 if "Filled At" in row:
                     key.append(_matches(FuelRecord.filled_at, filled_at))
-                if has_volume:
+                # A lined row's litres and total are its fuels', keyed whatever
+                # columns the file has (F1-5).
+                if has_volume or lines:
+                    volume_converted = (
+                        any(units.converts(FUEL_LINE_VOLUMES[n - 1]) for n in line_groups)
+                        if lines
+                        else units.converts(VOLUME)
+                    )
                     key.append(
                         _or_blank_zero(
                             _converted_value_matches(
                                 FuelRecord.liters,
                                 liters,
                                 LITRE_STEP,
-                                converted=units.converts(VOLUME),
+                                converted=volume_converted,
                                 stored_before_import=FuelRecord.id <= matcher.last_id(FuelRecord),
                             ),
                             FuelRecord.liters,
@@ -576,9 +737,20 @@ async def import_fuel_csv(
                     key.append(_matches(FuelRecord.tank_quantity, tank_quantity))
                 if "kWh" in row:
                     key.append(_same_figure(FuelRecord.kwh, kwh))
-                if "Total Cost" in row or "Cost" in row:
+                if "Total Cost" in row or "Cost" in row or lines:
                     key.append(_money_matches(FuelRecord.cost, cost))
-                if await matcher.take(db, FuelRecord, FuelRecord.vin == vin, *key) is not None:
+                # A file with any Fuel group column tells every row apart by its
+                # fuels, so equal totals alone never match (Codex 1 R1-H4). One
+                # without keeps the old match.
+                stored = await matcher.take(
+                    db,
+                    FuelRecord,
+                    FuelRecord.vin == vin,
+                    *key,
+                    options=(selectinload(FuelRecord.lines),) if file_has_lines else (),
+                    same=_same_fuel_lines(lines) if file_has_lines else None,
+                )
+                if stored is not None:
                     import_result.add_skip()
                     continue
 
@@ -639,6 +811,10 @@ async def import_fuel_csv(
             # has the record's id, and a row the database rejects rolls back
             # alone instead of failing the whole upload at the final commit.
             async with db.begin_nested():
+                # On the transient record, inside the savepoint (R10). No flex
+                # check: an import is history (R4).
+                if lines:
+                    record.lines = build_lines(lines)
                 db.add(record)
                 await db.flush()
             readings.add(
@@ -649,6 +825,8 @@ async def import_fuel_csv(
                 engine_hours=record.engine_hours,
             )
             import_result.add_success()
+            if totals_from_fuels:
+                import_result.add_warning(row_num, _TOTALS_FROM_FUELS)
             if station_dropped:
                 import_result.add_warning(row_num, _STATION_KEPT_AS_TEXT)
             if driver_dropped:
@@ -1388,10 +1566,10 @@ def _tire_text(row: dict[str, Any], header: str, column: InstrumentedAttribute[A
     return _within_length((row.get(header) or "").strip() or None, header, _text_length(column))
 
 
-def _tire_figure(
-    units: CsvUnitContext, row: dict[str, Any], quantity: str, name: str
+def _unit_figure(
+    units: CsvUnitContext, row: Mapping[str, Any], quantity: str, name: str
 ) -> Decimal | None:
-    """A tread or pressure cell in mm or kPa, whatever unit its header names."""
+    """A unit cell in canonical storage, whatever unit its header names; `name` when it's no number."""
     try:
         return _canonical_cell(units, row, quantity)
     except _RowError:
@@ -1424,9 +1602,9 @@ def _parse_tire_row(
     if retired_on is not None and status in ("mounted", "stored"):
         raise _RowError(f"Retired On is set but Status is {status}")
 
-    tread = _tire_figure(units, row, TREAD_DEPTH, "Tread Depth")
-    min_tread = _tire_figure(units, row, MIN_TREAD, "Min Tread")
-    pressure = _tire_figure(units, row, PRESSURE, "Pressure")
+    tread = _unit_figure(units, row, TREAD_DEPTH, "Tread Depth")
+    min_tread = _unit_figure(units, row, MIN_TREAD, "Min Tread")
+    pressure = _unit_figure(units, row, PRESSURE, "Pressure")
     with _bounds_in_file_terms(
         row,
         tread_depth_mm=_unit_column(units, TREAD_DEPTH),

@@ -24,7 +24,7 @@ from sqlalchemy.orm import NO_VALUE, Mapped, mapped_column, relationship, valida
 from sqlalchemy.sql import false, func
 
 from app.database import Base
-from app.models._types import ScaledNumeric
+from app.models._types import ScaledNumeric, scaled_type
 
 if TYPE_CHECKING:
     from app.models.maintenance_rule import MaintenanceRule
@@ -170,8 +170,8 @@ class Reminder(Base):
         if current is NO_VALUE:
             self.last_notified_at = None
             return value
-        column_type = self.__table__.c[key].type
-        if isinstance(column_type, ScaledNumeric):
+        column_type = scaled_type(self.__table__.c[key].type)
+        if column_type is not None:
             if column_type.rounded(current) != column_type.rounded(value):
                 self.last_notified_at = None
         elif current != value:

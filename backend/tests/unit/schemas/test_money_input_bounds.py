@@ -33,7 +33,7 @@ from app.routes.import_data import _ImportBoundError, _within_api_bounds
 from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 from app.schemas.def_record import DEFRecordCreate, DEFRecordUpdate
 from app.schemas.financing import FinancingRecordCreate, FinancingRecordUpdate
-from app.schemas.fuel import FuelRecordCreate, FuelRecordUpdate
+from app.schemas.fuel import FuelLineIn, FuelRecordCreate, FuelRecordUpdate
 from app.schemas.insurance import (
     CoverageEntry,
     InsurancePolicyCreate,
@@ -138,6 +138,7 @@ CASES = [
         _FUEL,
     ),
     Case(FuelRecordUpdate, {}, _FUEL),
+    Case(FuelLineIn, {"fuel_type": "gasoline", "liters": 1}, ("cost", "price_per_unit")),
     Case(WebhookFuelPayload, {"vin": VIN}, ("cost", "price_per_unit")),
     Case(DEFRecordCreate, {"vin": VIN, "date": DAY}, ("cost", "price_per_unit")),
     Case(DEFRecordUpdate, {}, ("cost", "price_per_unit")),

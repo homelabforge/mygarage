@@ -18,6 +18,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import get_args
 
 import pytest
+from fastapi import HTTPException
 
 from app.constants.units import IMPERIAL_PRESET, METRIC_PRESET, UnitSet
 from app.utils.csv_emission import (
@@ -32,8 +33,14 @@ from app.utils.csv_emission import (
 )
 from app.utils.csv_safe import sanitize_csv_cell
 from app.utils.csv_units import (
+    _CANONICAL_TOKEN,
+    _IMPERIAL_TOKEN,
     DEF_PRICE,
     FUEL_CONSUMPTION,
+    FUEL_LINE_PRICE_SPECS,
+    FUEL_LINE_PRICES,
+    FUEL_LINE_VOLUME_SPECS,
+    FUEL_LINE_VOLUMES,
     FUEL_PRICE,
     FUEL_PROPANE_VOLUME,
     FUEL_SPEED,
@@ -42,6 +49,7 @@ from app.utils.csv_units import (
     FUEL_VOLUME,
     MILEAGE_LIMIT_DISTANCE,
     ODOMETER_DISTANCE,
+    QUANTITY_TOKENS,
     READING_DISTANCE,
     TIRE_MIN_TREAD,
     TIRE_PRESSURE,
@@ -153,6 +161,38 @@ class TestEmittedHeaders:
         assert header_for(column, "kmh") == "OBC Avg Speed (kmh)"
         assert header_for(column, "mph") == "OBC Avg Speed (mph)"
 
+    @pytest.mark.parametrize(
+        ("canonical", "us", "uk"),
+        [
+            ("Fuel 1 Volume (L)", "Fuel 1 Volume (gal_us)", "Fuel 1 Volume (gal_uk)"),
+            ("Fuel 2 Volume (L)", "Fuel 2 Volume (gal_us)", "Fuel 2 Volume (gal_uk)"),
+            ("Fuel 3 Volume (L)", "Fuel 3 Volume (gal_us)", "Fuel 3 Volume (gal_uk)"),
+            (
+                "Fuel 1 Price Per Unit (L)",
+                "Fuel 1 Price Per Unit (gal_us)",
+                "Fuel 1 Price Per Unit (gal_uk)",
+            ),
+            (
+                "Fuel 2 Price Per Unit (L)",
+                "Fuel 2 Price Per Unit (gal_us)",
+                "Fuel 2 Price Per Unit (gal_uk)",
+            ),
+            (
+                "Fuel 3 Price Per Unit (L)",
+                "Fuel 3 Price Per Unit (gal_us)",
+                "Fuel 3 Price Per Unit (gal_uk)",
+            ),
+        ],
+    )
+    def test_fuel_line_headers_keep_their_group_and_say_their_gallon(
+        self, canonical: str, us: str, uk: str
+    ) -> None:
+        """Each Fuel group's volume and price spell their own unit (#344, R16)."""
+        column = EMITTED_COLUMNS[canonical]
+        assert header_for(column, "L") == canonical
+        assert header_for(column, "gal_us") == us
+        assert header_for(column, "gal_uk") == uk
+
     def test_token_comes_from_the_units_field_the_column_declares(self) -> None:
         assert token_for(EMITTED_COLUMNS["Odometer (km)"], IMPERIAL_PRESET) == "mi"
         assert token_for(EMITTED_COLUMNS["Liters"], UK_IMPERIAL) == "gal_uk"
@@ -206,6 +246,18 @@ class TestEmittedPrecision:
         column = EMITTED_COLUMNS["Price Per Unit"]
         assert cell_for(column, "L", Decimal("1.5000")) == "1.5000"
         assert cell_for(column, "gal_us", Decimal("1.5000")) == "5.6781"
+
+    @pytest.mark.parametrize("n", [1, 2, 3])
+    def test_a_fuel_line_writes_like_the_fill_ups_own_volume_and_price(self, n: int) -> None:
+        """A line's price is per a volume too, so it's multiplied by the gallon, not divided."""
+        volume = EMITTED_COLUMNS[f"Fuel {n} Volume (L)"]
+        assert cell_for(volume, "L", Decimal("40.000")) == "40.000"
+        assert cell_for(volume, "gal_us", Decimal("40.000")) == "10.5669"
+        assert cell_for(volume, "gal_uk", Decimal("40.000")) == "8.7988"
+        price = EMITTED_COLUMNS[f"Fuel {n} Price Per Unit (L)"]
+        assert cell_for(price, "L", Decimal("1.5000")) == "1.5000"
+        assert cell_for(price, "gal_us", Decimal("1.5000")) == "5.6781"
+        assert cell_for(price, "gal_uk", Decimal("1.5000")) == "6.8191"
 
     def test_temperature(self) -> None:
         column = EMITTED_COLUMNS["Outside Temp (C)"]
@@ -426,6 +478,13 @@ class TestEmissionMeetsTheImporter:
         "Tread Depth (mm)": (TIRE_TREAD_DEPTH, "tread_depth"),
         "Min Tread (mm)": (TIRE_MIN_TREAD, "min_tread"),
         "Pressure (kpa)": (TIRE_PRESSURE, "pressure"),
+        # A fill-up's fuels (#344): each group's volume and price is its own quantity.
+        "Fuel 1 Volume (L)": (FUEL_LINE_VOLUME_SPECS[0], "fuel_1_volume"),
+        "Fuel 2 Volume (L)": (FUEL_LINE_VOLUME_SPECS[1], "fuel_2_volume"),
+        "Fuel 3 Volume (L)": (FUEL_LINE_VOLUME_SPECS[2], "fuel_3_volume"),
+        "Fuel 1 Price Per Unit (L)": (FUEL_LINE_PRICE_SPECS[0], "fuel_1_price_per_volume"),
+        "Fuel 2 Price Per Unit (L)": (FUEL_LINE_PRICE_SPECS[1], "fuel_2_price_per_volume"),
+        "Fuel 3 Price Per Unit (L)": (FUEL_LINE_PRICE_SPECS[2], "fuel_3_price_per_volume"),
     }
 
     def test_every_emitted_column_is_declared_here(self) -> None:
@@ -457,6 +516,31 @@ class TestEmissionMeetsTheImporter:
             (FUEL_PRICE,),
         )
         back = context.to_canonical("price_per_volume", Decimal(emitted))
+        assert back is not None
+        assert back.quantize(Decimal("0.0001")) == Decimal("1.5000")
+
+    @pytest.mark.parametrize(
+        ("n", "header", "quantity"),
+        [
+            (1, "Fuel 1 Price Per Unit (gal_uk)", "fuel_1_price_per_volume"),
+            (2, "Fuel 2 Price Per Unit (gal_uk)", "fuel_2_price_per_volume"),
+            (3, "Fuel 3 Price Per Unit (gal_uk)", "fuel_3_price_per_volume"),
+        ],
+    )
+    def test_a_fuel_line_price_cell_round_trips_through_the_importers_own_converter(
+        self, n: int, header: str, quantity: str
+    ) -> None:
+        """The same denominator rule on both sides for a line's price as for the fill-up's."""
+        emitted = cell_for(
+            EMITTED_COLUMNS[f"Fuel {n} Price Per Unit (L)"], "gal_uk", Decimal("1.5")
+        )
+        assert emitted == "6.8191"
+        context = build_csv_unit_context(
+            ["Date", header],
+            [{"Date": "2026-05-18", "unit_system": "custom", "units_version": "10"}],
+            FUEL_LINE_PRICE_SPECS,
+        )
+        back = context.to_canonical(quantity, Decimal(emitted))
         assert back is not None
         assert back.quantize(Decimal("0.0001")) == Decimal("1.5000")
 
@@ -494,3 +578,53 @@ class TestEmissionMeetsTheImporter:
             if back.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) != stored:
                 drifted.append(stored)
         assert drifted == []
+
+
+class TestFuelLineColumnsBindOnTheirOwn:
+    """Each Fuel group's volume and price binds as its own quantity (#344, R16).
+
+    A file binds one column per quantity, so a line volume sharing the fill-up's
+    Volume quantity would be refused as a second volume column.
+    """
+
+    _ROW = {"Date": "2026-05-18", "unit_system": "custom", "units_version": "10"}
+
+    def test_a_line_volume_binds_beside_the_fill_ups_own_in_its_own_unit(self) -> None:
+        context = build_csv_unit_context(
+            ["Date", "Volume (L)", "Fuel 1 Volume (gal_us)"],
+            [self._ROW],
+            (FUEL_VOLUME, *FUEL_LINE_VOLUME_SPECS),
+        )
+        assert (context.column("volume"), context.token("volume")) == ("Volume (L)", "L")
+        assert (context.column("fuel_1_volume"), context.token("fuel_1_volume")) == (
+            "Fuel 1 Volume (gal_us)",
+            "gal_us",
+        )
+        assert context.column("fuel_2_volume") is None
+
+    @pytest.mark.parametrize(
+        ("header", "detail"),
+        [
+            ("Fuel 1 Volume", "Fuel 1 Volume needs a unit, like Fuel 1 Volume (L)."),
+            (
+                "Fuel 3 Price Per Unit",
+                "Fuel 3 Price Per Unit needs a unit, like Fuel 3 Price Per Unit (L).",
+            ),
+        ],
+    )
+    def test_a_line_column_with_no_unit_is_refused(self, header: str, detail: str) -> None:
+        """A bare header can't say litres or gallons, and lines are new: nothing to guess from."""
+        with pytest.raises(HTTPException) as caught:
+            build_csv_unit_context(
+                ["Date", header], [self._ROW], (*FUEL_LINE_VOLUME_SPECS, *FUEL_LINE_PRICE_SPECS)
+            )
+        assert caught.value.status_code == 400
+        assert caught.value.detail == detail
+
+    def test_every_quantity_has_its_canonical_and_imperial_token(self) -> None:
+        """The reader's three tables cover the same quantities, so no bound column can miss one."""
+        assert set(_CANONICAL_TOKEN) == set(QUANTITY_TOKENS) == set(_IMPERIAL_TOKEN)
+        for quantity in (*FUEL_LINE_VOLUMES, *FUEL_LINE_PRICES):
+            assert QUANTITY_TOKENS[quantity] == {"L", "gal_us", "gal_uk"}, quantity
+            assert _CANONICAL_TOKEN[quantity] == "L", quantity
+            assert _IMPERIAL_TOKEN[quantity] == ("gal_us", "gal_uk"), quantity

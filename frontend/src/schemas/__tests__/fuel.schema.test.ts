@@ -201,3 +201,35 @@ describe('Fuel Record Schema: the odometer cap is the server bound in the user u
     expect(odometerMessage(miles, 62_137_120)).toBe('common:httpError.bound.atMost 62,137,119 mi')
   })
 })
+
+describe('Fuel Record Schema: the line checks follow what the form says about its lines (#344, C-M1)', () => {
+  const temperature = makeUnitFormat(METRIC_UNITS).temperature
+  const distance = makeUnitFormat(METRIC_UNITS).distance
+  const lines = [
+    { fuel_type: undefined, liters: 0, price_per_unit: 1, cost: 0 },
+    { fuel_type: 'e85', liters: 10, price_per_unit: 1.2, cost: 12 },
+  ]
+  const messages = (result: { success: boolean; error?: { issues: Array<{ message: string }> } }): string[] =>
+    result.success ? [] : (result.error?.issues ?? []).map((issue) => issue.message)
+
+  it("with no state given, the lines are the user's to fix", () => {
+    expect(messages(fuelRecordSchema.safeParse({ ...REQUIRED, lines }))).toEqual([
+      'common:validation.fuel.lineFuelRequired',
+      'common:validation.fuel.lineVolumePositive',
+    ])
+  })
+
+  it('read-only lines only count toward the rebate check', () => {
+    const readOnly = makeFuelRecordSchema(t, METRIC_UNITS, temperature, distance, () => ({ editable: false, keptLitres: () => undefined }))
+    expect(readOnly.safeParse({ ...REQUIRED, lines }).success).toBe(true)
+    expect(messages(readOnly.safeParse({ ...REQUIRED, lines, rebate: 12.01 }))).toEqual(['common:validation.fuel.rebateOverFuels'])
+  })
+
+  it('a volume that reads 0 is checked at the stored litres the form hands back for it', () => {
+    const kept = makeFuelRecordSchema(t, METRIC_UNITS, temperature, distance, () => ({
+      editable: true,
+      keptLitres: (index) => (index === 0 ? 0.001 : undefined),
+    }))
+    expect(messages(kept.safeParse({ ...REQUIRED, lines }))).toEqual(['common:validation.fuel.lineFuelRequired'])
+  })
+})

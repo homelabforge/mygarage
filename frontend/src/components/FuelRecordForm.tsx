@@ -12,7 +12,7 @@ import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
 import type { CountryProfile } from '../types/countryProfile'
-import { isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelRecordFormData } from '../schemas/fuel'
+import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelLineState, type FuelRecordFormData, type KeptVolume } from '../schemas/fuel'
 import {
   FUEL_TYPE_VALUES,
   PAYMENT_METHOD_VALUES,
@@ -27,6 +27,18 @@ import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useCountryProfile } from '../hooks/queries/useCountryProfile'
 import { useFuelPrices, type FuelPrice } from '../hooks/queries/useFuelPrices'
 import FuelPriceHint from './FuelPriceHint'
+import FuelLinesEditor, {
+  AddFuelLineButton,
+  EMPTY_FUEL_LINE,
+  EMPTY_LINE_ORIGINS,
+  fuelLinesChanged,
+  isLineFuel,
+  NO_NUMBER,
+  NO_PICK,
+  PumpedBlendHint,
+  seedFuelLines,
+  useFuelLines,
+} from './FuelLinesEditor'
 import { FormError } from './FormError'
 import PendingAttachments from './PendingAttachments'
 import RecordAttachmentList from './RecordAttachmentList'
@@ -51,6 +63,7 @@ import {
   LITERS_WIRE_DECIMALS,
   readNumber,
   seedPriceField,
+  storedPriceBasis,
   toLitersWirePrecision,
   type PriceFieldOrigin,
 } from '../utils/decimalSafe'
@@ -59,10 +72,12 @@ import {
   canonicalFromTypedUnitField,
   canonicalFromUnitField,
   seedUnitField,
+  unitFieldUnchanged,
   NOT_AVAILABLE,
   type QuantityFormat,
   type UnitFieldOrigin,
 } from '../utils/unitFormat'
+import { grossFromNet, lineGross, netFromGross, pumpTotal, sumCents } from '../utils/fuelLineMoney'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { getUsageTracking } from '../utils/usageTracking'
 import CurrencyInput from './common/CurrencyInput'
@@ -125,6 +140,35 @@ const VOLUME_EXAMPLES: Readonly<Record<UnitSet['volume'], { volume: string; pric
   gal_uk: { volume: '10.409', price: '4.200' },
 }
 
+/** The four top boxes a kept gross was kept beside. */
+interface TopBoxes {
+  liters: number | undefined
+  price: number | undefined
+  basis: string | undefined
+  cost: number | undefined
+}
+
+/** The top volume, price, basis and total as they read now. */
+function topBoxes(values: FuelRecordFormData): TopBoxes {
+  return {
+    liters: readNumber(values.liters),
+    price: readNumber(values.price_per_unit),
+    basis: values.price_basis || undefined,
+    cost: readNumber(values.cost),
+  }
+}
+
+/** Whether all four top boxes read the same. */
+function sameTopBoxes(a: TopBoxes, b: TopBoxes): boolean {
+  return a.liters === b.liters && a.price === b.price && a.basis === b.basis && a.cost === b.cost
+}
+
+/** The stored canonical value while its box still reads what it was seeded with. */
+function storedWhileUnchanged(value: unknown, origin: UnitFieldOrigin | undefined): number | undefined {
+  if (origin?.canonical == null || (typeof value !== 'number' && typeof value !== 'string')) return undefined
+  return unitFieldUnchanged(value, origin) ? origin.canonical : undefined
+}
+
 /** An amount counts only in a box the vehicle shows, and only above 0. */
 function shownAmount(shown: boolean, value: unknown): number | undefined {
   const amount = shown ? readNumber(value) : undefined
@@ -164,6 +208,47 @@ function readsAsNonLiquid(fill: NonLiquidSigns): boolean {
   if (readNumber(fill.liters)) return false
   return readsAsCharge(fill) || (readNumber(fill.propane_liters) ?? 0) > 0 || (fill.tank_size_kg != null && fill.tank_quantity != null)
 }
+
+/** The form holds 2 or 3 fuel lines (#344). */
+const holdsLines = (values: Pick<FuelRecordFormData, 'lines'>): boolean => (values.lines?.length ?? 0) >= 2
+
+// What lines mode doesn't render and the resolver skips: the lines stand in for the
+// amounts, and they refuse a charge, propane or another basis anyway.
+const NOT_IN_LINES_MODE = {
+  liters: undefined,
+  price_per_unit: undefined,
+  cost: undefined,
+  price_basis: undefined,
+  kwh: undefined,
+  propane_liters: undefined,
+  soc_start_pct: undefined,
+  soc_end_pct: undefined,
+  battery_soh_pct: undefined,
+  charge_level: undefined,
+  charge_location: undefined,
+  fuel_type_used: undefined,
+  octane: undefined,
+  octane_scale: undefined,
+  diesel_grade: undefined,
+  fuel_grade: undefined,
+} as const
+
+// What the server works out from the lines (fuel_lines.DERIVED_FIELDS). In lines mode these
+// keys stay out of the payload: on a save that keeps the lines, a null on one is a 422 (F4-1).
+const DERIVED_FROM_LINES: ReadonlySet<string> = new Set([
+  'liters',
+  'price_per_unit',
+  'cost',
+  'price_basis',
+  'fuel_type_used',
+  'fuel_grade',
+  'octane',
+  'octane_scale',
+  'diesel_grade',
+])
+
+/** Nothing typed: unset, null or an unpicked select. Unreadable text counts as typed. */
+const isBlank = (value: unknown): boolean => value === undefined || value === null || value === ''
 
 /** What the non-liquid check reads off the form. */
 type EntryFields = Pick<
@@ -374,7 +459,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // reset() — so a rebuild can't discard what the user typed. `units` is in
   // there too: the price cap converts the typed price to $/L or $/kg first.
   // The temperature formatter lets the outside temp's range read in the user's unit.
-  const schema = useMemo(() => makeFuelRecordSchema(t, units, u.temperature, u.distance), [t, units, u.temperature, u.distance])
+  // The lines' state comes from further down the form, so the schema reads it when it runs.
+  const lineStateRef = useRef<FuelLineState>({ editable: true, keptLitres: () => undefined })
+  const keptVolumeRef = useRef<KeptVolume>(() => undefined)
+  const schema = useMemo(
+    () => makeFuelRecordSchema(t, units, u.temperature, u.distance, () => lineStateRef.current, () => keptVolumeRef.current),
+    [t, units, u.temperature, u.distance],
+  )
 
   // Conditional field visibility based on fuel_type
   const isElectric = vehicleFuelType?.toLowerCase().includes('electric')
@@ -397,8 +488,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const shownKind: 'fuel' | 'charge' = takesBoth || !vehicleLoaded ? missedKind : isElectric ? 'charge' : 'fuel'
   // The tank's ethanol box shows on a flex vehicle's fill-ups, or wherever a figure is already
   // stored so it stays visible and clearable (0 counts). Not on a charge or a propane bottle.
-  const tankBoxShows = useCallback((entry: EntryFields): boolean =>
-    (isFlexFuel && !entryIsNonLiquid(entry, shownKind, record)) || record?.tank_ethanol_pct != null, [isFlexFuel, shownKind, record])
+  // In lines mode the hidden top boxes aren't the entry, and lines are liquid by construction (R22).
+  const tankBoxShows = useCallback((entry: EntryFields, lined: boolean): boolean =>
+    (isFlexFuel && (lined || !entryIsNonLiquid(entry, shownKind, record))) || record?.tank_ethanol_pct != null, [isFlexFuel, shownKind, record])
   // Set once someone picks the fuel by hand or a receipt does; until then a new one follows the boxes.
   const fuelPickedRef = useRef(false)
   // Once the vehicle loads, a basis is offered where its amount box shows (a propane vehicle
@@ -453,8 +545,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
     // A hidden tank box isn't checked, on an edit too: a bad number left in it would block a
     // charge's save with nothing on screen to fix. The save leaves its key out.
-    return (values, context, options) =>
-      checked(tankBoxShows(values) ? values : { ...values, tank_ethanol_pct: undefined }, context, options)
+    // Lines mode skips what it doesn't render, like a hidden box.
+    return (values, context, options) => {
+      const lined = holdsLines(values)
+      const shown = lined ? { ...values, ...NOT_IN_LINES_MODE } : values
+      return checked(tankBoxShows(values, lined) ? shown : { ...shown, tank_ethanol_pct: undefined }, context, options)
+    }
   }, [schema, record, showGallons, showKwh, showPropane, takesBoth, missedKind, vehicleLoaded, vehicleFailed, vehicleFuelType, countryProfile, tankBoxShows])
 
   /**
@@ -482,10 +578,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
    * carries the basis its number was read under and this record's shape
    * cannot express that.
    *
-   * ★ The setter has exactly one caller, `acceptUnitField`, which is where a
-   * canonical value arriving after mount gets seeded; see its docstring for
-   * why that is a second seed rather than an edit. Nothing else moves an
-   * origin, so the six still change only when the value behind them does.
+   * ★ The setter has two callers. `acceptUnitField` is where a canonical value
+   * arriving after mount gets seeded; see its docstring for why that is a second
+   * seed rather than an edit. `removeFuelLine` hands the last fuel line's litres
+   * origin back to `liters` (#344), which moves an origin with its value rather
+   * than seeding one. Nothing else moves an origin, so the six still change only
+   * when the value behind them does.
    *
    * ★ The spelling gap this used to rest a precision pin on is now closed in
    * the helper. `canonicalFromUnitField` decided "the user did not touch this"
@@ -515,6 +613,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     propane_liters: seedUnitField(readNumber(record?.propane_liters), u.volume),
   }))
 
+  // A price with no basis opens on migration 084's reading: per litre beside litres or propane, per kWh
+  // beside kWh alone. Seeded raw, it opened per volume, and a gallon save divided it by the gallon.
+  const seededBasis = storedPriceBasis(record ?? {})
   /**
    * The price field's canonical origin, and the basis its number was read as.
    *
@@ -526,7 +627,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
    * what stops an untouched-looking field from storing a $/gal figure as $/lb.
    */
   const [priceOrigin, setPriceOrigin] = useState<PriceFieldOrigin>(() =>
-    seedPriceField(record?.price_per_unit, units, record?.price_basis)
+    seedPriceField(record?.price_per_unit, units, seededBasis)
   )
   // Set once the basis is picked by the user or by a price that arrives with one, so the
   // fill rule and a late vehicle can't overwrite it.
@@ -535,15 +636,19 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const basisPickedRef = useRef(false)
   // The basis an accepted receipt or station price is quoted per, until the price is retyped.
   const acceptedPriceBasisRef = useRef<string | null>(null)
+  // A lined record's fuels, each seeded with its own origins (#344). Older cached records have no lines.
+  const [seededLines] = useState(() => seedFuelLines(record?.lines, units, u.volume))
 
   const {
     register,
+    control,
     handleSubmit,
     formState: { errors, isSubmitting },
     setValue,
     watch,
     getValues,
     subscribe,
+    unregister,
     setError: setFieldError,
     clearErrors,
   } = useForm<FuelRecordFormData>({
@@ -571,7 +676,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       charge_location: (record as { charge_location?: 'home' | 'public' | null })?.charge_location ?? undefined,
       battery_soh_pct: readNumber((record as { battery_soh_pct?: number | string | null })?.battery_soh_pct),
       price_per_unit: readNumber(priceOrigin.display),
-      price_basis: (record?.price_basis as 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank' | undefined) ?? undefined,
+      price_basis: (seededBasis as 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank' | null) ?? undefined,
       cost: readNumber(record?.cost),
       rebate: readNumber(record?.rebate),
       fuel_type_used: record?.fuel_type_used as FuelRecordFormData['fuel_type_used'] ?? undefined,
@@ -621,8 +726,26 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         record?.obc_trip_duration_s != null
           ? String(record.obc_trip_duration_s)
           : '',
+      lines: seededLines.values,
     },
   })
+
+  const fuelLines = useFuelLines({ control, subscribe, setValue, seeded: seededLines.origins, units, volume: u.volume })
+  // Lines mode: the form holds 2 or 3 fuels, and they stand in for the amount boxes.
+  const linesMode = fuelLines.fields.length >= 2
+  // The lines are only the user's to fix on a flex car, as the editor shows them. A volume still
+  // as seeded is checked at its stored litres, since a tiny one shows as 0 in gallons.
+  const lineOrigins = fuelLines.origins
+  useEffect(() => {
+    lineStateRef.current = {
+      editable: isFlexFuel,
+      keptLitres: (index, liters) => storedWhileUnchanged(liters, lineOrigins[index]?.liters),
+    }
+  }, [isFlexFuel, lineOrigins])
+  // The top volume reads as stored while it holds its seed too, so 9999.998 L shown as 10000 still saves.
+  useEffect(() => {
+    keptVolumeRef.current = (liters) => storedWhileUnchanged(liters, unitOrigins.liters)
+  }, [unitOrigins.liters])
 
   // Fill-up time is entered as a time-of-day; the date comes from the record's
   // own `date` field (issue #109 follow-up). Seed the display string from the
@@ -1025,6 +1148,28 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // price, rebate, basis and cost tell the held landing whether to total again: a cost typed
   // after them stays, and one typed before them doesn't stop the re-total.
   const typedSinceReceiptRef = useRef(new Set<string>())
+  // Whether the top total is the form's own pump total, not one typed, kept from the record or
+  // brought down from lines. A promote rebuilds that one from the pump, exactly.
+  const autoTotalRef = useRef(false)
+  // The gross a collapse or convert brought down, which volume times price can't rebuild, and the
+  // top boxes as it left them. It only counts while all four still read that way, however they moved.
+  const keptGrossRef = useRef<{ gross: number; boxes: TopBoxes } | undefined>(undefined)
+  /** Remembers a gross beside the top boxes as they read now. */
+  const keepGross = (gross: number | undefined): void => {
+    keptGrossRef.current = gross === undefined ? undefined : { gross, boxes: topBoxes(getValues()) }
+  }
+  /** The kept gross while the top boxes still match it. Once one doesn't, it's gone. */
+  const keptGross = (values: FuelRecordFormData): number | undefined => {
+    const kept = keptGrossRef.current
+    if (kept && sameTopBoxes(kept.boxes, topBoxes(values))) return kept.gross
+    keptGrossRef.current = undefined
+    return undefined
+  }
+  const writeAutoTotal = useCallback((total: number | undefined): void => {
+    if (total === undefined) return
+    autoTotalRef.current = true
+    setValue('cost', total)
+  }, [setValue])
   useOnUserEdit(subscribe, ['odometer_km', 'liters', 'price_per_unit', 'rebate', 'price_basis', 'cost'], (_values, name) => {
     // A price, rebate or basis typed after the cost gets to total again, so the cost mark goes.
     const typed = typedSinceReceiptRef.current
@@ -1039,6 +1184,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     typedSinceReceiptRef.current.clear()
     setPendingReceipt(receiptDraft)
     if (receiptDraft.cost != null) {
+      autoTotalRef.current = false
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
     }
     // A charge receipt's price is per kWh, and the rest are per litre. One the loaded vehicle has
@@ -1075,18 +1221,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const perKwh = basis === 'per_kwh'
     const own = perKwh ? kwhBox : volumeBox
     if (own) return own
-    // A row saved on the wrong basis is priced on the other amount it holds, but only while that
-    // basis is still on screen (a stored null opens as per volume). After a switch it's the new one's box.
+    // A row saved on the wrong basis is priced on the other amount it holds, but only while the
+    // basis it opened on is still on screen. After a switch it's the new one's box.
     const other = perKwh ? volumeBox : kwhBox
-    if (other && (basis ?? 'per_volume') === (record.price_basis ?? 'per_volume')) return other
+    if (other && (basis ?? 'per_volume') === (seededBasis ?? 'per_volume')) return other
     if (perKwh) return seen(showKwh) ? 'kwh' : undefined
     // Per volume's own box is the one a create prices: the litres when they hold an amount, else the propane.
     if (seen(showGallons) && shownAmount(true, values.liters) !== undefined) return 'liters'
     return seen(showPropane) ? 'propane_liters' : undefined
-  }, [record, vehicleFailed, showGallons, showPropane, showKwh])
+  }, [record, seededBasis, vehicleFailed, showGallons, showPropane, showKwh])
 
   // The auto total for these values, or undefined when there's none to work out.
   const totalFor = useCallback((values: FuelRecordFormData): number | undefined => {
+    // Lines carry their own totals, and the summary takes the rebate off them.
+    if (holdsLines(values)) return undefined
     let volumeNum: number | undefined
     if (record) {
       // A cleared or 0 priced box leaves the cost alone.
@@ -1108,10 +1256,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return undefined
 
-    // Total Cost is the NET the driver actually paid: gross minus any
-    // rebate/points. Clamp at 0 so an over-large rebate can't go negative.
-    const net = volumeNum * priceNum - (readNumber(values.rebate) ?? 0)
-    return parseFloat(Math.max(0, net).toFixed(2))
+    // Total Cost is the NET the driver actually paid: the pump's total less any rebate, in exact
+    // cents and clamped at 0 so an over-large rebate can't go negative.
+    return netFromGross(pumpTotal(volumeNum, priceNum), readNumber(values.rebate))
   }, [record, editPricedBox, showGallons, showPropane, showKwh, isElectric])
 
   // Total cost follows volume/energy, price and rebate on user edits only
@@ -1134,16 +1281,23 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // A retyped price is the user's, whatever basis it ends up under. Cleared here, before this
     // edit can total, since totalFor holds back an accepted price that's off its basis.
     if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
+    if (name === 'cost') autoTotalRef.current = false
+    const kept = keptGross(values)
     const before = name === 'liters' ? { ...values, liters: litresBeforeRef.current } : values
     if (name === 'liters') litresBeforeRef.current = values.liters
     if (!editReadyRef.current) {
       earlyEditsRef.current.push({ name, values: { ...values } })
       return
     }
+    if (name === 'rebate' && kept !== undefined) {
+      setValue('cost', netFromGross(kept, readNumber(values.rebate)))
+      // The new net is ours, so the kept boxes move with it.
+      keepGross(kept)
+      return
+    }
     // An edit re-totals only on its priced box, the price and the rebate.
     if (name === 'cost' || (record && !editTotals(name, values, before))) return
-    const total = totalFor(values)
-    if (total !== undefined) setValue('cost', total)
+    writeAutoTotal(totalFor(values))
   })
 
   // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
@@ -1161,8 +1315,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   }
   // The ticked box says which energy it was, so the fuel dispensed and a charge's petrol
   // grades hide rather than say another one. What they hold comes back on an untick.
-  const showFuelUsed = isMultiFuel && !missed
-  const gradesShown = !(missed && takesBoth && missedKind === 'charge')
+  const showFuelUsed = isMultiFuel && !missed && !linesMode
+  const gradesShown = !(missed && takesBoth && missedKind === 'charge') && !linesMode
 
   // The tank box, by the rule the resolver checks it by.
   const entry: EntryFields = {
@@ -1178,8 +1332,109 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     fuel_type_used: watch('fuel_type_used'),
     price_basis: watch('price_basis'),
   }
-  const nonLiquidEntry = entryIsNonLiquid(entry, shownKind, record)
-  const showTankEthanol = tankBoxShows(entry)
+  const nonLiquidEntry = !linesMode && entryIsNonLiquid(entry, shownKind, record)
+  const showTankEthanol = tankBoxShows(entry, linesMode)
+
+  // Another fuel waits until nothing says charge, propane or missed, and the price is per volume.
+  // A box the vehicle doesn't show can't be cleared, so it doesn't count; the save clears it.
+  const addLineBlocked =
+    !!missed ||
+    (showKwh && [entry.kwh, entry.soc_start_pct, entry.soc_end_pct, entry.battery_soh_pct, entry.charge_level, entry.charge_location].some((value) => !isBlank(value))) ||
+    (showPropane && !isBlank(entry.propane_liters)) ||
+    (!isBlank(entry.price_basis) && entry.price_basis !== 'per_volume')
+
+  /** The first press builds fuel 1 from the top boxes, origins and all, and adds an empty fuel 2. */
+  const promoteToLines = (): void => {
+    const values = getValues()
+    const priceTyped = readNumber(values.price_per_unit)
+    // A NULL basis with no litres stored still opens raw, so while the box holds it, it's read per litre here.
+    const reseeded = priceOrigin.basis === null && priceOrigin.canonical !== null && unitFieldUnchanged(priceTyped ?? '', priceOrigin)
+      ? seedPriceField(priceOrigin.canonical, units, 'per_volume')
+      : undefined
+    const litres = readNumber(values.liters)
+    const price = reseeded ? readNumber(reseeded.display) : priceTyped
+    const net = readNumber(values.cost)
+    const rebate = readNumber(values.rebate)
+    // A line's total is what the pump said, before the rebate. A gross a collapse kept is the real
+    // one, so it goes first. Else a 0 total with a rebate might be the clamp hiding a rebate bigger
+    // than the fill, so the pump total is the gross then, as it is when the form worked it out.
+    const kept = keptGross(values)
+    const clamped = net === 0 && (rebate ?? 0) > 0 && litres !== undefined && price !== undefined
+    const auto = autoTotalRef.current && litres !== undefined && price !== undefined
+    const gross = kept !== undefined
+      ? kept
+      : clamped || auto ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
+    const fuel = values.fuel_type_used
+    fuelLines.appendLines(
+      [
+        {
+          fuel_type: fuel === 'gasoline' || fuel === 'e85' ? fuel : NO_PICK,
+          ethanol_pct: NO_NUMBER,
+          liters: litres ?? NO_NUMBER,
+          price_per_unit: price ?? NO_NUMBER,
+          cost: gross ?? NO_NUMBER,
+        },
+        EMPTY_FUEL_LINE,
+      ],
+      [{ liters: unitOrigins.liters, price: reseeded ?? priceOrigin }, EMPTY_LINE_ORIGINS],
+    )
+    basisChosenRef.current = true
+    setValue('price_basis', 'per_volume')
+  }
+
+  const addFuelLine = (): void => {
+    if (linesMode) fuelLines.appendLines([EMPTY_FUEL_LINE], [EMPTY_LINE_ORIGINS])
+    else promoteToLines()
+  }
+
+  /** Down to one fuel, the one left goes back in the top boxes with its origins, and the total is net again. */
+  const removeFuelLine = (index: number): void => {
+    if (fuelLines.fields.length > 2) {
+      fuelLines.removeLine(index)
+      return
+    }
+    const keep = index === 0 ? 1 : 0
+    const line = getValues(`lines.${keep}`)
+    const origins = fuelLines.origins[keep]
+    const litres = readNumber(line?.liters)
+    const price = readNumber(line?.price_per_unit)
+    const gross = lineGross(line)
+    // Blanks go up as blanks. A box shown again empty takes the form's first default, which on an
+    // edit is the stored fill-up's, so these go unregistered first and lose it.
+    unregister(['liters', 'price_per_unit', 'cost'])
+    setValue('liters', litres)
+    setUnitOrigins((prev) => ({ ...prev, liters: origins.liters }))
+    // As acceptPriceField does, except the line's origin comes along instead of a new seed.
+    basisChosenRef.current = true
+    setValue('price_basis', 'per_volume')
+    setValue('price_per_unit', price)
+    setPriceOrigin(origins.price)
+    // The line's fuel is a pick, so a plug-in's fill rule leaves it alone.
+    fuelPickedRef.current = true
+    setValue('fuel_type_used', line?.fuel_type)
+    autoTotalRef.current = false
+    setValue('cost', gross === undefined ? undefined : netFromGross(gross, readNumber(getValues('rebate'))))
+    keepGross(gross)
+    fuelLines.clearLines()
+  }
+
+  // Lines on a car that isn't flex any more stay as stored, with a way back to one fuel. Not
+  // before the vehicle answers or when it fails, when isFlexFuel is only a default (F-3).
+  const linesLocked = vehicleLoaded && !vehicleFailed && !isFlexFuel
+  // The fill's own fuels, in the order they were pumped, are the honest choices, whatever the car
+  // lists now. One the form can't name isn't offered.
+  const convertFuels = [...new Set((record?.lines ?? []).map((line) => line.fuel_type))].filter(isLineFuel)
+
+  /** Back to one fuel: the top boxes never left the stored fill-up, so only the total and the fuel move. */
+  const convertToSingleFuel = (fuel: (typeof FUEL_LINE_TYPES)[number] | null): void => {
+    // The stored fuels' gross less the rebate as it reads now, since that could be edited in lines mode.
+    const gross = sumCents((record?.lines ?? []).map((line) => line.cost))
+    setValue('cost', netFromGross(gross, readNumber(getValues('rebate'))))
+    keepGross(gross)
+    // Not sure goes out as null, so the stored blend label goes, even where the fuel box shows again.
+    setValue('fuel_type_used', fuel ?? NO_PICK)
+    fuelLines.clearLines()
+  }
   // What LiveLink read after this fill-up, asked with what the save would send so the server
   // places the same fill: the time to the minute on the form's date, the odometer in canonical
   // km through the same origin, and the full-tank flag.
@@ -1227,8 +1482,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     earlyEditsRef.current = []
     editReadyRef.current = true
     setEditReady(true)
-    if (total !== undefined) setValue('cost', total)
-  }, [vehicleLoaded, editTotals, totalFor, setValue])
+    writeAutoTotal(total)
+  }, [vehicleLoaded, editTotals, totalFor, writeAutoTotal])
 
   // The fill-up is saved by now: a failed upload is a warning per file, never a lost record.
   const attachReceiptsTo = async (recordId: number): Promise<void> => {
@@ -1250,6 +1505,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // An edit saves only once its early edits have played out (the button waits too).
     if (!editReadyRef.current) return
     setError(null)
+    const lined = holdsLines(data)
     // Authoritative recompute — independent of blur/Enter having fired (#109).
     const rawTime = filledTime.trim()
     const normTime = normalizeTime(filledTime, timeFormat)
@@ -1277,13 +1533,15 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       const litres = shownAmount(true, data.liters)
       const kwh = shownAmount(true, data.kwh)
       const propane = shownAmount(true, data.propane_liters)
-      if (!data.missed_fillup && litres === undefined && kwh === undefined && propane === undefined) {
+      // Lines carry their own volumes, which the schema has already asked for.
+      if (!lined && !data.missed_fillup && litres === undefined && kwh === undefined && propane === undefined) {
         // Names the box the user has to check, which reads differently on an EV.
         setError(t('fuel.needsAmount', { missed: shownKind === 'charge' ? t('fuel.missedChargingSession') : t('fuel.missedFillup') }))
         return
       }
       // A basis whose own box is empty would price the other amount, so say so under the basis.
       // A missed fill-up has nothing to price, and per tank or weight isn't per the amount.
+      // Lines mode never gets here with a basis: the resolver skips it.
       if (!data.missed_fillup) {
         const basisNeeds =
           data.price_basis === 'per_kwh' && kwh === undefined
@@ -1353,7 +1611,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
     try {
       // Convert user-entered values to canonical metric (SI) for the API.
-      const payload: FuelRecordCreate | FuelRecordUpdate = {
+      const single: FuelRecordCreate | FuelRecordUpdate = {
         vin,
         date: data.date,
         filled_at: filledAtValue,
@@ -1470,6 +1728,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             : cleared,
       } as FuelRecordCreate | FuelRecordUpdate
 
+      // Lines mode leaves the derived keys out. What a lined fill can't have goes out cleared: the
+      // resolver skipped those boxes, hidden ones too (the webhook's kWh of 0 beside litres, F-4),
+      // and a stored tank pair is cleared here. An edit sends the lines only when one changed.
+      const storesTankPair = record?.tank_size_kg != null || record?.tank_quantity != null
+      const linesChanged = fuelLinesChanged(data.lines ?? [], seededLines.values)
+      const payload = (lined
+        ? {
+            ...Object.fromEntries(Object.entries(single).filter(([key]) => !DERIVED_FROM_LINES.has(key))),
+            ...(isEdit && storesTankPair ? { tank_size_kg: null, tank_quantity: null } : {}),
+            ...(linesChanged ? { lines: fuelLines.wire(data.lines) } : {}),
+          }
+        // Back to one fuel on a lined record: the collapse.
+        : { ...single, ...(seededLines.values.length > 0 ? { lines: [] } : {}) }) as FuelRecordCreate | FuelRecordUpdate
+
       // Anything still saying the other energy (kWh or a charging field on a fill-up, a
       // per-kWh price, litres on a charge) would save it as that, so it's the user's call.
       // An untouched edit is held to it only once it reads differently from the stored record.
@@ -1512,6 +1784,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         ...(showDieselGrade && gradesShown ? [] : ['diesel_grade']),
         ...(showPlainGradeSelect && gradesShown ? [] : ['fuel_grade']),
         ...(showTankEthanol ? [] : ['tank_ethanol_pct']),
+        // Lines mode doesn't show the boxes the server works out from the lines (R26).
+        ...(lined ? DERIVED_FROM_LINES : []),
       ])
       const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, ([
         'date',
@@ -1599,11 +1873,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // A price, rebate or basis typed while the receipt waited totalled the old amounts, so total
     // again now they've landed, as an accept after load would. A cost typed after them stays.
     if (['price_per_unit', 'rebate', 'price_basis'].some((name) => typed.has(name)) && !typed.has('cost')) {
-      const total = totalFor(getValues())
-      if (total !== undefined) setValue('cost', total)
+      writeAutoTotal(totalFor(getValues()))
     }
     setPendingReceipt(null)
-  }, [vehicleLoaded, pendingReceipt, tracksDistance, showGallons, showKwh, basisOffered, acceptUnitField, setValue, getValues, totalFor, u.distance, u.volume])
+  }, [vehicleLoaded, pendingReceipt, tracksDistance, showGallons, showKwh, basisOffered, acceptUnitField, setValue, getValues, totalFor, writeAutoTotal, u.distance, u.volume])
 
   // #164 — grade fields follow the fuel DISPENSED when one is chosen, else
   // the vehicle's primary type: a flex vehicle filling E85 rates an octane,
@@ -1736,11 +2009,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), takesBoth && missed ? missedKind === 'charge' : !!isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
     // The pick it replaced had no total to give, so a cost nobody typed since gets this basis's one.
-    if (fellBack && !typedSinceReceiptRef.current.has('cost')) {
-      const total = totalFor(getValues())
-      if (total !== undefined) setValue('cost', total)
-    }
-  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, takesBoth, missed, missedKind, getValues, setValue, totalFor])
+    if (fellBack && !typedSinceReceiptRef.current.has('cost')) writeAutoTotal(totalFor(getValues()))
+  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, takesBoth, missed, missedKind, getValues, setValue, totalFor, writeAutoTotal])
 
   // The car's own fuel was the default, so a range-extender's petrol saved as electric and a
   // plug-in's charge as gasoline. On a car that takes both, a new one's fuel follows the box
@@ -1889,13 +2159,25 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       .join(' · ') || t('fuel.receiptDraftEmpty')}
                   </p>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="primary" onClick={acceptReceiptDraft}>
+                    {/* A draft holds one fuel, and in lines mode the top boxes it fills aren't the fill-up (R23). */}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={acceptReceiptDraft}
+                      disabled={linesMode}
+                      aria-describedby={linesMode ? 'fuel-receipt-lines-disabled' : undefined}
+                    >
                       {t('fuel.receiptDraftAccept')}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => setReceiptDraft(null)}>
                       {t('fuel.receiptDraftDismiss')}
                     </Button>
                   </div>
+                  {linesMode && (
+                    <p id="fuel-receipt-lines-disabled" className="text-xs text-text-mute">
+                      {t('fuel.receiptLinesDisabled')}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -1941,6 +2223,25 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             </Field>
           )}
 
+          {/* In lines mode the lines and their sums stand in for the amount boxes (#344). */}
+          {linesMode ? (
+            <FuelLinesEditor
+              lines={fuelLines}
+              subscribe={subscribe}
+              getValues={getValues}
+              register={register}
+              errors={errors.lines}
+              units={units}
+              volume={u.volume}
+              volumeUnit={UnitFormatter.getVolumeUnit(units)}
+              editable={isFlexFuel}
+              convert={linesLocked ? { fuels: convertFuels, onConvert: convertToSingleFuel } : undefined}
+              addBlocked={addLineBlocked}
+              onAdd={addFuelLine}
+              onRemove={removeFuelLine}
+              disabled={isSubmitting}
+            />
+          ) : (
           <div className="grid grid-cols-3 gap-4">
             {showGallons && (
               <Field id="liters" label={t('fuel.volume')} unit={UnitFormatter.getVolumeUnit(units)} error={errors.liters}>
@@ -1974,11 +2275,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               />
             </Field>
           </div>
+          )}
 
           {/* #211 — the prices the linked station reports, where a source covers the country */}
           {/* Shown wherever the litres box is, so a range-extender gets its pump price too.
               Not before the vehicle loads, when every vehicle has the litres box. */}
-          {fuelPriceSource && hasLinkedStation && vehicleLoaded && showGallons && (
+          {/* Not in lines mode, where there's no top price for it to fill. */}
+          {fuelPriceSource && hasLinkedStation && vehicleLoaded && showGallons && !linesMode && (
             <FuelPriceHint
               prices={fuelPrices.data}
               loading={fuelPrices.isLoading}
@@ -1990,7 +2293,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             />
           )}
 
-          {showKwh && (
+          {showKwh && !linesMode && (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
               <Field id="soc_start_pct" label={t('fuel.socStart')} unit="%" error={errors.soc_start_pct}>
                 <NumberInput id="soc_start_pct" {...registerDecimal(register, 'soc_start_pct')} invalid={!!errors.soc_start_pct} disabled={isSubmitting} />
@@ -2032,6 +2335,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             </div>
           )}
 
+          {!linesMode && (
           <Field id="price_basis" label={t('fuel.priceBasis')} error={errors.price_basis}>
             {/* Phase 3.6 — labels respect the user's unit preference.
                 Was hardcoded "L/gal" / "kg/lb" regardless of system,
@@ -2057,21 +2361,29 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               ].filter((option) => basisOffered(option.value) || option.value === priceBasis)}
             />
           </Field>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <Field id="rebate" label={t('fuel.rebate')} error={errors.rebate} hint={t('fuel.rebateHint')}>
               <CurrencyInput id="rebate" {...registerDecimal(register, 'rebate')} placeholder="0.00" invalid={!!errors.rebate} disabled={isSubmitting} />
             </Field>
-            <Field id="cost" label={t('common:totalCost')} error={errors.cost} hint={t('fuel.autoCalculatedHint')}>
-              <CurrencyInput id="cost" {...registerDecimal(register, 'cost')} placeholder="42.99" invalid={!!errors.cost} disabled={isSubmitting} />
-            </Field>
+            {!linesMode && (
+              <Field id="cost" label={t('common:totalCost')} error={errors.cost} hint={t('fuel.autoCalculatedHint')}>
+                <CurrencyInput id="cost" {...registerDecimal(register, 'cost')} placeholder="42.99" invalid={!!errors.cost} disabled={isSubmitting} />
+              </Field>
+            )}
           </div>
+
+          {/* One fuel so far: the first press splits it into lines. */}
+          {isFlexFuel && !linesMode && (
+            <AddFuelLineButton blocked={addLineBlocked} disabled={isSubmitting} onAdd={addFuelLine} />
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             {showFullTankCheckbox && (
               <Checkbox id="is_full_tank" label={t('fuel.fullTankFillup')} {...register('is_full_tank')} disabled={isSubmitting} />
             )}
-            {takesBoth ? (
+            {linesMode ? null : takesBoth ? (
               <>
                 <Checkbox id="missed_fillup" label={t('fuel.missedFillup')} checked={!!missed && missedKind === 'fuel'} onChange={(e) => markMissed('fuel', e.target.checked)} disabled={isSubmitting} />
                 <Checkbox id="missed_charge" label={t('fuel.missedChargingSession')} checked={!!missed && missedKind === 'charge'} onChange={(e) => markMissed('charge', e.target.checked)} disabled={isSubmitting} />
@@ -2260,6 +2572,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <NumberInput id="tank_ethanol_pct" {...registerDecimal(register, 'tank_ethanol_pct')} invalid={!!errors.tank_ethanol_pct} disabled={isSubmitting} />
                 </Field>
               </div>
+              {/* What went in at the pump, which the tank's blend can differ from. It needs 2+ fuels (R22). */}
+              <PumpedBlendHint lines={fuelLines} control={control} volume={u.volume} />
               {shownTankSuggestion != null && (
                 <div className="rounded-md border border-(--accent-line) bg-(--accent-soft) p-2 flex items-center justify-between gap-2">
                   <p className="text-xs text-text">{tankSuggestionText(shownTankSuggestion)}</p>

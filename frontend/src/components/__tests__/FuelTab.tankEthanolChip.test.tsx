@@ -79,6 +79,7 @@ beforeEach(() => {
     tank_ethanol_pct: null,
     notes: null,
     attachment_count: 1,
+    lines: [],
   }
   server.holdSave = false
   server.holdList = false

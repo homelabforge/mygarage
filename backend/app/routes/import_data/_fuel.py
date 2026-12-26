@@ -7,8 +7,9 @@ from collections.abc import Callable, Mapping
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
+from pydantic import ValidationError
 from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +53,7 @@ from app.schemas.fuel import (
     CHARGE_LEVEL_VALUES,
     CHARGE_LOCATION_VALUES,
     PRICE_BASIS_VALUES,
+    FuelLineIn,
     FuelRecordCreate,
     _parse_obc_trip_duration,
     _validate_diesel_grade,
@@ -59,6 +61,15 @@ from app.schemas.fuel import (
     _validate_octane,
     _validate_octane_scale,
     _validate_tank_ethanol_pct,
+)
+from app.services.fuel_lines import (
+    DerivedParent,
+    FuelLinesError,
+    LineValues,
+    check_compatible,
+    derive_parent,
+    settle_lines,
+    stored_line_values,
 )
 from app.utils.csv_units import MASS, PRICE_PER_VOLUME, CsvUnitContext
 from app.utils.fill_fuel_type import settled_fuel_type
@@ -224,14 +235,19 @@ def _fuel_record_from_json(
     liters: Decimal | None,
     price_per_unit: Decimal | None,
     settle_for: tuple[str | None, str | None] | None = None,
-) -> FuelRecord:
-    """A JSON fuel row as an unsaved record, the API's rules re-applied (R2).
+) -> tuple[FuelRecord, tuple[LineValues, ...] | None]:
+    """A JSON fuel row as an unsaved record and its settled lines, the API's rules re-applied (R2).
 
     `odometer_km`, `liters` and `price_per_unit` arrive converted from a legacy
     file. `settle_for` is the vehicle's two fuels when the file predates JSON
     v10: its label is relabelled the way migration 171 relabelled stored rows.
     The station and driver links are left for the caller to set once this
     instance has confirmed them (R6).
+
+    The lines are None when the row has no `lines` key, a file from before
+    them, and () for a single fuel. Two or three of them decide the fill-up's
+    volume, price, total and label whatever the row says, and the caller
+    writes them (R15). No flex check: a backup is history (R4).
     """
     filled_at = _local_datetime(row.get("filled_at"), "filled_at")
     engine_hours = _json_decimal(row, "engine_hours")
@@ -248,6 +264,35 @@ def _fuel_record_from_json(
     obc_l_per_100km = _json_decimal(row, "obc_l_per_100km")
     obc_avg_speed_kmh = _json_decimal(row, "obc_avg_speed_kmh")
     obc_trip_duration_s = _trip_seconds(row.get("obc_trip_duration_s"), "obc_trip_duration_s")
+    charge_level = _in_vocabulary(
+        _blank_to_none(row.get("charge_level")), "charge_level", CHARGE_LEVEL_VALUES
+    )
+    charge_location = _in_vocabulary(
+        _blank_to_none(row.get("charge_location")), "charge_location", CHARGE_LOCATION_VALUES
+    )
+    # One value for the record and the lines' check, so a hand-typed 1 can't slip past it.
+    missed_fillup = _json_column_flag(row, "missed_fillup", default=False)
+    lines = _json_fuel_lines(row)
+    parent = None
+    if lines:
+        parent = _lined_parent(
+            lines,
+            rebate,
+            {
+                "kwh": kwh,
+                "propane_liters": propane_liters,
+                "tank_size_kg": tank_size_kg,
+                "tank_quantity": tank_quantity,
+                "soc_start_pct": soc_start_pct,
+                "soc_end_pct": soc_end_pct,
+                "charge_level": charge_level,
+                "charge_location": charge_location,
+                "battery_soh_pct": battery_soh_pct,
+                "missed_fillup": missed_fillup,
+            },
+        )
+        # The lines' totals stand in for the row's before any bound looks at them (F1-5).
+        liters, price_per_unit, cost = parent.liters, parent.price_per_unit, parent.cost
     _within_api_bounds(
         FuelRecordCreate,
         odometer_km=odometer_km,
@@ -285,7 +330,8 @@ def _fuel_record_from_json(
         )
         normalized_fuel_type = FuelTypeEnum.OTHER
     fuel_type_used = normalized_fuel_type.value if normalized_fuel_type is not None else None
-    if settle_for is not None:
+    # A lined row takes its fuels' label below, so it isn't relabelled.
+    if settle_for is not None and parent is None:
         fuel_type_used = settled_fuel_type(
             fuel_type_used,
             liters=liters,
@@ -307,7 +353,7 @@ def _fuel_record_from_json(
     # JSON "11". A file without the key reads NULL; 42.5, "42" or true fail the row.
     tank_ethanol_pct = _validate_tank_ethanol_pct(_json_int(row, "tank_ethanol_pct"))
 
-    return FuelRecord(
+    record = FuelRecord(
         vin=vin,
         date=date,
         filled_at=filled_at,
@@ -320,12 +366,8 @@ def _fuel_record_from_json(
         kwh=kwh,
         soc_start_pct=soc_start_pct,
         soc_end_pct=soc_end_pct,
-        charge_level=_in_vocabulary(
-            _blank_to_none(row.get("charge_level")), "charge_level", CHARGE_LEVEL_VALUES
-        ),
-        charge_location=_in_vocabulary(
-            _blank_to_none(row.get("charge_location")), "charge_location", CHARGE_LOCATION_VALUES
-        ),
+        charge_level=charge_level,
+        charge_location=charge_location,
         battery_soh_pct=battery_soh_pct,
         cost=cost,
         rebate=rebate,
@@ -338,7 +380,7 @@ def _fuel_record_from_json(
         diesel_grade=_validate_diesel_grade(row.get("diesel_grade")),
         fuel_grade=_validate_fuel_grade(row.get("fuel_grade")),
         is_full_tank=row.get("is_full_tank", True),
-        missed_fillup=row.get("missed_fillup", False),
+        missed_fillup=missed_fillup,
         is_hauling=row.get("is_hauling", False),
         notes=row.get("notes"),
         payment_method=_in_vocabulary(
@@ -352,6 +394,98 @@ def _fuel_record_from_json(
         obc_avg_speed_kmh=obc_avg_speed_kmh,
         obc_trip_duration_s=obc_trip_duration_s,
     )
+    if parent is not None:
+        # The row's own label, grades and basis are read as the API reads them, then
+        # the lines' win, as a create's do (F1-9).
+        for name, value in parent.as_columns().items():
+            setattr(record, name, value)
+    return record, lines
+
+
+def _json_column_flag(row: Mapping[str, Any], key: str, *, default: bool) -> bool:
+    """The flag under `key` as its Boolean column stores it; `default` when missing or null.
+
+    The column takes true, false, 1 and 0, so those read as they always have,
+    and the lines' check sees the True a 1 is stored as (R5). Anything else
+    would fail at the flush anyway, so it's a row error here that names the field.
+    """
+    raw = row.get(key)
+    if raw is None:
+        return default
+    # == on purpose: 1 and 0 equal True and False, to the column as well.
+    if raw in (True, False):
+        return bool(raw)
+    raise _RowError(f"{key} must be true or false")
+
+
+def _fuel_line(values: Mapping[str, Any], n: int) -> FuelLineIn:
+    """One line of an imported row, held to the API's rules for a line (R15, R16).
+
+    A blank is left out, so a missing volume says it's required rather than
+    not a number. A refusal names the line as `n` and the field it's about.
+    """
+    try:
+        return FuelLineIn.model_validate({k: v for k, v in values.items() if v is not None})
+    except ValidationError as e:
+        error = e.errors()[0]
+        field = ".".join(str(part) for part in error["loc"])
+        reason = str(error["msg"]).removeprefix("Value error, ")
+        raise _RowError(f"Fuel {n}: {field}: {reason}") from e
+
+
+def _json_fuel_line(item: Any, n: int) -> FuelLineIn:
+    """One line of a JSON fuel row, each value read the way the row's own are."""
+    try:
+        if not isinstance(item, Mapping):
+            raise _RowError("must be an object")
+        item = cast(Mapping[str, Any], item)
+        fuel_type = _json_text(item, "fuel_type")
+        # E85 or Gasoline reads; anything else is left for FuelLineIn to refuse.
+        normalized = normalize_fuel_type(fuel_type)
+        values = {
+            "fuel_type": normalized.value if normalized is not None else fuel_type,
+            "ethanol_pct": _json_int(item, "ethanol_pct"),
+            "liters": _json_decimal(item, "liters"),
+            "price_per_unit": _json_decimal(item, "price_per_unit"),
+            "cost": _json_decimal(item, "cost"),
+        }
+    except _RowError as e:
+        raise _RowError(f"Fuel {n}: {e.reason}") from e
+    return _fuel_line(values, n)
+
+
+def _json_fuel_lines(row: Mapping[str, Any]) -> tuple[LineValues, ...] | None:
+    """A JSON fuel row's lines, settled at their columns' scale; None with no `lines` key.
+
+    The list's order is the pump order (R15), and [] is a single fuel. JSON is
+    metric, and a legacy v2 file has no lines, so nothing here converts.
+    """
+    if "lines" not in row:
+        return None
+    raw = row["lines"]
+    if not isinstance(raw, list):
+        raise _RowError("lines has to be a list")
+    lines = [_json_fuel_line(item, n) for n, item in enumerate(cast(list[Any], raw), start=1)]
+    try:
+        return settle_lines(lines)
+    except FuelLinesError as e:
+        raise _RowError(str(e)) from e
+
+
+def _lined_parent(
+    lines: tuple[LineValues, ...], rebate: Decimal | None, values: Mapping[str, object]
+) -> DerivedParent:
+    """The fill-up's own totals from its lines, the row's rebate taken off once (R6).
+
+    `values` are the row's charge, propane and missed fields, which lines can't sit with.
+    """
+    # A NaN rebate can't be compared, so it's refused here before the helper tries.
+    _within_api_bounds(FuelRecordCreate, rebate=rebate)
+    try:
+        check_compatible(values)
+        return derive_parent(lines, rebate)
+    except FuelLinesError as e:
+        raise _RowError(str(e)) from e
 
 
 def _json_fuel_key(
@@ -361,12 +495,15 @@ def _json_fuel_key(
     converted: bool,
     last_id: int,
     zero_was_null: bool,
+    lined: bool,
 ) -> list[ColumnElement[bool]]:
     """R5's fuel key: date and odometer always, the rest only when the row has the key (T-16).
 
     A v9 row carries every key, so an hours-only or propane fill-up with no
     odometer is told apart by its quantities (R1-H1). A v<=8 file wrote 0 L
     as null, so there its null also matches a stored 0 (`zero_was_null`).
+    A `lined` row's litres and total are its fuels', so they're keyed whatever
+    keys it has, as on CSV (F-3).
     """
     key = [
         FuelRecord.date == record.date,
@@ -376,7 +513,7 @@ def _json_fuel_key(
     ]
     if "filled_at" in row:
         key.append(_matches(FuelRecord.filled_at, record.filled_at))
-    if "liters" in row or "gallons" in row:
+    if "liters" in row or "gallons" in row or lined:
         key.append(
             _or_blank_zero(
                 _converted_value_matches(
@@ -396,7 +533,7 @@ def _json_fuel_key(
         key.append(_same_figure(FuelRecord.kwh, record.kwh))
     if "propane_liters" in row:
         key.append(_same_figure(FuelRecord.propane_liters, record.propane_liters))
-    if "cost" in row:
+    if "cost" in row or lined:
         key.append(_money_matches(FuelRecord.cost, record.cost))
     # C-1, C-5: the rest of what tells two fill-ups apart. A propane exchange
     # has no odometer or litres, so the tanks and hours carry it. Flags, payment,
@@ -439,6 +576,23 @@ def _same_fuel_type(row: Mapping[str, Any], record: FuelRecord) -> Callable[[Any
     if "fuel_type_used" not in row:
         return None
     return lambda stored: _canonical_fuel_type(stored.fuel_type_used) == record.fuel_type_used
+
+
+def _same_fuel_lines(settled: tuple[LineValues, ...]) -> Callable[[FuelRecord], bool]:
+    """The stored fill-up's lines are the row's, line for line in pump order (R1-H5).
+
+    () only meets a single fuel, so equal totals alone never match a lined fill-up.
+    The stored row needs its lines loaded (`selectinload(FuelRecord.lines)`).
+    """
+    return lambda stored: stored_line_values(stored.lines) == settled
+
+
+def _all_same(*checks: Callable[[Any], bool] | None) -> Callable[[Any], bool] | None:
+    """One `same` for the matcher that holds when every given check does; None with none given."""
+    given = [check for check in checks if check is not None]
+    if not given:
+        return None
+    return lambda stored: all(check(stored) for check in given)
 
 
 def _same_settled_fuel_type(

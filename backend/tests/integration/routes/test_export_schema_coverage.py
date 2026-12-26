@@ -47,7 +47,7 @@ from sqlalchemy import inspect
 
 from app.models.def_record import DEFRecord
 from app.models.financing import FinancingRecord
-from app.models.fuel import FuelRecord
+from app.models.fuel import FuelRecord, FuelRecordLine
 from app.models.hours import HoursRecord
 from app.models.note import Note
 from app.models.odometer import OdometerRecord
@@ -82,51 +82,71 @@ class ExportCoverageSpec:
 # When adding a model column, add the corresponding entry here AND wire
 # the column into the exporter's row builder. The test fails if the two
 # diverge.
+_FUEL_HEADERS: dict[str, str] = {
+    "Date": "date",
+    "Filled At": "filled_at",
+    "Odometer (km)": "odometer_km",
+    "Volume (L)": "liters",
+    "Propane Volume (L)": "propane_liters",
+    "Tank Size (kg)": "tank_size_kg",
+    "Tank Quantity": "tank_quantity",
+    "kWh": "kwh",
+    "Price Per Unit (L)": "price_per_unit",
+    "Price Basis": "price_basis",
+    "Rebate": "rebate",
+    "Total Cost": "cost",
+    "Full Tank": "is_full_tank",
+    "Missed Fill-up": "missed_fillup",
+    "Is Hauling": "is_hauling",
+    "Fuel Type Used": "fuel_type_used",
+    "Octane": "octane",
+    "Octane Scale": "octane_scale",
+    "Diesel Grade": "diesel_grade",
+    "Fuel Grade": "fuel_grade",
+    "Tank Ethanol (%)": "tank_ethanol_pct",
+    "Station ID": "station_address_book_id",
+    "Station": "station_name_freetext",
+    "Driver ID": "driver_user_id",
+    "Driver": "driver_name_freetext",
+    "Payment Method": "payment_method",
+    "Trip Type": "trip_type",
+    "Outside Temp (c)": "outside_temp_c",
+    "OBC Economy (l_100km)": "obc_l_per_100km",
+    "OBC Avg Speed (kmh)": "obc_avg_speed_kmh",
+    "OBC Trip Duration (s)": "obc_trip_duration_s",
+    "Engine Hours": "engine_hours",
+    "SOC Start (%)": "soc_start_pct",
+    "SOC End (%)": "soc_end_pct",
+    "Charge Level": "charge_level",
+    "Charge Location": "charge_location",
+    "Battery SOH (%)": "battery_soh_pct",
+    "Notes": "notes",
+}
+# A fill-up's fuels (#344): three groups on the fill-up's own row, so the fuel
+# spec and the line spec each name the other's headers as shared.
+_FUEL_LINE_HEADERS: dict[str, str] = {
+    "Fuel 1 Type": "fuel_type",
+    "Fuel 1 Ethanol (%)": "ethanol_pct",
+    "Fuel 1 Volume (L)": "liters",
+    "Fuel 1 Price Per Unit (L)": "price_per_unit",
+    "Fuel 1 Cost": "cost",
+    "Fuel 2 Type": "fuel_type",
+    "Fuel 2 Ethanol (%)": "ethanol_pct",
+    "Fuel 2 Volume (L)": "liters",
+    "Fuel 2 Price Per Unit (L)": "price_per_unit",
+    "Fuel 2 Cost": "cost",
+    "Fuel 3 Type": "fuel_type",
+    "Fuel 3 Ethanol (%)": "ethanol_pct",
+    "Fuel 3 Volume (L)": "liters",
+    "Fuel 3 Price Per Unit (L)": "price_per_unit",
+    "Fuel 3 Cost": "cost",
+}
 EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
     ExportCoverageSpec(
         name="fuel",
         model=FuelRecord,
         url_pattern="/api/export/vehicles/{vin}/fuel/csv",
-        header_to_attr={
-            "Date": "date",
-            "Filled At": "filled_at",
-            "Odometer (km)": "odometer_km",
-            "Volume (L)": "liters",
-            "Propane Volume (L)": "propane_liters",
-            "Tank Size (kg)": "tank_size_kg",
-            "Tank Quantity": "tank_quantity",
-            "kWh": "kwh",
-            "Price Per Unit (L)": "price_per_unit",
-            "Price Basis": "price_basis",
-            "Rebate": "rebate",
-            "Total Cost": "cost",
-            "Full Tank": "is_full_tank",
-            "Missed Fill-up": "missed_fillup",
-            "Is Hauling": "is_hauling",
-            "Fuel Type Used": "fuel_type_used",
-            "Octane": "octane",
-            "Octane Scale": "octane_scale",
-            "Diesel Grade": "diesel_grade",
-            "Fuel Grade": "fuel_grade",
-            "Tank Ethanol (%)": "tank_ethanol_pct",
-            "Station ID": "station_address_book_id",
-            "Station": "station_name_freetext",
-            "Driver ID": "driver_user_id",
-            "Driver": "driver_name_freetext",
-            "Payment Method": "payment_method",
-            "Trip Type": "trip_type",
-            "Outside Temp (c)": "outside_temp_c",
-            "OBC Economy (l_100km)": "obc_l_per_100km",
-            "OBC Avg Speed (kmh)": "obc_avg_speed_kmh",
-            "OBC Trip Duration (s)": "obc_trip_duration_s",
-            "Engine Hours": "engine_hours",
-            "SOC Start (%)": "soc_start_pct",
-            "SOC End (%)": "soc_end_pct",
-            "Charge Level": "charge_level",
-            "Charge Location": "charge_location",
-            "Battery SOH (%)": "battery_soh_pct",
-            "Notes": "notes",
-        },
+        header_to_attr=_FUEL_HEADERS,
         exclude={
             # Surrogate keys + foreign keys implied by the export URL/scope:
             "id",
@@ -134,6 +154,20 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             # Internal bookkeeping not meaningful in user-facing exports:
             "created_at",
         },
+        shared_headers=set(_FUEL_LINE_HEADERS),
+    ),
+    ExportCoverageSpec(
+        name="fuel_record_line",
+        model=FuelRecordLine,
+        url_pattern="/api/export/vehicles/{vin}/fuel/csv",
+        header_to_attr=_FUEL_LINE_HEADERS,
+        exclude={
+            "id",
+            # The row it sits on is its fill-up, and its group number is its place.
+            "fuel_record_id",
+            "position",
+        },
+        shared_headers=set(_FUEL_HEADERS),
     ),
     # Service is one row per line item (J6): the visit's columns repeat on each of
     # its rows, so each model's spec names the other's headers as shared.
