@@ -51,12 +51,20 @@ export interface FuelLineOrigins {
 /** The server takes 2 or 3 lines. */
 export const MAX_FUEL_LINES = 3
 
+/**
+ * Explicit blanks. RHF fills a box holding undefined from the form's first defaults at that
+ * path, which after a remove or a collapse belong to another fuel. The form is typed by the
+ * schema's output, where both read as nothing, hence the casts.
+ */
+export const NO_PICK = '' as unknown as undefined
+export const NO_NUMBER = null as unknown as undefined
+
 export const EMPTY_FUEL_LINE: FuelLineValues = {
-  fuel_type: undefined,
-  ethanol_pct: undefined,
-  liters: undefined,
-  price_per_unit: undefined,
-  cost: undefined,
+  fuel_type: NO_PICK,
+  ethanol_pct: NO_NUMBER,
+  liters: NO_NUMBER,
+  price_per_unit: NO_NUMBER,
+  cost: NO_NUMBER,
 }
 
 export const EMPTY_LINE_ORIGINS: FuelLineOrigins = {

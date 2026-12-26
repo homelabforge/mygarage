@@ -32,6 +32,8 @@ import FuelLinesEditor, {
   EMPTY_FUEL_LINE,
   EMPTY_LINE_ORIGINS,
   fuelLinesChanged,
+  NO_NUMBER,
+  NO_PICK,
   PumpedBlendHint,
   seedFuelLines,
   useFuelLines,
@@ -606,6 +608,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     watch,
     getValues,
     subscribe,
+    unregister,
     setError: setFieldError,
     clearErrors,
   } = useForm<FuelRecordFormData>({
@@ -1278,11 +1281,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     fuelLines.appendLines(
       [
         {
-          fuel_type: fuel === 'gasoline' || fuel === 'e85' ? fuel : undefined,
-          ethanol_pct: undefined,
-          liters: litres,
-          price_per_unit: price,
-          cost: gross,
+          fuel_type: fuel === 'gasoline' || fuel === 'e85' ? fuel : NO_PICK,
+          ethanol_pct: NO_NUMBER,
+          liters: litres ?? NO_NUMBER,
+          price_per_unit: price ?? NO_NUMBER,
+          cost: gross ?? NO_NUMBER,
         },
         EMPTY_FUEL_LINE,
       ],
@@ -1309,6 +1312,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const litres = readNumber(line?.liters)
     const price = readNumber(line?.price_per_unit)
     const gross = lineGross(line)
+    // Blanks go up as blanks. A box shown again empty takes the form's first default, which on an
+    // edit is the stored fill-up's, so these go unregistered first and lose it.
+    unregister(['liters', 'price_per_unit', 'cost'])
     setValue('liters', litres)
     setUnitOrigins((prev) => ({ ...prev, liters: origins.liters }))
     // As acceptPriceField does, except the line's origin comes along instead of a new seed.
@@ -1335,8 +1341,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const convertToSingleFuel = (fuel: (typeof FUEL_LINE_TYPES)[number] | null): void => {
     // The stored fuels' gross less the rebate as it reads now, since that could be edited in lines mode.
     setValue('cost', netFromGross(sumCents((record?.lines ?? []).map((line) => line.cost)), readNumber(getValues('rebate'))))
-    // Not sure goes out as null, so the stored blend label goes.
-    setValue('fuel_type_used', fuel ?? undefined)
+    // Not sure goes out as null, so the stored blend label goes, even where the fuel box shows again.
+    setValue('fuel_type_used', fuel ?? NO_PICK)
     fuelLines.clearLines()
   }
   // What LiveLink read after this fill-up, asked with what the save would send so the server

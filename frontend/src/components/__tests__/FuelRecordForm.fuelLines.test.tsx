@@ -1582,3 +1582,139 @@ describe('T8 6. a rejected save in lines mode', () => {
     expect(await banner('Fuel 2 needs a price or a total')).toBeInTheDocument()
   })
 })
+
+const LINE_BOXES = ['fuel_type', 'ethanol_pct', 'liters', 'price_per_unit', 'cost']
+
+describe('C-H1. a fuel added after a remove starts blank', () => {
+  it("removing the middle of three and adding one gives a blank fuel 3, not the removed fuel's figures, and the save waits for it", async () => {
+    const stored = record({ liters: '30.000', price_per_unit: '1.0000', cost: '30.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '10.000', '1.0000', '10.00', 0],
+      ['e85', '10.000', '1.0000', '10.00', 70],
+      ['gasoline', '10.000', '1.0000', '10.00', 10],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+    await addFuel()
+    for (const name of LINE_BOXES) expect(line(2, name)?.value, name).toBe('')
+
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('Pick the fuel')).toBeInTheDocument()
+    expect(document.getElementById('fuel-line-2-liters-error')?.textContent).toBe('Enter how much of this fuel went in')
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+
+  it('collapsed to one fuel and added again, fuel 1 is the fuel left and fuel 2 is blank', async () => {
+    const stored = record({ liters: '30.000', price_per_unit: '1.0000', cost: '30.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '10.000', '1.0000', '10.00', 0],
+      ['e85', '20.000', '1.0000', '20.00', 70],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(1))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    await addFuel()
+    expect(line(0, 'fuel_type')?.value).toBe('e85')
+    expect(line(0, 'liters')?.value).toBe('20')
+    expect(line(0, 'cost')?.value).toBe('20')
+    // The top boxes have no ethanol figure, so fuel 1 has none, whatever fuel 1 held before.
+    expect(line(0, 'ethanol_pct')?.value).toBe('')
+    for (const name of LINE_BOXES) expect(line(1, name)?.value, name).toBe('')
+
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('Pick the fuel')).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('C-H1. a fuel left with nothing in it, promoted again', () => {
+  it('collapsed with every box of the fuel left cleared and added again, both fuels are blank', async () => {
+    const stored = record({ liters: '30.000', price_per_unit: '1.0000', cost: '30.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '10.000', '1.0000', '10.00', 0],
+      ['e85', '20.000', '1.0000', '20.00', 70],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    for (const name of LINE_BOXES) type(line(1, name), '')
+    fireEvent.click(removeButton(1))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    await addFuel()
+    for (const name of LINE_BOXES) expect(line(0, name)?.value, `fuel 1 ${name}`).toBe('')
+    for (const name of LINE_BOXES) expect(line(1, name)?.value, `fuel 2 ${name}`).toBe('')
+  })
+})
+
+describe('C-H2. collapsing to one fuel writes what the fuel left holds', () => {
+  it('a cleared price stays cleared in the top box, and the save clears it', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(line(0, 'price_per_unit'), '')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('price_per_unit')).not.toBeNull())
+    expect(field('price_per_unit')?.value).toBe('')
+
+    const body = wire(await submitAndPut())
+    expect(body).toMatchObject({ lines: [], liters: 40, cost: 58 })
+    expect('price_per_unit' in body).toBe(true)
+    expect(body.price_per_unit).toBeNull()
+  })
+
+  it("every amount cleared stays cleared: the blended fill's 50 / 1.44 / 70 never come back", async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(line(0, 'liters'), '')
+    type(line(0, 'cost'), '')
+    type(line(0, 'price_per_unit'), '')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    for (const id of ['liters', 'price_per_unit', 'cost']) expect(field(id)?.value, id).toBe('')
+
+    const body = wire(await submitAndPut())
+    expect(body).toMatchObject({ lines: [], liters: null, price_per_unit: null, cost: null })
+  })
+
+  it('a single fill promoted and collapsed again keeps a cleared price cleared, not the stored 1.50', async () => {
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+    type(line(0, 'price_per_unit'), '')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('price_per_unit')).not.toBeNull())
+    expect(field('price_per_unit')?.value).toBe('')
+
+    // It was a single fill when it opened, so there are no lines to collapse.
+    const body = wire(await submitAndPut())
+    expect(body).toMatchObject({ liters: 40, price_per_unit: null, cost: 60 })
+    expect('lines' in body).toBe(false)
+  })
+
+  // Regression guard: a cleared select already held '' and went up as it. Killed by a blank that goes up as undefined.
+  it("a fuel the line left blank stays blank, not the stored fill's e85", async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(line(0, 'fuel_type'), '')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('fuel_type_used')).not.toBeNull())
+    expect(field('fuel_type_used')?.value).toBe('')
+
+    const body = wire(await submitAndPut())
+    expect(body.fuel_type_used).toBeNull()
+  })
+})
+
+describe('C-H3. "Not sure" on a car that shows the fuel box', () => {
+  it('a gasoline and electric car that is no longer flex sends no lines and a null fuel, not the stored e85', async () => {
+    vehicle = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric', is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    await convertTo('Not sure')
+    expect(field('fuel_type_used')?.value).toBe('')
+
+    const body = wire(await submitAndPut())
+    expect(body.lines).toEqual([])
+    expect('fuel_type_used' in body).toBe(true)
+    expect(body.fuel_type_used).toBeNull()
+  })
+})
