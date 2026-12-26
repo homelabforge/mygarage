@@ -601,3 +601,60 @@ async def test_a_hand_edited_label_on_a_lined_row_still_matches_its_fill_up(
     assert (_fuel_counts(first), _fuel_counts(again)) == ((1, 0, 0), (0, 1, 0)), again["errors"]
     [fill] = await vin_fills(test_sessionmaker, vin)
     assert (fill.fuel_type_used, row_lines(fill)) == ("e85", TWO_FUEL_LINES)
+
+
+async def test_a_lined_row_with_no_total_or_rebate_keys_is_told_apart_by_its_fuels_totals(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    flex_car: Callable[[], Awaitable[str]],
+):
+    """F-3: a lined row's litres and total are its fuels', so they're keyed, as on CSV.
+
+    The stored fill-up took a 2.00 rebate, 58.00 net. A hand-edited row with the
+    same fuels and no cost or rebate key is 60.00, another fill-up.
+    """
+    vin = await flex_car()
+    rebated = _row(TWO_DAY.isoformat(), 12400, rebate=2.0, lines=two_fuel_lines())
+    seeded = await _import(client, auth_headers, db_session, vin, _v11(rebated))
+    assert _fuel_counts(seeded) == (1, 0, 0), seeded["errors"]
+
+    bare = _row(TWO_DAY.isoformat(), 12400, lines=two_fuel_lines())
+    result = await _import(client, auth_headers, db_session, vin, _v11(bare))
+    assert _fuel_counts(result) == (1, 0, 0), result["errors"]
+
+
+async def test_a_lined_row_with_no_totals_still_matches_its_fill_up(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    flex_car: Callable[[], Awaitable[str]],
+):
+    """F-3 regression guard: the key is the fuels' total, not the row's missing one."""
+    vin = await flex_car()
+    bare = _row(TWO_DAY.isoformat(), 12400, lines=two_fuel_lines())
+    first = await _import(client, auth_headers, db_session, vin, _v11(bare))
+    again = await _import(client, auth_headers, db_session, vin, _v11(bare))
+    assert (_fuel_counts(first), _fuel_counts(again)) == ((1, 0, 0), (0, 1, 0)), again["errors"]
+
+
+async def test_a_lined_row_is_keyed_on_its_fuels_litres_too(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_sessionmaker: Sessions,
+    flex_car: Callable[[], Awaitable[str]],
+):
+    """F-3: a stored fill-up whose litres were edited outside the app no longer matches its fuels."""
+    vin = await flex_car()
+    bare = _row(TWO_DAY.isoformat(), 12400, lines=two_fuel_lines())
+    first = await _import(client, auth_headers, db_session, vin, _v11(bare))
+    assert _fuel_counts(first) == (1, 0, 0), first["errors"]
+    async with test_sessionmaker() as fresh:
+        await fresh.execute(
+            update(FuelRecord).where(FuelRecord.vin == vin).values(liters=Decimal("49.000"))
+        )
+        await fresh.commit()
+
+    result = await _import(client, auth_headers, db_session, vin, _v11(bare))
+    assert _fuel_counts(result) == (1, 0, 0), result["errors"]

@@ -1021,6 +1021,7 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                         converted=is_legacy_v2,
                         last_id=matcher.last_id(FuelRecord),
                         zero_was_null=zero_was_null,
+                        lined=bool(lines),
                     ),
                     # A row with a lines key, even [], is told apart by its fuels too (R15).
                     options=(selectinload(FuelRecord.lines),) if lines is not None else (),

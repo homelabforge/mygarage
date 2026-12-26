@@ -2,9 +2,9 @@
 
 Each line keeps one fuel pumped at the stop: its type, the pump's ethanol blend,
 litres, price per litre and gross cost, in pump order. The fill-up keeps the
-totals, so economy and every other reader of fuel_records never look here. One
-unique index on (fuel_record_id, position), and the FK cascades, so deleting a
-fill-up takes its lines. No backfill: every existing fill-up is a single fuel.
+totals, so the economy calculations never look here. One unique index on
+(fuel_record_id, position), and the FK cascades, so deleting a fill-up takes
+its lines. No backfill: every existing fill-up is a single fuel.
 
 FATAL: the model maps this table, so a failed CREATE stops the runner instead of
 booting the app without it. Idempotent: IF NOT EXISTS on the table and the

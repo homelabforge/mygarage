@@ -330,7 +330,8 @@ def _fuel_record_from_json(
         )
         normalized_fuel_type = FuelTypeEnum.OTHER
     fuel_type_used = normalized_fuel_type.value if normalized_fuel_type is not None else None
-    if settle_for is not None:
+    # A lined row takes its fuels' label below, so it isn't relabelled.
+    if settle_for is not None and parent is None:
         fuel_type_used = settled_fuel_type(
             fuel_type_used,
             liters=liters,
@@ -395,7 +396,7 @@ def _fuel_record_from_json(
     )
     if parent is not None:
         # The row's own label, grades and basis are read as the API reads them, then
-        # the lines' win, as a create's do (F1-9). That makes the relabel above moot.
+        # the lines' win, as a create's do (F1-9).
         for name, value in parent.as_columns().items():
             setattr(record, name, value)
     return record, lines
@@ -494,12 +495,15 @@ def _json_fuel_key(
     converted: bool,
     last_id: int,
     zero_was_null: bool,
+    lined: bool,
 ) -> list[ColumnElement[bool]]:
     """R5's fuel key: date and odometer always, the rest only when the row has the key (T-16).
 
     A v9 row carries every key, so an hours-only or propane fill-up with no
     odometer is told apart by its quantities (R1-H1). A v<=8 file wrote 0 L
     as null, so there its null also matches a stored 0 (`zero_was_null`).
+    A `lined` row's litres and total are its fuels', so they're keyed whatever
+    keys it has, as on CSV (F-3).
     """
     key = [
         FuelRecord.date == record.date,
@@ -509,7 +513,7 @@ def _json_fuel_key(
     ]
     if "filled_at" in row:
         key.append(_matches(FuelRecord.filled_at, record.filled_at))
-    if "liters" in row or "gallons" in row:
+    if "liters" in row or "gallons" in row or lined:
         key.append(
             _or_blank_zero(
                 _converted_value_matches(
@@ -529,7 +533,7 @@ def _json_fuel_key(
         key.append(_same_figure(FuelRecord.kwh, record.kwh))
     if "propane_liters" in row:
         key.append(_same_figure(FuelRecord.propane_liters, record.propane_liters))
-    if "cost" in row:
+    if "cost" in row or lined:
         key.append(_money_matches(FuelRecord.cost, record.cost))
     # C-1, C-5: the rest of what tells two fill-ups apart. A propane exchange
     # has no odometer or litres, so the tanks and hours carry it. Flags, payment,
