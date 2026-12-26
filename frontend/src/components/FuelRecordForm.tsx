@@ -72,7 +72,7 @@ import {
   type QuantityFormat,
   type UnitFieldOrigin,
 } from '../utils/unitFormat'
-import { grossFromNet, netFromGross, pumpTotal } from '../utils/fuelLineMoney'
+import { grossFromNet, lineGross, netFromGross, pumpTotal } from '../utils/fuelLineMoney'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { getUsageTracking } from '../utils/usageTracking'
 import CurrencyInput from './common/CurrencyInput'
@@ -1265,17 +1265,23 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const reseeded = priceOrigin.basis === null && priceOrigin.canonical !== null && unitFieldUnchanged(priceTyped ?? '', priceOrigin)
       ? seedPriceField(priceOrigin.canonical, units, 'per_volume')
       : undefined
+    const litres = readNumber(values.liters)
+    const price = reseeded ? readNumber(reseeded.display) : priceTyped
     const net = readNumber(values.cost)
+    const rebate = readNumber(values.rebate)
+    // A line's total is what the pump said, before the rebate. A 0 total with a rebate might be
+    // the clamp hiding a rebate bigger than the fill, so the pump total is the real gross then.
+    const clamped = net === 0 && (rebate ?? 0) > 0 && litres !== undefined && price !== undefined
+    const gross = clamped ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
     const fuel = values.fuel_type_used
     fuelLines.appendLines(
       [
         {
           fuel_type: fuel === 'gasoline' || fuel === 'e85' ? fuel : undefined,
           ethanol_pct: undefined,
-          liters: readNumber(values.liters),
-          price_per_unit: reseeded ? readNumber(reseeded.display) : priceTyped,
-          // A line's total is what the pump said, before the rebate.
-          cost: net === undefined ? undefined : grossFromNet(net, readNumber(values.rebate)),
+          liters: litres,
+          price_per_unit: price,
+          cost: gross,
         },
         EMPTY_FUEL_LINE,
       ],
@@ -1301,7 +1307,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const origins = fuelLines.origins[keep]
     const litres = readNumber(line?.liters)
     const price = readNumber(line?.price_per_unit)
-    const gross = readNumber(line?.cost) ?? (litres !== undefined && price !== undefined ? pumpTotal(litres, price) : undefined)
+    const gross = lineGross(line)
     setValue('liters', litres)
     setUnitOrigins((prev) => ({ ...prev, liters: origins.liters }))
     // As acceptPriceField does, except the line's origin comes along instead of a new seed.

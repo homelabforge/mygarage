@@ -72,6 +72,9 @@ export const LITERS_WIRE_DECIMALS = 3
  */
 const PRICE_DISPLAY_DECIMALS = 3
 
+/** Decimal places a canonical price is stored at: the price columns are `Numeric(13, 4)`. */
+const PRICE_STORED_DECIMALS = 4
+
 /**
  * Normalise a converted value for the wire.
  *
@@ -198,6 +201,21 @@ function priceToDisplay(
   // here would rewrite it on a save the user never made an edit in.
   if (factor === null || factor === 1) return num
   return parseFloat((num * factor).toFixed(PRICE_DISPLAY_DECIMALS))
+}
+
+/**
+ * The decimal places the price box shows a canonical price at: the 3 it reads a
+ * converted price at, or the stored 4 where nothing converts, since `seedPriceField`
+ * passes that one through unrounded. For a figure shown beside the box, so it reads
+ * no finer than the box does.
+ *
+ * @param units The client's resolved unit set.
+ * @param basis The basis the price is quoted under.
+ * @returns The places to format the price at.
+ */
+export function priceFieldDecimals(units: UnitSet, basis: PriceBasis | string | null | undefined): number {
+  const factor = canonicalPerTypedUnit(units, basis)
+  return factor === null || factor === 1 ? PRICE_STORED_DECIMALS : PRICE_DISPLAY_DECIMALS
 }
 
 /**

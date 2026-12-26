@@ -242,6 +242,7 @@ describe('1. who gets "Add another fuel"', () => {
     expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument()
   })
 
+  // Regression guard: passes before Task 7's code, since there was no button to show.
   it('a car the server says is not flex never gets it', async () => {
     vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
     render(<FuelRecordForm {...PROPS} />)
@@ -429,6 +430,8 @@ describe('4 to 6. the create payload', () => {
     fillLine(0, 'gasoline', '7.0', '3.019')
     fillLine(1, 'e85', '4.5', '3.019')
     await waitFor(() => expect(line(1, 'cost')?.value).toBe('13.59'))
+    // 34.72 over 43.532 L is 0.7976 a litre, shown per gallon at the price box's 3 places.
+    expect(summary('price')).toBe('$3.019')
 
     const body = await submitAndPost()
     const lines = body.lines as Array<Record<string, number>>
@@ -470,6 +473,20 @@ describe('7 and 8. the edit payload', () => {
     expect(Object.keys(body)).not.toContain('lines')
     // F4-1: on Keep an explicit null on a derived field is a 422, so none goes out at all.
     const wire = JSON.parse(JSON.stringify(body)) as Record<string, unknown>
+    for (const key of DERIVED) expect(key in wire, key).toBe(false)
+    expect(wire.notes).toBe('washed it')
+  })
+
+  // Regression guard: the metric case above is the red one; this pins that the gallon seeds read back as untouched.
+  it('7. in US gallons, a notes-only edit of a lined fill sends no lines and none of the derived nine', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('notes'), 'washed it')
+    const body = await submitAndPut()
+
+    const wire = JSON.parse(JSON.stringify(body)) as Record<string, unknown>
+    expect('lines' in wire).toBe(false)
     for (const key of DERIVED) expect(key in wire, key).toBe(false)
     expect(wire.notes).toBe('washed it')
   })
@@ -593,6 +610,29 @@ describe('7 and 8. the edit payload', () => {
     expect(body.lines).toEqual([
       { fuel_type: 'gasoline', ethanol_pct: null, liters: 10, price_per_unit: 1, cost: 10 },
       { fuel_type: 'gasoline', ethanol_pct: null, liters: 5, price_per_unit: 1, cost: 5 },
+    ])
+  })
+})
+
+describe('8. removing the middle of three lines in US gallons', () => {
+  // Regression guard: Task 7 keyed origins by field id from the start. An index-keyed origin
+  // would read fuel 3's gallons against fuel 2's seed and send a converted 22.701 L.
+  it("each line left sends its own stored litres and price, not the removed line's", async () => {
+    unitState.units = IMPERIAL_UNITS
+    const stored = record({ liters: '49.734', price_per_unit: '0.8432', cost: '41.75' }, [
+      ['gasoline', '17.034', '0.7975', '13.59'],
+      ['e85', '10.000', '1.0000', '10.00'],
+      ['gasoline', '22.700', '0.8000', '18.16'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+
+    const body = await submitAndPut()
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 17.034, price_per_unit: 0.7975, cost: 13.59 },
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 22.7, price_per_unit: 0.8, cost: 18.16 },
     ])
   })
 })
@@ -918,6 +958,89 @@ describe('12. gross and net, the proof checklist (metric, gasoline and E85)', ()
       rebate: 5,
       fuel_type_used: 'gasoline',
     })
+  })
+})
+
+describe('R21. promoting a total the rebate clamped to 0', () => {
+  const REBATE_ERROR = "The rebate can't be more than the fuels cost"
+
+  it('a 25.00 fill with a 30.00 rebate promotes at the pump total, and the rebate check flags the overrun', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '2.5')
+    type(field('rebate'), '30.00')
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+
+    await addFuel()
+    // grossFromNet(0, 30) would say 30.00 and hide the 5.00 the rebate is over by.
+    expect(line(0, 'cost')?.value).toBe('25')
+    fillLine(1, 'e85', '1', '1')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('1'))
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText(REBATE_ERROR)).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it("test 9's fill, collapsed and added back, promotes the fuel left at its pump total", async () => {
+    const stored = record(
+      { liters: '30.000', price_per_unit: '1.2333', cost: '7.00', rebate: '30.00', fuel_type_used: 'e85' },
+      [
+        ['e85', '10.000', '1.2000', '12.00'],
+        ['gasoline', '20.000', '1.2500', '25.00'],
+      ],
+    )
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(1))
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+
+    await addFuel()
+    expect(line(0, 'fuel_type')?.value).toBe('gasoline')
+    expect(line(0, 'cost')?.value).toBe('25')
+    fillLine(1, 'e85', '1', '1')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('1'))
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText(REBATE_ERROR)).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+
+  // Regression guards, these three: they pass before the fix and pin the edges of its branch.
+  it('a net above 0 still promotes as net plus rebate, not the pump total', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '2.5')
+    type(field('rebate'), '2')
+    // A typed total the pump math doesn't give, so the two rules read different.
+    type(field('cost'), '24')
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('26')
+  })
+
+  it('a typed total of 0 with no rebate promotes as 0', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '2.5')
+    type(field('cost'), '0')
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('0')
+  })
+
+  it('a 0 total with a rebate and no volume keeps net plus rebate', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('price_per_unit'), '2.5')
+    type(field('cost'), '0')
+    type(field('rebate'), '30')
+
+    await addFuel()
+    expect(line(0, 'liters')?.value).toBe('')
+    expect(line(0, 'cost')?.value).toBe('30')
   })
 })
 

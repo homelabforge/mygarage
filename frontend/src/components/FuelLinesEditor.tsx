@@ -23,13 +23,14 @@ import type { FuelLineIn, FuelLineOut } from '../types/fuel'
 import type { UnitSet } from '../types/units'
 import {
   canonicalFromPriceField,
+  priceFieldDecimals,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
   type PriceFieldOrigin,
 } from '../utils/decimalSafe'
 import { canonicalFromUnitField, seedUnitField, type QuantityFormat, type UnitFieldOrigin } from '../utils/unitFormat'
-import { netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../utils/fuelLineMoney'
+import { lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../utils/fuelLineMoney'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import CurrencyInput from './common/CurrencyInput'
@@ -99,15 +100,6 @@ export function seedFuelLines(
 export function fuelLinesChanged(lines: readonly FuelLineValues[], seeded: readonly FuelLineValues[]): boolean {
   const keys = Object.keys(EMPTY_FUEL_LINE) as Array<keyof FuelLineValues>
   return lines.length !== seeded.length || lines.some((line, index) => keys.some((key) => line[key] !== seeded[index][key]))
-}
-
-/** A line's gross: its total, or the pump's when only the volume and price are in. */
-function lineGross(line: Partial<FuelLineValues> | undefined): number | undefined {
-  const cost = readNumber(line?.cost)
-  if (cost !== undefined) return cost
-  const litres = readNumber(line?.liters)
-  const price = readNumber(line?.price_per_unit)
-  return litres !== undefined && price !== undefined ? pumpTotal(litres, price) : undefined
 }
 
 interface FuelLinesArgs {
@@ -288,7 +280,7 @@ export default function FuelLinesEditor({
           <div>
             <dt className="text-xs text-text-mute">{priceLabel}</dt>
             <dd id="fuel-lines-price" className="text-sm font-medium text-text">
-              {formatCurrency(shownPrice, { fractionDigits: 4, zeroIsValid: true })}
+              {formatCurrency(shownPrice, { fractionDigits: priceFieldDecimals(units, 'per_volume'), zeroIsValid: true })}
             </dd>
           </div>
         </dl>
@@ -319,7 +311,10 @@ export default function FuelLinesEditor({
                   id={id('fuel_type')}
                   {...register(`lines.${index}.fuel_type`)}
                   placeholder={t('fuel.fuelLinePlaceholder')}
-                  options={FUEL_LINE_TYPES.map((value) => ({ value, label: t(`fuel.fuelTypes.${value}`) }))}
+                  options={[
+                    { value: 'gasoline', label: t('fuel.fuelTypes.gasoline') },
+                    { value: 'e85', label: t('fuel.fuelTypes.e85') },
+                  ]}
                   invalid={!!rowErrors?.fuel_type}
                   disabled={disabled || !editable}
                 />

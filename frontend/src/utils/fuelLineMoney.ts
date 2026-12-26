@@ -3,6 +3,7 @@
  * way the pump reads, and the summary adds them up the way the server stores the
  * parent, so nothing drifts by a cent through float maths.
  */
+import { readNumber } from './decimalSafe'
 import { productCents, scaled, type Amount } from './exactDecimal'
 
 // What the form reads a typed volume and price at, and what the server stores.
@@ -39,6 +40,18 @@ export function grossFromNet(net: Amount, rebate: Amount | null | undefined): nu
 export function netFromGross(gross: Amount, rebate: Amount | null | undefined): number {
   const cents = scaled(gross, CENT_PLACES) - (rebate == null ? 0n : scaled(rebate, CENT_PLACES))
   return cents > 0n ? Number(cents) / 100 : 0
+}
+
+/**
+ * A line's gross: its total, or the pump's when only the volume and price are in.
+ * Takes the form's values, so a box that failed its own check counts as empty.
+ */
+export function lineGross(line: { liters?: unknown; price_per_unit?: unknown; cost?: unknown } | undefined): number | undefined {
+  const cost = readNumber(line?.cost)
+  if (cost !== undefined) return cost
+  const litres = readNumber(line?.liters)
+  const price = readNumber(line?.price_per_unit)
+  return litres !== undefined && price !== undefined ? pumpTotal(litres, price) : undefined
 }
 
 /** Litres added up at the 3 places the server keeps. */

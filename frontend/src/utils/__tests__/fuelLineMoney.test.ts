@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grossFromNet, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../fuelLineMoney'
+import { grossFromNet, lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../fuelLineMoney'
 
 // R29's anchors: every line and summary amount is worked in exact decimals, half up like the server.
 describe('fuelLineMoney', () => {
@@ -24,6 +24,16 @@ describe('fuelLineMoney', () => {
     expect(sumCents([0.1, 0.2])).toBe(0.3)
     expect(sumCents([60, 12])).toBe(72)
     expect(sumCents([])).toBe(0)
+  })
+
+  it("a line's gross is its total, else its pump total, else nothing", () => {
+    expect(lineGross({ liters: 10, price_per_unit: 2.5, cost: 24 })).toBe(24)
+    expect(lineGross({ liters: 4.5, price_per_unit: 3.019 })).toBe(13.59)
+    expect(lineGross({ liters: 0, price_per_unit: 0, cost: 0 })).toBe(0)
+    expect(lineGross({ liters: 10 })).toBeUndefined()
+    expect(lineGross(undefined)).toBeUndefined()
+    // A box that failed its own check holds a symbol, which counts as empty.
+    expect(lineGross({ liters: 10, price_per_unit: 2.5, cost: Symbol('invalid') })).toBe(25)
   })
 
   it('the gross puts the rebate back on the net', () => {

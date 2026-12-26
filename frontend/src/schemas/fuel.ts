@@ -17,7 +17,7 @@ import {
   UNIT_PRICE_MAX,
 } from './shared'
 import { priceOverCanonicalMax } from '@/utils/decimalSafe'
-import { pumpTotal, sumCents } from '@/utils/fuelLineMoney'
+import { lineGross, sumCents } from '@/utils/fuelLineMoney'
 import {
   FUEL_GRADE_VALUES,
   FUEL_TYPE_VALUES,
@@ -112,8 +112,8 @@ const checkFuelLines = (
     if (typeof price === 'number' && priceOverCanonicalMax(price, UNIT_PRICE_MAX, units, 'per_volume')) {
       issue('price_per_unit', 'common:validation.price.tooLarge')
     }
-    if (typeof cost === 'number') gross.push(cost)
-    else if (typeof liters === 'number' && typeof price === 'number') gross.push(pumpTotal(liters, price))
+    const total = lineGross(line)
+    if (total !== undefined) gross.push(total)
   })
   if (typeof rebate === 'number' && rebate > sumCents(gross)) {
     ctx.addIssue({ code: 'custom', path: ['rebate'], message: t('common:validation.fuel.rebateOverFuels') })

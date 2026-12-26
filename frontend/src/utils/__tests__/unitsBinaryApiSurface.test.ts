@@ -573,9 +573,14 @@ describe('the binary conversion surface', () => {
     // units-livelink took `priceToDisplay` private too. The list columns go
     // through `formatPricePerUnit`, which hands back a formatted string, not a
     // number anybody could feed into a write.
+    //
+    // Fuel lines (#344) added `priceFieldDecimals`, the places the price box
+    // shows. It hands back a count of digits, not a price, so there's nothing
+    // in it to post.
     expect(decimalSafeExports()).toEqual([
       'canonicalFromPriceField',
       'formatPricePerUnit',
+      'priceFieldDecimals',
       'priceOverCanonicalMax',
       'readNumber',
       'seedPriceField',
