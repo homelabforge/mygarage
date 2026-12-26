@@ -202,10 +202,15 @@ describe('priceFieldDecimals, the places the price box shows', () => {
     expect(priceFieldDecimals(UK, null)).toBe(4)
   })
 
-  it('matches what seedPriceField shows', () => {
-    // A gallon price rounds to 3 places; a litre price passes through at its stored 4.
-    expect(seedPriceField(0.79757, US, 'per_volume').display).toBe('3.019')
-    expect(seedPriceField(1.4321, METRIC, 'per_volume').display).toBe('1.4321')
+  it.each([
+    // A litre price passes through at its stored 4; a gallon price rounds to 3.
+    ['metric', METRIC, 1.4321, '1.4321'],
+    ['US gallons', US, 0.79757, '3.019'],
+    ['UK gallons', UK, 1.136, '5.164'],
+  ] as const)('%s: matches the places seedPriceField shows', (_set, units, canonical, shown) => {
+    const display = seedPriceField(canonical, units, 'per_volume').display
+    expect(display).toBe(shown)
+    expect(display.split(/[.,]/)[1]?.length).toBe(priceFieldDecimals(units, 'per_volume'))
   })
 })
 
