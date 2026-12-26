@@ -6,12 +6,12 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import and_, case, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import AddressBookEntry
-from app.models.fuel import FuelRecord
+from app.models.fuel import FuelRecord, FuelRecordLine
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vendor import Vendor
@@ -100,8 +100,9 @@ async def _station_fuel_stats(
     else propane if it has propane litres or a tank size and count, else the
     fuel that came out of the pump (see `_PUMP_FUEL`; "liquid" when there's no
     type). The average per kind is spend over quantity, from fills with both.
-    A fill with two fuels on it (diesel and propane on an RV, kWh and litres)
-    has one cost for both, so it counts in spend but in no average.
+    A fill with two fuels on it (diesel and propane on an RV, kWh and litres,
+    or fuel lines from two pumps) has one cost for both, so it counts in spend
+    but in no average.
     """
     electric = FuelRecord.kwh.is_not(None)
     propane = or_(
@@ -125,10 +126,13 @@ async def _station_fuel_stats(
         (propane, FuelRecord.propane_liters),
         else_=FuelRecord.liters,
     )
+    # Lines count as one more fuel, or a lined fill's blended price would land
+    # in the E85 average under its e85 label.
     fuels_on_it = (
         case((FuelRecord.kwh > 0, 1), else_=0)
         + case((FuelRecord.propane_liters > 0, 1), else_=0)
         + case((FuelRecord.liters > 0, 1), else_=0)
+        + case((exists().where(FuelRecordLine.fuel_record_id == FuelRecord.id), 1), else_=0)
     )
     fills = (
         select(

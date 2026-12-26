@@ -25,6 +25,7 @@ from app.models.vehicle import Vehicle
 from app.models.vehicle_share import VehicleShare
 from app.routes.address_book import _by_spend
 from app.schemas.address_book import StationFuelKind
+from tests._fuel_lines import lined_columns, two_fuel_lines
 
 API = "/api/address-book"
 
@@ -361,6 +362,24 @@ class TestStationSpend:
         assert stats["fill_count"] == 2
         assert Decimal(stats["total_spent"]) == Decimal("275")
         assert _kinds(stats) == {"propane": (Decimal("10"), Decimal("25"))}
+
+    async def test_a_fill_with_fuel_lines_stays_out_of_the_e85_average(
+        self, client, owner_headers, garage
+    ):
+        """Two pumps on one fill-up (#344): its blended price is no one fuel's. Labelled
+        e85, it read as 60 L of E85 for 75.00, so it counts in spend and nowhere else."""
+        station = await garage.station()
+        await garage.fill(
+            station, liters=Decimal("10.000"), cost=Decimal("15.00"), fuel_type_used="e85"
+        )
+        await garage.fill(station, **lined_columns(two_fuel_lines()))
+
+        stats = await _stats(client, owner_headers, station)
+
+        assert stats is not None
+        assert stats["fill_count"] == 2
+        assert Decimal(stats["total_spent"]) == Decimal("75.00")
+        assert _kinds(stats) == {"e85": (Decimal("10.000"), Decimal("15.00"))}
 
     async def test_a_charge_with_litres_on_it_stays_out_of_the_average(
         self, client, owner_headers, garage

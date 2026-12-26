@@ -8636,6 +8636,132 @@
         "title": "FuelGradePreset",
         "type": "object"
       },
+      "FuelLineIn": {
+        "description": "One fuel pumped at a fill-up, metric like the top fields (#344).\n\nThe fill-up's own volume, price and total are worked out from its lines\n(services/fuel_lines), so a line only needs its price or its total.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "maximum": 9999999999.99,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This pump's total before any rebate; worked out from the price when left out",
+            "title": "Cost"
+          },
+          "ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pump's ethanol share, 0 to 100, as its label reads (E10 is 10); null when unknown",
+            "title": "Ethanol Pct"
+          },
+          "fuel_type": {
+            "description": "The fuel this pump gave",
+            "enum": [
+              "gasoline",
+              "e85"
+            ],
+            "title": "Fuel Type",
+            "type": "string"
+          },
+          "liters": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9999.999,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Litres from this pump",
+            "title": "Liters"
+          },
+          "price_per_unit": {
+            "anyOf": [
+              {
+                "maximum": 999999999.9999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Price per litre at this pump; worked out from the total when left out",
+            "title": "Price Per Unit"
+          }
+        },
+        "required": [
+          "fuel_type",
+          "liters"
+        ],
+        "title": "FuelLineIn",
+        "type": "object"
+      },
+      "FuelLineOut": {
+        "description": "One stored fuel line. No bounds or rules, so whatever a row holds still reads.",
+        "properties": {
+          "cost": {
+            "description": "This pump's total before any rebate",
+            "title": "Cost",
+            "type": "string"
+          },
+          "ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pump's ethanol share, 0 to 100; null when unknown",
+            "title": "Ethanol Pct"
+          },
+          "fuel_type": {
+            "description": "The fuel this pump gave: gasoline or e85",
+            "title": "Fuel Type",
+            "type": "string"
+          },
+          "liters": {
+            "description": "Litres from this pump",
+            "title": "Liters",
+            "type": "string"
+          },
+          "price_per_unit": {
+            "description": "Price per litre at this pump",
+            "title": "Price Per Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fuel_type",
+          "ethanol_pct",
+          "liters",
+          "price_per_unit",
+          "cost"
+        ],
+        "title": "FuelLineOut",
+        "type": "object"
+      },
       "FuelPriceResponse": {
         "description": "One pump price at one station.",
         "properties": {
@@ -9115,6 +9241,21 @@
             ],
             "description": "Energy amount in kilowatt-hours",
             "title": "Kwh"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FuelLineIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three fuels pumped at this stop, in pump order. The fill-up's volume, price and total are worked out from them.",
+            "title": "Lines"
           },
           "liters": {
             "anyOf": [
@@ -9770,6 +9911,14 @@
             "description": "Calculated fuel rate (L/hr) over the full-tank interval's engine-hours delta; null for pure-distance vehicles or un-anchorable records",
             "title": "L Per Hr"
           },
+          "lines": {
+            "description": "The fill-up's fuels in pump order; empty for a single fuel",
+            "items": {
+              "$ref": "#/components/schemas/FuelLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
           "liters": {
             "anyOf": [
               {
@@ -10061,7 +10210,8 @@
           "date",
           "id",
           "vin",
-          "created_at"
+          "created_at",
+          "lines"
         ],
         "title": "FuelRecordResponse",
         "type": "object"

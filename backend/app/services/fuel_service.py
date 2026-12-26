@@ -19,12 +19,15 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import AddressBookEntry
 from app.models.fuel import FuelRecord
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.schemas.fuel import (
     READING_AND_AMOUNT_FIELDS,
+    FuelLineOut,
     FuelRecordCreate,
     FuelRecordResponse,
     FuelRecordUpdate,
@@ -32,6 +35,15 @@ from app.schemas.fuel import (
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
+from app.services.fuel_lines import (
+    FuelLinesError,
+    LineValues,
+    build_lines,
+    check_compatible,
+    derive_parent,
+    require_flex,
+    settle_lines,
+)
 from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
@@ -115,12 +127,17 @@ def _fuel_response(
     station_name: str | None,
     attachment_count: int,
 ) -> FuelRecordResponse:
-    """Assemble a response from an ORM row plus its derived fields."""
+    """Assemble a response from an ORM row plus its derived fields.
+
+    The row's lines have to be loaded: reading them raises if they weren't, so
+    a missed selectinload fails loudly instead of answering an empty list.
+    """
     record_dict = record.__dict__.copy()
     record_dict["l_per_100km"] = l_per_100km
     record_dict["l_per_hr"] = l_per_hr
     record_dict["station_name"] = station_name
     record_dict["attachment_count"] = attachment_count
+    record_dict["lines"] = [FuelLineOut.model_validate(line) for line in record.lines]
     return FuelRecordResponse(**record_dict)
 
 
@@ -836,6 +853,28 @@ class FuelRecordService:
         if await self.db.get(User, driver_user_id) is None:
             raise HTTPException(status_code=422, detail="driver_user_id: no such user")
 
+    async def _vehicle_under_lock(self, vin: str) -> Vehicle:
+        """The vehicle as committed, read again once the driverless lock is held (R3).
+
+        `lock_vehicle_for_write` refreshes nothing, so the copy read before the
+        wait could say e85 or diesel when the row no longer does. The flex and
+        DEF gates judge this one.
+        """
+        vehicle = await self.db.get(Vehicle, vin, populate_existing=True)
+        if vehicle is None:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        return vehicle
+
+    async def _reload_with_lines(self, record_id: int) -> FuelRecord:
+        """The record as committed with its lines loaded, on the instance the session holds."""
+        result = await self.db.execute(
+            select(FuelRecord)
+            .where(FuelRecord.id == record_id)
+            .options(selectinload(FuelRecord.lines))
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one()
+
     async def _economy_for(self, vin: str, record: FuelRecord) -> Decimal | None:
         """L/100km for a single just-written/read full-tank record.
 
@@ -893,6 +932,7 @@ class FuelRecordService:
                 .order_by(FuelRecord.date.desc())
                 .offset(skip)
                 .limit(limit)
+                .options(selectinload(FuelRecord.lines))
             )
             records = result.scalars().all()
 
@@ -954,7 +994,10 @@ class FuelRecordService:
         await get_vehicle_or_403(vin, current_user, self.db)
 
         result = await self.db.execute(
-            select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
+            select(FuelRecord)
+            .where(FuelRecord.id == record_id)
+            .where(FuelRecord.vin == vin)
+            .options(selectinload(FuelRecord.lines))
         )
         record = result.scalar_one_or_none()
 
@@ -986,6 +1029,7 @@ class FuelRecordService:
                 # The odometer sync's claim reads the day first, so no other write
                 # to this vehicle may land in between.
                 await lock_vehicle_for_write(self.db, vin)
+                vehicle = await self._vehicle_under_lock(vin)
             else:
                 # A driver is a key share on a user at the commit, and an account
                 # delete holds that user and then wants V, so the users go first.
@@ -996,6 +1040,8 @@ class FuelRecordService:
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             record_dict = record_data.model_dump()
+            # The lines go in as rows of their own, from the validated models below.
+            record_dict.pop("lines", None)
             record_dict["vin"] = vin
             # Before the station resolve, which can add an address book row.
             await self._ensure_driver_exists(record_dict.get("driver_user_id"))
@@ -1006,6 +1052,18 @@ class FuelRecordService:
             # no fuel record row behind (the bypass surface this closes).
             if def_fill_level is not None:
                 ensure_def_capable(vehicle)
+            # Lines likewise, before the station resolve can add an address book
+            # row. The fill-up's own amounts come from them, whatever was sent.
+            settled: tuple[LineValues, ...] = ()
+            if record_data.lines:
+                try:
+                    require_flex(vehicle.fuel_type, vehicle.fuel_type_secondary)
+                    settled = settle_lines(record_data.lines)
+                    check_compatible(record_dict)
+                    parent = derive_parent(settled, record_dict.get("rebate"))
+                except FuelLinesError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
+                record_dict.update(parent.as_columns())
             # Pop the one_time_visit form-only flag — not a column on fuel_records
             one_time_visit = bool(record_dict.pop("one_time_visit", False))
             station_id_in = record_dict.pop("station_address_book_id", None)
@@ -1037,8 +1095,8 @@ class FuelRecordService:
             record_dict["station_address_book_id"] = station_id
             record_dict["station_name_freetext"] = station_freetext
 
-            # 2. Insert fuel record.
-            record = FuelRecord(**record_dict)
+            # 2. Insert fuel record, and its lines with it.
+            record = FuelRecord(**record_dict, lines=build_lines(settled))
             self.db.add(record)
             await self.db.flush()  # populate record.id without committing
 
@@ -1106,7 +1164,7 @@ class FuelRecordService:
 
             # 5. Single commit closes the outer transaction.
             await self.db.commit()
-            await self.db.refresh(record)
+            record = await self._reload_with_lines(record.id)
 
             value = await self._economy_for(vin, record)
             hours_value = await self._hours_economy_for(vin, record)
@@ -1157,6 +1215,7 @@ class FuelRecordService:
             if driver_user_id is None:
                 # A moved or lowered reading hands its day back, which reads the day.
                 await lock_vehicle_for_write(self.db, vin)
+                vehicle = await self._vehicle_under_lock(vin)
             else:
                 # As on create: the users, V, then the gate again.
                 vehicle = await lock_vehicle_after_users(
@@ -1165,7 +1224,10 @@ class FuelRecordService:
                 vehicle = await get_vehicle_or_403(vin, current_user, self.db, require_write=True)
 
             result = await self.db.execute(
-                select(FuelRecord).where(FuelRecord.id == record_id).where(FuelRecord.vin == vin)
+                select(FuelRecord)
+                .where(FuelRecord.id == record_id)
+                .where(FuelRecord.vin == vin)
+                .options(selectinload(FuelRecord.lines))
             )
             record = result.scalar_one_or_none()
 
@@ -1356,7 +1418,7 @@ class FuelRecordService:
                 await follow_fuel_edit(self.db, vin, record.id, record.date, record.odometer_km)
 
             await self.db.commit()
-            await self.db.refresh(record)
+            record = await self._reload_with_lines(record.id)
 
             value = await self._economy_for(vin, record)
             hours_value = await self._hours_economy_for(vin, record)

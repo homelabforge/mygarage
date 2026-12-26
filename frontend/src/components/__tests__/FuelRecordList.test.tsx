@@ -147,6 +147,7 @@ const record: FuelRecord = {
   is_full_tank: true,
   is_hauling: true,
   notes: 'topped off',
+  lines: [] as FuelRecord['lines'],
 } as FuelRecord
 
 const onAddClick = vi.fn()

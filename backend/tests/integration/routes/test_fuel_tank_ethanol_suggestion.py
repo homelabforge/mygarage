@@ -34,6 +34,7 @@ from app.services.sd_log_parser import SdRow
 from app.services.tank_ethanol_suggestion import KEY_GROUP_MAX, load_suggestion_context
 from app.services.telemetry_service import TelemetryService
 from app.services.torque_service import TorqueService
+from tests._fuel_lines import lined_columns, two_fuel_lines
 
 pytestmark = [
     pytest.mark.integration,
@@ -1274,6 +1275,38 @@ async def test_the_batch_cuts_a_stored_time_to_its_minute_as_the_form_does(
     assert await _batch(client, auth_headers, vin, str(record_id)) == {record_id: expected}
     # The path VIN is normalised before the gate here too.
     assert await _batch(client, auth_headers, vin.lower(), str(record_id)) == {record_id: expected}
+
+
+async def test_a_fill_with_fuel_lines_gets_the_same_item_from_the_batch_as_from_the_form(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    own_vehicle: Vehicle,
+    livelink_enabled: None,
+) -> None:
+    """Two pumps on one fill-up (#344). It has litres, so the batch offers it like any
+    fill (R25). A regression guard: nothing in the suggestion reads the lines."""
+    vin = own_vehicle.vin
+    fills = await _seed(
+        db_session,
+        _fill(vin, D - timedelta(days=1), "18:00", odo="10000"),
+        FuelRecord(
+            vin=vin,
+            date=D,
+            filled_at=at(D, "10:00"),
+            odometer_km=Decimal("10500"),
+            is_full_tank=True,
+            **lined_columns(two_fuel_lines()),
+        ),
+    )
+    params = as_edit(fills[1])
+    record_id = fills[1].id
+    assert len(fills[1].lines) == 2 and fills[1].tank_ethanol_pct is None
+    await _readings(db_session, vin, AFTER_TEN)
+
+    expected = reading(42, at(D, "10:13"), 5, after=13)
+    assert await _single(client, auth_headers, vin, params) == expected
+    assert await _batch(client, auth_headers, vin, str(record_id)) == {record_id: expected}
 
 
 # --- 12. What the batch leaves out ---

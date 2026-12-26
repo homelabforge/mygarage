@@ -561,6 +561,13 @@ class FuelRecordCreate(FuelRecordBase):
             "address_book entry is created. Ignored if station_address_book_id is set."
         ),
     )
+    lines: list[FuelLineIn] | None = Field(
+        default=None,
+        description=(
+            "Two or three fuels pumped at this stop, in pump order. The fill-up's "
+            "volume, price and total are worked out from them."
+        ),
+    )
 
     @field_validator("fuel_type_used")
     @classmethod
@@ -677,7 +684,8 @@ class FuelRecordCreate(FuelRecordBase):
         check_reading_and_amount(
             odometer_km=self.odometer_km,
             engine_hours=self.engine_hours,
-            liters=self.liters,
+            # Lines are the amount, so a full tank with them still needs a reading.
+            liters=sum(line.liters for line in self.lines) if self.lines else self.liters,
             propane_liters=self.propane_liters,
             kwh=self.kwh,
             tank_size_kg=self.tank_size_kg,
@@ -1026,6 +1034,9 @@ class FuelRecordResponse(FuelRecordBase):
     )
     attachment_count: int = Field(
         default=0, description="How many receipts or other files are attached to this fill-up"
+    )
+    lines: list[FuelLineOut] = Field(
+        description="The fill-up's fuels in pump order; empty for a single fuel"
     )
 
     model_config = {
