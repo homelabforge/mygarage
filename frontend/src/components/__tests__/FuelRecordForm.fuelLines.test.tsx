@@ -1566,6 +1566,18 @@ function rejected(loc: Array<string | number>, msg: string): unknown {
   }
 }
 
+/** A 422 from one of the server's HTTPExceptions: the rule's own words as a string detail. */
+function refusedWith(detail: string): unknown {
+  return {
+    isAxiosError: true,
+    message: 'Request failed with status code 422',
+    response: { status: 422, data: { detail } },
+  }
+}
+
+/** The form's error banner, once it holds `text`. */
+const inBanner = (text: string): Promise<HTMLElement> => screen.findByText(text, { selector: '.bg-danger\\/10 p' })
+
 describe('T8 6. a rejected save in lines mode', () => {
   const BOUNDS = 'The fuels add up to more than one fill-up can hold'
   const banner = (text: string): Promise<HTMLElement> => screen.findByText(text, { selector: '.bg-danger\\/10 p' })
@@ -1681,7 +1693,10 @@ describe('C-H2. collapsing to one fuel writes what the fuel left holds', () => {
     expect(body.price_per_unit).toBeNull()
   })
 
+  // An edit leaves the fill-up rule to the server, and a collapse with no amount fails it.
   it("every amount cleared stays cleared: the blended fill's 50 / 1.44 / 70 never come back", async () => {
+    const needsAmount = "A fill-up needs an amount, unless it's marked as missed"
+    mockedApiPut.mockRejectedValueOnce(refusedWith(needsAmount))
     render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
     await editLoaded()
     type(line(0, 'liters'), '')
@@ -1693,6 +1708,7 @@ describe('C-H2. collapsing to one fuel writes what the fuel left holds', () => {
 
     const body = wire(await submitAndPut())
     expect(body).toMatchObject({ lines: [], liters: null, price_per_unit: null, cost: null })
+    expect(await inBanner(needsAmount)).toBeInTheDocument()
   })
 
   it('a single fill promoted and collapsed again keeps a cleared price cleared, not the stored 1.50', async () => {
@@ -2520,14 +2536,68 @@ describe('Round 3. R2-M1, a stored line the volume cap reads as stored', () => {
     expect(body.notes).toBe('washed it')
   })
 
-  // Regression guard: the cap itself is fine, typed or not.
-  it('metric, flex car: 9999.999 typed over the stored line saves', async () => {
+  // Regression guard: a typed volume goes out as typed, and fuels that add up to the cap save.
+  it('metric, flex car: 9999.998 typed over a stored 9999.997 line, with its 0.001 L kept, saves at the 9999.999 L cap', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '9999.998', price_per_unit: '1.0000', cost: '10000.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '9999.997', '1.0000', '10000.00'],
+      ['e85', '0.001', '1.0000', '0.00'],
+    ])} />)
+    await editLoaded()
+    expect(line(0, 'liters')?.value).toBe('10000')
+    type(line(0, 'liters'), '9999.998')
+
+    expect(wire(await submitAndPut())).toEqual({
+      vin: VIN,
+      date: '2026-03-01',
+      filled_at: '2026-03-01T10:00:00',
+      odometer_km: 80467,
+      engine_hours: null,
+      lines: [
+        { fuel_type: 'gasoline', ethanol_pct: null, liters: 9999.998, price_per_unit: 1, cost: 10000 },
+        { fuel_type: 'e85', ethanol_pct: null, liters: 0.001, price_per_unit: 1, cost: 0 },
+      ],
+      rebate: null,
+      kwh: null,
+      propane_liters: null,
+      soc_start_pct: null,
+      soc_end_pct: null,
+      battery_soh_pct: null,
+      charge_level: null,
+      charge_location: null,
+      is_full_tank: true,
+      missed_fillup: false,
+      is_hauling: false,
+      tank_ethanol_pct: null,
+      station_address_book_id: null,
+      station_name_freetext: null,
+      one_time_visit: false,
+      driver_name_freetext: null,
+      payment_method: null,
+      trip_type: null,
+      outside_temp_c: null,
+      obc_l_per_100km: null,
+      obc_avg_speed_kmh: null,
+      obc_trip_duration_s: null,
+      notes: '',
+    })
+  })
+
+  // Regression guard: the form doesn't add the fuels up, so the server's 422 is what says so.
+  // derive_parent caps the sum at 9999.999 L and the API sends its words as a string detail.
+  it('metric, flex car: 9999.999 typed over the stored line with its 0.001 L kept goes past the cap, and the banner says so', async () => {
+    const bounds = 'The fuels add up to more than one fill-up can hold'
+    mockedApiPut.mockRejectedValueOnce(refusedWith(bounds))
     render(<FuelRecordForm {...PROPS} record={nearCap()} />)
     await editLoaded()
     type(line(0, 'liters'), '9999.999')
 
     const body = wire(await submitAndPut())
-    expect((body.lines as Array<Record<string, unknown>>)[0].liters).toBe(9999.999)
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 9999.999, price_per_unit: 1, cost: 10000 },
+      { fuel_type: 'e85', ethanol_pct: null, liters: 0.001, price_per_unit: 1, cost: 0 },
+    ])
+    expect(await inBanner(bounds)).toBeInTheDocument()
+    expect(document.getElementById('fuel-line-0-liters-error')?.textContent ?? '').toBe('')
   })
 
   // Regression guard: only an untouched line reads as stored, so a typed volume is capped as typed.
