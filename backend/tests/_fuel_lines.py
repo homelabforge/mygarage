@@ -18,6 +18,11 @@ from app.services import fuel_service
 from app.services.fuel_lines import build_lines, derive_parent, settle_lines
 
 
+def decimal_or_none(value: object) -> Decimal | None:
+    """A wire number (a string or a number) as a Decimal, so 1.2 and "1.2000" compare equal."""
+    return None if value is None else Decimal(str(value))
+
+
 def overflow_lines() -> list[dict[str, str]]:
     """Two lines that each fit their own caps as sent, but Fuel 1 works out too dear.
 
@@ -49,10 +54,14 @@ def lined_columns(lines: list[dict[str, Any]], rebate: Decimal | None = None) ->
 
     The parent's derived fields and the line rows both come from the helper, so
     the row is what the API would have stored, and nothing here builds a line
-    row by hand.
+    row by hand. The rebate goes in too, or a net cost would sit beside a NULL rebate.
     """
     settled = settle_lines([FuelLineIn.model_validate(line) for line in lines])
-    return {**derive_parent(settled, rebate).as_columns(), "lines": build_lines(settled)}
+    return {
+        **derive_parent(settled, rebate).as_columns(),
+        "rebate": rebate,
+        "lines": build_lines(settled),
+    }
 
 
 def commit_before_the_lock(

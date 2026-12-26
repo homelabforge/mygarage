@@ -17,7 +17,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.models.vehicle import Vehicle
-from tests._fuel_lines import two_fuel_lines
+from tests._fuel_lines import decimal_or_none, two_fuel_lines
 
 pytestmark = [
     pytest.mark.integration,
@@ -85,10 +85,6 @@ async def _three_stops(
     return stop, end
 
 
-def _dec(value: object) -> Decimal | None:
-    return None if value is None else Decimal(str(value))
-
-
 @pytest.mark.parametrize(
     ("axis", "readings", "figure", "average", "expected"),
     [
@@ -133,7 +129,10 @@ async def test_one_stop_reads_the_same_as_a_partial_and_a_full(
         assert r.status_code == 200, r.text
         by_id = {record["id"]: record for record in r.json()["records"]}
         seen.append(
-            (*(_dec(by_id[record_id][figure]) for record_id in ids), _dec(r.json()[average]))
+            (
+                *(decimal_or_none(by_id[record_id][figure]) for record_id in ids),
+                decimal_or_none(r.json()[average]),
+            )
         )
 
     assert seen[0] == seen[1] == expected, seen
@@ -165,7 +164,10 @@ async def test_one_stop_gives_the_same_blend_bands_as_a_partial_and_a_full(
         summaries.append(
             {
                 "bands": [
-                    {key: _dec(v) if isinstance(v, str) else v for key, v in band.items()}
+                    {
+                        key: decimal_or_none(v) if isinstance(v, str) else v
+                        for key, v in band.items()
+                    }
                     for band in body["bands"]
                 ],
                 **{key: body[key] for key in ("untagged_no_reading", "untagged_mixed", "excluded")},

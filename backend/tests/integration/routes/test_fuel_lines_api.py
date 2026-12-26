@@ -35,7 +35,12 @@ from app.services.fuel_lines import (
     REBATE_ERROR,
 )
 from app.services.fuel_service import _fuel_response
-from tests._fuel_lines import commit_before_the_lock, overflow_lines, two_fuel_lines
+from tests._fuel_lines import (
+    commit_before_the_lock,
+    decimal_or_none,
+    overflow_lines,
+    two_fuel_lines,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -80,10 +85,6 @@ async def _post(client: AsyncClient, headers: dict[str, str], vin: str, **fields
     return await client.post(_url(vin), headers=headers, json=body)
 
 
-def _dec(value: object) -> Decimal | None:
-    return None if value is None else Decimal(str(value))
-
-
 def _wire_lines(body: dict[str, Any]) -> list[Line]:
     return [
         (
@@ -105,7 +106,10 @@ def _row_lines(row: FuelRecord) -> list[Line]:
 
 
 def _wire_parent(body: dict[str, Any]) -> dict[str, Any]:
-    return {name: _dec(body[name]) if name in _NUMBERS else body[name] for name in DERIVED_FIELDS}
+    return {
+        name: decimal_or_none(body[name]) if name in _NUMBERS else body[name]
+        for name in DERIVED_FIELDS
+    }
 
 
 def _row_parent(row: FuelRecord) -> dict[str, Any]:
