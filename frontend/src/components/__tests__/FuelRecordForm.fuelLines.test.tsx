@@ -197,6 +197,10 @@ const type = (input: HTMLElement | null, value: string): void => {
   expect(input).not.toBeNull()
   fireEvent.change(input as HTMLElement, { target: { value } })
 }
+/** One change per key, the way a person types, so a line's auto total is already in before the next key. */
+const typeKeys = (input: HTMLElement | null, value: string): void => {
+  for (let end = 1; end <= value.length; end++) type(input, value.slice(0, end))
+}
 const addButton = (): HTMLButtonElement | null =>
   screen.queryByRole('button', { name: 'Add another fuel' }) as HTMLButtonElement | null
 const removeButton = (n: number): HTMLElement => screen.getByRole('button', { name: `Remove fuel ${n}` })
@@ -2656,5 +2660,66 @@ describe('Round 3 (a). the top volume box reads a stored volume as stored', () =
     await waitFor(() => expect(document.getElementById('liters-error')?.textContent ?? '').not.toBe(''))
     expect(document.getElementById('liters-error')?.textContent).toBe('Volume too large')
     expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('Local test 1. the summary keeps up with a line typed a key at a time', () => {
+  // Jamey's fill: 5 gal of E85 at 2.799 and 2 gal of gasoline at 3.099. The summary drew from the
+  // copy each key carried, which still had the total from the key before, so it read $20.18.
+  it('US gallons: a price typed a key at a time adds up to $20.20 at $2.886', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    type(line(0, 'fuel_type'), 'e85')
+    typeKeys(line(0, 'liters'), '5')
+    typeKeys(line(0, 'price_per_unit'), '2.799')
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'liters'), '2')
+    typeKeys(line(1, 'price_per_unit'), '3.099')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('6.2'))
+    expect(line(0, 'cost')?.value).toBe('14')
+    expect(summary('total')).toBe('$20.20')
+    expect(summary('price')).toBe('$2.886')
+  })
+
+  // 15 x 2.799 is 41.99 and 12 x 3.099 is 37.19, over 102.206 L.
+  it('US gallons: a volume typed a key at a time after its price adds up to $79.18 at $2.933', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    type(line(0, 'fuel_type'), 'e85')
+    typeKeys(line(0, 'price_per_unit'), '2.799')
+    typeKeys(line(0, 'liters'), '15')
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'price_per_unit'), '3.099')
+    typeKeys(line(1, 'liters'), '12')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('37.19'))
+    expect(line(0, 'cost')?.value).toBe('41.99')
+    expect(summary('total')).toBe('$79.18')
+    expect(summary('price')).toBe('$2.933')
+  })
+
+  // The rebate comes off the total, and the price stays the pump's, gross over the litres.
+  it('US gallons: with a 0.50 rebate the same fill reads $19.70 at $2.886', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    typeKeys(field('rebate'), '0.50')
+    type(line(0, 'fuel_type'), 'e85')
+    typeKeys(line(0, 'liters'), '5')
+    typeKeys(line(0, 'price_per_unit'), '2.799')
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'liters'), '2')
+    typeKeys(line(1, 'price_per_unit'), '3.099')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('6.2'))
+    expect(line(0, 'cost')?.value).toBe('14')
+    expect(summary('total')).toBe('$19.70')
+    expect(summary('price')).toBe('$2.886')
   })
 })

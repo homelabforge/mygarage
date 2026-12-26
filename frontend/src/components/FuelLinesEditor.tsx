@@ -8,7 +8,7 @@
  * car that isn't flex any more, the stored lines and the way back to one fuel.
  * `PumpedBlendHint` is the blend that went in at the pump, shown by the tank box.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, X } from 'lucide-react'
 import {
@@ -16,6 +16,7 @@ import {
   useWatch,
   type Control,
   type FieldErrors,
+  type UseFormGetValues,
   type UseFormRegister,
   type UseFormSetValue,
   type UseFormSubscribe,
@@ -253,9 +254,40 @@ export function AddFuelLineButton({ blocked, disabled = false, onAdd }: AddFuelL
   )
 }
 
+interface LiveSummary {
+  lines: FuelLineValues[]
+  rebate: number | undefined
+}
+
+/**
+ * The lines and rebate as the form holds them right now. useWatch draws from the copy a key
+ * carries, and a line's auto total goes in while that key is still going round, so the
+ * summary ran a key behind. Reading the form each time can't.
+ */
+function useLiveSummary(
+  subscribe: UseFormSubscribe<FuelRecordFormData>,
+  getValues: UseFormGetValues<FuelRecordFormData>
+): LiveSummary {
+  const read = useCallback(
+    (): LiveSummary => ({
+      // Copied, since RHF changes the lines it holds in place.
+      lines: (getValues('lines') ?? []).map((line) => ({ ...line })),
+      rebate: readNumber(getValues('rebate')),
+    }),
+    [getValues]
+  )
+  const [live, setLive] = useState(read)
+  useLayoutEffect(
+    () => subscribe({ name: ['lines', 'rebate'], formState: { values: true }, callback: () => setLive(read()) }),
+    [subscribe, read]
+  )
+  return live
+}
+
 interface FuelLinesEditorProps {
   lines: FuelLines
-  control: Control<FuelRecordFormData>
+  subscribe: UseFormSubscribe<FuelRecordFormData>
+  getValues: UseFormGetValues<FuelRecordFormData>
   register: UseFormRegister<FuelRecordFormData>
   errors: FieldErrors<FuelRecordFormData>['lines']
   units: UnitSet
@@ -278,7 +310,8 @@ interface FuelLinesEditorProps {
 /** The lines and their sums, which stand in for the top volume, price and total. */
 export default function FuelLinesEditor({
   lines,
-  control,
+  subscribe,
+  getValues,
   register,
   errors,
   units,
@@ -294,8 +327,7 @@ export default function FuelLinesEditor({
   const { t } = useTranslation('forms')
   const { formatCurrency } = useCurrencyPreference()
   const [askingFuel, setAskingFuel] = useState(false)
-  const live = useWatch({ control, name: 'lines' }) ?? []
-  const rebate = readNumber(useWatch({ control, name: 'rebate' }))
+  const { lines: live, rebate } = useLiveSummary(subscribe, getValues)
   const priceLabel = `${t('fuel.pricePer')} ${volumeUnit}`
 
   // Litres as the save sends them, and the price the server works out from them (R6).

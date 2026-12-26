@@ -2227,7 +2227,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
           {linesMode ? (
             <FuelLinesEditor
               lines={fuelLines}
-              control={control}
+              subscribe={subscribe}
+              getValues={getValues}
               register={register}
               errors={errors.lines}
               units={units}
