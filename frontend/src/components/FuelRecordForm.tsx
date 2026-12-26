@@ -12,7 +12,7 @@ import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
 import type { CountryProfile } from '../types/countryProfile'
-import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelRecordFormData } from '../schemas/fuel'
+import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelLineState, type FuelRecordFormData } from '../schemas/fuel'
 import {
   FUEL_TYPE_VALUES,
   PAYMENT_METHOD_VALUES,
@@ -428,7 +428,12 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // reset() — so a rebuild can't discard what the user typed. `units` is in
   // there too: the price cap converts the typed price to $/L or $/kg first.
   // The temperature formatter lets the outside temp's range read in the user's unit.
-  const schema = useMemo(() => makeFuelRecordSchema(t, units, u.temperature, u.distance), [t, units, u.temperature, u.distance])
+  // The lines' state comes from further down the form, so the schema reads it when it runs.
+  const lineStateRef = useRef<FuelLineState>({ editable: true, keptLitres: () => undefined })
+  const schema = useMemo(
+    () => makeFuelRecordSchema(t, units, u.temperature, u.distance, () => lineStateRef.current),
+    [t, units, u.temperature, u.distance],
+  )
 
   // Conditional field visibility based on fuel_type
   const isElectric = vehicleFuelType?.toLowerCase().includes('electric')
@@ -693,6 +698,19 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const fuelLines = useFuelLines({ control, subscribe, setValue, seeded: seededLines.origins, units, volume: u.volume })
   // Lines mode: the form holds 2 or 3 fuels, and they stand in for the amount boxes.
   const linesMode = fuelLines.fields.length >= 2
+  // The lines are only the user's to fix on a flex car, as the editor shows them. A volume still
+  // as seeded is checked at its stored litres, since a tiny one shows as 0 in gallons.
+  const lineOrigins = fuelLines.origins
+  useEffect(() => {
+    lineStateRef.current = {
+      editable: isFlexFuel,
+      keptLitres: (index, liters) => {
+        const origin = lineOrigins[index]?.liters
+        if (origin?.canonical == null || (typeof liters !== 'number' && typeof liters !== 'string')) return undefined
+        return unitFieldUnchanged(liters, origin) ? origin.canonical : undefined
+      },
+    }
+  }, [isFlexFuel, lineOrigins])
 
   // Fill-up time is entered as a time-of-day; the date comes from the record's
   // own `date` field (issue #109 follow-up). Seed the display string from the

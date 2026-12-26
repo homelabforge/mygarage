@@ -2007,3 +2007,77 @@ describe('C-H6. a rebate edit after a collapse or convert nets the gross it brou
     await waitFor(() => expect(field('cost')?.value).toBe('28'))
   })
 })
+
+describe('C-M1. a stored line the form reads as 0 or can not name', () => {
+  // 0.001 L is 0.000264 gal, which shows as 0.
+  const tinyLine = (): FuelRecord =>
+    record({ liters: '10.001', price_per_unit: '1.1999', cost: '12.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '0.001', '1.0000', '0.00'],
+      ['e85', '10.000', '1.2000', '12.00'],
+    ])
+  const GALLONS = [
+    ['US gallons', IMPERIAL_UNITS],
+    ['UK gallons', UK_IMPERIAL_UNITS],
+  ] as const
+
+  it.each(GALLONS)('%s, flex car: a notes-only save keeps a stored 0.001 L line and sends no lines', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={tinyLine()} />)
+    await editLoaded()
+    expect(line(0, 'liters')?.value).toBe('0')
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect('lines' in body).toBe(false)
+    expect(body.notes).toBe('washed it')
+  })
+
+  it.each(GALLONS)('%s, a car that was flex: the same, with the lines read-only', async (_set, units) => {
+    unitState.units = units
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={tinyLine()} />)
+    await editLoaded()
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument()
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect('lines' in body).toBe(false)
+    expect(body.notes).toBe('washed it')
+  })
+
+  it("a car that was flex: a read-only line with a fuel the form can't name doesn't block a notes-only save", async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    const stored = grossAndNet()
+    const lines = stored.lines.map((line, index) => (index === 1 ? { ...line, fuel_type: 'kerosene' } : line))
+    render(<FuelRecordForm {...PROPS} record={{ ...stored, lines }} />)
+    await editLoaded()
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument()
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect('lines' in body).toBe(false)
+    expect(body.notes).toBe('washed it')
+  })
+
+  it('a car that was flex: a rebate over the read-only fuels is still refused', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('rebate'), '80')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText("The rebate can't be more than the fuels cost")).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+
+  // Regression guard: only an untouched volume reads as stored. Killed by one read as stored whatever it holds.
+  it('US gallons, flex car: a stored volume typed over with 0 is still refused', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(line(0, 'liters'), '0')
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(document.getElementById('fuel-line-0-liters-error')?.textContent).not.toBe(''))
+    expect(document.getElementById('fuel-line-0-liters-error')?.textContent).toBe('The volume has to be more than 0')
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
