@@ -2286,3 +2286,170 @@ describe('R21 follow-up. a NULL-basis litre price reads per volume in the top bo
     expect(body.price_per_unit as number).toBeCloseTo(3.5 / factor, 6)
   })
 })
+
+describe('Round 3. a kept gross holds only while the top boxes read as it left them', () => {
+  // Fuel 1's typed 15.00 isn't its 10 L at 1.00, so only the kept gross knows it.
+  const typedGross = (overrides: Record<string, unknown> = {}): FuelRecord =>
+    record({ liters: '30.000', price_per_unit: '1.1667', cost: '35.00', fuel_type_used: 'e85', ...overrides }, [
+      ['gasoline', '10.000', '1.0000', '15.00'],
+      ['e85', '20.000', '1.0000', '20.00'],
+    ])
+
+  /** Create mode: fuel 1 typed at 15 on 10 L at 1, then collapsed back to one fuel. */
+  const createdAndCollapsed = async (): Promise<void> => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '1')
+    await addFuel()
+    type(line(0, 'cost'), '15')
+    fillLine(1, 'e85', '1', '1')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+  }
+
+  /** A receipt read and used, its litres landed. */
+  const useReceipt = async (draft: Record<string, unknown>): Promise<void> => {
+    mockedApiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: url.endsWith('/parse-receipt') ? { draft, source: 'llm', attachable: false } : {} }),
+    )
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text') as HTMLElement, { target: { value: 'pump 4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Parse receipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use draft values' }))
+    await waitFor(() => expect(field('liters')?.value).toBe(String(draft.liters)))
+  }
+  /** A receipt with no total, for 20 L at 1.50, read and used. */
+  const useReceiptWithNoTotal = (): Promise<void> => useReceipt({ ...RECEIPT_DRAFT, cost: null })
+
+  it('R2-H1: a station price taken after a collapse, then a 2.00 rebate, nets the new pump total', async () => {
+    station.prices = true
+    render(<FuelRecordForm {...PROPS} record={typedGross({ station_address_book_id: 5, station_name: 'Station' })} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this price' }))
+    await waitFor(() => expect(field('price_per_unit')?.value).toBe('1.8'))
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('16'))
+  })
+
+  it("NB2: a receipt with no total after a collapse, then a 2.00 rebate, nets the receipt's pump total", async () => {
+    receipts.enabled = true
+    await createdAndCollapsed()
+    await useReceiptWithNoTotal()
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('28'))
+  })
+
+  // Regression guard: with no total on the receipt, the top total still reads 15, and a promote
+  // takes what the top total says, as for any total the form didn't work out.
+  it('NB2: a receipt with no total after a collapse, then a promote straight away, takes the 15 the top total still shows', async () => {
+    receipts.enabled = true
+    await createdAndCollapsed()
+    await useReceiptWithNoTotal()
+    expect(field('cost')?.value).toBe('15')
+
+    await addFuel()
+    expect(line(0, 'liters')?.value).toBe('20')
+    expect(line(0, 'cost')?.value).toBe('15')
+  })
+
+  it("NB2: a receipt with no total after a collapse, a 2.00 rebate, then a promote, brings fuel 1 back at the receipt's pump total", async () => {
+    receipts.enabled = true
+    await createdAndCollapsed()
+    await useReceiptWithNoTotal()
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('28'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('30')
+  })
+
+  it("NB2: a rebate over fuel 1, a collapse, a receipt with no total, then a promote, brings fuel 1 back at the receipt's pump total", async () => {
+    receipts.enabled = true
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '1')
+    await addFuel()
+    type(line(0, 'cost'), '15')
+    fillLine(1, 'e85', '1', '1')
+    type(field('rebate'), '20')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+    await useReceiptWithNoTotal()
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('30')
+  })
+
+  // One box at a time, by a receipt, so each of the four counts on its own.
+  it('a receipt that moves only the volume drops the kept gross, so a 2.00 rebate nets 20 L at 1.00', async () => {
+    receipts.enabled = true
+    await createdAndCollapsed()
+    await useReceipt({ ...RECEIPT_DRAFT, liters: 20, price_per_unit: 1, cost: null })
+    expect([field('price_per_unit')?.value, field('cost')?.value]).toEqual(['1', '15'])
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('18'))
+  })
+
+  it('a receipt that moves only the total drops the kept gross, so a 2.00 rebate nets 10 L at 1.00', async () => {
+    receipts.enabled = true
+    await createdAndCollapsed()
+    await useReceipt({ ...RECEIPT_DRAFT, liters: 10, price_per_unit: 1, cost: 12 })
+    expect([field('price_per_unit')?.value, field('cost')?.value]).toEqual(['1', '12'])
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('8'))
+  })
+
+  // Regression guard: the convert keeps its boxes after it writes the net, so a rebate typed in lines
+  // mode and another after still net the fuels' 100.00, not 300 L at 0.3333's 99.99.
+  it('a 5.00 rebate, converted, then a 6.00 rebate nets the 100.00 the fuels cost', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '300.000', price_per_unit: '0.3333', cost: '100.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '100.000', '0.3333', '33.34'],
+      ['e85', '200.000', '0.3333', '66.66'],
+    ])} />)
+    await editLoaded()
+    type(field('rebate'), '5')
+    await convertTo('Gasoline')
+    expect(field('cost')?.value).toBe('95')
+    type(field('rebate'), '6')
+    await waitFor(() => expect(field('cost')?.value).toBe('94'))
+  })
+
+  // Regression guard: dropped means dropped, so a volume typed away and back doesn't bring it back.
+  it('a volume typed away and back again still loses the kept gross', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    type(field('liters'), '11')
+    type(field('liters'), '10')
+    type(field('cost'), '15')
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('8'))
+  })
+
+  // Regression guard: rebate edits alone keep netting the kept gross, each one, and a promote still takes it.
+  it('rebate edits alone net the kept gross every time, and a promote after them still takes it', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('13'))
+    type(field('rebate'), '5')
+    await waitFor(() => expect(field('cost')?.value).toBe('10'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15')
+  })
+})

@@ -140,6 +140,29 @@ const VOLUME_EXAMPLES: Readonly<Record<UnitSet['volume'], { volume: string; pric
   gal_uk: { volume: '10.409', price: '4.200' },
 }
 
+/** The four top boxes a kept gross was kept beside. */
+interface TopBoxes {
+  liters: number | undefined
+  price: number | undefined
+  basis: string | undefined
+  cost: number | undefined
+}
+
+/** The top volume, price, basis and total as they read now. */
+function topBoxes(values: FuelRecordFormData): TopBoxes {
+  return {
+    liters: readNumber(values.liters),
+    price: readNumber(values.price_per_unit),
+    basis: values.price_basis || undefined,
+    cost: readNumber(values.cost),
+  }
+}
+
+/** Whether all four top boxes read the same. */
+function sameTopBoxes(a: TopBoxes, b: TopBoxes): boolean {
+  return a.liters === b.liters && a.price === b.price && a.basis === b.basis && a.cost === b.cost
+}
+
 /** An amount counts only in a box the vehicle shows, and only above 0. */
 function shownAmount(shown: boolean, value: unknown): number | undefined {
   const amount = shown ? readNumber(value) : undefined
@@ -1121,9 +1144,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // Whether the top total is the form's own pump total, not one typed, kept from the record or
   // brought down from lines. A promote rebuilds that one from the pump, exactly.
   const autoTotalRef = useRef(false)
-  // The gross a collapse or convert brought down, which volume times price can't rebuild. A rebate
-  // edit nets it again until the volume, price, basis or total changes.
-  const keptGrossRef = useRef<number | undefined>(undefined)
+  // The gross a collapse or convert brought down, which volume times price can't rebuild, and the
+  // top boxes as it left them. It only counts while all four still read that way, however they moved.
+  const keptGrossRef = useRef<{ gross: number; boxes: TopBoxes } | undefined>(undefined)
+  /** Remembers a gross beside the top boxes as they read now. */
+  const keepGross = (gross: number | undefined): void => {
+    keptGrossRef.current = gross === undefined ? undefined : { gross, boxes: topBoxes(getValues()) }
+  }
+  /** The kept gross while the top boxes still match it. Once one doesn't, it's gone. */
+  const keptGross = (values: FuelRecordFormData): number | undefined => {
+    const kept = keptGrossRef.current
+    if (kept && sameTopBoxes(kept.boxes, topBoxes(values))) return kept.gross
+    keptGrossRef.current = undefined
+    return undefined
+  }
   const writeAutoTotal = useCallback((total: number | undefined): void => {
     if (total === undefined) return
     autoTotalRef.current = true
@@ -1144,7 +1178,6 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setPendingReceipt(receiptDraft)
     if (receiptDraft.cost != null) {
       autoTotalRef.current = false
-      keptGrossRef.current = undefined
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
     }
     // A charge receipt's price is per kWh, and the rest are per litre. One the loaded vehicle has
@@ -1242,8 +1275,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // edit can total, since totalFor holds back an accepted price that's off its basis.
     if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
     if (name === 'cost') autoTotalRef.current = false
-    const kept = keptGrossRef.current
-    if (name !== 'rebate') keptGrossRef.current = undefined
+    const kept = keptGross(values)
     const before = name === 'liters' ? { ...values, liters: litresBeforeRef.current } : values
     if (name === 'liters') litresBeforeRef.current = values.liters
     if (!editReadyRef.current) {
@@ -1252,6 +1284,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
     if (name === 'rebate' && kept !== undefined) {
       setValue('cost', netFromGross(kept, readNumber(values.rebate)))
+      // The new net is ours, so the kept boxes move with it.
+      keepGross(kept)
       return
     }
     // An edit re-totals only on its priced box, the price and the rebate.
@@ -1317,7 +1351,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // A line's total is what the pump said, before the rebate. A gross a collapse kept is the real
     // one, so it goes first. Else a 0 total with a rebate might be the clamp hiding a rebate bigger
     // than the fill, so the pump total is the gross then, as it is when the form worked it out.
-    const kept = keptGrossRef.current
+    const kept = keptGross(values)
     const clamped = net === 0 && (rebate ?? 0) > 0 && litres !== undefined && price !== undefined
     const auto = autoTotalRef.current && litres !== undefined && price !== undefined
     const gross = kept !== undefined
@@ -1372,8 +1406,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     fuelPickedRef.current = true
     setValue('fuel_type_used', line?.fuel_type)
     autoTotalRef.current = false
-    keptGrossRef.current = gross
     setValue('cost', gross === undefined ? undefined : netFromGross(gross, readNumber(getValues('rebate'))))
+    keepGross(gross)
     fuelLines.clearLines()
   }
 
@@ -1388,8 +1422,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const convertToSingleFuel = (fuel: (typeof FUEL_LINE_TYPES)[number] | null): void => {
     // The stored fuels' gross less the rebate as it reads now, since that could be edited in lines mode.
     const gross = sumCents((record?.lines ?? []).map((line) => line.cost))
-    keptGrossRef.current = gross
     setValue('cost', netFromGross(gross, readNumber(getValues('rebate'))))
+    keepGross(gross)
     // Not sure goes out as null, so the stored blend label goes, even where the fuel box shows again.
     setValue('fuel_type_used', fuel ?? NO_PICK)
     fuelLines.clearLines()
