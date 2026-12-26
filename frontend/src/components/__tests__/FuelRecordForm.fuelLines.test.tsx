@@ -1311,6 +1311,25 @@ describe('13. canonical origins', () => {
     expect((body.lines as Array<Record<string, unknown>>)[0].price_per_unit).toBe(0.7975)
   })
 
+  // Regression guard: a row stored with a price and no litres still opens raw, so the promote is
+  // what reads it per litre. Litres rows open per volume now, and never reach this.
+  it.each([
+    ['US gallons', IMPERIAL_UNITS, '3.019'],
+    ['UK gallons', UK_IMPERIAL_UNITS, '3.626'],
+  ] as const)('(d) %s: a NULL-basis price with no litres stored is read per litre on the promote', async (_set, units, shown) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={singleFill({ liters: null, price_basis: null })} />)
+    await editLoaded()
+    expect(field('price_per_unit')?.value).toBe('0.7975')
+    await addFuel()
+    expect(line(0, 'price_per_unit')?.value).toBe(shown)
+    type(line(0, 'liters'), '5')
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[0].price_per_unit).toBe(0.7975)
+  })
+
   it.each([
     ['US gallons', IMPERIAL_UNITS, US_GALLON_L],
     ['UK gallons', UK_IMPERIAL_UNITS, UK_GALLON_L],
@@ -1318,13 +1337,14 @@ describe('13. canonical origins', () => {
     unitState.units = units
     render(<FuelRecordForm {...PROPS} record={singleFill({ price_basis: null })} />)
     await editLoaded()
-    type(field('price_per_unit'), '3.019')
+    // The box shows 3.019 a US gallon now (R21 follow-up), so 3.5 is the retype.
+    type(field('price_per_unit'), '3.5')
     await addFuel()
     fillLine(1, 'e85', '10', '1')
 
     const body = await submitAndPut()
     const price = (body.lines as Array<Record<string, number>>)[0].price_per_unit
-    expect(price).toBeCloseTo(3.019 / factor, 6)
+    expect(price).toBeCloseTo(3.5 / factor, 6)
     expect(price).not.toBe(0.7975)
   })
 })
@@ -1801,17 +1821,17 @@ describe('C-H5. the top total and the promote work in exact cents', () => {
     expect((body.lines as Array<Record<string, unknown>>)[0].cost).toBe(1.01)
   })
 
-  // An auto total off a NULL-basis price reads the per-litre number against gallons. Promoted,
-  // the price goes per gallon, and fuel 1 totals that, not the 3.99 the top box showed.
+  // A NULL-basis litre price reads per gallon in the top boxes too (R21 follow-up), so the
+  // automatic total and fuel 1 agree.
   it.each([
     ['US gallons', IMPERIAL_UNITS, '15.1'],
     ['UK gallons', UK_IMPERIAL_UNITS, '18.13'],
-  ] as const)("%s: an automatic total promotes at fuel 1's own pump total, even off a NULL-basis price", async (_set, units, pumped) => {
+  ] as const)("%s: an automatic total off a NULL-basis litre price promotes at fuel 1's own pump total", async (_set, units, pumped) => {
     unitState.units = units
     render(<FuelRecordForm {...PROPS} record={record({ liters: '17.034', price_per_unit: '0.7975', cost: '13.59', price_basis: null })} />)
     await editLoaded()
     type(field('liters'), '5')
-    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+    await waitFor(() => expect(field('cost')?.value).toBe(pumped))
 
     await addFuel()
     expect(line(0, 'cost')?.value).toBe(pumped)
@@ -1828,7 +1848,7 @@ describe('C-H5. the top total and the promote work in exact cents', () => {
     await act(async () => {
       for (const resolve of waiting) resolve({ data: vehicle })
     })
-    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+    await waitFor(() => expect(field('cost')?.value).toBe('15.1'))
 
     await addFuel()
     expect(line(0, 'cost')?.value).toBe('15.1')
@@ -2221,5 +2241,48 @@ describe('C-H6 follow-up. a promote after a collapse takes the gross the collaps
 
     await addFuel()
     expect(line(0, 'cost')?.value).toBe('12')
+  })
+})
+
+describe('R21 follow-up. a NULL-basis litre price reads per volume in the top boxes too', () => {
+  // Storage is metric, so a price with no basis on a litre fill is per litre: 3.019 a US gallon, 3.626 a UK one.
+  const nullBasis = (): FuelRecord => record({ liters: '17.034', price_per_unit: '0.7975', cost: '13.59', price_basis: null })
+  const GALLONS = [
+    ['US gallons', IMPERIAL_UNITS, US_GALLON_L, '3.019', 15.1, 18.927],
+    ['UK gallons', UK_IMPERIAL_UNITS, UK_GALLON_L, '3.626', 18.13, 22.73],
+  ] as const
+
+  it.each(GALLONS)('%s: the volume edited, the total follows the per-gallon price and the save keeps the per-litre one', async (_set, units, _factor, shown, total, litres) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={nullBasis()} />)
+    await editLoaded()
+    type(field('liters'), '5')
+    await waitFor(() => expect(field('cost')?.value).not.toBe('13.59'))
+    const shownTotal = field('cost')?.value
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ liters: litres, price_per_unit: 0.7975, price_basis: 'per_volume', cost: total })
+    expect([field('price_per_unit')?.value, shownTotal]).toEqual([shown, String(total)])
+  })
+
+  it.each(GALLONS)('%s: a notes-only save keeps the stored per-litre price and names its basis', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={nullBasis()} />)
+    await editLoaded()
+    type(field('notes'), 'washed it')
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ liters: 17.034, price_per_unit: 0.7975, price_basis: 'per_volume', cost: 13.59 })
+  })
+
+  it.each(GALLONS)('%s: a price retyped per gallon goes out per litre, never a gallon figure under no basis', async (_set, units, factor) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={nullBasis()} />)
+    await editLoaded()
+    type(field('price_per_unit'), '3.5')
+
+    const body = await submitAndPut()
+    expect(body.price_basis).toBe('per_volume')
+    expect(body.price_per_unit as number).toBeCloseTo(3.5 / factor, 6)
   })
 })

@@ -582,6 +582,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     propane_liters: seedUnitField(readNumber(record?.propane_liters), u.volume),
   }))
 
+  // A price with no basis on a petrol or propane fill is per litre, since storage is metric, same as
+  // migration 084 reads it. Seeded raw, gallons showed it as a gallon price and the save divided it again.
+  const liquidFill = readNumber(record?.liters) !== undefined || readNumber(record?.propane_liters) !== undefined
+  const seededBasis = record?.price_basis ?? (liquidFill ? 'per_volume' : null)
   /**
    * The price field's canonical origin, and the basis its number was read as.
    *
@@ -593,7 +597,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
    * what stops an untouched-looking field from storing a $/gal figure as $/lb.
    */
   const [priceOrigin, setPriceOrigin] = useState<PriceFieldOrigin>(() =>
-    seedPriceField(record?.price_per_unit, units, record?.price_basis)
+    seedPriceField(record?.price_per_unit, units, seededBasis)
   )
   // Set once the basis is picked by the user or by a price that arrives with one, so the
   // fill rule and a late vehicle can't overwrite it.
@@ -642,7 +646,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
       charge_location: (record as { charge_location?: 'home' | 'public' | null })?.charge_location ?? undefined,
       battery_soh_pct: readNumber((record as { battery_soh_pct?: number | string | null })?.battery_soh_pct),
       price_per_unit: readNumber(priceOrigin.display),
-      price_basis: (record?.price_basis as 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank' | undefined) ?? undefined,
+      price_basis: (seededBasis as 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank' | null) ?? undefined,
       cost: readNumber(record?.cost),
       rebate: readNumber(record?.rebate),
       fuel_type_used: record?.fuel_type_used as FuelRecordFormData['fuel_type_used'] ?? undefined,
@@ -1302,7 +1306,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const promoteToLines = (): void => {
     const values = getValues()
     const priceTyped = readNumber(values.price_per_unit)
-    // A NULL basis stored the per-litre number, so while the box still holds it, it's read again per volume.
+    // A NULL basis with no litres stored still opens raw, so while the box holds it, it's read per litre here.
     const reseeded = priceOrigin.basis === null && priceOrigin.canonical !== null && unitFieldUnchanged(priceTyped ?? '', priceOrigin)
       ? seedPriceField(priceOrigin.canonical, units, 'per_volume')
       : undefined

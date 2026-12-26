@@ -1959,4 +1959,35 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
     expect(mockedApiPut.mock.calls[0][1]).toMatchObject({ price_basis: 'per_tank', price_per_unit: 0.35 })
   })
+
+  // A NULL-basis propane price is per litre too, as migration 084 reads it, so it shows per gallon
+  // and an untouched one saves as stored. It used to show raw and save divided by the gallon.
+  const lpgNullBasis = { propane_liters: 17.034, price_per_unit: 0.7975, price_basis: null, cost: 13.59 }
+  it.each([
+    ['US gallons', IMPERIAL_UNITS, '3.019', 15.1, 18.927],
+    ['UK gallons', UK_IMPERIAL_UNITS, '3.626', 18.13, 22.73],
+  ] as const)('%s: a NULL-basis propane price reads per gallon and saves per litre', async (_set, units, shown, total, litres) => {
+    unitPrefMock.units = units
+    const submit = await editRow(lpg, lpgNullBasis, 'propane_liters')
+    const display = field('price_per_unit').value
+    fireEvent.change(field('propane_liters'), { target: { value: '5' } })
+
+    expect(await submit()).toMatchObject({ propane_liters: litres, price_per_unit: 0.7975, price_basis: 'per_volume', cost: total })
+    expect(display).toBe(shown)
+  })
+
+  it('a NULL-basis propane notes-only save keeps the stored per-litre price', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const submit = await editRow(lpg, lpgNullBasis, 'propane_liters')
+    fireEvent.change(field('notes'), { target: { value: 'swapped the tank' } })
+
+    expect(await submit()).toMatchObject({ propane_liters: 17.034, price_per_unit: 0.7975, price_basis: 'per_volume', cost: 13.59 })
+  })
+
+  // Regression guard: a charge isn't a litre fill, so that rule leaves its price as stored.
+  it('a NULL-basis kWh-only row still shows its price as stored', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    await editRow(phev, { kwh: 10, price_per_unit: 0.35, price_basis: null, cost: 3.5 }, 'kwh')
+    expect(field('price_per_unit').value).toBe('0.35')
+  })
 })
