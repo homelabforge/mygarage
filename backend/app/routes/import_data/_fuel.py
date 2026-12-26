@@ -270,7 +270,8 @@ def _fuel_record_from_json(
     charge_location = _in_vocabulary(
         _blank_to_none(row.get("charge_location")), "charge_location", CHARGE_LOCATION_VALUES
     )
-    missed_fillup = row.get("missed_fillup", False)
+    # One value for the record and the lines' check, so a hand-typed 1 can't slip past it.
+    missed_fillup = _json_column_flag(row, "missed_fillup", default=False)
     lines = _json_fuel_lines(row)
     parent = None
     if lines:
@@ -398,6 +399,22 @@ def _fuel_record_from_json(
         for name, value in parent.as_columns().items():
             setattr(record, name, value)
     return record, lines
+
+
+def _json_column_flag(row: Mapping[str, Any], key: str, *, default: bool) -> bool:
+    """The flag under `key` as its Boolean column stores it; `default` when missing or null.
+
+    The column takes true, false, 1 and 0, so those read as they always have,
+    and the lines' check sees the True a 1 is stored as (R5). Anything else
+    would fail at the flush anyway, so it's a row error here that names the field.
+    """
+    raw = row.get(key)
+    if raw is None:
+        return default
+    # == on purpose: 1 and 0 equal True and False, to the column as well.
+    if raw in (True, False):
+        return bool(raw)
+    raise _RowError(f"{key} must be true or false")
 
 
 def _fuel_line(values: Mapping[str, Any], n: int) -> FuelLineIn:

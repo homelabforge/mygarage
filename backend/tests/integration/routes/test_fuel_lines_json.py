@@ -296,11 +296,15 @@ async def test_a_bad_fuel_line_fails_only_its_own_row(
         _row(day, 14100, lines=two_fuel_lines(), rebate="NaN"),
         _row(day, 14200, lines=too_much_ethanol),
         _row(day, 14300, lines=no_litres),
+        # Each field the lines can't sit with gets its own row, so none of them can go unchecked.
+        _row(day, 14400, lines=two_fuel_lines(), missed_fillup=True),
+        _row(day, 14500, lines=two_fuel_lines(), charge_level="L2"),
+        _row(day, 14600, lines=two_fuel_lines(), charge_location="home"),
     ]
 
     result = await _import(client, auth_headers, db_session, vin, _v11(*rows))
 
-    assert _fuel_counts(result) == (2, 0, 12), result["errors"]
+    assert _fuel_counts(result) == (2, 0, 15), result["errors"]
     errors = result["errors"]
     # Pydantic's own words for a fuel it doesn't know aren't ours to pin, only whose they are.
     assert errors[3].startswith("Fuel record 4: Fuel 2: fuel_type: ")
@@ -318,10 +322,58 @@ async def test_a_bad_fuel_line_fails_only_its_own_row(
         "Fuel record 12: Fuel 1: ethanol_pct: The pump ethanol % has to be between 0 and 100",
         # A blank volume is a missing one, not a wrong kind of number.
         "Fuel record 13: Fuel 2: liters: Field required",
+        *(
+            f"Fuel record {n}: A fill-up with more than one fuel can't also be a charge, "
+            "a propane fill or a missed fill-up"
+            for n in (14, 15, 16)
+        ),
     ]
     lined, single = await vin_fills(test_sessionmaker, vin)
     assert (lined.odometer_km, row_lines(lined)) == (Decimal("13000.00"), TWO_FUEL_LINES)
     assert (single.odometer_km, row_lines(single)) == (Decimal("13600.00"), [])
+    assert await _line_count(test_sessionmaker, vin) == 2
+
+
+async def test_a_missed_fill_up_reads_the_same_with_fuels_or_without(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_sessionmaker: Sessions,
+    flex_car: Callable[[], Awaitable[str]],
+):
+    """A hand-typed 1 is stored as True, so a lined row with it is a missed fill-up and fails (R5).
+
+    The single fuel half is a regression guard: 1 and 0 imported before the
+    lines did, and still do. "yes" always failed, only now it says why.
+    """
+    vin = await flex_car()
+    day = "2026-10-20"
+    rows = [
+        _row(day, 13000, liters=40.0, cost=58.0, fuel_type_used="gasoline", missed_fillup=1),
+        _row(day, 13100, lines=two_fuel_lines(), missed_fillup=0),
+        _row(day, 13200, lines=two_fuel_lines(), missed_fillup=1),
+        _row(day, 13300, liters=40.0, cost=58.0, fuel_type_used="gasoline", missed_fillup="yes"),
+    ]
+
+    result = await _import(client, auth_headers, db_session, vin, _v11(*rows))
+
+    assert _fuel_counts(result) == (2, 0, 2), result["errors"]
+    assert result["errors"] == [
+        "Fuel record 2: A fill-up with more than one fuel can't also be a charge, "
+        "a propane fill or a missed fill-up",
+        "Fuel record 3: missed_fillup must be true or false",
+    ]
+    single, lined = await vin_fills(test_sessionmaker, vin)
+    assert (single.odometer_km, single.missed_fillup, row_lines(single)) == (
+        Decimal("13000.00"),
+        True,
+        [],
+    )
+    assert (lined.odometer_km, lined.missed_fillup, row_lines(lined)) == (
+        Decimal("13100.00"),
+        False,
+        TWO_FUEL_LINES,
+    )
     assert await _line_count(test_sessionmaker, vin) == 2
 
 
