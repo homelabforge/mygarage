@@ -94,8 +94,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A vehicle archived automatically for inactivity now pauses its inspection reminder, like a manual archive.
 - Without logins, turning the instance setting `inspection_auto_schedule` back on brings back, within a day, the inspection reminders it paused from this release on.
 - Times of day in the LiveLink tabs and family cards follow the app's language instead of the browser's.
-- Editing a fill-up without changing its date or readings, its notes say, no longer adds a second odometer reading when another fill-up shares its day.
+- Editing a fill-up's notes or other details, without changing its date or readings, no longer adds a second odometer reading when another fill-up shares its day.
 - Exports list a day's fill-ups in the order they were logged, so restoring a backup keeps the fuel economy of same-day fill-ups.
+- Saving a fill-up in gallons no longer stores a price kept without a unit at about a quarter of its value, and the fill-up list shows such prices per gallon.
 
 ## [3.12.1] - 2026-12-15
 
