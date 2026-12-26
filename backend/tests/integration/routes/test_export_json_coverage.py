@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     DEFRecord,
     FuelRecord,
+    FuelRecordLine,
     HoursRecord,
     Note,
     OdometerRecord,
@@ -42,6 +43,7 @@ from app.models.supply import Supply, SupplyPurchase, SupplyUsage
 from app.models.tire import Tire, TireMountPeriod, TireReading, TireSet
 from app.models.toll import TollTag, TollTransaction
 from app.models.vehicle_dtc import VehicleDTC
+from tests._fuel_lines import lined_columns, two_fuel_lines
 
 pytestmark = pytest.mark.integration
 
@@ -318,8 +320,16 @@ SECTIONS = [
             }
         ),
         exclude=_ALWAYS,
-        # The ids are checked against these names on import (R6).
-        portable=frozenset({"station_name", "driver_username"}),
+        # The ids are checked against these names on import (R6). A fill-up's
+        # fuels nest under it in pump order (#344).
+        portable=frozenset({"station_name", "driver_username", "lines"}),
+    ),
+    JsonSection(
+        "fuel_records.lines",
+        FuelRecordLine,
+        keys=frozenset({"fuel_type", "ethanol_pct", "liters", "price_per_unit", "cost"}),
+        # The fill-up is the parent, and the list's order is the pump order.
+        exclude=frozenset({"id", "fuel_record_id", "position"}),
     ),
     JsonSection(
         "def_records",
@@ -715,7 +725,10 @@ async def seeded(db_session: AsyncSession, test_user) -> str:
             visit,
             tag,
             rental,
-            FuelRecord(vin=_VIN, date=day, odometer_km=Decimal("1.00"), liters=Decimal("1")),
+            # Two fuels, so the nested lines have a row to show their keys on.
+            FuelRecord(
+                vin=_VIN, date=day, odometer_km=Decimal("1.00"), **lined_columns(two_fuel_lines())
+            ),
             DEFRecord(vin=_VIN, date=day),
             OdometerRecord(vin=_VIN, date=day, odometer_km=Decimal("1.00")),
             HoursRecord(vin=_VIN, date=day, engine_hours=Decimal("1.0")),

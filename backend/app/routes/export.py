@@ -143,7 +143,9 @@ limiter = Limiter(key_func=get_remote_address)
 #   171 relabelled the stored ones; a newer file restores as written.
 # - CSV "10" / JSON "11": a fill-up's `Tank Ethanol (%)` / `tank_ethanol_pct`,
 #   the tank's ethanol share after the fill (migration 178). An older file
-#   imports it as NULL; it stays out of both duplicate keys.
+#   imports it as NULL; it stays out of both duplicate keys. A fill-up's fuels
+#   ride the same versions (migration 179): JSON nests them as `lines` in pump
+#   order. An older file imports its fill-ups as single fuels.
 CSV_SCHEMA_VERSION = "10"
 JSON_SCHEMA_VERSION = "11"
 EXPORT_UNITS = "metric"
@@ -272,6 +274,9 @@ _LINE_ITEM_JSON_EXCLUDE = frozenset(
 )
 #: Every fuel column travels; the station and driver links go with their names.
 _FUEL_JSON_EXCLUDE = _ALWAYS_EXCLUDED
+#: The fill-up is the parent, and the list's order is the pump order, so a
+#: file can't say two different orders (R15).
+_FUEL_LINE_JSON_EXCLUDE = frozenset({"id", "fuel_record_id", "position"})
 #: The fill-up that wrote a synced DEF row is a fuel row on this instance.
 _DEF_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"origin_fuel_record_id"}
 #: The record that owned the reading here, an id on this instance only; an
@@ -1480,10 +1485,11 @@ async def export_vehicle_json(
     )
     service_visits = service_result.scalars().all()
 
-    # Same-day fill-ups in id order, as the CSV has them.
+    # Same-day fill-ups in id order, as the CSV has them. The lines come in pump order.
     fuel_result = await db.execute(
         select(FuelRecord)
         .where(FuelRecord.vin == vin)
+        .options(selectinload(FuelRecord.lines))
         .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     fuel_records = fuel_result.scalars().all()
@@ -1768,6 +1774,8 @@ async def export_vehicle_json(
                 "driver_username": driver_usernames.get(r.driver_user_id)
                 if r.driver_user_id
                 else None,
+                # [] for a single fuel, so every row says how many it had.
+                "lines": [_json_columns(line, _FUEL_LINE_JSON_EXCLUDE) for line in r.lines],
             }
             for r in fuel_records
         ],

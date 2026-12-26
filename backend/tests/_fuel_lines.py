@@ -2,11 +2,13 @@
 
 Plain dicts with the numbers as strings, so a test can post them as JSON, put
 them in a JSON import row or spread them over CSV groups as they are. The API
-helpers post a fill-up and read one back, as a response or from a fresh session.
+helpers post a fill-up and read one back, as a response or from a fresh session,
+and the export round trips share one seeded vehicle's fill-ups.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -67,6 +69,32 @@ TWO_FUEL_LINES: list[Line] = [
     ("e85", 70, Decimal("20.000"), Decimal("1.5000"), Decimal("30.00")),
     ("gasoline", 10, Decimal("30.000"), Decimal("1.0000"), Decimal("30.00")),
 ]
+
+
+def three_fuel_lines() -> list[dict[str, Any]]:
+    """E70 at the E85 pump, E0, then gasoline with no ethanol figure, every total typed.
+
+    The E0 line's 15.01 is a cent over its 10.000 L at 1.5000, so a typed total
+    that comes back worked out shows. Gross 40.01 for 30.000 L, so 1.3337 a
+    litre. Fresh dicts each call.
+    """
+    return [
+        {
+            "fuel_type": "e85",
+            "ethanol_pct": 70,
+            "liters": "15.000",
+            "price_per_unit": "1.2000",
+            "cost": "18.00",
+        },
+        {
+            "fuel_type": "gasoline",
+            "ethanol_pct": 0,
+            "liters": "10.000",
+            "price_per_unit": "1.5000",
+            "cost": "15.01",
+        },
+        {"fuel_type": "gasoline", "liters": "5.000", "price_per_unit": "1.4000", "cost": "7.00"},
+    ]
 
 
 def lined_columns(lines: list[dict[str, Any]], rebate: Decimal | None = None) -> dict[str, Any]:
@@ -165,3 +193,63 @@ async def stored_fill(sessions: Sessions, record_id: int) -> FuelRecord:
         )
         assert row is not None
         return row
+
+
+async def vin_fills(sessions: Sessions, vin: str) -> list[FuelRecord]:
+    """Every fill-up on `vin` with its lines, oldest first, as another connection reads them."""
+    async with sessions() as fresh:
+        rows = await fresh.scalars(
+            select(FuelRecord)
+            .where(FuelRecord.vin == vin)
+            .options(selectinload(FuelRecord.lines))
+            .order_by(FuelRecord.date, FuelRecord.id)
+        )
+        return list(rows)
+
+
+def round_trip_fills(vin: str) -> list[FuelRecord]:
+    """The export round trips' fill-ups on `vin`, oldest first: one fuel, two, then three.
+
+    The three-fuel fill carries a 2.00 rebate, so its cost is 38.01 net of the
+    40.01 its lines add up to. Both lined fills list E85 first, which isn't
+    alphabetical, so a file or an import that sorts the lines shows (R18).
+    """
+    return [
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 10, 1),
+            odometer_km=Decimal("12000.00"),
+            liters=Decimal("40.000"),
+            price_per_unit=Decimal("1.4500"),
+            cost=Decimal("58.00"),
+            price_basis="per_volume",
+            fuel_type_used="gasoline",
+            is_full_tank=True,
+        ),
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 10, 8),
+            odometer_km=Decimal("12400.00"),
+            is_full_tank=True,
+            **lined_columns(two_fuel_lines()),
+        ),
+        FuelRecord(
+            vin=vin,
+            date=date(2026, 10, 15),
+            odometer_km=Decimal("12800.00"),
+            is_full_tank=True,
+            **lined_columns(three_fuel_lines(), rebate=Decimal("2.00")),
+        ),
+    ]
+
+
+async def seed_round_trip(sessions: Sessions, vin: str) -> None:
+    """Write round_trip_fills on `vin` from another session, so no test session holds their lines."""
+    async with sessions() as other:
+        other.add_all(round_trip_fills(vin))
+        await other.commit()
+
+
+def fill_summary(row: FuelRecord) -> tuple[Any, ...]:
+    """What a round trip has to bring back: date, odometer, rebate, the nine derived fields, the lines."""
+    return (row.date, row.odometer_km, row.rebate, row_parent(row), row_lines(row))
