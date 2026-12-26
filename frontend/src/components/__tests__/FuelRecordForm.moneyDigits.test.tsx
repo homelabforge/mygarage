@@ -5,7 +5,8 @@
  * same numbers as before. Harness copied from FuelRecordForm.fuelLines.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { render } from '../../__tests__/test-utils'
 import { IMPERIAL_UNITS } from '../../__tests__/factories'
 import { setActiveDecimalSeparator } from '../../constants/i18n'
@@ -107,6 +108,20 @@ function record(overrides: Record<string, unknown> = {}, lines: StoredLine[] = [
 /** The fill-up of tests 1, 4 and 5: 8 L at 1.45 for 11.60. */
 const elevenSixty = (): FuelRecord => record({ liters: '8.000', price_per_unit: '1.4500', cost: '11.60' })
 
+/** Two fuels, 10 L at 1.80 and 10 L at 1.60, so the lines work out at 1.7 a litre. */
+const litreLines = (): FuelRecord =>
+  record({ liters: '20.000', price_per_unit: '1.7000', cost: '34.00', fuel_type_used: 'e85' }, [
+    ['gasoline', '10.000', '1.8000', '18.00'],
+    ['e85', '10.000', '1.6000', '16.00'],
+  ])
+
+/** The same in yen: 10 L at 170 for 1700 and 10 L at 150 for 1500, so 160 a litre. */
+const yenLines = (): FuelRecord =>
+  record({ liters: '20.000', price_per_unit: '160.0000', cost: '3200.00', fuel_type_used: 'e85' }, [
+    ['gasoline', '10.000', '170.0000', '1700.00'],
+    ['e85', '10.000', '150.0000', '1500.00'],
+  ])
+
 const PROPS = { vin: VIN, onClose: vi.fn(), onSuccess: vi.fn() }
 
 // The AI receipt panel, off unless a case turns it on, and the draft a read hands back.
@@ -153,6 +168,10 @@ const typeKeys = (input: HTMLElement | null, value: string): void => {
 }
 const addButton = (): HTMLButtonElement | null =>
   screen.queryByRole('button', { name: 'Add another fuel' }) as HTMLButtonElement | null
+const summaryPrice = (): string | null | undefined => document.getElementById('fuel-lines-price')?.textContent
+/** A locked line's price as it reads: the figure under its "Price per" label. */
+const lockedPrice = (index: number): string | null | undefined =>
+  within(document.getElementById(`fuel-line-${index}`) as HTMLElement).getByText(/^Price per /).nextElementSibling?.textContent
 const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelector('form') as HTMLFormElement
 const submitButton = (): HTMLButtonElement =>
   document.querySelector('button[form="fuel-record-form"]') as HTMLButtonElement
@@ -168,6 +187,12 @@ async function created(): Promise<void> {
 /** An edit's Update waits for the vehicle, so this is "the vehicle has loaded". */
 async function editLoaded(): Promise<void> {
   await waitFor(() => expect(submitButton()).toBeEnabled())
+}
+
+/** A car that isn't flex any more shows its stored lines locked, with the convert on offer. */
+async function lockedLoaded(): Promise<void> {
+  await editLoaded()
+  await screen.findByRole('button', { name: 'Make it a single fuel' })
 }
 
 async function submitAndPut(): Promise<Record<string, unknown>> {
@@ -336,5 +361,89 @@ describe('a price pads one place past the currency', () => {
     await editLoaded()
     expect(field('price_per_unit')?.value).toBe('170.0')
     expect((await submitAndPut()).price_per_unit).toBe(170)
+  })
+})
+
+describe("the lines' price figures read like a line's price box (final review F-1)", () => {
+  it("13. metric: a summary price of 1.7 a litre reads $1.700, like the line's 1.800 box, and the untouched Update sends no lines", async () => {
+    render(<FuelRecordForm {...PROPS} record={litreLines()} />)
+    await editLoaded()
+    expect(line(0, 'price_per_unit')?.value).toBe('1.800')
+    expect(summaryPrice()).toBe('$1.700')
+    expect(await submitAndPut()).not.toHaveProperty('lines')
+  })
+
+  // 1.4398 and the 1.4862 average have four places of their own and keep them: the figures pad, they never round.
+  // Those two are regression guards; the 1.5 line is the one that pads.
+  it('14. a car that is not flex any more: the stored line prices read $1.500 and $1.4398, the summary $1.4862, and the untouched Update sends no lines', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(
+      <FuelRecordForm
+        {...PROPS}
+        record={record({ liters: '13.000', price_per_unit: '1.4862', cost: '19.32' }, [
+          ['gasoline', '10.000', '1.5000', '15.00'],
+          ['e85', '3.000', '1.4398', '4.32'],
+        ])}
+      />,
+    )
+    await lockedLoaded()
+    expect([lockedPrice(0), lockedPrice(1)]).toEqual(['$1.500', '$1.4398'])
+    expect(summaryPrice()).toBe('$1.4862')
+    expect(await submitAndPut()).not.toHaveProperty('lines')
+  })
+
+  it('15. yen: a summary price of 160 a litre reads ¥160.0, padded like a line box, and the untouched Update sends no lines', async () => {
+    localStorage.setItem('currency_code', 'JPY')
+    render(<FuelRecordForm {...PROPS} record={yenLines()} />)
+    await editLoaded()
+    expect(summaryPrice()).toBe('¥160.0')
+    expect(await submitAndPut()).not.toHaveProperty('lines')
+  })
+
+  // Regression guard: a gallon price converts at 3 places and the box pads to 3, so these read as they always have.
+  it('16. US gallons, a car that is not flex any more: the line prices read $2.800 and $5.867, the summary $5.710, and the untouched Update sends no lines', async () => {
+    unitState.units = IMPERIAL_UNITS
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(
+      <FuelRecordForm
+        {...PROPS}
+        record={record({ liters: '24.000', price_per_unit: '1.5083', cost: '36.20' }, [
+          ['e85', '20.000', '0.7397', '30.00'],
+          ['gasoline', '4.000', '1.5500', '6.20'],
+        ])}
+      />,
+    )
+    await lockedLoaded()
+    expect([lockedPrice(0), lockedPrice(1)]).toEqual(['$2.800', '$5.867'])
+    expect(summaryPrice()).toBe('$5.710')
+    expect(await submitAndPut()).not.toHaveProperty('lines')
+  })
+})
+
+describe('yen fuel lines (final review C-2)', () => {
+  // Fails the day the lines go back to a dollar count.
+  it('17. a yen fill-up of two fuels: the line prices show 170.0 and 150.0, the line totals 1700 and 1500, and the untouched Update sends no lines', async () => {
+    localStorage.setItem('currency_code', 'JPY')
+    render(<FuelRecordForm {...PROPS} record={yenLines()} />)
+    await editLoaded()
+    expect([line(0, 'price_per_unit')?.value, line(1, 'price_per_unit')?.value]).toEqual(['170.0', '150.0'])
+    expect([line(0, 'cost')?.value, line(1, 'cost')?.value]).toEqual(['1700', '1500'])
+    expect(await submitAndPut()).not.toHaveProperty('lines')
+  })
+})
+
+describe('a pasted total (final review C-3)', () => {
+  // Regression guard: a paste is the user's own text, so nothing pads it, on main or here.
+  it('18. edit: 11.6 pasted into the total still reads 11.6 once the box loses focus, and the Update sends 11.6', async () => {
+    const user = userEvent.setup()
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    const total = field('cost') as HTMLInputElement
+    await user.clear(total)
+    await user.paste('11.6')
+    await user.tab()
+    expect(total).not.toHaveFocus()
+    expect(total.value).toBe('11.6')
+    expect((await submitAndPut()).cost).toBe(11.6)
   })
 })

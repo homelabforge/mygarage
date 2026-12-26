@@ -1127,7 +1127,7 @@ describe('12. gross and net, the proof checklist (metric, gasoline and E85)', ()
     await waitFor(() => expect(line(1, 'cost')?.value).toBe('12.00'))
     expect(summary('volume')).toBe('50.00 L')
     expect(summary('total')).toBe('$70.00')
-    expect(summary('price')).toBe('$1.4400')
+    expect(summary('price')).toBe('$1.440')
 
     const body = await submitAndPost()
     expect(body.lines).toEqual([

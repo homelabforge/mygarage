@@ -574,9 +574,8 @@ describe('the binary conversion surface', () => {
     // through `formatPricePerUnit`, which hands back a formatted string, not a
     // number anybody could feed into a write.
     //
-    // Fuel lines (#344) added `priceFieldDecimals`, the places the price box
-    // shows. It hands back a count of digits, not a price, so there's nothing
-    // in it to post.
+    // Fuel lines (#344) added `priceFieldDecimals`, and money box decimals took
+    // it out again once the lines' price figures padded off `priceBoxDigits`.
     //
     // The final review's follow-up added `storedPriceBasis`, migration 084's
     // reading of a NULL basis. It hands back a basis name, not a number, so it
@@ -589,7 +588,6 @@ describe('the binary conversion surface', () => {
       'canonicalFromPriceField',
       'formatPricePerUnit',
       'priceBoxDigits',
-      'priceFieldDecimals',
       'priceOverCanonicalMax',
       'readNumber',
       'seedPriceField',

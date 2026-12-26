@@ -1,10 +1,10 @@
 /**
- * Money box decimals: the pad-only box text, a currency's own digits, and the
- * places a price box pads a code-written price to.
+ * Money box decimals: the pad-only box text and the places it writes, a
+ * currency's own digits, and the places a price box pads a code-written price to.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { SUPPORTED_CURRENCIES, setActiveDecimalSeparator } from '@/constants/i18n'
-import { toPaddedInputText } from '@/utils/decimalInput'
+import { paddedDigits, toPaddedInputText } from '@/utils/decimalInput'
 import { currencyFractionDigits } from '@/utils/currency'
 import { priceBoxDigits } from '@/utils/decimalSafe'
 
@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('toPaddedInputText', () => {
-  // It only pads. 1.005 keeps its third place and 1500.5 its half, so the text reads back as the same number.
+  // It only pads. 1.005 keeps its third place and 1500.5 its half; 57.99999999999999 reads back as the 58 toInputText makes of it.
   it.each([
     [11.6, 2, '11.60'],
     [14, 2, '14.00'],
@@ -37,11 +37,27 @@ describe('toPaddedInputText', () => {
   })
 })
 
+describe('paddedDigits', () => {
+  // A number's own places after the 15 significant digits, written out, and never fewer than asked.
+  it.each([
+    [1.7, 3, 3],
+    [1.4398, 3, 4],
+    [170, 1, 1],
+    [1500.5, 0, 1],
+    [57.99999999999999, 2, 2],
+    [1.5e-7, 2, 8],
+  ])('%s at %s is %s', (n, minDigits, digits) => {
+    expect(paddedDigits(n, minDigits)).toBe(digits)
+  })
+})
+
 describe('currencyFractionDigits', () => {
   // Built from the list, so a currency added later gets checked too.
-  it('every supported currency under en-US: 0 for JPY and HUF, 2 for the rest', () => {
+  it('every supported currency under en-US: 0 for JPY, what Intl says for HUF, 2 for the rest', () => {
+    // ICU data decides HUF's digits, not ISO 4217's 2, so the want is whatever this runtime's Intl says.
+    const huf = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'HUF' }).resolvedOptions().maximumFractionDigits
     const digits = Object.fromEntries(SUPPORTED_CURRENCIES.map(({ code }) => [code, currencyFractionDigits(code, 'en-US')]))
-    const want = Object.fromEntries(SUPPORTED_CURRENCIES.map(({ code }) => [code, code === 'JPY' || code === 'HUF' ? 0 : 2]))
+    const want = Object.fromEntries(SUPPORTED_CURRENCIES.map(({ code }) => [code, code === 'JPY' ? 0 : code === 'HUF' ? huf : 2]))
     expect(digits).toEqual(want)
   })
 
