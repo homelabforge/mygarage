@@ -116,6 +116,16 @@ class FuelRecord(Base):
 
     # Relationships
     vehicle: Mapped[Vehicle] = relationship("Vehicle", back_populates="fuel_records")
+    # Two or three fuels at one stop. The parent keeps the totals so economy never
+    # looks here, and lazy="raise" makes a missed selectinload loud instead of an N+1.
+    # passive_deletes leaves the delete to the FK's ON DELETE CASCADE.
+    lines: Mapped[list[FuelRecordLine]] = relationship(
+        "FuelRecordLine",
+        cascade="all, delete-orphan",
+        order_by="FuelRecordLine.position",
+        lazy="raise",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         Index("idx_fuel_records_vin", "vin"),
@@ -131,6 +141,32 @@ class FuelRecord(Base):
         Index("idx_fuel_records_driver_id", "driver_user_id"),
         Index("idx_fuel_records_trip_type", "trip_type"),
         Index("idx_fuel_records_filled_at", "filled_at"),
+    )
+
+
+class FuelRecordLine(Base):
+    """One fuel pumped at a fill-up, in pump order (#344, migration 179)."""
+
+    __tablename__ = "fuel_record_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fuel_record_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("fuel_records.id", ondelete="CASCADE"), nullable=False
+    )
+    # 0, 1 or 2: the line's place at the pump.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    # gasoline or e85. No CHECK, like octane: the API validates it.
+    fuel_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    # The pump's blend, 0 to 100. Unknown is fine.
+    ethanol_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    liters: Mapped[Decimal] = mapped_column(ScaledNumeric(9, 3), nullable=False)
+    price_per_unit: Mapped[Decimal] = mapped_column(ScaledNumeric(13, 4), nullable=False)
+    # Gross at the pump. A rebate comes off the parent's cost, never a line's.
+    cost: Mapped[Decimal] = mapped_column(ScaledNumeric(12, 2), nullable=False)
+
+    # The unique index doubles as the fuel_record_id index, so there's no other.
+    __table_args__ = (
+        Index("uq_fuel_record_lines_record_position", "fuel_record_id", "position", unique=True),
     )
 
 

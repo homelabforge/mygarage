@@ -188,3 +188,4 @@ migrations must swallow their own operational errors.
 | `176_add_rule_inspection_state` | **FATAL**: Add the inspection engine's state to vehicle_maintenance_rules (#211). |
 | `177_add_reminder_retest` | **FATAL**: Add vehicle_reminders.retest: the inspection engine's re-test reminder (#211). |
 | `178_add_tank_ethanol` | **FATAL**: Add fuel_records.tank_ethanol_pct: the tank's ethanol blend after a fill-up. |
+| `179_add_fuel_record_lines` | **FATAL**: Add fuel_record_lines: two or three fuels on one fill-up, for flex fuel vehicles (#344). |
