@@ -23,6 +23,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - The sign-in code step has its own rate limit, `MYGARAGE_RATE_LIMIT_LOGIN_CODE` (default 10 a minute), kept above the five wrong codes that lock two-factor for 15 minutes.
 - Fill-ups on a flex fuel vehicle can record the tank ethanol %, with a LiveLink suggestion in the fuel form and a one-tap LiveLink chip in the fill-up list.
 - The Analytics page shows fuel economy by ethanol blend.
+- A fill-up on a flex fuel vehicle can hold two or three fuels, each with its own volume, price and pump ethanol %.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
@@ -38,7 +39,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Saving a profile preference is no longer throttled as a password check.
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
 - Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
-- CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol %. Older files still import.
+- CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
 
 ### Fixed
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
