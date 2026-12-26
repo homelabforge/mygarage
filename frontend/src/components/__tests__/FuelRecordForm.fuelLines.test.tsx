@@ -933,6 +933,8 @@ describe('T8 1. a lined record on a car that is not flex any more', () => {
     expect(screen.getByText('Fuel 2')).toBeInTheDocument()
     expect(document.getElementById('fuel-line-0')).toHaveTextContent('40.00 L')
     expect(document.getElementById('fuel-line-1')).toHaveTextContent('10.00 L')
+    expect(document.getElementById('fuel-line-0')).toHaveTextContent('Gasoline')
+    expect(document.getElementById('fuel-line-1')).toHaveTextContent('E85 / Flex fuel')
     // The top boxes stay away: the read-only sums stand in for them.
     expect(field('liters')).toBeNull()
     expect(field('price_per_unit')).toBeNull()
@@ -968,6 +970,54 @@ describe('T8 1. a lined record on a car that is not flex any more', () => {
 
     const body = await submitAndPut()
     expect(body).toMatchObject({ lines: [], liters: 50, price_per_unit: 1.44, cost: 70, rebate: 2, fuel_type_used: 'gasoline' })
+  })
+
+  // Nothing in the table holds a line to gasoline or E85, so a hand-edited row can carry anything.
+  it("leaves a stored fuel it doesn't know unnamed rather than guess", async () => {
+    const stored = grossAndNet()
+    const lines = stored.lines.map((line, index) => (index === 1 ? { ...line, fuel_type: 'kerosene' } : line))
+    render(<FuelRecordForm {...PROPS} record={{ ...stored, lines }} />)
+    await editLoaded()
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument()
+    expect(document.getElementById('fuel-line-1')).toHaveTextContent('10.00 L')
+    expect(document.getElementById('fuel-line-1')).not.toHaveTextContent(/Gasoline|E85/)
+  })
+
+  // The lines are gasoline or E85 litres, so the chooser offers those, never the car's other fuels.
+  it('on a car that still plugs in, the chooser has no electric, only the line fuel the car still lists', async () => {
+    vehicle = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric', is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    fireEvent.click(convertButton() as HTMLElement)
+    const ask = await screen.findByRole('group', { name: 'Which fuel was it?' })
+    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'Not sure'])
+  })
+
+  it('on a car that is diesel only now, the chooser offers both line fuels, and E85 goes out as e85', async () => {
+    vehicle = mockVehicle({ fuel_type: 'diesel', fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    fireEvent.click(convertButton() as HTMLElement)
+    const ask = await screen.findByRole('group', { name: 'Which fuel was it?' })
+    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'E85 / Flex fuel', 'Not sure'])
+    fireEvent.click(within(ask).getByRole('button', { name: 'E85 / Flex fuel' }))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 50, price_per_unit: 1.44, cost: 70, rebate: 2, fuel_type_used: 'e85' })
+  })
+
+  it('a rebate over the stored fuels takes the total to 0, never below', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('rebate'), '80')
+    await waitFor(() => expect(summary('total')).toBe('$0.00'))
+    await convertTo('Gasoline')
+    expect(field('cost')?.value).toBe('0')
+
+    const body = await submitAndPut()
+    expect(body.cost).toBe(0)
+    expect(body.rebate).toBe(80)
   })
 
   it('"Not sure" sends the fuel as null', async () => {
@@ -1295,6 +1345,9 @@ describe('T8 2. pumpedBlendPct', () => {
     expect(pumpedBlendPct([{ liters: 10, ethanol: 85 }, { liters: 10, ethanol: undefined }])).toBeUndefined()
     expect(pumpedBlendPct([{ liters: 10, ethanol: 85 }, { liters: 10, ethanol: 10.5 }])).toBeUndefined()
     expect(pumpedBlendPct([{ liters: 10, ethanol: 85 }, { liters: 10, ethanol: Symbol('unreadable') }])).toBeUndefined()
+    // A line takes 0 to 100, as its schema caps it.
+    expect(pumpedBlendPct([{ liters: 10, ethanol: 85 }, { liters: 10, ethanol: 101 }])).toBeUndefined()
+    expect(pumpedBlendPct([{ liters: 10, ethanol: 85 }, { liters: 10, ethanol: -1 }])).toBeUndefined()
   })
 })
 
@@ -1361,6 +1414,10 @@ describe('T8 2. the pumped blend', () => {
     await waitFor(() => expect(pumpedBlend()).toBeNull())
     // A fraction isn't a figure the line takes, so it reads as none rather than a blend.
     type(line(1, 'ethanol_pct'), '10.5')
+    await act(async () => {})
+    expect(pumpedBlend()).toBeNull()
+    // Nor is one over 100; the line's own check says so on save.
+    type(line(1, 'ethanol_pct'), '150')
     await act(async () => {})
     expect(pumpedBlend()).toBeNull()
   })

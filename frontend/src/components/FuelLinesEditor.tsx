@@ -21,7 +21,6 @@ import {
   type UseFormSubscribe,
 } from 'react-hook-form'
 import { FUEL_LINE_TYPES, type FuelRecordFormData } from '../schemas/fuel'
-import type { FuelType } from '../constants/fuel'
 import type { FuelLineIn, FuelLineOut } from '../types/fuel'
 import type { UnitSet } from '../types/units'
 import {
@@ -81,7 +80,7 @@ function lineLitres(line: FuelLineValues | undefined, origin: FuelLineOrigins | 
 /**
  * The blend that went in at the pump: each fuel's ethanol weighted by its litres, half up
  * to a whole percent (R22). Only with 2 or more fuels that all give litres above 0 and a
- * whole-number ethanol figure.
+ * whole-number ethanol figure from 0 to 100.
  */
 export function pumpedBlendPct(parts: ReadonlyArray<{ liters: number | null; ethanol: unknown }>): number | undefined {
   if (parts.length < 2) return undefined
@@ -89,9 +88,9 @@ export function pumpedBlendPct(parts: ReadonlyArray<{ liters: number | null; eth
   let total = 0n
   for (const { liters, ethanol } of parts) {
     const millilitres = liters === null ? 0n : scaled(liters, 3)
-    // No figure reads as NaN, which isInteger refuses like a fraction.
+    // No figure reads as NaN, which isInteger refuses like a fraction. A line takes 0 to 100.
     const pct = readNumber(ethanol) ?? Number.NaN
-    if (millilitres <= 0n || !Number.isInteger(pct)) return undefined
+    if (millilitres <= 0n || !Number.isInteger(pct) || pct < 0 || pct > 100) return undefined
     weighted += millilitres * BigInt(pct)
     total += millilitres
   }
@@ -255,9 +254,9 @@ interface FuelLinesEditorProps {
   editable: boolean
   /**
    * Set once the vehicle has said it isn't flex any more: the lines show as stored, and the
-   * fill-up can be made one of the vehicle's fuels, or null for not sure.
+   * fill-up can be made one of the line fuels, or null for not sure.
    */
-  convert?: { fuels: readonly FuelType[]; onConvert: (fuel: FuelType | null) => void }
+  convert?: { fuels: readonly FuelLineIn['fuel_type'][]; onConvert: (fuel: FuelLineIn['fuel_type'] | null) => void }
   addBlocked: boolean
   onAdd: () => void
   onRemove: (index: number) => void
@@ -298,20 +297,8 @@ export default function FuelLinesEditor({
   const perLitre = pricePerLitre(gross, litres)
   const shownPrice = perLitre === undefined ? undefined : readNumber(seedPriceField(perLitre, units, 'per_volume').display)
   const priceDigits = priceFieldDecimals(units, 'per_volume')
-  // Each key spelled out, so every label is a literal key.
-  const fuelLabel = (fuel: FuelType): string =>
-    ({
-      gasoline: t('fuel.fuelTypes.gasoline'),
-      diesel: t('fuel.fuelTypes.diesel'),
-      electric: t('fuel.fuelTypes.electric'),
-      hybrid: t('fuel.fuelTypes.hybrid'),
-      plugin_hybrid: t('fuel.fuelTypes.plugin_hybrid'),
-      e85: t('fuel.fuelTypes.e85'),
-      propane_lpg: t('fuel.fuelTypes.propane_lpg'),
-      cng: t('fuel.fuelTypes.cng'),
-      hydrogen: t('fuel.fuelTypes.hydrogen'),
-      other: t('fuel.fuelTypes.other'),
-    })[fuel]
+  const lineFuelLabel = (fuel: unknown): string | null =>
+    fuel === 'e85' ? t('fuel.fuelTypes.e85') : fuel === 'gasoline' ? t('fuel.fuelTypes.gasoline') : null
 
   return (
     <div className="space-y-3">
@@ -349,7 +336,7 @@ export default function FuelLinesEditor({
               <div className="flex flex-wrap gap-2">
                 {convert.fuels.map((fuel) => (
                   <Button key={fuel} size="sm" variant="secondary" disabled={disabled} onClick={() => convert.onConvert(fuel)}>
-                    {fuelLabel(fuel)}
+                    {lineFuelLabel(fuel)}
                   </Button>
                 ))}
                 <Button size="sm" variant="ghost" disabled={disabled} onClick={() => convert.onConvert(null)}>
@@ -370,9 +357,7 @@ export default function FuelLinesEditor({
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
               <div>
                 <dt className="text-xs text-text-mute">{t('fuel.fuelLineFuel')}</dt>
-                <dd className="text-sm text-text">
-                  {line?.fuel_type === 'e85' ? t('fuel.fuelTypes.e85') : line?.fuel_type === 'gasoline' ? t('fuel.fuelTypes.gasoline') : null}
-                </dd>
+                <dd className="text-sm text-text">{lineFuelLabel(line?.fuel_type)}</dd>
               </div>
               {line?.ethanol_pct != null && (
                 <div>

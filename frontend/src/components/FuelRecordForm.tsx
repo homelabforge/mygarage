@@ -12,7 +12,7 @@ import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
 import type { CountryProfile } from '../types/countryProfile'
-import { isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelRecordFormData } from '../schemas/fuel'
+import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelRecordFormData } from '../schemas/fuel'
 import {
   FUEL_TYPE_VALUES,
   PAYMENT_METHOD_VALUES,
@@ -22,7 +22,6 @@ import {
   isFuelGrade,
   isFuelType,
   type FuelGrade,
-  type FuelType,
 } from '../constants/fuel'
 import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useCountryProfile } from '../hooks/queries/useCountryProfile'
@@ -1327,10 +1326,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // Lines on a car that isn't flex any more stay as stored, with a way back to one fuel. Not
   // before the vehicle answers or when it fails, when isFlexFuel is only a default (F-3).
   const linesLocked = vehicleLoaded && !vehicleFailed && !isFlexFuel
-  const convertFuels = [...new Set(fuels.filter(isFuelType))]
+  // The lines are gasoline or E85 litres, so only those can take over. Whichever the car still
+  // lists, or both when it lists neither now.
+  const stillListed = FUEL_LINE_TYPES.filter((fuel) => fuels.includes(fuel))
+  const convertFuels = stillListed.length > 0 ? stillListed : FUEL_LINE_TYPES
 
   /** Back to one fuel: the top boxes never left the stored fill-up, so only the total and the fuel move. */
-  const convertToSingleFuel = (fuel: FuelType | null): void => {
+  const convertToSingleFuel = (fuel: (typeof FUEL_LINE_TYPES)[number] | null): void => {
     // The stored fuels' gross less the rebate as it reads now, since that could be edited in lines mode.
     setValue('cost', netFromGross(sumCents((record?.lines ?? []).map((line) => line.cost)), readNumber(getValues('rebate'))))
     // Not sure goes out as null, so the stored blend label goes.
