@@ -621,6 +621,37 @@ describe('FuelRecordList — one gallon per page, taken from the user', () => {
     expect(screen.getByText('$4.20')).toBeInTheDocument()
   })
 
+  // A NULL-basis price beside litres or propane is per litre, as migration 084 and the form read it,
+  // so a gallon account sees it per gallon. It showed the per-litre number raw under the gallon.
+  it.each([
+    ['US gallons', 'litres', IMPERIAL_UNITS, { liters: '17.034', propane_liters: null }, '$3.02'],
+    ['UK gallons', 'litres', UK_IMPERIAL_UNITS, { liters: '17.034', propane_liters: null }, '$3.63'],
+    ['US gallons', 'propane', IMPERIAL_UNITS, { liters: null, propane_liters: '17.034' }, '$3.02'],
+    ['UK gallons', 'propane', UK_IMPERIAL_UNITS, { liters: null, propane_liters: '17.034' }, '$3.63'],
+  ] as const)('%s: a NULL-basis price beside %s shows per gallon', async (_set, _amount, units, amounts, shown) => {
+    unitPrefMock.system = 'imperial'
+    unitPrefMock.units = units
+    const nullBasis = { ...record, ...amounts, price_per_unit: '0.7975', price_basis: null, cost: '20.00' } as FuelRecord
+    useFuelRecordsMock.mockReturnValue({ data: { records: [nullBasis], total: 1, average_l_per_100km: '8.5' }, isLoading: false, error: null })
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalled())
+
+    expect(within(table()).queryByText('$0.80')).not.toBeInTheDocument()
+    expect(within(table()).getByText(shown)).toBeInTheDocument()
+  })
+
+  // Regression guard: a NULL basis beside kWh alone is per kWh, which no gallon converts.
+  it('a NULL-basis price beside kWh alone shows as stored on a gallon account', async () => {
+    unitPrefMock.system = 'imperial'
+    unitPrefMock.units = IMPERIAL_UNITS
+    const charge = { ...record, liters: null, kwh: '10.000', price_per_unit: '0.35', price_basis: null, cost: '3.50' } as FuelRecord
+    useFuelRecordsMock.mockReturnValue({ data: { records: [charge], total: 1, average_l_per_100km: '8.5' }, isLoading: false, error: null })
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalled())
+
+    expect(within(table()).getByText('$0.35')).toBeInTheDocument()
+  })
+
   it('renders litres everywhere for a metric set', async () => {
     unitPrefMock.system = 'metric'
     unitPrefMock.units = null

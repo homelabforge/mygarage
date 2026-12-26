@@ -17,7 +17,7 @@ import {
   formatFuelRate,
   fuelRateLabel,
 } from '../utils/unitFormat'
-import { formatPricePerUnit } from '../utils/decimalSafe'
+import { formatPricePerUnit, storedPriceBasis } from '../utils/decimalSafe'
 import { getUsageTracking } from '../utils/usageTracking'
 import {
   useFuelRecords,
@@ -323,8 +323,9 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     // B8: generic truthful header. The row value already respects every price_basis
     // via formatPricePerUnit(…, r.price_basis), so a volume-only "Price/L" heading would
     // lie for per_weight/per_kwh/per_tank rows. "Unit price" is honest across all four.
+    // A NULL basis reads the way the form opens it (migration 084), so a litre price shows per gallon here too.
     { id: 'price', header: t('fuelList.unitPrice'), align: 'right', mono: true,
-      render: (r) => formatPricePerUnit(r.price_per_unit, units, r.price_basis, { currencyCode, locale }) },
+      render: (r) => formatPricePerUnit(r.price_per_unit, units, storedPriceBasis(r), { currencyCode, locale }) },
     { id: 'cost', header: t('fuelList.totalCost'), align: 'right', mono: true,
       render: (r) => r.cost ? formatCurrency(parseFloat(r.cost.toString()), { currencyCode, locale }) : '-' },
     ...(tracksDistance ? [{
